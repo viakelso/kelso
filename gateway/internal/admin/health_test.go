@@ -72,7 +72,7 @@ func TestConnectionHealth(t *testing.T) {
 	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
 	if _, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
 		Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.(gen.GetSealTarget200JSONResponse).Broker, Op: gen.Put,
-			Slot: "default", Sealed: sealed}}); err != nil {
+			Slot: "default", Sealed: sealed, Number: testNumber}}); err != nil {
 		t.Fatal(err)
 	}
 	r = w.health("work")

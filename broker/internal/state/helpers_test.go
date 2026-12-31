@@ -270,19 +270,38 @@ func (e *env) narrow(rec brokerlocal.ConnectionRecord) *brokerv1.ChangeOutcome {
 		ConnectionId: rec.ID, Object: marshal(e.t, rec)})
 }
 
+// numberedEntry is a credential sealed with a number of the broker.
+type numberedEntry struct {
+	slot           string
+	number, sealed []byte
+}
+
+func (n numberedEntry) change(id, con, slot string) *brokerv1.ChangeProposal {
+	return &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: con, Slot: slot, Sealed: n.sealed, Number: n.number}
+}
+
 // seal seals a secret to the broker for a connection and slot at the destination the connection has now, as the CLI
-// does.
-func (e *env) seal(con, slot, secret string) []byte {
+// does. Where the broker gives no number it makes one up.
+func (e *env) seal(con, slot, secret string) numberedEntry {
+	e.t.Helper()
+	n, err := e.st.EntryNumber(con, slot)
+	if err != nil {
+		n = make([]byte, hpke.NumberSize)
+	}
+	return e.sealWith(n, con, slot, secret)
+}
+
+func (e *env) sealWith(number []byte, con, slot, secret string) numberedEntry {
 	e.t.Helper()
 	rec, _, err := e.st.Record(con)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	b, err := hpke.Seal(e.sealing.PublicKey().Bytes(), workspace, broker, con, slot, e.st.Destination(rec), []byte(secret))
+	b, err := hpke.SealEntry(e.sealing.PublicKey().Bytes(), number, workspace, broker, con, slot, e.st.Destination(rec), []byte(secret))
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return b
+	return numberedEntry{slot: slot, number: number, sealed: b}
 }
 
 func expectOutcome(t *testing.T, o *brokerv1.ChangeOutcome, status, code string) {

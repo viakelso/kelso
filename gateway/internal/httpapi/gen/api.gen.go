@@ -8966,7 +8966,8 @@ type ScreeningFieldUnscreened string
 // of it on the verified identity_chain (pkg/gatewayid.VerifyChain), and recomputes pkg/sas.Derive(identity_pub,
 // sealing_pub, join_gid, join_token_id) to compare with the string kelso-broker join printed (or its pin).
 // It fetches the target and shows the destination's servers before the person types the credential, and seals
-// under that destination, not under one fetched later.
+// under that destination, not under one fetched later. Just before sealing it fetches the target again for a fresh
+// number, and goes on only if everything else is as shown.
 type SealTarget struct {
 	Broker     string `json:"broker"`
 	Connection string `json:"connection"`
@@ -8982,6 +8983,9 @@ type SealTarget struct {
 	// JoinGid The gateway identity hash (gid) of the join token the broker registered with.
 	JoinGid     Hash   `json:"join_gid"`
 	JoinTokenId string `json:"join_token_id"`
+
+	// Number A random number of the broker (16 bytes) for one credential in the slot asked for, good for ten minutes.
+	Number Bytes `json:"number"`
 
 	// SealingPub base64url without padding.
 	SealingPub Bytes `json:"sealing_pub"`
@@ -10118,7 +10122,10 @@ type NarrowConnectionCeilingParams struct {
 
 // PutConnectionCredentialJSONBody defines body for PutConnectionCredential for application/json ContentType.
 type PutConnectionCredentialJSONBody struct {
-	Broker string                            `json:"broker"`
+	Broker string `json:"broker"`
+
+	// Number The seal target's number that the blob is sealed with.
+	Number Bytes                             `json:"number"`
 	Op     PutConnectionCredentialJSONBodyOp `json:"op"`
 
 	// Sealed base64url without padding.
@@ -10213,6 +10220,12 @@ type RemoveConnectionParams struct {
 type RenameConnectionParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// GetSealTargetParams defines parameters for GetSealTarget.
+type GetSealTargetParams struct {
+	// Slot The credential slot the number is for; default when absent.
+	Slot *string `form:"slot,omitempty" json:"slot,omitempty"`
 }
 
 // CreateIdentityProviderParams defines parameters for CreateIdentityProvider.
@@ -11884,7 +11897,7 @@ type ServerInterface interface {
 	RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RenameConnectionParams)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	// (GET /v1/admin/connections/{connection}/seal-target)
-	GetSealTarget(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
+	GetSealTarget(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params GetSealTargetParams)
 	// ListIdentityProviders The workspace's upstream OpenID providers (at most one for now).
 	// (GET /v1/admin/identity-providers)
 	ListIdentityProviders(w http.ResponseWriter, r *http.Request)
@@ -14817,8 +14830,24 @@ func (siw *ServerInterfaceWrapper) GetSealTarget(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSealTargetParams
+
+	// ------------- Optional query parameter "slot" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "slot", r.URL.Query(), &params.Slot, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "slot"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slot", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetSealTarget(w, r, connection)
+		siw.Handler.GetSealTarget(w, r, connection, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22901,6 +22930,7 @@ func (response RenameConnectiondefaultApplicationProblemPlusJSONResponse) VisitR
 
 type GetSealTargetRequestObject struct {
 	Connection ConnectionPath `json:"connection"`
+	Params     GetSealTargetParams
 }
 
 type GetSealTargetResponseObject interface {
@@ -31896,10 +31926,11 @@ func (sh *strictHandler) RenameConnection(w http.ResponseWriter, r *http.Request
 }
 
 // GetSealTarget operation middleware
-func (sh *strictHandler) GetSealTarget(w http.ResponseWriter, r *http.Request, connection ConnectionPath) {
+func (sh *strictHandler) GetSealTarget(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params GetSealTargetParams) {
 	var request GetSealTargetRequestObject
 
 	request.Connection = connection
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.GetSealTarget(ctx, request.(GetSealTargetRequestObject))

@@ -266,7 +266,7 @@ func TestSessionChangeProposals(t *testing.T) {
 	// An OAuth app secret put over the tunnel must be sealed to this broker like any credential.
 	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: &brokerv1.ChangeProposal{
 		ChangeId: "chg_1", Kind: brokerv1.ChangeProposal_CREDENTIAL, ConnectionId: rec.ID, Slot: brokerlocal.SlotApp,
-		Sealed: []byte("sealed")}}}); err != nil {
+		Sealed: []byte("sealed"), Number: make([]byte, hpke.NumberSize)}}}); err != nil {
 		t.Fatal(err)
 	}
 	rep := s.Next(t, func(f *brokerv1.BrokerFrame) bool {

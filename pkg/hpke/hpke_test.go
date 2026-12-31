@@ -144,6 +144,7 @@ type hpkeVector struct {
 	Name         string   `json:"name"`
 	RecipientSK  string   `json:"recipient_sk"`
 	RecipientPK  string   `json:"recipient_pk"`
+	Number       string   `json:"number"`
 	Wsp          string   `json:"ten"`
 	Brk          string   `json:"brk"`
 	Con          string   `json:"con"`
@@ -176,8 +177,8 @@ func TestVectors(t *testing.T) {
 	if *updateVectors {
 		f := hpkeFile{
 			Description: "HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, no AAD; " +
-				"info = Info(ten, brk, con, slot, destination...); blob = enc || ciphertext. Binary values are hex. " +
-				"Opening a blob with any other ten, brk, con, slot or destination must fail.",
+				"info = EntryInfo(number, ten, brk, con, slot, destination...); blob = enc || ciphertext. Binary values are hex. " +
+				"Opening a blob with any other number, ten, brk, con, slot or destination must fail.",
 			Suite: [3]uint16{KEM, KDF, AEAD},
 		}
 		for _, c := range []struct {
@@ -191,13 +192,15 @@ func TestVectors(t *testing.T) {
 				"config host=git.example.org", "connector gitlab 1", "fence default https://git.example.org/api/v4/"}},
 		} {
 			k := vectorKey(c.name)
-			blob, err := Seal(k.PublicKey().Bytes(), c.wsp, c.brk, c.con, c.slot, c.dst, []byte(c.pt))
+			h := sha256.Sum256([]byte("kelso-testvector\x00hpke-number-" + c.name))
+			number := h[:NumberSize]
+			blob, err := SealEntry(k.PublicKey().Bytes(), number, c.wsp, c.brk, c.con, c.slot, c.dst, []byte(c.pt))
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.Vectors = append(f.Vectors, hpkeVector{
 				Name: c.name, RecipientSK: hex.EncodeToString(k.Bytes()), RecipientPK: hex.EncodeToString(k.PublicKey().Bytes()),
-				Wsp: c.wsp, Brk: c.brk, Con: c.con, Slot: c.slot, Dst: c.dst, Info: hex.EncodeToString(Info(c.wsp, c.brk, c.con, c.slot, c.dst...)),
+				Number: hex.EncodeToString(number), Wsp: c.wsp, Brk: c.brk, Con: c.con, Slot: c.slot, Dst: c.dst, Info: hex.EncodeToString(EntryInfo(number, c.wsp, c.brk, c.con, c.slot, c.dst...)),
 				Plaintext: hex.EncodeToString([]byte(c.pt)), Blob: hex.EncodeToString(blob),
 			})
 		}
@@ -222,18 +225,19 @@ func TestVectors(t *testing.T) {
 		if hex.EncodeToString(k.Bytes()) != v.RecipientSK || hex.EncodeToString(k.PublicKey().Bytes()) != v.RecipientPK {
 			t.Fatalf("%s: key derivation changed", v.Name)
 		}
-		if hex.EncodeToString(Info(v.Wsp, v.Brk, v.Con, v.Slot, v.Dst...)) != v.Info {
+		number, _ := hex.DecodeString(v.Number)
+		if hex.EncodeToString(EntryInfo(number, v.Wsp, v.Brk, v.Con, v.Slot, v.Dst...)) != v.Info {
 			t.Fatalf("%s: info bytes changed", v.Name)
 		}
 		blob, _ := hex.DecodeString(v.Blob)
-		pt, err := Open(k, v.Wsp, v.Brk, v.Con, v.Slot, v.Dst, blob)
+		pt, err := OpenEntry(k, number, v.Wsp, v.Brk, v.Con, v.Slot, v.Dst, blob)
 		if err != nil || hex.EncodeToString(pt) != v.Plaintext {
 			t.Fatalf("%s: vector does not open: %v", v.Name, err)
 		}
-		if _, err := Open(k, v.Wsp, v.Brk, v.Con, v.Slot+"x", v.Dst, blob); err == nil {
+		if _, err := OpenEntry(k, number, v.Wsp, v.Brk, v.Con, v.Slot+"x", v.Dst, blob); err == nil {
 			t.Fatalf("%s: opened under another slot", v.Name)
 		}
-		if _, err := Open(k, v.Wsp, v.Brk, v.Con, v.Slot, append(slices.Clone(v.Dst), "x"), blob); err == nil {
+		if _, err := OpenEntry(k, number, v.Wsp, v.Brk, v.Con, v.Slot, append(slices.Clone(v.Dst), "x"), blob); err == nil {
 			t.Fatalf("%s: opened under another destination", v.Name)
 		}
 	}

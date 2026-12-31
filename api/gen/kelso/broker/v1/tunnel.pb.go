@@ -3672,14 +3672,14 @@ type ChangeProposal struct {
 	// proposal.
 	Statement []byte `protobuf:"bytes,3,opt,name=statement,proto3" json:"statement,omitempty"`
 	Evidence  []byte `protobuf:"bytes,4,opt,name=evidence,proto3" json:"evidence,omitempty"`
-	// HPKE blob for credential.put/rotate (kind CREDENTIAL), sealed to the broker's sealing key with the info of
-	// pkg/hpke (ten, brk, con, slot). The broker opens it with this proposal's values and refuses a mismatch.
+	// HPKE blob for credential.put/rotate (kind CREDENTIAL), sealed to the broker's sealing key with pkg/hpke's
+	// EntryInfo (number, ten, brk, con, slot, destination). The broker opens it with this proposal's values and refuses a mismatch.
 	Sealed       []byte              `protobuf:"bytes,5,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	Kind         ChangeProposal_Kind `protobuf:"varint,6,opt,name=kind,proto3,enum=kelso.broker.v1.ChangeProposal_Kind" json:"kind,omitempty"`
 	ConnectionId string              `protobuf:"bytes,7,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"` // target; empty only for SETTINGS
 	Slot         string              `protobuf:"bytes,8,opt,name=slot,proto3" json:"slot,omitempty"`                                     // CREDENTIAL: "default", …; "app" seals an app-credential {client_id, secret} (broker-local.cddl)
 	// CREDENTIAL: the broker's number (EntryNumber) that sealed is bound to; the broker refuses one that has ended
-	// (entry_ended). Empty: the blob is sealed without one.
+	// (entry_ended).
 	Number        []byte `protobuf:"bytes,9,opt,name=number,proto3" json:"number,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

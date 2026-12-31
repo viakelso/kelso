@@ -9,20 +9,12 @@ import (
 	"testing"
 	"time"
 
-	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
-
-// numberedEntry is a credential sealed with a number of the broker.
-type numberedEntry struct {
-	slot           string
-	number, sealed []byte
-}
 
 func (e *env) number(con, slot string) []byte {
 	e.t.Helper()
@@ -33,34 +25,9 @@ func (e *env) number(con, slot string) []byte {
 	return n
 }
 
-func (e *env) sealWith(number []byte, slot, secret string) numberedEntry {
-	e.t.Helper()
-	rec, _, err := e.st.Record(conA)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	b, err := hpke.SealEntry(e.sealing.PublicKey().Bytes(), number, workspace, broker, conA, slot, e.st.Destination(rec), []byte(secret))
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	return numberedEntry{slot: slot, number: number, sealed: b}
-}
-
 func (e *env) entry(secret string) numberedEntry {
 	e.t.Helper()
-	return e.sealWith(e.number(conA, "default"), "default", secret)
-}
-
-func (e *env) sendEntry(id string, n numberedEntry) (*brokerv1.CredentialResult, error) {
-	e.t.Helper()
-	e.offer(id, n)
-	return e.grant(id, n.slot)
-}
-
-func (e *env) offer(id string, n numberedEntry) {
-	e.t.Helper()
-	_ = e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: conA,
-		Slot: n.slot, Sealed: n.sealed, Number: n.number}) // a refusal is the grant's answer too
+	return e.sealWith(e.number(conA, "default"), conA, "default", secret)
 }
 
 func (e *env) refused(when string, err error, code, still string) {
@@ -108,30 +75,30 @@ func TestNumberIsForOneEntry(t *testing.T) {
 	expectOutcome(t, e.create(e.githubRecord(conB, brokerlocal.DefaultCreationCap())), brokerlocal.OutcomeApplied, "")
 
 	// The slot stays empty until one is stored, so nothing but the number tells these apart.
-	_, err := e.sendEntry(changeID(), e.sealWith(e.number(conB, "default"), "default", tokenB))
+	_, err := e.send(changeID(), e.sealWith(e.number(conB, "default"), conA, "default", tokenB))
 	e.refused("another connection's number", err, grant.RefusalEntryEnded, "")
-	_, err = e.sendEntry(changeID(), e.sealWith(e.number(conA, "app"), "default", tokenB))
+	_, err = e.send(changeID(), e.sealWith(e.number(conA, "app"), conA, "default", tokenB))
 	e.refused("another slot's number", err, grant.RefusalEntryEnded, "")
 	first := e.entry("token-unknown")
-	_, err = e.sendEntry(changeID(), first)
+	_, err = e.send(changeID(), first)
 	e.refused("one whose account check fails", err, grant.RefusalAccountProbeFailed, "")
-	_, err = e.sendEntry(changeID(), e.sealWith(first.number, "default", tokenB))
+	_, err = e.send(changeID(), e.sealWith(first.number, conA, "default", tokenB))
 	e.refused("another entry with the same number", err, grant.RefusalEntryEnded, "")
 
 	first = e.entry(tokenA)
-	if _, err := e.sendEntry(changeID(), first); err != nil || e.secretIn("default") != tokenA {
+	if _, err := e.send(changeID(), first); err != nil || e.secretIn("default") != tokenA {
 		t.Fatalf("%v, the slot holds %q", err, e.secretIn("default"))
 	}
-	_, err = e.sendEntry(changeID(), first)
+	_, err = e.send(changeID(), first)
 	e.refused("the same entry as another change", err, grant.RefusalEntryUsed, tokenA)
 
 	other := e.entry(tokenB)
 	other.number = e.number(conA, "default")
-	_, err = e.sendEntry(changeID(), other)
+	_, err = e.send(changeID(), other)
 	e.refused("under a number it isn't sealed with", err, grant.RefusalSealMismatch, tokenA)
 	other.number = nil
-	_, err = e.sendEntry(changeID(), other)
-	e.refused("with its number left out", err, grant.RefusalSealMismatch, tokenA)
+	expectOutcome(t, e.st.Apply(context.Background(), other.change(changeID(), conA, "default")), brokerlocal.OutcomeRefused,
+		brokerlocal.CodeInvalidObject)
 }
 
 // An entry that arrives after something else happened comes from before it, however late it was handed on: it neither replaces
@@ -156,7 +123,7 @@ func TestNumberEnds(t *testing.T) {
 		}, tokenC},
 		"newer credential": {true, func(e *env) *env { e.paste(tokenB); return e }, tokenB},
 		"newer entry": {true, func(e *env) *env {
-			if _, err := e.sendEntry(changeID(), e.entry(tokenB)); err != nil {
+			if _, err := e.send(changeID(), e.entry(tokenB)); err != nil {
 				t.Fatal(err)
 			}
 			return e
@@ -181,12 +148,12 @@ func TestNumberEnds(t *testing.T) {
 			late := e.entry(tokenA)
 			e = x.do(e)
 			e.t = t
-			_, err := e.sendEntry(changeID(), late)
+			_, err := e.send(changeID(), late)
 			e.refused(name, err, grant.RefusalEntryEnded, x.still)
 			if name == "withdrawal" {
 				e.mayUse(e.store, name, map[string]bool{grant.ConsumerPrograms: false})
 			}
-			if _, err := e.sendEntry(changeID(), e.entry(tokenA)); err != nil || e.secretIn("default") != tokenA {
+			if _, err := e.send(changeID(), e.entry(tokenA)); err != nil || e.secretIn("default") != tokenA {
 				t.Errorf("entered again: %v, the slot holds %q", err, e.secretIn("default"))
 			}
 			if name == "withdrawal" {
@@ -215,11 +182,11 @@ func TestNumbersOfOthersStay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 1100 { // more than are kept in all
-		if _, err := e.sendEntry(changeID(), e.sealWith(e.number(conA, "app"), "app", string(app))); err != nil {
+		if _, err := e.send(changeID(), e.sealWith(e.number(conA, "app"), conA, "app", string(app))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.sendEntry(changeID(), mine[0]); err != nil {
+	if _, err := e.send(changeID(), mine[0]); err != nil {
 		t.Errorf("the first of two open pages: %v", err)
 	}
 }
@@ -260,7 +227,7 @@ func TestEntryThatWasNeverStoredEnds(t *testing.T) {
 				consentEnv(t, e, false)
 				e.paste(tokenC)
 				id, entry := changeID(), e.entry("token-late")
-				e.offer(id, entry)
+				e.propose(id, entry)
 				if failed {
 					if _, err := e.grant(id, "default"); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
 						t.Fatalf("%v, want a failed check", err)
@@ -273,7 +240,7 @@ func TestEntryThatWasNeverStoredEnds(t *testing.T) {
 				}
 				if name == "restore" { // stored after the copy was made
 					if failed {
-						e.offer(id, entry)
+						e.propose(id, entry)
 					}
 					if _, err := e.grant(id, "default"); err != nil {
 						t.Fatal(err)
@@ -281,7 +248,7 @@ func TestEntryThatWasNeverStoredEnds(t *testing.T) {
 				}
 				e = x.later(e, copied)
 				e.t = t
-				_, err = e.sendEntry(id, entry)
+				_, err = e.send(id, entry)
 				e.refused(name, err, grant.RefusalEntryEnded, x.still)
 			})
 		}
@@ -295,7 +262,7 @@ func TestLetInAtTheLastMoment(t *testing.T) {
 		consentEnv(t, e, false)
 		id, entry := changeID(), e.entry(tokenA)
 		e.clock.Advance(state.NumberTTL - time.Second)
-		e.offer(id, entry)
+		e.propose(id, entry)
 		for range 5 { // of other pages
 			e.number(conA, "default")
 		}
@@ -311,7 +278,7 @@ func TestWithdrawalWhileAnEntryWaits(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	id, entry := changeID(), e.entry(tokenA)
-	e.offer(id, entry)
+	e.propose(id, entry)
 	if _, err := e.st.WithdrawConsent(context.Background(), conA, "default", store.Workspace, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -327,18 +294,18 @@ func TestRepeatedChangeWithNumber(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	id, entry := changeID(), e.entry(tokenA)
-	was, err := e.sendEntry(id, entry)
+	was, err := e.send(id, entry)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e = e.restart()
-	got, err := e.sendEntry(id, entry)
+	got, err := e.send(id, entry)
 	if err != nil || got.GetRevision() != was.GetRevision() {
 		t.Errorf("after a restart: %+v, %v, want revision %d", got, err, was.GetRevision())
 	}
 
 	e.clock.Advance(24*time.Hour + time.Second)
-	_, err = e.sendEntry(id, entry)
+	_, err = e.send(id, entry)
 	e.refused("a day later", err, grant.RefusalEntryEnded, tokenA)
 	if err := e.store.View(func(tx *store.Tx) error {
 		m, _, err := tx.CredentialMeta(conA, "default")
@@ -352,11 +319,40 @@ func TestRepeatedChangeWithNumber(t *testing.T) {
 
 	// One that failed isn't tried again then either.
 	id, entry = changeID(), e.entry("token-late")
-	if _, err := e.sendEntry(id, entry); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
+	if _, err := e.send(id, entry); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
 		t.Fatalf("%v, want a failed check", err)
 	}
 	e.prober.set("token-late", "1001")
 	e.clock.Advance(24*time.Hour + time.Second)
-	_, err = e.sendEntry(id, entry)
+	_, err = e.send(id, entry)
 	e.refused("a failed one, a day later", err, grant.RefusalEntryEnded, tokenA)
+}
+
+// No number, open or with an entry that waits for its grant, ends for another connection's. A slot still has room for its own.
+func TestNumbersInAllEndNobodyElses(t *testing.T) {
+	e := newEnv(t)
+	consentEnv(t, e, false)
+	expectOutcome(t, e.create(e.githubRecord(conB, brokerlocal.DefaultCreationCap())), brokerlocal.OutcomeApplied, "")
+	e.st.SetNumbersInAll(6)
+	app, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: "one", Secret: []byte("s-one")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, waiting, open := changeID(), e.entry(tokenA), e.sealWith(e.number(conA, "app"), conA, "app", string(app))
+	e.propose(id, waiting)
+	for range 4 {
+		e.number(conB, "default")
+	}
+	if n, err := e.st.EntryNumber(conB, "app"); state.Code(err) != grant.RefusalRateLimited || n != nil {
+		t.Errorf("a number more than are kept: %x, %v", n, err)
+	}
+	e.number(conB, "default") // in the place of its own oldest
+	if _, err := e.grant(id, "default"); err != nil {
+		t.Errorf("the entry that waited: %v", err)
+	}
+	if _, err := e.send(changeID(), open); err != nil {
+		t.Errorf("the open number: %v", err)
+	}
+	e.clock.Advance(state.NumberTTL)
+	e.number(conB, "app")
 }

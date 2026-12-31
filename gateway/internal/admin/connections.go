@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
@@ -26,6 +27,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 
@@ -1740,24 +1742,20 @@ func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.C
 
 // GetSealTarget names the broker key a credential for this connection is sealed to (pkg/hpke), with what a client
 // needs to check it: the broker's identity key, the sealing key's signature and the SAS inputs; and the destination the
-// credential is sealed for, from the broker's record.
+// credential is sealed for, from the broker's record. What would refuse the credential refuses the target, so that nobody types
+// one in vain. Only who may put the credential gets a target, because its number can end somebody else's.
 func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestObject) (gen.GetSealTargetResponseObject, error) {
-	_, c, err := a.visibleConnection(ctx, req.Connection)
+	p, c, err := a.changeableConnection(ctx, req.Connection)
 	if err != nil {
 		return nil, err
 	}
-	if c.BrokerID == nil {
-		return nil, kelso.New(problem.Conflict, "no broker holds this connection yet")
+	slot := brokerlocal.SlotDefault
+	if req.Params.Slot != nil {
+		slot = *req.Params.Slot
 	}
-	var b store.Broker
-	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		b, err = a.broker(ctx, q, *c.BrokerID, false)
-		return err
-	}); err != nil {
+	b, err := a.credentialPlace(ctx, c, slot)
+	if err != nil {
 		return nil, err
-	}
-	if b.Status != "active" {
-		return nil, kelso.New(problem.BrokerUnavailable, "the broker holding the connection is not active")
 	}
 	rec, err := current(c)
 	if err != nil {
@@ -1768,7 +1766,22 @@ func (a *Admin) GetSealTarget(ctx context.Context, req gen.GetSealTargetRequestO
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetSealTarget200JSONResponse{Broker: b.ID, Connection: c.ID, Workspace: string(a.cfg.Workspace), Destination: rec.Destination(manifest.InjectHosts(*m, rec.Config)),
+	if wait, ok := a.takeNumber(p.Root()); !ok {
+		return nil, &kelso.Error{Code: problem.RateLimited, Detail: "too many seal targets in ten minutes", RetryAfter: wait}
+	}
+	number, code, err := a.cfg.Hub.EntryNumber(ctx, a.cfg.Workspace, core.BrokerID(b.ID), c.ID, slot)
+	if err != nil {
+		return nil, err
+	}
+	switch code {
+	case "":
+	case grant.RefusalRateLimited:
+		return nil, &kelso.Error{Code: problem.RateLimited, Detail: "the broker waits for as many credentials as it can; try again in a minute",
+			RetryAfter: time.Minute}
+	default:
+		return nil, &kelso.Error{Code: problem.BrokerRefused, Detail: "the broker takes no credential here", Refusal: code}
+	}
+	return gen.GetSealTarget200JSONResponse{Number: b64.EncodeToString(number), Broker: b.ID, Connection: c.ID, Workspace: string(a.cfg.Workspace), Destination: rec.Destination(manifest.InjectHosts(*m, rec.Config)),
 		IdentityPub: b64.EncodeToString(b.IdentityPub), SealingPub: b64.EncodeToString(b.SealingPub),
 		SealingPubSig: b64.EncodeToString(b.SealingPubSig), JoinGid: b64.EncodeToString(b.JoinGid),
 		JoinTokenId: b.JoinTokenID, Suite: SealSuite}, nil

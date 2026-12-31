@@ -107,7 +107,7 @@ func TestConnectionChangesByRole(t *testing.T) {
 			}
 			_, err = w.admin.PutConnectionCredential(ctx, gen.PutConnectionCredentialRequestObject{Connection: label,
 				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.(gen.GetSealTarget200JSONResponse).Broker,
-					Op: gen.Put, Slot: "default", Sealed: sealed}})
+					Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}})
 			return err
 		}},
 		{"oauth", func(ctx context.Context, label string) error {

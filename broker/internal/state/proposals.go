@@ -519,7 +519,7 @@ func (s *State) holdCredential(p *brokerv1.ChangeProposal) error {
 		return refuse(grant.RefusalLocalOnly, "a broker pool takes no pasted credential over the tunnel")
 	case s.sealing == nil:
 		return refuse(brokerlocal.CodeSealMismatch, "no sealing key")
-	case len(p.GetNumber()) != 0 && len(p.GetNumber()) != hpke.NumberSize:
+	case len(p.GetNumber()) != hpke.NumberSize:
 		return refuse(brokerlocal.CodeInvalidObject, "number")
 	}
 	rec, ok, err := s.Record(p.GetConnectionId())

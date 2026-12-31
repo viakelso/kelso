@@ -421,6 +421,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
   Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
   it refused the broker for good.
+- A token or an OAuth app's secret that somebody enters in the web admin or with `kelso connections credential` can be stored
+  for ten minutes at most, and no longer once something else changed at the connection. If it took longer, you confirm once
+  more and don't type it again. If the broker isn't connected, the page and the command say so before you type. Update the
+  gateway, the broker and the CLI together: other versions can't store a credential with each other. For clients that seal by
+  themselves: the seal target has a `number` and takes a `slot`, storing needs that `number`, both are only for who may change
+  the connection, and `entry_ended` says that nothing was stored.
 - As a broker now comes back by itself, a copy of a broker's folder, on a lost disk or in an old backup, can connect until you revoke the
   broker. Before, it was no use to anybody after a day. The audit log shows a renewal after expiry as
   `broker.renewed_after_expiry`. What else expires during a long pause is in

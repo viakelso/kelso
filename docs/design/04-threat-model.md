@@ -46,7 +46,7 @@ document: a design change that touches a boundary updates this file in the same 
 | **T**ampering | agent edits an approved request after approval | approvals bind the descriptor hash and the exact stored sealed input; execution uses the stored input only ([08](08-approvals.md)) |
 | **R**epudiation | "my agent never did that" | act chain in every audit entry; DPoP `jkt` recorded; witnessed log ([12](12-audit-log.md)) |
 | **I**nformation disclosure | enumerating connections or ops the caller may not see | invisible connections answer `404` exactly like missing ones; catalog filtered per principal; errors name the rule, never data ([13](13-public-api-and-integrations.md#errors)) |
-| **D**oS | floods of unauthenticated requests; huge or slow bodies; a flood of device sign-ins that locks others out | a small body cap before auth, a deadline for every body, and a bound on bodies arriving from unauthenticated callers, at which the busiest network's oldest make room ([16](16-operations.md#request-limits)); a full set of device requests displaces the busiest network's own; per-address limits on auth failures; per-principal, per-connection and per-workspace budgets ([16](16-operations.md#rate-limits-and-budgets)) |
+| **D**oS | floods of unauthenticated requests; huge or slow bodies; a flood of device sign-ins that locks others out | a small body cap before auth, a deadline for every body, and a bound on bodies arriving from unauthenticated callers, at which the busiest network's oldest make room ([16](16-operations.md#request-limits)); a full set of device requests displaces the busiest network's own; per-address limits on auth failures; per-principal, per-connection and per-workspace budgets ([16](16-operations.md#rate-limits-and-budgets)); a share per person of the numbers that pasted credentials are sealed with ([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)) |
 | **E**levation | child token wider than parent; agent approving its own request | delegation is intersection-only and checked at mint and use; no self-approval along the act chain ([05](05-identity-and-tokens.md#act-chains), [08](08-approvals.md)) |
 | S | the web admin's session used from another machine (a copied browser profile, an infostealer reading the cookie) | the `HttpOnly` cookie is bound to the page's DPoP key, a **non-extractable** WebCrypto key kept in IndexedDB so a reload doesn't sign out ([22](22-user-interfaces.md#security-requirements), Q25). Non-extractable is a WebCrypto API rule only: the browser writes the key material into the origin's IndexedDB files in the profile. **Residual risk:** whoever copies the profile files and the cookie (which infostealers routinely decrypt as the user) holds a working session. Its own calls move the idle expiry, so it lasts until the absolute expiry: 12 h by default, at most 72 h (`--web-session-lifetime`); a session already idle past its timeout (2 h by default, at most 8 h) is dead. What bounds the damage: every privileged action (approving, widening policy or a ceiling, entering a secret, joining or moving brokers, adding passkeys, minting agent logins) takes a fresh passkey assertion bound to the exact request, which a copied session can't produce; so the copy can read what the admin can read and narrow or stop things, not approve or widen. The Devices page shows when this browser's session ends; sign-out, "sign out everywhere" and a load after the session ended delete the key. Future: Device Bound Session Credentials (the cookie bound to a non-exportable device key) would close the copy |
 
@@ -255,12 +255,14 @@ workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it,
 
 **A pasted credential passes the gateway sealed, and the broker takes each sealed entry for one change only**
 ([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)). So a compromised gateway can't use an entry
-the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. **Not
-guaranteed:** that an entry arrives at once. One the gateway held back is new to the broker and counts as entered when
-it comes. And a broker that was restored from a backup doesn't know the entries it took since. A number of the broker
-inside what is sealed is to close both, before consents permit anything that a service ties to its app. The broker can
-give out such numbers, but the clients don't use them yet. Until they do, whoever suspects the gateway enters
-credentials on the broker's host and ends the old ones at the service.
+the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. Nor one it
+held back: each entry is sealed with a number that the broker gave out shortly before, and that ends after ten
+minutes, with a withdrawal, with a newer credential in the slot and when the broker restarts or is restored from a
+backup. **Not guaranteed:** that an entry arrives at once. While nothing else happens on the connection, the gateway
+can hold one back for those ten minutes, and it counts as entered when it comes. It can also drop an entry, or make
+people enter it again. And all of this is about what was sealed honestly: a page that the gateway serves sees what is
+typed in it. Whoever suspects the gateway enters credentials on the broker's host and ends the old ones at the
+service.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

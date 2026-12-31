@@ -32,6 +32,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/netguard"
 	"viakelso.com/kelso/pkg/sas"
 )
@@ -300,7 +301,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Change{Change: &brokerv1.ChangeProposal{
 		ChangeId: "chg_app", Kind: brokerv1.ChangeProposal_CREDENTIAL, ConnectionId: rec.ID, Slot: brokerlocal.SlotApp,
-		Sealed: []byte("x")}}}); err != nil {
+		Sealed: []byte("x"), Number: make([]byte, hpke.NumberSize)}}}); err != nil {
 		t.Fatal(err)
 	}
 	s.Next(t, func(f *brokerv1.BrokerFrame) bool {

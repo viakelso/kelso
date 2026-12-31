@@ -606,11 +606,12 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pt, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "default", sealDestination, blob)
+	number, _ := base64.RawURLEncoding.DecodeString(put.Number)
+	pt, err := hpke.OpenEntry(b.sealing, number, b.target.Workspace, b.target.Broker, conID, "default", sealDestination, blob)
 	if err != nil || string(pt) != secret {
 		t.Fatalf("open: %v", err)
 	}
-	if _, err := hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", "default", sealDestination, blob); err == nil {
+	if _, err := hpke.OpenEntry(b.sealing, number, b.target.Workspace, b.target.Broker, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", "default", sealDestination, blob); err == nil {
 		t.Fatal("opens under another connection")
 	}
 	for _, req := range h.g.Requests() {
@@ -633,7 +634,8 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	}
 	appPut := h.g.Puts[2]
 	blob, _ = base64.RawURLEncoding.DecodeString(appPut.Sealed)
-	pt, err = hpke.Open(b.sealing, b.target.Workspace, b.target.Broker, conID, "app", sealDestination, blob)
+	number, _ = base64.RawURLEncoding.DecodeString(appPut.Number)
+	pt, err = hpke.OpenEntry(b.sealing, number, b.target.Workspace, b.target.Broker, conID, "app", sealDestination, blob)
 	if err != nil || appPut.Slot != "app" {
 		t.Fatalf("app blob: %v %+v", err, appPut)
 	}
@@ -649,6 +651,42 @@ func TestCredentialPutSealsToThePinnedBroker(t *testing.T) {
 	}
 	if len(h.g.Puts) != 3 {
 		t.Fatal("sent to a substituted sealing key")
+	}
+}
+
+// A credential whose number ended is sealed again and confirmed again, without typing it again, and only once: what ends it a
+// second time isn't time.
+func TestCredentialPutAfterItsNumberEnded(t *testing.T) {
+	for ended, want := range map[int]struct{ code, puts, confirmed int }{1: {0, 1, 2}, 2: {4, 0, 2}} {
+		h := newHarness(t)
+		h.loginAdmin()
+		withConnection(h.g)
+		b := newBroker(t, h.g)
+		h.g.SealTarget, h.g.EntriesEnded = b.target, ended
+		before := len(h.g.StepUpSummaries)
+		r := h.putWith(sasFor(t, b))
+		if r.code != want.code || len(h.g.Puts) != want.puts || len(h.g.StepUpSummaries)-before != want.confirmed {
+			t.Errorf("ended %d times: exit %d, %d stored, %d confirmations: %s", ended, r.code, len(h.g.Puts), len(h.g.StepUpSummaries)-before, r.err)
+		}
+		if !strings.Contains(r.err, "took too long, or something changed") {
+			t.Errorf("the person isn't told: %s", r.err)
+		}
+	}
+}
+
+// The target is fetched again after the typing. One that goes elsewhere then gets nothing.
+func TestCredentialPutWhenTheServerChangesMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	withConnection(h.g)
+	b := newBroker(t, h.g)
+	h.g.SealTarget = b.target
+	h.g.OnSealTarget = func(t *gen.SealTarget) {
+		t.Destination = slices.Clone(sealDestination)
+		t.Destination[1] = "fence default https://git.example.org/"
+	}
+	if r := h.putWith(sasFor(t, b)); r.code != 4 || len(h.g.Puts) != 0 || !strings.Contains(r.err, "changed since it was shown") {
+		t.Errorf("exit %d, %d stored: %s", r.code, len(h.g.Puts), r.err)
 	}
 }
 
@@ -1018,5 +1056,44 @@ func TestWorkspaceApprovalLimits(t *testing.T) {
 	}
 	if r := h.run("workspace", "set", "--pending-approvals-per-principal", "-1"); r.code != 2 {
 		t.Fatalf("negative: %d %s", r.code, r.err)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// The secret is needed for as long as it may have to be sealed again, not while the person confirms for the last time or
+// answers what comes after it is stored.
+func TestCredentialIsClearedOnceItIsSealedForTheLastTime(t *testing.T) {
+	for ended, want := range map[int][]string{0: {"confirm: kept", "stored: cleared"}, 1: {"confirm: kept", "confirm: cleared", "stored: cleared"}} {
+		h := newHarness(t)
+		h.loginAdmin()
+		withConnection(h.g)
+		b := newBroker(t, h.g)
+		h.g.SealTarget, h.g.EntriesEnded = b.target, ended
+		secret := []byte(canary.New("cleared"))
+		var got []string
+		look := func(when string) {
+			s := "kept"
+			if strings.Trim(string(secret), "\x00") == "" {
+				s = "cleared"
+			}
+			got = append(got, when+": "+s)
+		}
+		env := h.env()
+		var errb strings.Builder
+		code := Run(t.Context(), Env{
+			Args: []string{"connections", "credential", conID, "--sas", sasFor(t, b)}, Stdin: strings.NewReader(""), Stderr: &errb,
+			Stdout:   writerFunc(func(p []byte) (int, error) { look("stored"); return len(p), nil }),
+			StdinTTY: true, StdoutTTY: true,
+			Getenv: func(k string) string { return env[k] }, HTTPClient: h.g.Client(),
+			Sleep:      func(context.Context, time.Duration) error { return nil },
+			OpenURL:    func(string) error { look("confirm"); return nil },
+			ReadSecret: func(context.Context, string) ([]byte, error) { return secret, nil },
+		})
+		if got = slices.Compact(got); code != 0 || !slices.Equal(got, want) {
+			t.Errorf("ended %d times: exit %d, %q, want %q: %s", ended, code, got, want, errb.String())
+		}
 	}
 }

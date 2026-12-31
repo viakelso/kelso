@@ -679,12 +679,9 @@ func (s *State) storedBefore(ctx context.Context, con, slot string) (Committed, 
 	return res, nil
 }
 
-// unseal opens a blob sealed for slot of rec, at the destination rec has, with a number or without.
+// unseal opens a blob sealed for slot of rec, at the destination rec has.
 func (s *State) unseal(rec brokerlocal.ConnectionRecord, slot string, number, sealed []byte) ([]byte, error) {
-	if len(number) != 0 {
-		return hpke.OpenEntry(s.sealing, number, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
-	}
-	return hpke.Open(s.sealing, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
+	return hpke.OpenEntry(s.sealing, number, s.workspace, s.broker, rec.ID, slot, s.Destination(rec), sealed)
 }
 
 // credentialRefusal is a credential action's refusal over the tunnel: the grant refusal code, with the change's

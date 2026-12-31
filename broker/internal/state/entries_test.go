@@ -12,19 +12,16 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-// send brings sealed bytes over the tunnel as change id.
-func (e *env) send(id, slot string, sealed []byte) (*brokerv1.CredentialResult, error) {
+// send brings an entry over the tunnel as change id.
+func (e *env) send(id string, n numberedEntry) (*brokerv1.CredentialResult, error) {
 	e.t.Helper()
-	e.propose(id, slot, sealed)
-	return e.grant(id, slot)
+	e.propose(id, n)
+	return e.grant(id, n.slot)
 }
 
-func (e *env) propose(id, slot string, sealed []byte) {
+func (e *env) propose(id string, n numberedEntry) {
 	e.t.Helper()
-	if o := e.st.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: id, Kind: state.KindCredential, ConnectionId: conA,
-		Slot: slot, Sealed: sealed}); o != nil {
-		e.t.Fatalf("credential proposal refused at once: %s", o.GetCode())
-	}
+	_ = e.st.Apply(context.Background(), n.change(id, conA, n.slot)) // a refusal is the grant's answer too
 }
 
 func (e *env) grant(id, slot string) (*brokerv1.CredentialResult, error) {
@@ -58,27 +55,28 @@ func (e *env) used(when string, err error, slot, still string) {
 func TestOldEntryReplacesNoNewerCredential(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
-	a, b := e.seal(conA, "default", tokenA), e.seal(conA, "default", tokenB)
+	a := e.seal(conA, "default", tokenA)
 	first, second := changeID(), changeID()
-	if _, err := e.send(first, "default", a); err != nil {
+	if _, err := e.send(first, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.send(second, "default", b); err != nil {
+	b := e.seal(conA, "default", tokenB)
+	if _, err := e.send(second, b); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.send(changeID(), "default", a)
+	_, err := e.send(changeID(), a)
 	e.used("as another change", err, "default", tokenB)
-	_, err = e.send(first, "default", a)
+	_, err = e.send(first, a)
 	e.used("as the same change, late", err, "default", tokenB)
 
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA)); err != nil || e.secretIn("default") != tokenA {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenA)); err != nil || e.secretIn("default") != tokenA {
 		t.Errorf("the old token, pasted anew: %v, the slot holds %q", err, e.secretIn("default"))
 	}
 	if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
 		t.Fatal(err)
 	}
-	for name, sealed := range map[string][]byte{first: a, second: b, changeID(): a} {
-		_, err = e.send(name, "default", sealed)
+	for name, sealed := range map[string]numberedEntry{first: a, second: b, changeID(): a} {
+		_, err = e.send(name, sealed)
 		e.used("after the credential was deleted", err, "default", "")
 	}
 	rep, err := e.st.Report()
@@ -102,12 +100,12 @@ func TestOldEntryReplacesNoCredentialOfTheHost(t *testing.T) {
 		e := newEnv(t)
 		consentEnv(t, e, false)
 		id, sealed := changeID(), e.seal(conA, "default", token)
-		if _, err := e.send(id, "default", sealed); (err == nil) != (token == tokenA) {
+		if _, err := e.send(id, sealed); (err == nil) != (token == tokenA) {
 			t.Fatal(err)
 		}
 		e.prober.set("token-late", "1001")
 		e.paste(tokenB)
-		_, err := e.send(id, "default", sealed)
+		_, err := e.send(id, sealed)
 		e.used(token+", its own change again", err, "default", tokenB)
 	}
 }
@@ -116,22 +114,21 @@ func TestOldEntryReplacesNoCredentialOfTheHost(t *testing.T) {
 func TestOldAppSecretDoesNotComeBack(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
-	sealed := func(client string) []byte {
+	sealed := func(client string) numberedEntry {
 		b, err := brokerlocal.MarshalAppCredential(brokerlocal.AppCredential{ClientID: client, Secret: []byte("s-" + client)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e.seal(conA, "app", string(b))
 	}
-	one, two := sealed("one"), sealed("two")
-	id := changeID()
-	for _, s := range [][]byte{one, two} {
-		if _, err := e.send(id, "app", s); err != nil {
-			t.Fatal(err)
-		}
-		id = changeID()
+	one := sealed("one")
+	if _, err := e.send(changeID(), one); err != nil {
+		t.Fatal(err)
 	}
-	_, err := e.send(id, "app", one)
+	if _, err := e.send(changeID(), sealed("two")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.send(changeID(), one)
 	e.used("an old app secret", err, "app", "s-two")
 }
 
@@ -141,13 +138,13 @@ func TestRepeatedChangeIsOneAct(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	id, sealed := changeID(), e.seal(conA, "default", tokenA)
-	was, err := e.send(id, "default", sealed)
+	was, err := e.send(id, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := func(when string, e *env) {
 		t.Helper()
-		got, err := e.send(id, "default", sealed)
+		got, err := e.send(id, sealed)
 		if err != nil || got.GetRevision() != was.GetRevision() || got.GetAccountId() != "1001" {
 			t.Errorf("%s: %+v, %v, want revision %d", when, got, err, was.GetRevision())
 		}
@@ -160,7 +157,7 @@ func TestRepeatedChangeIsOneAct(t *testing.T) {
 	withdrawAll(t, e.store, store.Workspace)
 	again("after a withdrawal", e)
 	e.mayUse(e.store, "withdrawn, then repeated", map[string]bool{grant.ConsumerPrograms: false})
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA)); err != nil {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenA)); err != nil {
 		t.Fatal(err)
 	}
 	e.mayUse(e.store, "pasted anew", map[string]bool{grant.ConsumerPrograms: true})
@@ -172,14 +169,14 @@ func TestFailedEntryIsUsed(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	id, sealed := changeID(), e.seal(conA, "default", "token-late")
-	if _, err := e.send(id, "default", sealed); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
+	if _, err := e.send(id, sealed); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
 		t.Fatalf("%v, want a failed check", err)
 	}
 	e.prober.set("token-late", "1001")
 	withdrawAll(t, e.store, store.Workspace)
-	_, err := e.send(changeID(), "default", sealed)
+	_, err := e.send(changeID(), sealed)
 	e.used("as another change", err, "default", "")
-	if _, err := e.send(id, "default", sealed); err != nil {
+	if _, err := e.send(id, sealed); err != nil {
 		t.Fatal(err)
 	}
 	e.mayUse(e.store, "its own change again", map[string]bool{grant.ConsumerPrograms: false})
@@ -187,17 +184,17 @@ func TestFailedEntryIsUsed(t *testing.T) {
 	e = newEnv(t)
 	consentEnv(t, e, false)
 	sealed = e.seal(conA, "default", "token-late")
-	if _, err := e.send(id, "default", sealed); err == nil {
+	if _, err := e.send(id, sealed); err == nil {
 		t.Fatal("the check passed, so the test shows nothing")
 	}
 	e.prober.set("token-late", "1001")
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenB)); err != nil {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenB)); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.send(id, "default", sealed)
+	_, err = e.send(id, sealed)
 	e.used("after a newer entry came and went", err, "default", "")
 }
 
@@ -206,7 +203,7 @@ func TestEntryOvertakenDuringItsCheck(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	e.prober.during = func() { e.paste(tokenB) }
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA)); err == nil {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenA)); err == nil {
 		t.Error("the overtaken entry was stored")
 	}
 	if got := e.secretIn("default"); got != tokenB {
@@ -220,7 +217,7 @@ func TestEntryOvertakenDuringItsCheck(t *testing.T) {
 		}
 		e.paste(tokenC)
 	}
-	_, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA))
+	_, err := e.send(changeID(), e.seal(conA, "default", tokenA))
 	e.used("overtaken after a deletion", err, "default", tokenC)
 }
 
@@ -230,7 +227,7 @@ func TestEntryCountsFromItsProposal(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	id, sealed := changeID(), e.seal(conA, "default", tokenA)
-	e.propose(id, "default", sealed)
+	e.propose(id, sealed)
 	withdrawAll(t, e.store, store.Workspace)
 	if _, err := e.grant(id, "default"); err != nil {
 		t.Fatal(err)
@@ -238,16 +235,16 @@ func TestEntryCountsFromItsProposal(t *testing.T) {
 	e.mayUse(e.store, "its grant came after the withdrawal", map[string]bool{grant.ConsumerPrograms: false})
 
 	id, sealed = changeID(), e.seal(conA, "default", tokenA)
-	e.propose(id, "default", sealed)
+	e.propose(id, sealed)
 	e.paste(tokenB)
 	_, err := e.grant(id, "default")
 	e.used("its grant came after a newer credential", err, "default", tokenB)
 
 	sealed = e.seal(conA, "default", tokenA)
-	e.propose(changeID(), "default", sealed)
+	e.propose(changeID(), sealed)
 	restarted := newEnv(t, func(c *state.Config) { c.Store, c.Sealing = e.store, e.sealing })
 	restarted.store, restarted.sealing = e.store, e.sealing
-	_, err = restarted.send(changeID(), "default", sealed)
+	_, err = restarted.send(changeID(), sealed)
 	restarted.used("another change, after a restart", err, "default", tokenB)
 }
 
@@ -258,8 +255,8 @@ func TestNewerOfTwoEntriesWins(t *testing.T) {
 		e := newEnv(t)
 		consentEnv(t, e, false)
 		one, two := changeID(), changeID()
-		e.propose(one, "default", e.seal(conA, "default", tokenA))
-		e.propose(two, "default", e.seal(conA, "default", tokenB))
+		e.propose(one, e.seal(conA, "default", tokenA))
+		e.propose(two, e.seal(conA, "default", tokenB))
 		if newerFirst {
 			if _, err := e.grant(two, "default"); err != nil {
 				t.Fatal(err)
@@ -279,14 +276,14 @@ func TestNewerOfTwoEntriesWins(t *testing.T) {
 	e := newEnv(t)
 	consentEnv(t, e, false)
 	two := changeID()
-	e.prober.during = func() { e.propose(two, "default", e.seal(conA, "default", tokenB)) }
-	_, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA))
+	e.prober.during = func() { e.propose(two, e.seal(conA, "default", tokenB)) }
+	_, err := e.send(changeID(), e.seal(conA, "default", tokenA))
 	e.used("the older, during its check", err, "default", "")
 	e.clock.Advance(state.PendingTTL + 1)
 	if _, err := e.grant(two, "default"); grant.RefusalCode(err) != grant.RefusalChangeRequired {
 		t.Fatalf("%v, want a lapsed change", err)
 	}
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenC)); err != nil || e.secretIn("default") != tokenC {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenC)); err != nil || e.secretIn("default") != tokenC {
 		t.Errorf("pasted again after one that lapsed: %v, the slot holds %q", err, e.secretIn("default"))
 	}
 }
@@ -300,11 +297,11 @@ func TestSameChangeTwiceAtOnce(t *testing.T) {
 	var second *brokerv1.CredentialResult
 	e.prober.during = func() {
 		var err error
-		if second, err = e.send(id, "default", sealed); err != nil {
+		if second, err = e.send(id, sealed); err != nil {
 			t.Errorf("the second run: %v", err)
 		}
 	}
-	first, err := e.send(id, "default", sealed)
+	first, err := e.send(id, sealed)
 	if err != nil || first.GetRevision() != second.GetRevision() || first.GetAccountId() != "1001" || e.secretIn("default") != tokenA {
 		t.Errorf("the first run: %+v, %v, the second %+v", first, err, second)
 	}
@@ -322,7 +319,7 @@ func TestSameChangeTwiceAtOnce(t *testing.T) {
 	e = newEnv(t)
 	consentEnv(t, e, false)
 	e.prober.during = func() {
-		if _, err := e.send(id, "default", sealed); err != nil {
+		if _, err := e.send(id, sealed); err != nil {
 			t.Error(err)
 		}
 		if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
@@ -330,7 +327,7 @@ func TestSameChangeTwiceAtOnce(t *testing.T) {
 		}
 	}
 	sealed = e.seal(conA, "default", tokenA)
-	_, err = e.send(id, "default", sealed)
+	_, err = e.send(id, sealed)
 	e.used("deleted since", err, "default", "")
 }
 
@@ -346,18 +343,18 @@ func TestDeletionEndsOpenEntries(t *testing.T) {
 		}
 	}
 	id, sealed := changeID(), e.seal(conA, "default", "token-late")
-	if _, err := e.send(id, "default", sealed); err == nil {
+	if _, err := e.send(id, sealed); err == nil {
 		t.Fatal("the check passed, so the test shows nothing")
 	}
 	e.prober.set("token-late", "1001")
 	replace()
-	_, err := e.send(id, "default", sealed)
+	_, err := e.send(id, sealed)
 	e.used("one whose check had failed", err, "default", "")
 
 	e.prober.during = replace
-	_, err = e.send(changeID(), "default", e.seal(conA, "default", tokenA))
+	_, err = e.send(changeID(), e.seal(conA, "default", tokenA))
 	e.used("one being checked", err, "default", "")
-	if _, err := e.send(changeID(), "default", e.seal(conA, "default", tokenA)); err != nil {
+	if _, err := e.send(changeID(), e.seal(conA, "default", tokenA)); err != nil {
 		t.Errorf("entered after the deletion: %v", err)
 	}
 }

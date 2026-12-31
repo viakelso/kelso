@@ -701,15 +701,13 @@ For the first version:
    on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
    entries, in a pool for each store. It treats no service's uses as bound to an app yet. That isn't turned on for any
    service before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
-   again what was withdrawn. Nor before a [sealed
-   entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
-   one the gateway held back is no consent after a withdrawal. Kept items from before the consumer was recorded name
-   nobody and are not carried over: an unknown consumer may be refused, and then such an item is no longer renewed.
-   Two more things are needed before that: a token that an app's request entered must not count as the workspace's
-   consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
-   that lets none of them be used again, because a gateway can add rows without limit. Before products get MCP
-   connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools of a connection
-   that a product signed in to.
+   again what was withdrawn. A [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)
+   carries a number of the broker (*built*), so one the gateway held back is no consent after a withdrawal. Kept items
+   from before the consumer was recorded name nobody and are not carried over: an unknown consumer may be refused, and
+   then such an item is no longer renewed. One more thing is needed before that: a token that an app's request entered
+   must not count as the workspace's consent, which today only its record leaves out and not the decision. Before
+   products get MCP connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools
+   of a connection that a product signed in to.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

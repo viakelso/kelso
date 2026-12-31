@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/cli/internal/gwtrust"
 	"viakelso.com/kelso/cli/internal/output"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
@@ -449,11 +450,17 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	r, err := s.admin().GetSealTargetWithResponse(ctx, connID)
-	if err := check(r, err, http.StatusOK); err != nil {
+	fetch := func() (api.SealTarget, error) {
+		r, err := s.admin().GetSealTargetWithResponse(ctx, connID, &api.GetSealTargetParams{Slot: &slot})
+		if err := check(r, err, http.StatusOK); err != nil {
+			return api.SealTarget{}, err
+		}
+		return *r.JSON200, nil
+	}
+	target, err := fetch()
+	if err != nil {
 		return err
 	}
-	target := *r.JSON200
 	if target.Connection != connID {
 		return clierr.New("broker_mismatch", clierr.ExitDenied, "the gateway returned a seal target for another connection",
 			"do not put credentials through this gateway until it is checked")
@@ -500,30 +507,52 @@ func runCredentialPut(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	defer clear(secret)
-	var blob []byte
-	if slot == brokerlocal.SlotApp {
-		// The client id is sealed with the secret, so the gateway can't pair the secret with another app.
-		blob, err = seal.Default.SealApp(verified, clientID, secret)
-	} else {
-		blob, err = seal.Default.Seal(verified, slot, secret)
-	}
-	if err != nil {
-		return err
-	}
 	op := "put"
 	if inv.flag("rotate") {
 		op = "rotate"
 	}
-	sealed := base64.RawURLEncoding.EncodeToString(blob)
-	body := api.PutConnectionCredentialJSONRequestBody{Broker: verified.Broker, Slot: slot, Op: api.PutConnectionCredentialJSONBodyOp(op), Sealed: sealed}
-	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/connections/{connection}/credentials",
-		map[string]string{"connection": connID}, body,
-		fmt.Sprintf("Store a credential (%s, slot %s) for connection %s (%s) on broker %s", op, slot, conn, verified.Connection, verified.Broker))
-	if err != nil {
-		return err
+	// put seals for a target fetched after the typing, because the broker's number in it is good for a few minutes only. The
+	// confirmation is for exactly these sealed bytes. The last time, nothing needs the secret once it is sealed, and the person
+	// may take long to confirm.
+	put := func(last bool) (*api.PutConnectionCredentialResponse, error) {
+		fresh, err := fetch()
+		if err != nil {
+			return nil, err
+		}
+		if verified, err = seal.Default.Again(verified, fresh, gwID); err != nil {
+			return nil, clierr.New("broker_mismatch", clierr.ExitDenied, err.Error(), "check the connection, then run the command again")
+		}
+		var blob []byte
+		if slot == brokerlocal.SlotApp {
+			// The client id is sealed with the secret, so the gateway can't pair the secret with another app.
+			blob, err = seal.Default.SealApp(verified, clientID, secret)
+		} else {
+			blob, err = seal.Default.Seal(verified, slot, secret)
+		}
+		if last {
+			clear(secret)
+		}
+		if err != nil {
+			return nil, err
+		}
+		body := api.PutConnectionCredentialJSONRequestBody{Broker: verified.Broker, Slot: slot, Op: api.PutConnectionCredentialJSONBodyOp(op),
+			Sealed: base64.RawURLEncoding.EncodeToString(blob), Number: base64.RawURLEncoding.EncodeToString(verified.Number)}
+		hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/connections/{connection}/credentials",
+			map[string]string{"connection": connID}, body,
+			fmt.Sprintf("Store a credential (%s, slot %s) for connection %s (%s) on broker %s", op, slot, conn, verified.Connection, verified.Broker))
+		if err != nil {
+			return nil, err
+		}
+		pr, err := s.admin().PutConnectionCredentialWithResponse(ctx, connID, &api.PutConnectionCredentialParams{KelsoStepUp: &hdr}, body)
+		return pr, check(pr, err, http.StatusOK)
 	}
-	pr, err := s.admin().PutConnectionCredentialWithResponse(ctx, connID, &api.PutConnectionCredentialParams{KelsoStepUp: &hdr}, body)
-	if err := check(pr, err, http.StatusOK); err != nil {
+	pr, err := put(false)
+	if p, ok := errors.AsType[*kelso.Problem](err); ok && p.Refusal == grant.RefusalEntryEnded {
+		inv.note("The credential was not stored: it took too long, or something changed at the connection meanwhile. Confirm once more to store it now.")
+		pr, err = put(true)
+	}
+	clear(secret) // the questions below can wait for long
+	if err != nil {
 		return err
 	}
 	if s.cfg.Pins == nil {

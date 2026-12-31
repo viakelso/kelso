@@ -18,7 +18,6 @@ import (
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/hpke"
 )
 
 // The canary test at the protocol level (06 Messages): with canary secrets in every slot of the store, every frame
@@ -74,12 +73,12 @@ func TestCanaryEveryFrame(t *testing.T) {
 	run(h.execHTTP(h.sign(h.rogue, h.baseGrant(h.con, "github.issue.get@1", r)), r))
 	run(h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.repo.get@1", r)), r))
 	// Credential actions: a sealed put, a check, an oauth.complete with a mismatched state.
-	sealed, err := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "default", h.destination(), []byte(sealedTok))
+	sealed, number, err := h.seal("default", sealedTok)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if o := h.state.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: "chg_frames", Kind: state.KindCredential, ConnectionId: h.con,
-		Slot: "default", Sealed: sealed}); o != nil {
+		Slot: "default", Sealed: sealed, Number: number}); o != nil {
 		frames = append(frames, o)
 	}
 	run(h.execCred(h.credGrant(grant.Action{K: grant.ActionCredential, Op: "put", Slot: "default", Change: "chg_frames"}),
@@ -89,9 +88,9 @@ func TestCanaryEveryFrame(t *testing.T) {
 	run(h.execCred(h.credGrant(grant.Action{K: grant.ActionCredential, Op: "oauth.complete", Slot: "default", SH: sh[:]}),
 		&brokerv1.CredentialAction{Op: "oauth.complete", OauthState: "y", OauthCode: refresh}))
 	// Change proposals and their outcomes, including a refused app put carrying a sealed app secret.
-	appSealed, _ := hpke.Seal(h.sealPub, workspace, h.brokerID, h.con, "app", h.destination(), []byte(appSecret))
+	appSealed, number, _ := h.seal("app", appSecret)
 	frames = append(frames, h.state.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: "chg_app", Kind: state.KindCredential,
-		ConnectionId: h.con, Slot: "app", Sealed: appSealed}))
+		ConnectionId: h.con, Slot: "app", Sealed: appSealed, Number: number}))
 	rec, _, _ := h.state.Record(h.con)
 	rec.Ceiling.Rate.RPS = 10
 	frames = append(frames, h.state.Apply(ctx, &brokerv1.ChangeProposal{ChangeId: "chg_narrow", Kind: state.KindNarrow,

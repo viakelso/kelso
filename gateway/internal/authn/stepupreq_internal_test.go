@@ -475,7 +475,7 @@ func TestStepUpOpaqueValues(t *testing.T) {
 		"POST /v1/admin/connections/{connection}/refresh":     {"confirmation", "plan"},
 		"POST /v1/admin/connections":                          {"confirmation"},
 		"POST /v1/admin/connections/{connection}/adopt":       {"record"},
-		"POST /v1/admin/connections/{connection}/credentials": {"sealed"},
+		"POST /v1/admin/connections/{connection}/credentials": {"sealed", "number"},
 		"POST /v1/me/passkeys":                                {"challenge_id", "credential"},
 		"POST /v1/auth/authorize/decision":                    {"code_challenge", "dpop_jkt", "kelso_ticket", "state"},
 	}

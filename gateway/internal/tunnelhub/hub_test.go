@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -538,6 +539,63 @@ func TestProposeWaitsForTheOutcome(t *testing.T) {
 	if err != nil || out.GetStatus() != "refused" || out.GetCode() != "connection_exists" {
 		t.Fatalf("%v %v", out, err)
 	}
+}
+
+// Whoever asks for a number gets the broker's answer to that request, or hears at once that there is no broker. Two people
+// with a page open would otherwise seal with each other's.
+func TestEntryNumber(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	if _, _, err := w.hub.EntryNumber(w.ctx, w.wsp, b.id, "con_a", "default"); kelso.CodeOf(err) != problem.BrokerUnavailable {
+		t.Errorf("no session: %v", err)
+	}
+	s := w.session(b)
+	number := func(con string) []byte { return []byte((con + "0123456789abcdef")[:16]) }
+	go func() {
+		var asked []*brokerv1.EntryNumberRequest
+		for len(asked) < 4 {
+			f, err := s.Receive()
+			if err != nil {
+				return
+			}
+			if r := f.GetEntryNumberRequest(); r != nil {
+				asked = append(asked, r)
+			}
+		}
+		slices.Reverse(asked)
+		for _, r := range asked {
+			a := &brokerv1.EntryNumber{RequestId: r.GetRequestId(), Number: number(r.GetConnectionId())}
+			switch r.GetConnectionId() {
+			case "con_c":
+				a.Number, a.Code = nil, "ceiling_locked"
+			case "con_d":
+				a.Number = nil
+			}
+			_ = s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_EntryNumber{EntryNumber: a}})
+		}
+	}()
+	var wg sync.WaitGroup
+	for _, con := range []string{"con_a", "con_b", "con_c", "con_d"} {
+		wg.Go(func() {
+			got, code, err := w.hub.EntryNumber(w.ctx, w.wsp, b.id, con, "default")
+			switch con {
+			case "con_c":
+				if code != "ceiling_locked" || got != nil || err != nil {
+					t.Errorf("refused: %x %q %v", got, code, err)
+				}
+			case "con_d":
+				if kelso.CodeOf(err) != problem.BrokerUnavailable {
+					t.Errorf("an answer without a number: %x %v", got, err)
+				}
+			default:
+				if !bytes.Equal(got, number(con)) || code != "" || err != nil {
+					t.Errorf("%s: %q %q %v", con, got, code, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // stateSink runs f for each state report.

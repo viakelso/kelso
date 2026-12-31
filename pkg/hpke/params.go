@@ -14,30 +14,29 @@ const (
 	AEAD uint16 = 0x0002 // AES-256-GCM
 )
 
-// InfoTag is the domain-separation prefix of the info string.
+// InfoTag is the domain-separation prefix of the info string of a blob that goes to no broker (a keyring export).
 const InfoTag = "kelso-seal-v1"
 
-// EntryTag is InfoTag for a credential that is sealed with a number of the broker.
+// EntryTag is the prefix for a credential, which is sealed to a broker with a number of its own.
 const EntryTag = "kelso-entry-v1"
 
 // NumberSize is the size of such a number.
 const NumberSize = 16
 
-// EntryInfo is Info under EntryTag with the broker's number in the first frame. So whoever relays the blob can't pass it off
-// as sealed later than it was, and one kind never opens as the other.
+// EntryInfo returns the HPKE info for a sealed credential: Info under EntryTag, with the broker's number in the first frame.
+// So whoever relays the blob can't pass it off as sealed later than it was, and one kind never opens as the other. The broker
+// computes it from the ChangeProposal (number, connection_id, slot), its own workspace and broker id and its own record's
+// destination (brokerlocal.ConnectionRecord.Destination), and refuses a mismatch (seal_mismatch).
 func EntryInfo(number []byte, wsp, brk, con, slot string, destination ...string) []byte {
 	return framed(EntryTag, append([]string{string(number), wsp, brk, con, slot}, destination...))
 }
 
-// Info returns the HPKE info for a sealed credential:
+// Info returns the HPKE info for a blob sealed without a number:
 //
 //	info = "kelso-seal-v1" ‖ frame(ten) ‖ frame(brk) ‖ frame(con) ‖ frame(slot) ‖ frame(line) for each destination line
 //	frame(x) = uint32_be(len(x)) ‖ x
 //
-// A blob sealed for one workspace, broker, connection, slot or destination fails to open under any other. The broker
-// computes Info from the ChangeProposal (connection_id, slot), its own workspace and broker id and its own record's
-// destination (brokerlocal.ConnectionRecord.Destination), and refuses a mismatch (seal_mismatch). A credential always
-// has a destination; only a blob that goes to no service (a keyring export) has none.
+// A blob sealed for one workspace, broker, connection, slot or destination fails to open under any other.
 func Info(wsp, brk, con, slot string, destination ...string) []byte {
 	return framed(InfoTag, append([]string{wsp, brk, con, slot}, destination...))
 }

@@ -90,7 +90,7 @@ describe("client", () => {
     const r = recorder([json({ slot: "token" })]);
     const seen: string[] = [];
     const api = new Api(new Client({ origin, fetch: r.fetch, workspace: () => "wsp_1" }));
-    await api.putConnectionCredential("con_1", { broker: "brk_1", slot: "token", op: "put", sealed: "AAEC" }, async (t) => {
+    await api.putConnectionCredential("con_1", { broker: "brk_1", slot: "token", op: "put", sealed: "AAEC", number: "AA" }, async (t) => {
       seen.push(await requestHash(t));
       return "HEADER";
     });
