@@ -125,7 +125,10 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   await expect(glance.getByRole("link", { name: "Set up the credential" })).toHaveAttribute("href", "#credential");
   // The broker made it read only: say so, with the command that widens it, and no "Runs" beside writes it blocks.
   await expect(glance.getByTestId("glance-access")).toContainText("Read only");
-  await expect(glance.getByTestId("glance-widen")).toContainText("kelso-broker ceiling apply");
+  await expect(glance.getByTestId("glance-not-open")).toHaveText(
+    "Not open yet for this connection: changes, file uploads, requests kelso doesn't recognise, the service's own tools. This is done on the computer where the broker of kelso runs (where kelso was installed, unless you added another):",
+  );
+  await expect(glance.getByTestId("glance-widen")).toHaveText(/^kelso-broker ceiling apply --connection con_\w+ --allow-changes$/);
   const may = page.getByTestId("agents-may-do");
   await expect(may.getByTestId("may-write").getByTestId("blocked-by-ceiling")).toBeVisible();
   await expect(may.getByTestId("may-write")).not.toContainText("Runs");
@@ -638,7 +641,7 @@ test("rename a connection with a passkey; the old label stays reserved", async (
 test("narrow the ceiling; widening is only a command", async ({ signedIn: page, mockLog }) => {
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await expect(page.getByText(`kelso-broker ceiling apply --connection ${github}`)).toBeVisible();
+  await expect(page.getByText(`kelso-broker ceiling apply --connection ${github} --allow-changes`)).toBeVisible();
   await page.getByRole("checkbox", { name: "github.pull.*" }).uncheck();
   await page.getByLabel("burst").fill("5");
   await page.getByRole("button", { name: "Narrow ceiling" }).click();
@@ -745,7 +748,7 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
   // It starts as the workspace, and says the broker keeps it read only until widened there.
   await expect(page.getByLabel("Permission shortcut")).toHaveValue("");
   await expect(page.getByTestId("adopt-access")).toContainText("Read only");
-  await expect(page.getByTestId("adopt-widen")).toHaveText("kelso-broker ceiling apply --connection con_slackslackslackslackslack");
+  await expect(page.getByTestId("adopt-widen")).toHaveText("kelso-broker ceiling apply --connection con_slackslackslackslackslack --allow-changes");
   await axe(page, "adopt");
   // Shared or personal, the choice the passkey confirms, is in the dialog and in what the passkey signs.
   await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");

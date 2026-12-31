@@ -79,14 +79,24 @@ func apiCeiling(raw json.RawMessage) *gen.Ceiling {
 	return &c
 }
 
-// presetCeiling is what a new connection asks for when the admin gives no ceiling: what its permission shortcut can
-// use, which is everything unless it is read-only (none: the workspace's settings, which may allow writes, requests
-// kelso doesn't recognise and the service's own tools). The broker clips it to its creation cap, read-only unless its
-// host raised it.
-func presetCeiling(shortcut string) brokerlocal.Ceiling {
+// presetCeiling is what a new connection asks for when the admin gives no ceiling: everything the service has, unless its
+// permission shortcut is read-only (none: the workspace's settings, which may allow writes, requests kelso doesn't
+// recognise, the service's own tools and uploads). The broker clips it to its creation cap, read-only unless its host
+// raised it.
+func presetCeiling(shortcut string, m *manifest.Manifest) brokerlocal.Ceiling {
 	c := brokerlocal.DefaultCreationCap()
-	if shortcut != "read-only" {
-		c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
+	if shortcut == "read-only" {
+		return c
+	}
+	c.Access = brokerlocal.AccessReadWrite
+	if m.Raw != nil || m.GraphQL != nil {
+		c.Raw = brokerlocal.TierAllow
+	}
+	if m.MCP != nil {
+		c.MCP = brokerlocal.TierAllow
+	}
+	if slices.ContainsFunc(m.Ops, manifest.IsUpload) {
+		c.Files = brokerlocal.TierAllow
 	}
 	return c
 }
@@ -210,7 +220,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		AccountId: c.AccountID, AccountLabel: displayLine(c.AccountLabel),
 		AccountKind: (*gen.ConnectionAccountKind)(c.AccountKind), AccountContext: displayLine(c.AccountContext), AppClientId: c.AppClientID, Env: c.Env, PresetHint: c.PresetHint,
 		RequestedCeiling: apiCeiling(c.RequestedCeiling), StoredCeiling: apiCeiling(c.StoredCeiling),
-		LocalCeilingCommand:    ptr("kelso-broker ceiling apply --connection " + c.ID),
+		LocalCeilingCommand:    ptr("kelso-broker ceiling apply --connection " + c.ID + " --allow-changes"),
 		LocalCredentialCommand: ptr("kelso-broker credential set --connection " + c.ID + " --slot {slot}"),
 		LocalDeleteCommand:     ptr(localDeleteCommand(c.ID)),
 		LocalEnableCommand:     ptr("kelso-broker connection enable " + c.ID),

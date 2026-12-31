@@ -248,7 +248,7 @@ const en = {
     tierNames: { deny: "Off", read: "Reads only", allow: "Allowed" } as Record<Ceiling["raw"], string>,
     rateNames: { rps: "Calls per second", burst: "Burst", concurrency: "Calls at once" },
     widens: "This would widen the ceiling. Only the broker's operator can do that.",
-    widenCommand: "To widen, run on the broker host:",
+    widenCommand: "To open it for changes, run on the broker host (its other limits stay):",
     narrow: "Narrow ceiling",
     reset: "Reset",
   },

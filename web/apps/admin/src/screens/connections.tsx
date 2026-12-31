@@ -8,7 +8,7 @@ import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauth
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
-import { accessBelow, looksNarrowing, sameCeiling, tierBelow } from "../lib/ceiling";
+import { accessBelow, looksNarrowing, notOpen, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
@@ -678,6 +678,7 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   const lang = useMemo(() => pageLang(), []);
   const t = connText[lang];
   const g = glanceText[lang];
+  const shut = notOpen(c);
   const st = connState(c);
   const access = c.status === "active" || c.status === "disabled" ? accessOf(c) : undefined;
   const ref = connRef(c);
@@ -715,9 +716,14 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
               <dd className="flex flex-col gap-1">
                 <span className="font-medium">{t.access[access]}</span>
                 <span className="text-xs text-muted-foreground">
-                  {t.accessHint[access]} {access === "read" ? g.widen : null}
+                  {t.accessHint[access]}
                 </span>
-                {access === "read" && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
+                {shut.length ? (
+                  <span className="text-xs text-muted-foreground" data-testid="glance-not-open">
+                    {g.notOpen(shut)}
+                  </span>
+                ) : null}
+                {shut.length && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
                   <Code className="w-fit text-xs" data-testid="glance-widen">
                     {c.local_ceiling_command}
                   </Code>
@@ -754,6 +760,8 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   );
 }
 
+const reach: Record<Reach, string> = { writes: "changes", uploads: "file uploads", raw: "requests kelso doesn't recognise", tools: "the service's own tools" };
+
 const glanceText = {
   en: {
     reconnect: "Reconnect",
@@ -761,7 +769,8 @@ const glanceText = {
     openBroker: "Open the broker",
     adopt: "Adopt it",
     access: "The broker allows",
-    widen: "To allow writes, run this on the broker host (widening is local only):",
+    notOpen: (shut: readonly Reach[]) =>
+      `Not open yet for this connection: ${shut.map((r) => reach[r]).join(", ")}. This is done on the computer where the broker of kelso runs (where kelso was installed, unless you added another):`,
     refHint: (svc: string) => `In kelso call, the CLI and MCP, with --account. A CLI profile can add an alias of its own, such as ${svc}@work.`,
   },
 } satisfies Record<Lang, unknown>;
@@ -1171,6 +1180,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const access = accessOf(c);
   const ct = connText[lang];
   const g = glanceText[lang];
+  const shut = notOpen(c);
   const adopt = useAction(async () => {
     if (!scope) return; // the form asks for it
     // The adoption names the broker record shown (its fence is what the step-up lists); none yet, the gateway refuses.
@@ -1218,9 +1228,9 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
                 <span className="font-medium">{ct.access[access]}</span>
               </span>
               <span className="text-xs text-muted-foreground">
-                {ct.accessHint[access]} {access === "read" ? g.widen : null}
+                {ct.accessHint[access]} {shut.length ? g.notOpen(shut) : null}
               </span>
-              {access === "read" && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
+              {shut.length && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
                 <Code className="w-fit text-xs" data-testid="adopt-widen">
                   {c.local_ceiling_command}
                 </Code>

@@ -215,7 +215,7 @@ function setupOf(connector: string): S["ConnectorSetup"] | undefined {
 }
 
 const localCommands = (id: string) => ({
-  local_ceiling_command: `kelso-broker ceiling apply --connection ${id}`,
+  local_ceiling_command: `kelso-broker ceiling apply --connection ${id} --allow-changes`,
   local_credential_command: `kelso-broker credential set --connection ${id} --slot {slot}`,
   local_delete_command: `kelso-broker connection delete --connection ${id}`,
   local_enable_command: `kelso-broker connection enable ${id}`,
@@ -1196,7 +1196,7 @@ export function handlers(w: World) {
       await w.assertion(cred.rawId, cred.response.clientDataJSON, cred.response.authenticatorData, cred.response.signature, pending.challenge);
       cid = pending.id;
     } else if (b.confirmation) throw new MockError(400, "invalid_input", "confirmation: only for a host the provider doesn't run, or a broker that asks for one");
-    const x: S["Connection"] = { id: cid, label: b.label, connector: b.connector, connector_major: b.major ?? 1, scope: b.scope ?? "shared", ...(b.scope === "personal" ? { owner: by, owner_name: w.team.users.get(by)?.display_name } : {}), broker_group: b.broker_group, broker: [...w.brokers.values()].find((x) => x.group === b.broker_group && x.status === "active")?.id, status: "active", health: "unknown", origin: "tunnel", preset_hint: b.shortcut, requested_ceiling: ceiling("read", ["*"]), stored_ceiling: ceiling("read", ["*"]), created_at: iso(Date.now()), setup: setupOf(b.connector), ...(cf ? { config: cf.config, fence: cf.fence } : b.config && Object.keys(b.config).length ? { config: b.config } : {}) };
+    const x: S["Connection"] = { id: cid, label: b.label, connector: b.connector, connector_major: b.major ?? 1, scope: b.scope ?? "shared", ...(b.scope === "personal" ? { owner: by, owner_name: w.team.users.get(by)?.display_name } : {}), broker_group: b.broker_group, broker: [...w.brokers.values()].find((x) => x.group === b.broker_group && x.status === "active")?.id, status: "active", health: "unknown", origin: "tunnel", preset_hint: b.shortcut, requested_ceiling: b.shortcut === "read-only" ? ceiling("read", ["*"]) : { ...ceiling("read_write", ["*"]), files: "allow", raw: "allow", mcp: "allow" }, stored_ceiling: ceiling("read", ["*"]), created_at: iso(Date.now()), setup: setupOf(b.connector), ...(cf ? { config: cf.config, fence: cf.fence } : b.config && Object.keys(b.config).length ? { config: b.config } : {}) };
     Object.assign(x, localCommands(x.id));
     w.connections.set(x.id, x);
     w.appsWorld.connectionAdded(x);

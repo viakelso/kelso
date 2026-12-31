@@ -6319,8 +6319,9 @@ components:
           type: string
           description: >-
             kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator
-            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the
-            owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+            (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection
+            (what the owner of a personal connection set for it) or protection (the floor and the protection against
+            steering). Values may be added; show an unknown one as it is.
         rule: { type: string, description: The deciding rule's id. }
         changed_by:
           type: string
@@ -7419,7 +7420,7 @@ components:
         local_delete_command: { type: string }
         local_ceiling_command:
           type: string
-          description: What the broker host runs to change (widen) the stored ceiling. Widening is local only.
+          description: What the broker host runs to open the stored ceiling for changes. Its other limits stay. Widening is local only.
         local_credential_command:
           type: string
           description: |

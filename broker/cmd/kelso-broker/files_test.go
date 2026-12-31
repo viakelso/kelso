@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -505,6 +507,64 @@ func TestNarrowingOnAStoppedBroker(t *testing.T) {
 	h.ok("", "connection", "set", con, "--status", "disabled")
 	h.fails("gateway_upgrade_needed", "", "connection", "set", con, "--status", "active")
 	h.ok("", "connection", "delete", "--connection", con)
+}
+
+// `ceiling apply --allow-changes` works as the admin page shows it, with nothing on standard input: it opens the connection
+// for changes and uploads, and leaves its actions, rates, people and file size as they were.
+func TestCeilingApplyAllowChanges(t *testing.T) {
+	h, _ := newFilesHost(t, grant.FileProtocol)
+	con := h.addConnection("--connector", "filesvc").ID
+	set := func(ceiling string) ceilingJSON {
+		t.Helper()
+		var c ceilingJSON
+		if err := json.Unmarshal([]byte(h.ok(ceiling, "ceiling", "apply", "--connection", con)), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	open := func() ceilingAppliedJSON {
+		t.Helper()
+		var c ceilingAppliedJSON
+		if err := json.Unmarshal([]byte(h.ok("", "ceiling", "apply", "--connection", con, "--allow-changes")), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	want := set(`{"access":"read","ops":["filesvc.file.*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":2},
+		"root_principals":["usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"],"files":"read","max_file_bytes":1048576}`)
+	want.Access, want.Raw, want.MCP, want.Files = "read_write", "allow", "allow", "allow"
+	if got := open(); !reflect.DeepEqual(got.ceilingJSON, want) {
+		t.Fatalf("opened: %+v\nwant %+v", got.ceilingJSON, want)
+	}
+
+	// While files are off the gateway can store any size: the one of this host's cap counts then.
+	var s settingsJSON
+	if err := json.Unmarshal([]byte(h.ok("", "settings", "show")), &s); err != nil {
+		t.Fatal(err)
+	}
+	limit := uint64(2 << 20)
+	h.ok(fmt.Sprintf(`{"creation_cap":{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4},
+		"files":"read","max_file_bytes":%d},"max_inflight":%d}`, limit, s.MaxInflight), "settings", "apply")
+	set(`{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":2},"files":"deny","max_file_bytes":9000000}`)
+	if got := open(); got.Files != "allow" || got.MaxFileBytes == nil || *got.MaxFileBytes != limit {
+		t.Fatalf("files were off: %+v", got)
+	}
+
+	// No second slot, no uploads: the rest opens, and the answer says so.
+	set(`{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":1}}`)
+	if got := open(); got.Access != "read_write" || got.Files != "" || !strings.Contains(got.Notice, "uploads stay off") {
+		t.Fatalf("concurrency 1: %+v", got)
+	}
+
+	// A lock holds here too, and a ceiling can't be given beside the flag.
+	set(`{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":2}}`)
+	h.ok("", "lock", "set", con, "--access", "read")
+	h.fails("lock clear "+con, "", "ceiling", "apply", "--connection", con, "--allow-changes")
+	h.fails("takes no --file", "", "ceiling", "apply", "--connection", con, "--allow-changes", "--file", "c.json")
+	var c ceilingJSON
+	if err := json.Unmarshal([]byte(h.ok("", "ceiling", "show", "--connection", con)), &c); err != nil || c.Access != "read" {
+		t.Fatalf("a refused change: %+v %v", c, err)
+	}
 }
 
 // Turning files on takes max_file_bytes from the operator's input, never a value the gateway staged while files

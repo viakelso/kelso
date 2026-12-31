@@ -234,7 +234,8 @@ connections:
   gateway can narrow over the tunnel; only the local operator widens. With files off, `max_file_bytes` allows
   nothing and is ignored in narrowing and clipping; `file_hosts` keep the subset rule. So the gateway can stage a
   `max_file_bytes` while files are off: a `ceiling apply` that turns files on takes `max_file_bytes` from the
-  operator's input (absent means the manifest's), never from the stored record.
+  operator's input (absent means the manifest's), never from the stored record; with `--allow-changes`, which reads no
+  input, from the creation cap.
 - **Gateways first**: a gateway before file support decodes connection records and settings strictly and refuses the
   file fields, so it couldn't mirror a locally changed record, adopt the connection, or narrow it from a current
   copy. A gateway that knows files says so in `Welcome.file_protocol`; until the gateway of its session does, the

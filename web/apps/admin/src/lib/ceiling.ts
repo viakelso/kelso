@@ -29,3 +29,24 @@ export function sameCeiling(a: Ceiling, b: Ceiling): boolean {
   return JSON.stringify(normal(a)) === JSON.stringify(normal(b));
 }
 const normal = (c: Ceiling) => ({ ...c, ops: [...c.ops].sort(), root_principals: [...(c.root_principals ?? [])].sort() });
+
+/** What a connection's broker can keep shut beyond reading. */
+export type Reach = "writes" | "uploads" | "raw" | "tools";
+
+/**
+ * notOpen lists what a connection was made to use and its broker doesn't allow, in the order the page names it. One made on
+ * the broker's host asked for nothing: there only changes are named. Nothing is named for a connection that somebody set to
+ * read only: its access is below what its other levels are open for, which no new connection gets.
+ */
+export function notOpen({ requested_ceiling: asked, stored_ceiling: stored }: Pick<Schemas["Connection"], "requested_ceiling" | "stored_ceiling">): Reach[] {
+  if (!stored) return [];
+  const files = (c: Ceiling) => tierRank[c.files ?? "read"];
+  if (stored.access === "read" && [stored.files, stored.raw, stored.mcp].includes("allow")) return [];
+  if (!asked) return stored.access === "read" ? ["writes"] : [];
+  const out: Reach[] = [];
+  if (accessRank[stored.access] < accessRank[asked.access]) out.push("writes");
+  if (files(stored) < files(asked)) out.push("uploads");
+  if (tierRank[stored.raw] < tierRank[asked.raw]) out.push("raw");
+  if (tierRank[stored.mcp] < tierRank[asked.mcp]) out.push("tools");
+  return out;
+}

@@ -5971,7 +5971,7 @@ type Connection struct {
 	KeepsSettingsSince *Time  `json:"keeps_settings_since,omitempty"`
 	Label              string `json:"label"`
 
-	// LocalCeilingCommand What the broker host runs to change (widen) the stored ceiling. Widening is local only.
+	// LocalCeilingCommand What the broker host runs to open the stored ceiling for changes. Its other limits stay. Widening is local only.
 	LocalCeilingCommand *string `json:"local_ceiling_command,omitempty"`
 
 	// LocalCredentialCommand What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name

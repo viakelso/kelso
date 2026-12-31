@@ -4933,7 +4933,7 @@ export interface components {
             preset_hint?: string;
             local_enable_command?: string;
             local_delete_command?: string;
-            /** @description What the broker host runs to change (widen) the stored ceiling. Widening is local only. */
+            /** @description What the broker host runs to open the stored ceiling for changes. Its other limits stay. Widening is local only. */
             local_ceiling_command?: string;
             /**
              * @description What the broker host runs to set a credential, with the literal placeholder {slot} for the slot name

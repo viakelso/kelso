@@ -137,6 +137,17 @@ func ceilingApplied(a *app, rec brokerlocal.ConnectionRecord, noMax bool) ceilin
 	return out
 }
 
+// changesAllowed is the answer of `ceiling apply --allow-changes`: as ceilingApplied, and that uploads stay off where the
+// ceiling leaves no second slot for them.
+func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON {
+	st, err := a.state.Settings()
+	out := ceilingApplied(a, rec, err == nil && rec.Ceiling.MaxFileBytes == nil && st.CreationCap.MaxFileBytes != nil)
+	if !brokerlocal.FilesAllowUpload(rec.Ceiling) {
+		out.Notice = "file uploads stay off: they need a rate.concurrency of at least 2"
+	}
+	return out
+}
+
 // fileHostsOf lists the file hosts in force for rec (the manifest's for its major, filled with its config, then the
 // record's own) and notes for the operator.
 func fileHostsOf(a *app, rec brokerlocal.ConnectionRecord) ([]fileHostJSON, []string) {

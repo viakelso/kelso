@@ -422,12 +422,7 @@ func settingsDigest(st brokerlocal.BrokerSettings) (string, error) {
 // recognise and use the services' own tools; uploads follow at the Welcome (writeJoinFilesCap). The cap's other fields
 // stay as this host set them, and so do the connections that exist.
 func allowChanges(st *brokerlocal.BrokerSettings) bool {
-	c := &st.CreationCap
-	if c.Access == brokerlocal.AccessReadWrite && c.Raw == brokerlocal.TierAllow && c.MCP == brokerlocal.TierAllow {
-		return false
-	}
-	c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
-	return true
+	return brokerlocal.AllowChanges(&st.CreationCap)
 }
 
 // printJoinedApprovers says which owner passkeys the join pinned.
