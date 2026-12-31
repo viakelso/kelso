@@ -257,8 +257,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   the same shortcut values and mean the same four permissions; tests pin both
   (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tools that
-  aren't pinned still need their own choice or [the settings for them](#how-far-allow-reaches), and it leaves the protection against steering as it is. The one exception is opening a
-  [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
+  aren't pinned still need their own choice or [the settings for them](#how-far-allow-reaches), and it leaves the
+  protection against steering as it is. The one exception is opening a [browser
+  profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
