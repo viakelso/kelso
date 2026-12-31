@@ -505,6 +505,8 @@ type Querier interface {
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
 	ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error)
+	// A connection that hasn't ended for good. A disabled or pending one hasn't.
+	ConnectionGoesOn(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// Whether a connection has a member other than owner (any role member counts): such a connection can't be made
 	// personal for owner (the trigger function kelso_connection_scope_fixed refuses it).
 	ConnectionHasForeignMembers(ctx context.Context, workspaceID string, connectionID string, owner string) (bool, error)
@@ -598,6 +600,8 @@ type Querier interface {
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
+	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
+	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
 	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error

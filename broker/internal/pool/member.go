@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -468,8 +469,12 @@ func (p *Pool) halt(t *member) {
 	t.files = nil
 }
 
-func (p *Pool) remove(l *link, t *member) {
-	if e := p.read(t); e.Ordinary {
+// remove carries out an order for ref, which may be another store than the workspace's present one.
+func (p *Pool) remove(l *link, t *member, ref *brokerv1.StoreRef) {
+	if e := p.read(t); e.ID != ref.GetEnrolmentId() || e.Broker != ref.GetBrokerId() {
+		p.removeFormer(l, t, ref)
+		return
+	} else if e.Ordinary {
 		p.answerRefusal(l, t, brokerv1.StoreRefusal_CODE_ORDINARY)
 		return
 	} else if e.State < Removing {
@@ -480,6 +485,31 @@ func (p *Pool) remove(l *link, t *member) {
 		p.set(t, func() { t.entry.State = Removing })
 	}
 	p.answerRemoved(l, t)
+}
+
+// removeFormer answers an order for a store that isn't the workspace's present one. That a store is gone is said only of one that
+// this pool removed: another one may be in a newer copy of its files.
+func (p *Pool) removeFormer(l *link, t *member, ref *brokerv1.StoreRef) {
+	former, err := p.c.Register.Former(t.workspace)
+	i := slices.IndexFunc(former, func(e Entry) bool { return e.ID == ref.GetEnrolmentId() && e.Broker == ref.GetBrokerId() })
+	if err == nil && i >= 0 {
+		err = p.destroyKeys(former[i]) // a backup may have brought them back
+	}
+	if err != nil {
+		p.trouble(t, err)
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_UNAVAILABLE)
+		return
+	}
+	if i >= 0 {
+		l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: ref}}})
+		return
+	}
+	code := brokerv1.StoreRefusal_CODE_NOT_HERE
+	if _, err := os.Lstat(p.folder(t.workspace)); p.read(t).State == 0 && !errors.Is(err, fs.ErrNotExist) {
+		code = brokerv1.StoreRefusal_CODE_CONFLICT // the folder may be this store's: its host takes it in first (pool store adopt)
+	}
+	p.c.Log.Warn("pool: the gateway orders a store removed that isn't here", "workspace", t.workspace, "enrolment", ref.GetEnrolmentId(), "code", code)
+	l.refuse(ref, code)
 }
 
 // answerRemoved says that the store is removed, after making sure of it.

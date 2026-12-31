@@ -332,11 +332,7 @@ func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 			return
 		}
 		p.mu.Lock()
-		t := p.members[workspace]
-		if t == nil {
-			t = &member{workspace: workspace, ready: make(chan struct{})}
-			p.members[workspace] = t
-		}
+		t := p.memberLocked(workspace)
 		ok := p.tryLocked(t, job{link: l, do: func() { p.enrol(l, t, app, after) }})
 		p.mu.Unlock()
 		if !ok {
@@ -356,10 +352,35 @@ func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 			})
 		}
 	case *brokerv1.PoolGatewayFrame_Remove:
-		p.hand(l, m.Remove.GetStore(), 0, func(t *member) func() { return func() { p.remove(l, t) } })
+		p.order(l, m.Remove.GetStore())
 	case *brokerv1.PoolGatewayFrame_Refusal:
 		p.hand(l, m.Refusal.GetStore(), 0, func(t *member) func() { return func() { p.refused(t, m.Refusal.GetCode()) } })
 	}
+}
+
+// order gives an order to remove a store to the workspace's lane, also when the store isn't the present one: the gateway keeps
+// asking until it gets an answer.
+func (p *Pool) order(l *link, ref *brokerv1.StoreRef) {
+	if !poolwire.ValidRef(ref.GetEnrolmentId(), ref.GetWorkspace(), ref.GetBrokerId()) {
+		return
+	}
+	p.mu.Lock()
+	t := p.memberLocked(ref.GetWorkspace())
+	ok := p.tryLocked(t, job{link: l, do: func() { p.remove(l, t, ref) }})
+	p.mu.Unlock()
+	if !ok {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_UNAVAILABLE)
+	}
+}
+
+// memberLocked is the workspace's member, a new one if there is none.
+func (p *Pool) memberLocked(workspace string) *member {
+	t := p.members[workspace]
+	if t == nil {
+		t = &member{workspace: workspace, ready: make(chan struct{})}
+		p.members[workspace] = t
+	}
+	return t
 }
 
 // hand gives a step to the store that ref names, if this pool has it. step is called under the lock and returns the step, or nil

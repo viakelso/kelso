@@ -48,6 +48,7 @@ func poolBrokerGroups(yield func(string) bool) {
 var (
 	errNoPermit    = connect.NewError(connect.CodePermissionDenied, errors.New("no permit of the pool's present connection"))
 	errStoreGone   = connect.NewError(connect.CodePermissionDenied, errors.New("the pool doesn't hold this store any more"))
+	errOtherRun    = connect.NewError(connect.CodePermissionDenied, errors.New("another copy of the pool connected since"))
 	errPoolsKey    = connect.NewError(connect.CodePermissionDenied, errors.New("the key is a broker pool's"))
 	errStoreTaken  = errors.New("tunnelhub: another broker or store has the key, or the store is revoked")
 	errPermitStale = errors.New("tunnelhub: a newer connection gave a permit")
@@ -55,60 +56,60 @@ var (
 
 func ofPool(b store.Broker) bool { return strings.HasPrefix(b.JoinTokenID, prefixEnrolment) }
 
-// poolStoreStands checks that the pool still holds the store that row is the broker of, and returns the epoch of the pool's
-// newest connection. An ordinary broker's key must not be a pool's in the same workspace: Register asks that too, but the two are
+// poolStoreStands checks that the pool still holds the store that row is the broker of, and returns the pool's newest
+// connection, nil for an ordinary broker. An ordinary broker's key must not be a pool's in the same workspace: Register asks that too, but the two are
 // kept on two sides that share no transaction, so a key that joins twice at once gets both.
-func (h *Hub) poolStoreStands(ctx context.Context, row store.Broker) (epoch int64, err error) {
+func (h *Hub) poolStoreStands(ctx context.Context, row store.Broker) (*brokerpools.Link, error) {
 	if h.cfg.Pools == nil {
 		if ofPool(row) {
-			return 0, errStoreGone
+			return nil, errStoreGone
 		}
-		return 0, nil
+		return nil, nil //nolint:nilnil // an ordinary broker
 	}
 	if !ofPool(row) {
 		switch pool, err := h.cfg.Pools.Get(ctx, core.BrokerID(row.ID)); {
 		case err != nil:
-			return 0, errStore
+			return nil, errStore
 		case pool != nil && pool.WorkspaceID == row.WorkspaceID:
-			return 0, errPoolsKey
+			return nil, errPoolsKey
 		}
-		return 0, nil
+		return nil, nil //nolint:nilnil // an ordinary broker
 	}
-	epoch, ok, err := h.cfg.Pools.Holds(ctx, core.WorkspaceID(row.WorkspaceID), core.BrokerID(row.ID))
+	link, err := h.cfg.Pools.Holds(ctx, core.WorkspaceID(row.WorkspaceID), core.BrokerID(row.ID))
 	if err != nil {
-		return 0, errStore
+		return nil, errStore
 	}
-	if !ok {
-		return 0, errStoreGone
+	if link == nil {
+		return nil, errStoreGone
 	}
-	return epoch, nil
+	return link, nil
 }
 
 // checkPermit lets the tunnel of a pool's store in only with the permit that its pool got for it in its newest connection. Every
-// other broker has none.
-func (h *Hub) checkPermit(ctx context.Context, row store.Broker, permit []byte) error {
-	epoch, err := h.poolStoreStands(ctx, row)
+// other broker has none. It returns the run of that pool, "" for another broker.
+func (h *Hub) checkPermit(ctx context.Context, row store.Broker, permit []byte) (poolRun string, err error) {
+	link, err := h.poolStoreStands(ctx, row)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ofPool(row) {
 		if len(permit) > 0 {
-			return errNoPermit
+			return "", errNoPermit
 		}
-		return nil
+		return "", nil
 	}
 	var known []store.StoreStanding
 	if err := h.cfg.Tx(ctx, core.WorkspaceID(row.WorkspaceID), func(q *store.Queries) (err error) {
 		known, err = q.StoreStandingGet(ctx, row.WorkspaceID)
 		return err
 	}); err != nil {
-		return errStore
+		return "", errStore
 	}
-	if len(known) != 1 || known[0].BrokerID != row.ID || known[0].Epoch == nil || *known[0].Epoch != epoch || len(known[0].Permit) != poolwire.NonceSize ||
+	if len(known) != 1 || known[0].BrokerID != row.ID || known[0].Epoch == nil || *known[0].Epoch != link.Epoch || len(known[0].Permit) != poolwire.NonceSize ||
 		subtle.ConstantTimeCompare(known[0].Permit, permit) != 1 {
-		return errNoPermit
+		return "", errNoPermit
 	}
-	return nil
+	return link.Run, nil
 }
 
 // WantStore asks a pool for the store of a workspace that has none, or whose store is gone: it was removed, or its pool was revoked.
@@ -143,13 +144,31 @@ func (h *Hub) WantStore(ctx context.Context, wsp core.WorkspaceID, pool core.Bro
 	return nil
 }
 
-// RemoveStore orders a managed workspace's store removed for good, with every credential and key in it. The store of an ordinary
-// workspace is its host's to remove.
-func (h *Hub) RemoveStore(ctx context.Context, wsp core.WorkspaceID) error {
+// EndStore orders the workspace's store in a pool removed for good, with every credential and key in it, and doesn't wait for that.
+// The store of an ordinary workspace is its host's to remove. The caller has made sure that nothing begins in the workspace any
+// more. It can be repeated, and is while StoreEnded has no answer: a pool that connected again since it called the store gone is
+// asked anew. The workspace's brokers and connections must still be there.
+func (h *Hub) EndStore(ctx context.Context, wsp core.WorkspaceID) error {
 	if h.cfg.Pools == nil {
 		return errNoPools
 	}
-	st, err := h.cfg.Pools.Remove(ctx, wsp, h.cfg.Clock.Now())
+	have, err := h.cfg.Pools.Store(ctx, wsp)
+	if err != nil {
+		return err
+	}
+	fields := map[string]any{}
+	if have != nil && have.BrokerID != nil {
+		var n int64
+		if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+			n, err = q.ConnectionsAtBroker(ctx, string(wsp), *have.BrokerID)
+			return err
+		}); err != nil {
+			return err
+		}
+		// Nothing is revoked at a service yet (40 Revoking at the service), and whoever reads the entry has to know that.
+		fields["ended_at_service"], fields["not_ended_at_service"] = 0, n
+	}
+	st, err := h.cfg.Pools.Remove(ctx, wsp, h.cfg.Clock.Now(), fields)
 	if err != nil {
 		return err
 	}
@@ -158,6 +177,16 @@ func (h *Hub) RemoveStore(ctx context.Context, wsp core.WorkspaceID) error {
 	}
 	h.lookAgain(core.BrokerID(st.PoolID))
 	return nil
+}
+
+// StoreEnded returns when the keys in the workspace's store went: the pool said so at its present connection, or the operator settled
+// it without the pool. It is nil while neither is so, also once more after the pool has connected again. It says nothing of
+// backups that the pool's operator keeps.
+func (h *Hub) StoreEnded(ctx context.Context, wsp core.WorkspaceID) (*time.Time, error) {
+	if h.cfg.Pools == nil {
+		return nil, errNoPools
+	}
+	return h.cfg.Pools.Ended(ctx, wsp)
 }
 
 // known reads what the store has to have heard, under the lock on its row.
@@ -286,6 +315,9 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 	case !names(*st, l.p.brk, ref):
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
 	case st.State != brokerpools.StoreActive: // it came back, from a backup
+		if still, err := l.cameBack(ctx, ref); err != nil || !still {
+			return nil, err
+		}
 		st.State = brokerpools.StoreRemoving
 		delete(l.asked, st.WorkspaceID)
 		l.ask(*st)
@@ -293,6 +325,16 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 		return st, nil
 	}
 	return nil, nil //nolint:nilnil // answered
+}
+
+// cameBack notes that the pool has the store that ref names, which was ordered removed. It returns false if that is another by now.
+func (l *poolLink) cameBack(ctx context.Context, ref *brokerv1.StoreRef) (bool, error) {
+	return l.h.cfg.Pools.CameBack(ctx, core.WorkspaceID(ref.GetWorkspace()), l.h.cfg.Clock.Now(), l.meant(ref))
+}
+
+// meant tells the store that ref names from another of its workspace.
+func (l *poolLink) meant(ref *brokerv1.StoreRef) func(brokerpools.Store) bool {
+	return func(st brokerpools.Store) bool { return names(st, l.p.brk, ref) }
 }
 
 // judge returns why an offer for the workspace's store is refused, or 0. The first offer is kept, and the same one again is
@@ -339,7 +381,13 @@ func (l *poolLink) offered(ctx context.Context, o *brokerv1.StoreOffer) error {
 	}
 	if code != 0 {
 		l.refuse(ref, code)
-		return nil
+		if st.State != brokerpools.StoreRemoving || st.MissingAt == nil {
+			return nil
+		}
+		if still, err := l.cameBack(ctx, ref); err != nil || !still { // it said before that it doesn't have it
+			return err
+		}
+		return l.askAgain(ctx, ref.GetWorkspace())
 	}
 	// Whatever can fail for the workspace comes before its store is bound for good.
 	bundle, _, ca, err := h.trust.bundle(ctx, wsp)
@@ -542,9 +590,7 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 // removed takes the pool's word that nothing is left of a store. It counts also when the gateway ordered nothing: a gateway from a
 // backup has forgotten its order.
 func (l *poolLink) removed(ctx context.Context, ref *brokerv1.StoreRef) error {
-	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.h.cfg.Clock.Now(), func(st brokerpools.Store) bool {
-		return names(st, l.p.brk, ref)
-	})
+	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
 	if err != nil {
 		return err
 	}
@@ -588,6 +634,14 @@ func (l *poolLink) refused(ctx context.Context, ref *brokerv1.StoreRef, code bro
 		return nil
 	}
 	l.note("the pool refuses", wsp, "code", code.String())
+	if code == brokerv1.StoreRefusal_CODE_NOT_HERE {
+		return l.h.cfg.Pools.Missing(ctx, core.WorkspaceID(wsp), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
+	}
+	if st.State == brokerpools.StoreRemoving && st.MissingAt != nil { // any other answer takes that one back
+		if _, err := l.cameBack(ctx, ref); err != nil {
+			return err
+		}
+	}
 	if code == brokerv1.StoreRefusal_CODE_UNAVAILABLE || code == brokerv1.StoreRefusal_CODE_POOL_FULL {
 		l.later(wsp, 0, func(ctx context.Context) error { return l.askAgain(ctx, wsp) })
 	}

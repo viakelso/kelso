@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 // The jobs something other than an audit entry wakes, by name.
@@ -138,10 +139,10 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			}
 			return sweep, nil
 		}}),
-		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
+		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL, "sign_ins_under_way.begun_at": tunnelhub.SignInTime},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
 				_, err := g.admin.SweepOAuthFlows(ctx, wsp)
-				return err
+				return errors.Join(err, g.hub.GiveUpSignIns(ctx, wsp))
 			}),
 		local(statesJob, sweep, dues{"connection_activity.rate_limited_until": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error {

@@ -174,7 +174,7 @@ message RemoveStore {
 }
 
 // StoreRemoved: the store and its keys are gone, now or since long ago. It wins over every older frame about the store. The
-// pool also sends it instead of StoreStanding.
+// pool also sends it instead of StoreStanding, and about a store that the workspace had before its present one.
 message StoreRemoved {
   StoreRef store = 1;
 }
@@ -211,6 +211,9 @@ message StoreRefusal {
     // The list, or what would then be kept for the store, is over the limit. Nothing of it was carried out or counted as
     // heard, and the store stays held.
     CODE_TOO_MUCH = 12;
+    // The pool: it was ordered to remove an enrolment that it doesn't have and never removed. So it can't say that the store is
+    // gone: it may be in another copy of the pool's files.
+    CODE_NOT_HERE = 13;
   }
   Code code = 2;
 }
