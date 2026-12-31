@@ -130,6 +130,11 @@ func TestBrowserProfileHolder(t *testing.T) {
 		}
 		refused(t, w.exec(w.connection(ids.New(ids.PrefixConnection), "browser", "shared", "", "", "", at)), "")
 	})
+	t.Run("at a provider that isn't adopted yet", func(t *testing.T) { // it could still become somebody's own
+		id := ids.New(ids.PrefixConnection)
+		w.must(strings.Replace(w.connection(id, "acme", "shared", "", w.group, "", ""), "'active'", "'pending'", 1))
+		refused(t, w.exec(w.connection(ids.New(ids.PrefixConnection), "browser", "shared", "", "", "", id)), "")
+	})
 	t.Run("made shared later", func(t *testing.T) {
 		id := ids.New(ids.PrefixConnection)
 		w.must(w.connection(id, "browser", "personal", w.owner, "", "", w.person))
@@ -194,13 +199,32 @@ func TestOneBrowserHoldsAProfile(t *testing.T) {
 	refused(t, err, "browser_runs_known")
 }
 
+// A profile is let go only when nothing was started, when it is saved, or when it was given back. Until then a mistake in the
+// code can't give it to a second browser.
+func TestBrowserRunLetsGo(t *testing.T) {
+	w := newBrowserWorld(t)
+	for state, next := range map[string]string{"sending": "refused", "unclear": "freed", "running": "", "ending": "", "ended": "saved"} {
+		con, err := w.profile(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := ids.New(ids.PrefixBrowserRun)
+		w.must(insertRun, w.wsp, id, w.shared, con, id, state, true)
+		refused(t, w.exec(`UPDATE browser_runs SET holds = false WHERE id = $1`, id), "")
+		refused(t, w.exec(`UPDATE browser_runs SET connection_id = NULL WHERE id = $1`, id), "")
+		if next != "" {
+			w.must(`UPDATE browser_runs SET state = $2, holds = false WHERE id = $1`, id, next)
+		}
+	}
+}
+
 // A run only goes forward: a start never looks unsent again, and what is over never runs again.
 func TestBrowserRunGoesForward(t *testing.T) {
 	w := newBrowserWorld(t)
 	states := []string{"sending", "unclear", "refused", "running", "ending", "ended", "saved", "freed"}
 	next := map[string][]string{
 		"sending": {"unclear", "refused", "running", "ending"},
-		"unclear": {"running", "ending", "freed"},
+		"unclear": {"refused", "running", "ending", "freed"},
 		"running": {"ending", "ended"},
 		"ending":  {"ended"},
 		"ended":   {"saved", "ending"},

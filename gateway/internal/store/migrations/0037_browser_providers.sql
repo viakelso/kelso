@@ -20,6 +20,7 @@ LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM 1 FROM connections p
     WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.browser_provider_id AND p.broker_group_id IS NOT NULL
+      AND p.status <> 'pending' -- whoever adopts it still chooses whose it is
       AND (p.scope = 'shared' OR (NEW.scope = 'personal' AND NEW.owner_user_id = p.owner_user_id))
     FOR SHARE;
   IF NOT FOUND THEN
@@ -64,7 +65,8 @@ ALTER TABLE workspaces
 --   number         the profile's number when it was started;
 --   root           the person on whose authority it is ended;
 --   external_id    the provider's id of the running browser;
---   state          sending: whether it was sent isn't known yet. unclear: sent without a clear answer. refused: certainly not
+--   state          sending: whether it was sent isn't known yet. unclear: no clear answer so far; whoever sent it may still
+--                  get one. refused: certainly not
 --                  started. running. ending: the provider has been asked, or will be. ended: the browser is gone, and the
 --                  profile may not be saved yet. saved: the profile can be used again. freed: still unclear, but the
 --                  profile was given back;
@@ -109,16 +111,18 @@ CREATE INDEX browser_runs_due ON browser_runs (workspace_id, next_try) WHERE nex
 
 -- A start is never made to look unsent, and what is over never runs again: it can only be ended once more, when the
 -- provider still lists it. A profile that was given back can't be taken again by a browser that turns up late: somebody
--- else may have it.
+-- else may have it. And a profile is let go only when nothing was started, when it is saved, or when it is given back.
 -- +goose StatementBegin
 CREATE FUNCTION kelso_browser_run() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.sent_at <> OLD.sent_at OR (OLD.external_id IS NOT NULL AND NEW.external_id IS DISTINCT FROM OLD.external_id)
      OR (NEW.holds AND NOT OLD.holds)
+     OR (OLD.holds AND NOT NEW.holds AND NEW.state NOT IN ('refused', 'saved', 'freed'))
+     OR (OLD.connection_id IS NOT NULL AND NEW.connection_id IS DISTINCT FROM OLD.connection_id)
      OR (NEW.state <> OLD.state AND NOT CASE OLD.state
            WHEN 'sending' THEN NEW.state IN ('unclear', 'refused', 'running', 'ending')
-           WHEN 'unclear' THEN NEW.state IN ('running', 'ending', 'freed')
+           WHEN 'unclear' THEN NEW.state IN ('refused', 'running', 'ending', 'freed')
            WHEN 'running' THEN NEW.state IN ('ending', 'ended')
            WHEN 'ending'  THEN NEW.state = 'ended'
            WHEN 'ended'   THEN NEW.state IN ('saved', 'ending')

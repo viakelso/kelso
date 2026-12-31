@@ -692,7 +692,7 @@ var errTwoBrokers = errors.New("routing: a broker reports a connection that isn'
 
 // mayHold reports whether brk may hold c: no other broker does, and it isn't a browser profile, which none ever does (38).
 func mayHold(c store.Connection, brk core.BrokerID) bool {
-	return c.BrowserHostID == nil && (c.BrokerID == nil || *c.BrokerID == string(brk))
+	return c.BrowserHostID == nil && c.BrowserProviderID == nil && (c.BrokerID == nil || *c.BrokerID == string(brk))
 }
 
 // Applied stores a record the broker applied to con as the gateway proposed it, unless the connection has a newer one by
