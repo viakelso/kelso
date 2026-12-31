@@ -437,7 +437,7 @@ func TestChildProfileSessions(t *testing.T) {
 	p.fails(p.term("", "profile", "init", "acme-ro"), "profile_not_allowed", 2)
 	p.cwd = p.home
 	p.config(strings.ReplaceAll(childConfig, "%GW%", p.g.URL()))
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	m := p.meta("acme-ro")
 	ws := m.Child.Session.WSID
 	if len(p.g.Sessions) != 1 || ws != p.g.Sessions[0].Id || m.Child.Session.ParentLoginID != p.meta("default").LoginID ||
@@ -528,14 +528,14 @@ func TestChildProfileSessions(t *testing.T) {
 func TestChildConnectionsPinned(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	p.g.Connections = []gen.Connection{connection("con_other", "github-acme", "github"), connection("con_acme", "github-acme-old", "github")}
 	p.dropChildTokens()
 	r := p.fails(p.run("whoami", "--profile", "acme-ro"), "child_connections_changed", 4)
 	if !strings.Contains(r.err, "con_acme → con_other") {
 		t.Fatal(r.err)
 	}
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	if p.meta("acme-ro").Child.Connections["github-acme"] != "con_other" {
 		t.Fatal(p.meta("acme-ro").Child)
 	}

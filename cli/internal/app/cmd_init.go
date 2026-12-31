@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,7 +53,7 @@ func init() {
 			{Name: "child", Kind: argv.String, Help: "make or update a child profile with hard limits for agents, allowed here"},
 			{Name: "child-parent", Kind: argv.String, Help: "the child's parent (default: the only login profile chosen)"},
 			{Name: "child-ops", Kind: argv.String, Help: "what the child may run: read (default), all, or op globs, comma-separated"},
-			{Name: "child-ttl", Kind: argv.String, Help: "the child's token lifetime, e.g. 8h (default " + childTTL + ")"},
+			{Name: "child-ttl", Kind: argv.String, Help: "lend the child a part of its parent's sign-in, with tokens that live this long and renew by themselves, e.g. 8h (default: a login of its own, which you confirm in the browser)"},
 			{Name: "dry-run", Kind: argv.Bool, Help: "show what would be written and write nothing"},
 			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the preselections answer (also without a terminal)"},
 			{Name: "no-test", Kind: argv.Bool, Help: "skip the test read after writing"},
@@ -88,15 +89,16 @@ type initChild struct {
 	Parent      string   `json:"parent"`
 	Connections []string `json:"connections"`
 	Ops         []string `json:"ops"`
-	TTL         string   `json:"ttl"`
+	TTL         string   `json:"ttl,omitempty"` // of a lent one
 	Exists      bool     `json:"exists"`
 	// Change is what this run does to an existing child's limits: new, unchanged, narrowed or widened.
 	Change string `json:"change"`
 	// Minted: the child holds tokens with the limits written here (or, unchanged, the ones it had).
 	Minted bool `json:"minted"`
 	// PreviousRevoked: the tokens minted with the previous limits were revoked at the gateway.
-	PreviousRevoked bool `json:"previous_revoked,omitempty"`
-	session         bool // the child has a work session: a person minted it, and it renews without one
+	PreviousRevoked bool             `json:"previous_revoked,omitempty"`
+	session         bool             // the child has a work session: a person minted it, and it renews without one
+	own             *config.OwnLogin // the login of its own that it has
 }
 
 type initAlias struct {
@@ -797,18 +799,10 @@ func (inv *invocation) initChildProfile(ctx context.Context, cfg *profile.Config
 			c.Ops = splitList(ops)
 		}
 	}
-	if c.TTL == "" {
-		c.TTL = childTTL
-	}
-	if ask != nil && inv.str("child_ttl") == "" {
-		ttl, err := ask.text("Token lifetime", c.TTL, checkTTL)
-		if err != nil {
-			return nil, err
+	if c.TTL != "" {
+		if err := checkTTL(c.TTL); err != nil {
+			return nil, clierr.Usage("--child-ttl: " + err.Error())
 		}
-		c.TTL = ttl
-	}
-	if err := checkTTL(c.TTL); err != nil {
-		return nil, clierr.Usage("--child-ttl: " + err.Error())
 	}
 	c.Change = "new"
 	if existing != nil {
@@ -829,6 +823,9 @@ func (inv *invocation) childChange(ctx context.Context, c *initChild, old *profi
 	}
 	meta, _ := config.Store{Dir: config.ProfileDir(paths.UserDir, c.Name)}.LoadMeta()
 	c.session = meta != nil && meta.Child != nil && meta.Child.Session != nil
+	if c.session {
+		c.own = meta.Child.Own
+	}
 	var oldIDs []string
 	for _, ref := range old.Connections {
 		switch {
@@ -842,15 +839,11 @@ func (inv *invocation) childChange(ctx context.Context, c *initChild, old *profi
 			}
 		}
 	}
-	oldTTL := old.TTL
-	if oldTTL == "" {
-		oldTTL = childTTL
-	}
-	wider := widerLimits(oldIDs, old.Ops, oldTTL, c)
+	wider := widerLimits(oldIDs, old.Ops, old.TTL, c)
 	switch {
 	case len(wider) > 0:
 		c.Change = "widened"
-	case sameSet(oldIDs, c.Connections) && sameSet(old.Ops, c.Ops) && ttlOf(oldTTL) == ttlOf(c.TTL):
+	case sameSet(oldIDs, c.Connections) && sameSet(old.Ops, c.Ops) && ttlOf(old.TTL) == ttlOf(c.TTL):
 		c.Change = "unchanged"
 	default:
 		c.Change = "narrowed"
@@ -898,7 +891,7 @@ func widerLimits(oldIDs, oldOps []string, oldTTL string, c *initChild) []string 
 		out = append(out, "ops "+strings.Join(ops, ", "))
 	}
 	if ttlOf(c.TTL) > ttlOf(oldTTL) {
-		out = append(out, "lifetime "+oldTTL+" → "+c.TTL)
+		out = append(out, "lifetime "+cmp.Or(oldTTL, childTTL)+" → "+cmp.Or(c.TTL, childTTL))
 	}
 	return out
 }
@@ -910,8 +903,9 @@ func sameSet(a, b []string) bool {
 	return slices.Equal(slices.Compact(x), slices.Compact(y))
 }
 
-// ttlOf is a lifetime as checkTTL accepts it, in minutes; anything else counts as longer than every lifetime.
+// ttlOf is a lifetime as checkTTL accepts it, in minutes, childTTL when there is none; anything else counts as longer than every lifetime.
 func ttlOf(s string) int {
+	s = cmp.Or(s, childTTL)
 	if checkTTL(s) != nil {
 		return math.MaxInt
 	}
@@ -1040,7 +1034,15 @@ func opGlobMatch(glob, id string) bool {
 // initMintChild brings the child's tokens in line with what was written, and says where it stands.
 func (inv *invocation) initMintChild(ctx context.Context, c *initChild, prompting bool) {
 	mint := func(what string) {
-		if _, _, err := inv.mintChildNow(ctx, c.Name, mintOptions{confirm: prompting}); err != nil {
+		opt := mintOptions{confirm: prompting, own: c.own}
+		if !c.session && inv.str("child_ttl") == "" {
+			opt.own = &config.OwnLogin{}
+		}
+		if opt.own != nil && !inv.interactive() { // nobody to confirm it
+			inv.note("Child profile %s needs you to confirm its login%s: run `kelso profile init %s` on a terminal.", c.Name, what, c.Name)
+			return
+		}
+		if _, _, err := inv.mintChildNow(ctx, c.Name, opt); err != nil {
 			e := clierr.From(err)
 			inv.note("warning: child profile %s was not minted%s: %s; run `kelso profile init %s` on a terminal.", c.Name, what, e.Message, c.Name)
 			return
@@ -1059,6 +1061,8 @@ func (inv *invocation) initMintChild(ctx context.Context, c *initChild, promptin
 		c.Minted = toks != nil
 		if c.Minted {
 			inv.note("Child profile %s is minted; its limits are unchanged.", c.Name)
+		} else if c.own != nil {
+			inv.note("Child profile %s's limits are unchanged, but it isn't signed in: run `kelso profile init %s` on a terminal.", c.Name, c.Name)
 		} else {
 			inv.note("Child profile %s's limits are unchanged; it renews from %s at its next use.", c.Name, c.Parent)
 		}
@@ -1073,7 +1077,7 @@ func (inv *invocation) initMintChild(ctx context.Context, c *initChild, promptin
 			}
 		}
 		mint(" with its new limits")
-	case prompting:
+	case prompting || inv.interactive():
 		mint("")
 	default:
 		inv.note("Child profile %s is not minted yet: run `kelso profile init %s` on a terminal.", c.Name, c.Name)
@@ -1300,8 +1304,11 @@ func (inv *invocation) initSummary(plan *initPlan) {
 		rows = append(rows, []string{name, output.Clean(line)})
 	}
 	if c := plan.child; c != nil {
-		rows = append(rows, []string{"child", fmt.Sprintf("%s: parent %s, %d accounts, ops %s, lifetime %s", c.Name, c.Parent,
-			len(c.Connections), strings.Join(c.Ops, ","), c.TTL)})
+		row := fmt.Sprintf("%s: parent %s, %d accounts, ops %s", c.Name, c.Parent, len(c.Connections), strings.Join(c.Ops, ","))
+		if c.TTL != "" {
+			row += ", lifetime " + c.TTL
+		}
+		rows = append(rows, []string{"child", row})
 	}
 	for _, a := range plan.aliases {
 		rows = append(rows, []string{"alias", fmt.Sprintf("%s@%s names %s in profile %s", a.Service, a.Alias, a.ID, a.Profile)})
@@ -1323,7 +1330,9 @@ func (inv *invocation) writeInit(ctx context.Context, paths profile.Paths, plan 
 			if p := cfg.File.Profile[c.Name]; p != nil {
 				src = profile.SetProfileList(src, c.Name, "connections", c.Connections)
 				src = profile.SetProfileList(src, c.Name, "ops", c.Ops)
-				src = profile.SetProfileKey(src, c.Name, "ttl", c.TTL)
+				if c.TTL != "" {
+					src = profile.SetProfileKey(src, c.Name, "ttl", c.TTL)
+				}
 			} else {
 				var err error
 				if src, err = profile.AddProfile(src, c.Name, &profile.Profile{Kind: config.KindChild, Parent: c.Parent,

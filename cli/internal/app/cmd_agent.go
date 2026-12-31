@@ -248,17 +248,21 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 		}
 		return nil
 	}
-	// Anything failing leaves a registered agent: remove it (revoking any family already issued), and say how if that fails too.
-	// Also when the command was interrupted.
+	// Anything failing leaves a registered agent, also when the command was interrupted.
+	inv.takeBack(ctx, s, n.Id)
+	return err
+}
+
+// takeBack removes an agent whose setup failed, which revokes any family already issued, and says how if that fails too.
+func (inv *invocation) takeBack(ctx context.Context, s *session, id string) {
 	ctx, cancel := cleanup(ctx)
 	defer cancel()
-	dr, derr := s.api().DeleteAgentWithResponse(ctx, n.Id)
-	if derr = check(dr, derr, http.StatusNoContent); derr != nil {
-		inv.note("Agent %s was registered but not set up; remove it with `kelso agent remove %s` (%v).", n.Id, n.Id, derr)
+	dr, err := s.api().DeleteAgentWithResponse(ctx, id)
+	if err = check(dr, err, http.StatusNoContent); err != nil {
+		inv.note("Agent %s was registered but not set up; remove it with `kelso agent remove %s` (%v).", id, id, err)
 	} else {
-		inv.note("Agent %s was registered but not set up; it is removed again.", n.Id)
+		inv.note("Agent %s was registered but not set up; it is removed again.", id)
 	}
-	return err
 }
 
 // newAgent is an agent that was registered and gets a login.
@@ -334,38 +338,16 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []st
 	if kept {
 		body.UntilEnded = &kept
 	}
-	hdr, err := inv.confirmAs(ctx, n.s, asSelf(n.s), http.MethodPost, "/v1/agents/{agent}/login", map[string]string{"agent": n.Id}, body, "",
-		"a login of its own for the agent "+n.Name)
-	var ce *clierr.Error
-	if errors.As(err, &ce) && ce.Code == "step_up_required" {
-		return nil, clierr.New(ce.Code, ce.Exit, "nobody confirmed the agent's login in time",
-			"run the command again and open the link in a browser, on any device; or add --lent, which needs no confirmation and ends with your own sign-in")
-	}
+	l, toks, err := inv.ownLogin(ctx, n.s, n.Agent, body)
 	if err != nil {
 		return nil, err
-	}
-	r, err := n.s.api().CreateAgentLoginWithResponse(ctx, n.Id, &api.CreateAgentLoginParams{KelsoStepUp: &hdr}, body)
-	if err := check(r, err, http.StatusCreated); err != nil {
-		return nil, err
-	}
-	l := r.JSON201
-	toks := &kelso.Tokens{Session: deref(l.Session), Refresh: l.RefreshTokens[resources[0]]}
-	if len(resources) > 1 {
-		toks.Exchanged = map[string]string{resources[1]: l.RefreshTokens[resources[1]]}
 	}
 	if err := n.saveTokens(ctx, toks); err != nil {
 		return nil, err
 	}
 	dir := output.Clean(n.out.Dir)
 	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", n.Id, output.Clean(n.Name), dir, n.ks.Name())
-	switch {
-	case l.ExpiresAt != nil:
-		inv.note("Its login ends at %s, used or not.", l.ExpiresAt.UTC().Format(time.RFC3339))
-	case l.UntilEnded:
-		inv.note("Its login goes on until you end it, or a longest time of this kelso or your workspace is over.")
-	default:
-		inv.note("Its login goes on until you end it, or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set.")
-	}
+	inv.note("%s", ownLoginEnds(l))
 	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
 		dir, n.Id)
 	res := map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "resources": resources,
@@ -380,6 +362,47 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []st
 		res["expires_at"] = l.ExpiresAt.UTC()
 	}
 	return res, nil
+}
+
+// ownLoginEnds says until when an agent's own login goes on.
+func ownLoginEnds(l *api.AgentLogin) string {
+	switch {
+	case l.ExpiresAt != nil:
+		return "Its login ends at " + l.ExpiresAt.UTC().Format(time.RFC3339) + ", used or not."
+	case l.UntilEnded:
+		return "Its login goes on until you end it, or a longest time of this kelso or your workspace is over."
+	}
+	return "Its login goes on until you end it, or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set."
+}
+
+// ownLogin asks the person to confirm a login of its own for a, which s registered, and makes it.
+func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, body api.CreateAgentLoginJSONRequestBody) (*api.AgentLogin, *kelso.Tokens, error) {
+	hdr, err := inv.confirmAs(ctx, s, asSelf(s), http.MethodPost, "/v1/agents/{agent}/login", map[string]string{"agent": a.Id}, body, "",
+		"a login of its own for the agent "+a.Name)
+	var ce *clierr.Error
+	if errors.As(err, &ce) && ce.Code == "step_up_required" {
+		return nil, nil, clierr.New(ce.Code, ce.Exit, "nobody confirmed the agent's login in time",
+			"run the command again and open the link in a browser, on any device; or add --lent, which needs no confirmation and ends with your own sign-in")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := s.api().CreateAgentLoginWithResponse(ctx, a.Id, &api.CreateAgentLoginParams{KelsoStepUp: &hdr}, body)
+	if err := check(r, err, http.StatusCreated); err != nil {
+		return nil, nil, err
+	}
+	l := r.JSON201
+	toks := &kelso.Tokens{Session: deref(l.Session)}
+	for _, res := range []string{kelso.ResourceAPI, kelso.ResourceMCP} {
+		switch rt := l.RefreshTokens[res]; {
+		case rt == "":
+		case toks.Refresh == "":
+			toks.Refresh = rt
+		default:
+			toks.Exchanged = map[string]string{res: rt}
+		}
+	}
+	return l, toks, nil
 }
 
 // lendAgent gives the agent a part of this CLI's own login (05 Delegation), and returns what to print. An error means that the agent

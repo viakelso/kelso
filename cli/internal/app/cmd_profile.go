@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
@@ -39,10 +40,17 @@ func init() {
 	})
 	register(&command{
 		name:     "profile init",
-		summary:  "Mint a child profile from its parent now: start its work session if it has none, and confirm its connections",
-		examples: []string{"kelso profile init acme-ro", "kelso profile init acme-ro --json"},
-		spec:     argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}},
-		run:      runProfileInit,
+		summary:  "Give a child profile a login of its own within its limits, which you confirm once in the browser (terminal only)",
+		examples: []string{"kelso profile init acme-ro", "kelso profile init acme-ro --ttl 48h", "kelso profile init acme-ro --lent"},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
+			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
+				"or the profile hasn't been used for 30 days or the time that whoever runs kelso has set)"},
+			{Name: "until-ended", Kind: argv.Bool, Help: "keep the login until you end it, also if the profile isn't used for a long time"},
+			{Name: "lent", Kind: argv.Bool, Help: "lend the profile a part of its parent's sign-in instead: no confirmation, a new work session at least every 7 days " +
+				"(`kelso session new`), and tokens that live for the profile's ttl in config.toml and renew by themselves"},
+			noBrowser,
+		}},
+		run: runProfileInit,
 	})
 	register(&command{
 		name:     "session new",
@@ -81,7 +89,7 @@ func runProfileList(ctx context.Context, inv *invocation) error {
 		if p.IsChild() {
 			row["gateway"] = cfg.File.Profile[p.Parent].Gateway
 			if m, err := st.LoadMeta(); err == nil && m != nil && m.Child != nil && m.Child.Session != nil {
-				row["session"] = m.Child.Session.WSID
+				row["session"], row["lent"] = m.Child.Session.WSID, m.Child.Own == nil
 			}
 		}
 		rows = append(rows, row)
@@ -169,6 +177,13 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 			}
 		}
 	}
+	if m, err := st.LoadMeta(); err == nil && m != nil && m.Child != nil && m.Child.Own != nil {
+		// Its agent belongs to the person, not to the parent's sign-in, and would stay in their list.
+		c := &child{name: name, store: st, parentStore: config.Store{Dir: config.ProfileDir(paths.UserDir, m.Child.Parent)}}
+		if err := inv.removeOtherLogins(ctx, c, ""); err != nil {
+			inv.note("Agent %s of the profile is still registered; remove it with `kelso agent remove %s` (%v).", m.Child.Own.Agent, m.Child.Own.Agent, err)
+		}
+	}
 	_ = inv.keystore(st).Delete()
 	if err := removeProfileDir(paths.UserDir, dir); err != nil {
 		return err
@@ -223,7 +238,20 @@ func runProfileInit(ctx context.Context, inv *invocation) error {
 	if err := inv.allowedHere(ctx, name); err != nil {
 		return err
 	}
-	return inv.mintNow(ctx, name, mintOptions{confirm: true})
+	opt := mintOptions{confirm: true}
+	ttl, kept := inv.str("ttl"), inv.flag("until_ended")
+	switch {
+	case inv.flag("lent") && (ttl != "" || kept):
+		return clierr.Usage("--ttl and --until-ended are for a login of the profile's own; what is lent has the ttl of config.toml")
+	case ttl != "" && kept:
+		return clierr.Usage("--ttl and --until-ended exclude each other")
+	case !inv.flag("lent"):
+		if d, err := time.ParseDuration(ttl); ttl != "" && (err != nil || d <= 0) {
+			return clierr.Usage("--ttl takes a duration like 48h")
+		}
+		opt.own = &config.OwnLogin{TTL: ttl, UntilEnded: kept}
+	}
+	return inv.mintNow(ctx, name, opt)
 }
 
 // allowedHere resolves the profile as if --profile named it: it must be allowed in this folder (and agree with
@@ -248,7 +276,11 @@ func runSessionNew(ctx context.Context, inv *invocation) error {
 	if r.Profile.Kind != resolve.KindChild || r.Rule == resolve.RuleConfigDir {
 		return clierr.Usage("profile " + orNone(r.Profile.Name) + " is not a child profile; `kelso session new --profile <child>` starts a child's work session")
 	}
-	return inv.mintNow(ctx, r.Profile.Name, mintOptions{newSession: true})
+	opt := mintOptions{newSession: true}
+	if m, err := (config.Store{Dir: r.Client.Dir}).LoadMeta(); err == nil && m != nil && m.Child != nil {
+		opt.own = m.Child.Own // its session belongs to its login: a new one comes with a new login, which the person confirms
+	}
+	return inv.mintNow(ctx, r.Profile.Name, opt)
 }
 
 // mintNow mints a child profile at a person's request and saves its tokens, closing the session it leaves.
@@ -257,7 +289,7 @@ func (inv *invocation) mintNow(ctx context.Context, name string, opt mintOptions
 	if err != nil {
 		return err
 	}
-	out := map[string]any{"profile": name, "parent": c.parentName, "connections": meta.Child.Connections}
+	out := map[string]any{"profile": name, "parent": c.parentName, "connections": meta.Child.Connections, "lent": meta.Child.Own == nil}
 	if meta.Child.Session != nil {
 		out["session"] = meta.Child.Session.WSID
 	}
@@ -271,8 +303,7 @@ func (inv *invocation) mintChildNow(ctx context.Context, name string, opt mintOp
 		return nil, nil, err
 	}
 	old, _ := c.store.LoadMeta()
-	// openChild prepares the child's config.json and key.
-	if _, err := inv.openChild(resolve.Resolved{Profile: resolve.Profile{Name: name, Kind: resolve.KindChild}}); err != nil {
+	if _, err := inv.prepareChild(c); err != nil {
 		return nil, nil, err
 	}
 	toks, err := inv.mintChild(ctx, c, opt)
@@ -291,6 +322,20 @@ func (inv *invocation) mintChildNow(ctx context.Context, name string, opt mintOp
 	}
 	if meta == nil || meta.Child == nil {
 		return nil, nil, clierr.New("config", clierr.ExitOther, "profile "+name+" has no profile.json after minting", "")
+	}
+	own := meta.Child.Own
+	if own != nil || old != nil && old.Child != nil && old.Child.Own != nil {
+		keep := ""
+		if own != nil {
+			keep = own.Agent
+		} else if parent, err := inv.openStoreWith(c.parentStore, nil, nil); err == nil {
+			if key, err := inv.childKey(c); err == nil {
+				keep, _ = inv.childAgent(ctx, parent, name, key)
+			}
+		}
+		if err := inv.removeOtherLogins(ctx, c, keep); err != nil {
+			inv.note("warning: the previous login of profile %s may still work; `kelso agent list` shows it and `kelso agent remove` ends it (%v).", name, err)
+		}
 	}
 	return c, meta, nil
 }

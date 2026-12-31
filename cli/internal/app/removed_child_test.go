@@ -41,7 +41,7 @@ func TestARemovedChildLeavesNoWiderProfile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newProfiles(t)
 			p.childSetup()
-			p.ok(p.term("", "profile", "init", "acme-ro"))
+			p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 			p.config("default_profile = \"default\"\n" + strings.ReplaceAll(childConfig, "%GW%", p.g.URL()) +
 				"\n[[folder]]\npath = \"~/work/acme\"\nprofiles = " + allowed + "\nnote = \"ACME.\"\n")
 			p.g.MCP = perProfileServer()

@@ -321,7 +321,7 @@ stable `code` in the JSON tells them apart:
 | `file_refused` | 2 | a file item names a kelso secret or a path outside the allowed roots |
 | `read_in_use` | 7 | another command goes on with this read of [all pages](#all-pages) now |
 | `unauthenticated`, `reauth_required` | 4 | the profile's login has ended; `next` is the `kelso login` command for this profile |
-| `session_required`, `session_ended` | 4 | a child profile has no work session, or its session ended; a person starts one on a terminal |
+| `session_required`, `session_ended` | 4 | a child profile has no login yet, or the work session of a lent one ended; a person starts one on a terminal |
 | `change_set_failed` | 1 | a confirmed change set stopped at an item that failed: the set is printed on stdout, and the error names the item, its request and why, with the item's problem code as `detail` ([30](30-agent-permissions.md#agent-driven-setup)) |
 
 ## Profiles
@@ -468,12 +468,27 @@ would resolve a label too, but each time a login is made, so a label renamed or 
 the child covers. A renewal re-resolves the labels; if one now names a different id, the renewal is refused with the
 change printed, until a person confirms it on a terminal (`kelso profile init acme-ro`).
 
-A child profile is created the first time it's used, from the parent, without the browser: `kelso` registers an agent
-under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the R1
-`kelso agent token --lent` path). It renews itself from the parent the same way while the parent is signed in. Narrowing
-needs no step-up ([05](05-identity-and-tokens.md#human-authentication)).
+A child gets one of two logins:
 
-**Work sessions.** Each child profile has one work session of its own, so taint and pseudonyms carry over from one
+- **Its own,** by default: `kelso profile init acme-ro` asks a person to confirm it once in a browser, as `kelso agent token`
+  does ([05](05-identity-and-tokens.md#an-agents-own-access)), with the child's connections and ops as its limits. It goes on
+  by itself, with its work session and its taint, also when the parent signs out: until a person ends it, or until the profile
+  hasn't been used for 30 days or the time that whoever runs kelso has set. `--until-ended` and `--ttl` work as there. The
+  profile records what was confirmed. When `connections` or `ops` in `config.toml` say something else, also something
+  narrower, kelso refuses the child with `reauth_required` until a person runs the command again: otherwise a limit that
+  somebody wrote there would not hold. A new login replaces the one before, which ends then; a denied one changes nothing.
+  `kelso session new` makes a new login too, since the work session belongs to it.
+- **Lent,** with `kelso profile init acme-ro --lent`, without a confirmation: `kelso` registers an agent
+  under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the
+  `kelso agent token --lent` path). It renews itself from the parent the same way while the parent is signed in, and takes a
+  change of its limits from `config.toml` then. Narrowing needs no step-up
+  ([05](05-identity-and-tokens.md#human-authentication)). `ttl` is the lifetime of these tokens and has no meaning for a login
+  of its own. Where `config.toml` gives a `ttl`, the first use on a terminal lends without `profile init`; elsewhere it names
+  the command, so that no child is lent by accident and then stops after a week.
+
+Children that exist stay as they are until somebody runs `kelso profile init` for them.
+
+**Work sessions of a lent child.** Each such child profile has one work session of its own, so taint and pseudonyms carry over from one
 renewal to the next and are not shared with the person's own CLI or with other children
 ([05](05-identity-and-tokens.md#work-sessions)). How, under R1's lineage rule, which lets a family join a session
 only when a family of the **subject's** chain created it (`inLineage` in `gateway/internal/tokens`):
@@ -497,9 +512,8 @@ only when a family of the **subject's** chain created it (`inLineage` in `gatewa
    [05](05-identity-and-tokens.md#an-apps-session-goes-on)). A renewal of the child's own tokens is refused as well, with
    `invalid_grant` and `code: session_ended`, and leads to the same message. The person runs
    `kelso session new --profile acme-ro` on a terminal. A weekly prompt for a
-   child that runs every day is the accepted cost. (Proposed in
-   [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): a child with
-   [an access of its own](05-identity-and-tokens.md#an-agents-own-access) goes on by itself, with its taint.)
+   child that runs every day is the accepted cost of a lent one; a child with a login of its own needs none
+   ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)).
 5. **After the parent signs in again** the parent has a new device family, and the old session's creator is no
    longer in the chain, so the exchange refuses the join as outside the lineage (R1's `invalid_input`, unchanged).
    The child gets a new session, created as in 1, only when **both** hold: the refusal is outside the lineage (not
@@ -537,7 +551,7 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
 - When a profile's family has ended, every command fails with `reauth_required`, exit 4, and `next` holds the exact
   command (`kelso login --profile acme`). An agent can't sign in for the person (it needs a browser and a passkey), so
   the text says to ask the user.
-- Child profiles need no re-login of their own: after the parent signs in again they renew at their next use,
+- Lent child profiles need no re-login of their own, and those with a login of their own go on: after the parent signs in again the lent ones renew at their next use,
   in a new work session ([Work sessions](#soft-and-hard-limits-per-folder), point 5).
 - `kelso logout --profile x` ends that family at the gateway and deletes its tokens; `kelso profile remove x` also
   deletes its directory and its folder references (after a confirmation on a terminal; an entry that used a removed child
@@ -935,7 +949,8 @@ sideways (another account, a default) or down, never up.
   `kelso agent token` ([22](22-user-interfaces.md#the-cli)).
 - **A child profile is hard where the agent holds only the child.** Run the agent as another OS user, in a container,
   or in an app's sandbox, with `KELSO_CONFIG_DIR` set to the child's directory. Then the gateway's constraints are the
-  limit, and revoking the parent revokes the child ([05](05-identity-and-tokens.md#act-chains)).
+  limit. Revoking the parent revokes a lent child ([05](05-identity-and-tokens.md#act-chains)); one with a login of its own is
+  ended by itself, on the Devices page or with `kelso profile remove`.
 - **Keychain access prompts help, a little.** Where the OS keychain can require the user's presence for a key, the
   parent's DPoP key could be stored that way, so that an unattended agent can't use it. This is planned,
   platform-dependent and only defence in depth.
@@ -981,7 +996,8 @@ sideways (another account, a default) or down, never up.
   gateway refuses an outbound value with a kelso secret prefix.
 - **Sessions:** a child renews into its own session, not the parent's; renewal after the session ended and after a
   parent re-login; a session that ended while the parent's `login_id` stayed the same never gets a new session
-  automatically; an outside-lineage refusal with an unchanged `login_id` gives `session_ended`; a deleted profile
+  automatically; a child with a login of its own works on after the parent signed out, and with other limits in
+  `config.toml` or an ended login it gets nothing in its place; an outside-lineage refusal with an unchanged `login_id` gives `session_ended`; a deleted profile
   directory without a terminal; a child label reused by another connection.
 - **Files (race):** a path swapped to a symlink into the config directory between resolution and read is refused;
   an agent started in `$HOME` can't read outside the temporary directory and `read_roots`.
