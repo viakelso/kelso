@@ -211,8 +211,14 @@ test("home: an access that ends soon is named, and keeping it takes it off", asy
 
 test("home: an end that comes near while the page is open is named, with what to do after a fixed one", async ({ signedIn: page }) => {
   await page.clock.install();
+  await go(page, "/devices"); // home is open already, with its timer on the clock from before
+  await expect(page.getByTestId("signed-in").first()).toBeVisible();
   await go(page, "/");
   const soon = page.getByTestId("ending-soon");
+  const nextLook = async () => {
+    await page.clock.runFor(31_000);
+    await page.clock.setSystemTime(new Date()); // the gateway refuses a proof from the future
+  };
   await expect(soon).toContainText("Example app");
   await expect(soon).not.toContainText("one-job");
   const r = await page.request.post(`${origin()}/__mock/signed-in`, {
@@ -233,7 +239,7 @@ test("home: an end that comes near while the page is open is named, with what to
     headers: { "Kelso-Client": "web-admin" },
   });
   expect(r.ok()).toBe(true);
-  await page.clock.runFor(31_000);
+  await nextLook();
   await expect(soon).toContainText("one-job");
   await expect(soon).toContainText("kelso-gateway admin access-limits show");
   await axe(page, "home with an access that ends used or not");
@@ -254,7 +260,7 @@ test("home: an end that comes near while the page is open is named, with what to
     headers: { "Kelso-Client": "web-admin" },
   });
   expect(many.ok()).toBe(true);
-  await page.clock.runFor(31_000);
+  await nextLook();
   await expect(soon.getByRole("listitem")).toHaveCount(3);
   await expect(soon).toContainText("helper-b");
   await expect(soon).not.toContainText("helper-c");

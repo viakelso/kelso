@@ -749,7 +749,7 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page and in the CLI; *later* also through [their own
   channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day
-  for each access, and names the agent. It looks at most every 5 minutes, and an hour after a look that failed: a look
+  for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
   chose for less than a day gives no notice. *Keep* counts as a use now. *Keep until I end it* lifts the default and

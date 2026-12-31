@@ -9,17 +9,18 @@ import type { Lang } from "../lib/permissions";
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert } from "../lib/ui";
-import { useAction, useLoad, usePoll } from "../lib/use-async";
+import { useAction, usePoll } from "../lib/use-async";
 
 /** AccessEnd shows when the access of holder ends, with the choices that would change it. */
-export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holder: string; name: string; access: Schemas["AccessEnd"]; lang?: Lang; onDone: () => void }) {
-  const { api } = useSession();
+export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holder: string; name: string; access: Schemas["AccessEnd"]; lang?: Lang; onDone?: () => void }) {
+  const { api, look } = useSession();
   const stepUp = useStepUp();
   const t = accessEndText[lang];
   const can = accessChoices(access);
   const act = useAction(async (f: () => Promise<unknown>) => {
     await f();
-    onDone();
+    onDone?.();
+    await look(); // what the home page names
   });
   const untilEnded = () =>
     api.keepAccessUntilEnded(
@@ -66,10 +67,9 @@ const shownSoon = 3;
 /** EndingSoon tells the person which of their accesses end soon, and lets them keep those that use would keep. Nothing while
  * there is none. */
 export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
-  const { api } = useSession();
-  const me = useLoad(() => api.background.getMe(), [api]);
-  usePoll(me.reload, 30_000); // a short access gets near its end while the page is open
-  const soon = me.data?.ending_soon ?? [];
+  const { me, look } = useSession();
+  usePoll(() => void look(), 30_000); // a short access gets near its end while the page is open
+  const soon = me?.ending_soon ?? [];
   const t = accessEndText[lang];
   if (!soon.length) return null;
   // Agents set up on one day end on one day: a long list would hide the rest of the home page.
@@ -90,7 +90,7 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
             <span className="font-medium">
               <PlainText escaped={a.name || a.holder} max={64} />
             </span>
-            <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} onDone={me.reload} />
+            <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
             {a.access.unless_used ? null : (
               <span className="text-muted-foreground">
                 {a.holder.startsWith("agt_") ? (

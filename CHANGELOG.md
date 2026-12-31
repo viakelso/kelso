@@ -284,7 +284,7 @@ This will be the first public release. **There is no upgrade path from an instal
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
 - A person is told before one of their accesses ends, at most 7 days ahead: on the home page, and by the CLI on a terminal, at
-  most once a day for each. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
+  most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
   chosen for less than a day gives no notice.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent

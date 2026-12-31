@@ -140,6 +140,33 @@ func TestTheCLINoticesAnAccessThatEndsSoon(t *testing.T) {
 	}
 }
 
+// Agents set up on one day end on one day. The person hears the nearest three and how many more, once a day like the others, so
+// the result of their command stays in sight.
+func TestManyAccessesThatEndSoonAreOneShortNotice(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.tty = true
+	for i := range 20 {
+		at := time.Now().Add(time.Duration(24+i) * time.Hour)
+		h.g.SignedIn = append(h.g.SignedIn, gen.SignedInDevice{Id: "agt_" + strings.Repeat(string(rune('a'+i)), 26), Kind: gen.SignedInDeviceKindAgent,
+			Name: fmt.Sprintf("agent-%02d", i), Access: &gen.AccessEnd{EndsAt: &at, UnlessUsed: true, Soon: true}})
+	}
+	r := h.run("whoami")
+	if r.code != 0 || !strings.Contains(r.err, "agent-02") || strings.Contains(r.err, "agent-03") ||
+		!strings.Contains(r.err, "accesses that end soon: 17.") || !strings.Contains(r.err, h.g.URL()+"/devices") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	b, err := os.ReadFile(filepath.Join(h.dir, config.NoticeFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range h.g.SignedIn { // what is recorded as told says nothing for a day
+		if !strings.Contains(string(b), d.Id) {
+			t.Errorf("%s isn't recorded as told, so the next command names others", d.Name)
+		}
+	}
+}
+
 func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]string) string {
 	t.Helper()
 	k, err := dpop.Generate()

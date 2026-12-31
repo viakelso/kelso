@@ -177,6 +177,8 @@ export interface Session {
   /** expire forgets the local session without calling the gateway (it already ended). */
   expire(): void;
   refresh(): Promise<void>;
+  /** look asks the gateway for me again without counting as activity. A failure leaves me as it was. */
+  look(): Promise<void>;
   ceremonies: webauthn.Ceremonies;
 }
 
@@ -300,6 +302,11 @@ export function SessionProvider({
       signOutUnconfirmed,
       expire,
       refresh: async () => setMe(await core.api.getMe()),
+      look: () =>
+        core.api.background.getMe().then(
+          (m) => setMe((now) => now && m), // signed out meanwhile: it stays so
+          () => undefined,
+        ),
     };
   }, [core, me, restoring, lastAnswer, signOutUnconfirmed]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

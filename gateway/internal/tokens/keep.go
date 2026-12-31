@@ -104,7 +104,8 @@ func (s *Service) AccessEnds(ctx context.Context, wsp ids.WorkspaceID, user core
 
 // EndingSoon implements core.DeviceAdmin.
 func (s *Service) EndingSoon(ctx context.Context, p core.Principal) ([]core.EndingAccess, error) {
-	if p.Kind != ids.KindUser && p.Kind != ids.KindDevice {
+	// An app acts as the user who connected it, so its kind alone looks like the person.
+	if p.App != "" || p.Kind != ids.KindUser && p.Kind != ids.KindDevice {
 		return nil, nil
 	}
 	user := string(p.Root())

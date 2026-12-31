@@ -6,11 +6,12 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { accessEndText, endText } from "../lib/access-end-i18n";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
-import { Command, ErrorAlert, Loading, Page, newKey, when } from "../lib/ui";
+import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
@@ -178,7 +179,7 @@ const ends = [
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; expires?: string | undefined; kept: boolean; scopes: string[]; connections?: string[] | undefined; resources: string };
+type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections?: string[] | undefined; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
   const { api } = useSession();
@@ -209,12 +210,17 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             { label: "Agent", value: n },
             { label: "Connections", value: all ? "all you can use" : picked.join(", ") },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl}, used or not` : end === "kept" ? "only when you end it" : "when it isn't used for a while" },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, after the time that this gateway sets" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, expires: l.expires_at, kept: l.until_ended, scopes: l.scopes, connections: l.connections, resources });
+      // The end from the gateway: only that knows the limits of whoever runs it.
+      const access = await api.listSignedInDevices().then(
+        (d) => d.items.find((x) => x.id === agent.id)?.access,
+        () => undefined,
+      );
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, access, scopes: l.scopes, connections: l.connections, resources });
       setName("");
     } catch (e) {
       // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
@@ -348,7 +354,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          {issued.expires ? `Ends ${when(issued.expires)}, used or not. ` : issued.kept ? "Ends only when you end it. " : "Ends when it isn't used for a while. "}Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
+          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections?.join(", ") ?? "all you can use"}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

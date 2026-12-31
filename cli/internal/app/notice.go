@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,10 @@ import (
 
 // noticeWait bounds the notice: the person already has the result of their command.
 const noticeWait = 3 * time.Second
+
+// noticeNames is how many accesses a notice names. Agents set up on one day end on one day, and the result of the command
+// must stay in sight.
+const noticeNames = 3
 
 // noticeEndingAccesses tells a person at a terminal, at most once a day for each, which of their accesses end soon (05 The clock). The
 // gateway names them only to the person, so an agent's profile says nothing. A failure is silent: the command itself worked.
@@ -43,11 +48,9 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	soon = slices.DeleteFunc(soon, func(a api.EndingAccess) bool { return !due[a.Holder] })
 	fixed := false
-	for _, a := range soon {
-		if !due[a.Holder] {
-			continue
-		}
+	for _, a := range soon[:min(noticeNames, len(soon))] {
 		name := a.Name
 		if name == "" {
 			name = a.Holder
@@ -59,6 +62,9 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 		}
 		fixed = true
 		inv.note("  %s", wayOn(a.Holder, s.cfg.Gateway))
+	}
+	if more := len(soon) - noticeNames; more > 0 {
+		inv.note("Notice: others of your accesses that end soon: %d. The pages Devices and Apps show them: %s/devices", more, strings.TrimSuffix(s.cfg.Gateway, "/"))
 	}
 	if fixed {
 		inv.note("  An end that nobody chose is the longest time this kelso allows. Whoever runs it sees that with kelso-gateway admin access-limits show.")

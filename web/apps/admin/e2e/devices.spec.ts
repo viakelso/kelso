@@ -158,9 +158,9 @@ test("an agent login can be kept until its person ends it, and names no other en
   await axe(page, "connect with a kept login");
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
-  await expect(page.getByTestId("agent-login")).toContainText("Ends only when you end it");
+  await expect(page.getByTestId("agent-login")).toContainText("Ends: When you end it.");
   const { stepUps, log } = await mockLog();
-  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it");
+  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it, or at a maximum of this gateway");
   const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody) as Record<string, unknown>;
   expect(sent.until_ended).toBe(true);
   expect(sent).not.toHaveProperty("ttl");

@@ -250,6 +250,21 @@ const appQuery = (scope = "ops:read events:watch agents:mint") =>
     resource: "https://gw.test/v1",
   }).toString();
 
+test("the consent page says that an app its person keeps stays kept, and nothing of the kind for another", async ({ signedIn: page }) => {
+  await go(page, appQuery());
+  await expect(page.getByTestId("consent-request")).toContainText("Example app");
+  await expect(page.getByTestId("consent-connections")).toBeVisible();
+  await expect(page.getByText("You keep this app until you end it.")).toHaveCount(0);
+  await go(page, "/apps");
+  const card = page.locator(`[data-testid=connected-app][data-id=${board}]`);
+  await card.getByRole("button", { name: "Keep until I end it: Example app" }).click();
+  await confirmStepUp(page, "Keep an access until you end it");
+  await expect(card.getByTestId("access-end")).toContainText("When you end it");
+  await go(page, appQuery());
+  await expect(page.getByText("You keep this app until you end it.")).toBeVisible();
+  await axe(page, "consent of a kept app");
+});
+
 test("the consent page can't grant a connection the user unticked", async ({ page, violations, authenticator, mockLog }) => {
   void violations;
   void authenticator;
