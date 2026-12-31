@@ -412,9 +412,11 @@ admin API, without proposing:
 - Every change made in setup mode is an audit entry naming the mode, the touch that opened it and the agent. When the
   mode ends, its changes are shown as one change set with **Undo all** (a policy rollback, the created connections
   disabled, join tokens revoked), and each change can be undone on its own. The rollback goes to the version from before
-  the mode's first change, so it would also undo what others changed in the policy meanwhile. The gateway logs every
-  activation while a mode is open; with one of somebody else among them, Undo all stops first and says who changed what
-  and when, and goes on only when the person asks for that too (`undo_others`), or they leave it. Each change's diff in that set is
+  the mode's first change, so it would also undo what was changed in the policy outside the mode meanwhile, by others or
+  by the person directly. The gateway logs every activation while a mode is open, and those of the mode that finish after
+  its end; with one from outside the mode among them, Undo all stops first and says who changed what and when, and goes on
+  only when the person asks for that too (`undo_others`), or they leave it. An entry that doesn't follow on the one before
+  it shows a change nobody logged: Undo all is then refused, as it can't name it. Each change's diff in that set is
   worked out within the diff timeout, as at propose; past it the change is still made and logged with its one-line
   summary in place of the diff (the log's record, never signed or rechecked).
 - Opened only by a passkey touch in the browser, so an agent on the same machine can't open it through the CLI.

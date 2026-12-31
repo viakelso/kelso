@@ -179,8 +179,8 @@ func (s *Server) showOthersPolicy(ctx context.Context, changes []changeset.Polic
 	}
 }
 
-// othersPolicy says who else changed the policy during a setup mode, for the refusal of an undo that would undo it too.
-func othersPolicy(changes []changeset.PolicyChange) string {
+// othersPolicy says to p who changed the policy outside a setup mode, for the refusal of an undo that would undo it too.
+func othersPolicy(changes []changeset.PolicyChange, p core.Principal) string {
 	const most = 5
 	var said []string
 	for i, c := range changes {
@@ -189,7 +189,9 @@ func othersPolicy(changes []changeset.PolicyChange) string {
 			break
 		}
 		who := c.By
-		if c.Name != "" {
+		if c.By == string(p.ID) || c.By == string(p.Root()) {
+			who = "you"
+		} else if c.Name != "" {
 			who = strconv.Quote(c.Name) + " (" + c.By + ")"
 		}
 		said = append(said, who+" activated version "+strconv.Itoa(c.Version)+" at "+c.At.Format(time.RFC3339))
@@ -1445,9 +1447,13 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		if v.PolicyAfter != "" && now != v.PolicyAfter {
 			return nil, kelso.New(problem.ChangeSetStale, "the policy changed since the set was applied; roll it back by hand")
 		}
+		if v.PolicyGap { // nobody could say yes to it by name
+			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the policy was also changed outside setup mode, and "+
+				"it isn't recorded by whom; roll it back by hand")
+		}
 		if len(v.PolicyByOthers) > 0 && (req.Body == nil || req.Body.UndoOthers == nil || !*req.Body.UndoOthers) {
-			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: others changed the policy during the setup mode, and the "+
-				"undo goes back to the policy from before it: "+othersPolicy(v.PolicyByOthers)+". To undo that too, ask for it (undo_others)")
+			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the policy was also changed outside setup mode, and the "+
+				"undo goes back to the policy from before it: "+othersPolicy(v.PolicyByOthers, p)+". To undo that too, ask for it (undo_others)")
 		}
 		if before, err = s.policyBeforeSet(v, now); err != nil {
 			return nil, err

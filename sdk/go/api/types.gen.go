@@ -5430,7 +5430,7 @@ type ChangeSet struct {
 	// Notes The proposer's words.
 	Notes *string `json:"notes,omitempty"`
 
-	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	// PolicyChangesByOthers Policy versions made active outside the setup mode while it was open, by others or by the person directly, that its undo would undo too, in their order; absent without any.
 	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
 	ProposedBy            ChangeSetActor           `json:"proposed_by"`
 	SetupMode             *string                  `json:"setup_mode,omitempty"`

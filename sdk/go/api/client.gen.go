@@ -533,9 +533,10 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -549,9 +550,10 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3924,9 +3926,10 @@ func (c *Client) NarrowChangeSet(ctx context.Context, id string, body NarrowChan
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3950,9 +3953,10 @@ func (c *Client) UndoChangeSetWithBody(ctx context.Context, id string, params *U
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -19730,9 +19734,10 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -19746,9 +19751,10 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -33395,9 +33401,10 @@ func (c *ClientWithResponses) NarrowChangeSetWithResponse(ctx context.Context, i
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33417,9 +33424,10 @@ func (c *ClientWithResponses) UndoChangeSetWithBodyWithResponse(ctx context.Cont
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

@@ -108,7 +108,7 @@ func init() {
 		examples: []string{"kelso admin change-sets undo chs_…", "kelso admin change-sets undo chs_… --item 0 --item 2"},
 		spec: argv.Spec{Args: setArg, Flags: []argv.Flag{
 			{Name: "item", Kind: argv.List, Help: "undo only these items (their numbers); default all"},
-			{Name: "with-others", Kind: argv.Bool, Help: "undo the policy changes that others made during the setup mode too"},
+			{Name: "with-others", Kind: argv.Bool, Help: "undo the policy changes made outside the setup mode while it was open too"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 		}},
 		run: runChangeSetUndo,
@@ -649,21 +649,28 @@ func runChangeSetUndo(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	// The gateway refuses it too, but only once the person has touched the passkey.
-	if body.UndoOthers == nil {
-		got, err := s.admin().GetChangeSetWithResponse(ctx, id)
-		if err := check(got, err, http.StatusOK); err != nil {
+	// Whose changes go is said before the passkey, with the flag too. Without it the gateway refuses, but only after the touch.
+	got, err := s.admin().GetChangeSetWithResponse(ctx, id)
+	if err := check(got, err, http.StatusOK); err != nil {
+		return err
+	}
+	if by := got.JSON200.PolicyChangesByOthers; by != nil && undoesPolicy(got.JSON200.Items, body.Items) {
+		me, err := s.admin().GetMeWithResponse(ctx)
+		if err := check(me, err, http.StatusOK); err != nil {
 			return err
 		}
-		if by := got.JSON200.PolicyChangesByOthers; by != nil && undoesPolicy(got.JSON200.Items, body.Items) {
-			for _, c := range *by {
-				who := c.By
-				if c.Name != nil {
-					who = fmt.Sprintf("%s (%s)", output.Clean(*c.Name), c.By)
-				}
-				inv.note("%s activated policy version %d at %s", who, c.Version, c.At.Local().Format(time.DateTime))
+		inv.note("The policy was also changed outside setup mode, and the undo undoes that too:")
+		for _, c := range *by {
+			who := c.By
+			if c.By == me.JSON200.Principal || me.JSON200.Chain != nil && slices.Contains(*me.JSON200.Chain, c.By) {
+				who = "you"
+			} else if c.Name != nil {
+				who = fmt.Sprintf("%s (%s)", output.Clean(*c.Name), c.By)
 			}
-			return clierr.New("change_set_stale", clierr.ExitOther, "others changed the policy during the setup mode, and the undo would undo that too: nothing was undone",
+			inv.note("%s activated policy version %d at %s", who, c.Version, c.At.Local().Format(time.DateTime))
+		}
+		if body.UndoOthers == nil {
+			return clierr.New("change_set_stale", clierr.ExitOther, "the policy was also changed outside setup mode, and the undo would undo that too: nothing was undone",
 				"add --with-others to undo it too")
 		}
 	}

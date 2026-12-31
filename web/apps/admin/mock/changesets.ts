@@ -199,9 +199,9 @@ export class ChangeSetWorld {
       items: [{ index: 0, method: "PUT", path: "/v1/admin/permissions", route: "PUT /v1/admin/permissions", kind: "permissions", status: "applied", undo: "policy", diff: { summary: "Permission settings: Write: Ask → Allowed" } }],
       policy_changes_by_others: [
         { version: 6, previous_version: 5, by: "usr_annannannannannannannannan", name: "Ann", at: iso(now - 7000e3), lines: [{ op: " ", text: "permissions:" }, { op: "-", text: "  outward: allow" }, { op: "+", text: "  outward: ask" }] },
+        { version: 7, previous_version: 6, by: user, name: "Owner", at: iso(now - 6900e3) },
       ],
     });
-    void user;
   }
 }
 

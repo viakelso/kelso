@@ -361,7 +361,7 @@ func TestSetupModeUndoNamesWhatOthersChanged(t *testing.T) {
 					(*by)[0].Lines == nil || len(*(*by)[0].Lines) == 0 {
 					t.Fatalf("the set names %+v", by)
 				}
-				if s := string(r.body); !strings.Contains(s, "The Owner") || !strings.Contains(s, "activated version "+strconv.Itoa((*by)[0].Version)+" at 2026-12-13T") {
+				if s := string(r.body); !strings.Contains(s, "you activated version "+strconv.Itoa((*by)[0].Version)+" at 2026-12-13T") {
 					t.Fatalf("the refusal doesn't say who changed what and when: %s", s)
 				}
 			} else if by := set().PolicyChangesByOthers; by != nil {
@@ -373,6 +373,110 @@ func TestSetupModeUndoNamesWhatOthersChanged(t *testing.T) {
 			}
 			if r := undo(body); r.code != http.StatusOK || now().Shortcut != tc.want {
 				t.Fatalf("undo: %d %s; settings %s, want %s", r.code, r.body, now().Shortcut, tc.want)
+			}
+		})
+	}
+}
+
+// lateStore runs a change of the setup mode's permission settings only after meanwhile, on the policy as it is then.
+type lateStore struct {
+	*policy.Store
+	meanwhile func()
+}
+
+func (s *lateStore) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by core.PrincipalID, settings json.RawMessage,
+	cons []core.PermissionConnection, ifMatch string, stepUp bool, lang string) (core.PermissionsView, error) {
+	if f := s.meanwhile; f != nil {
+		s.meanwhile = nil
+		f()
+		v, err := s.Permissions(ctx, wsp, cons, lang)
+		if err != nil {
+			return v, err
+		}
+		ifMatch = v.ETag
+	}
+	return s.Store.PutPermissions(ctx, wsp, by, settings, cons, ifMatch, stepUp, lang)
+}
+
+// A change of the mode that finishes after the mode's end lies over what somebody chose since, which no log names. Undo all
+// is refused then, also when it is asked for everything.
+func TestSetupModeUndoStopsAtAChangeItCannotName(t *testing.T) {
+	ps := &lateStore{}
+	c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+		ps.Store = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
+		cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps.Store, ps
+	})
+	now := func() core.PermissionsView {
+		v, err := ps.Permissions(context.Background(), c.wsp, nil, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	choose := func(shortcut string) {
+		if _, err := ps.Store.PutPermissions(context.Background(), c.wsp, c.owner, json.RawMessage(`{"shortcut":"`+shortcut+`"}`), nil, now().ETag, true, "en"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choose("approve-writes")
+	m := c.openMode()
+	ps.meanwhile = func() {
+		if r := c.send(c.web(), http.MethodPost, "/v1/admin/setup-mode/end", nil); r.code != http.StatusOK {
+			t.Fatalf("end: %d %s", r.code, r.body)
+		}
+		choose("read-only")
+	}
+	c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": "full-access"}, "If-Match", now().ETag)
+	left := now()
+	if left.Shortcut != "full-access" {
+		t.Fatalf("the late change left %s", left.Shortcut)
+	}
+	for _, body := range []map[string]any{{}, {"undo_others": true}} {
+		r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+m.ChangeSet+"/undo", body, "Kelso-Step-Up", stepUpHeader())
+		wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+		if !strings.Contains(string(r.body), "isn't recorded by whom") || now().Version != left.Version {
+			t.Fatalf("undo %v: %s; version %d, was %d", body, r.body, now().Version, left.Version)
+		}
+	}
+}
+
+// A setup mode that began without any policy goes back to none, that is to the defaults: not to the mode's own first version,
+// nor to one that somebody chose between the mode's changes.
+func TestSetupModeUndoGoesBackToNoPolicy(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		t.Run(strconv.FormatBool(between), func(t *testing.T) {
+			var ps *policy.Store
+			c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+				ps = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
+				cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps, ps
+			})
+			now := func() core.PermissionsView {
+				v, err := ps.Permissions(context.Background(), c.wsp, nil, "en")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			defaults := now()
+			m := c.openMode()
+			set := func(shortcut string) {
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": shortcut}, "If-Match", now().ETag); r.code != http.StatusOK {
+					t.Fatalf("%s in the mode: %d %s", shortcut, r.code, r.body)
+				}
+			}
+			set("full-access")
+			if between {
+				if _, err := ps.PutPermissions(context.Background(), c.wsp, c.owner, json.RawMessage(`{"shortcut":"read-only"}`), nil, now().ETag, true, "en"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set("trusted-writes")
+			if r := c.send(c.web(), http.MethodPost, "/v1/admin/setup-mode/end", nil); r.code != http.StatusOK {
+				t.Fatalf("end: %d %s", r.code, r.body)
+			}
+			r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+m.ChangeSet+"/undo", map[string]any{"undo_others": between}, "Kelso-Step-Up", stepUpHeader())
+			if got := now(); r.code != http.StatusOK || got.Shortcut != defaults.Shortcut || got.Version == 0 {
+				t.Fatalf("undo: %d %s; settings %s (version %d), want the defaults, %s", r.code, r.body, got.Shortcut, got.Version, defaults.Shortcut)
 			}
 		})
 	}

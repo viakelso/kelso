@@ -1239,8 +1239,8 @@ type Querier interface {
 	SetupModeExtend(ctx context.Context, expiresAt time.Time, workspaceID string, iD string) error
 	SetupModeGet(ctx context.Context, workspaceID string, iD string) (SetupMode, error)
 	SetupModeInsert(ctx context.Context, arg SetupModeInsertParams) error
-	// Logs that a policy version became active in the set of the open setup mode, if there is one. @mode is the mode the
-	// activation runs in, '' for none.
+	// Logs that a policy version became active in the set of the open setup mode, if there is one, and in that of @mode, the
+	// mode the activation runs in ('' for none): a change of the mode may still be running when the mode ends.
 	SetupModeLogPolicy(ctx context.Context, arg SetupModeLogPolicyParams) error
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
