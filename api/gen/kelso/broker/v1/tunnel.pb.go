@@ -235,6 +235,9 @@ type RegisterRequest struct {
 	// Ed25519 signature by the identity key over pkg/sas.SealingKeyMessage(sealing_pub). The gateway refuses a
 	// registration whose signature doesn't verify, and clients verify it again before sealing (SealTarget).
 	SealingPubSig []byte `protobuf:"bytes,8,opt,name=sealing_pub_sig,json=sealingPubSig,proto3" json:"sealing_pub_sig,omitempty"`
+	// A broker pool registers (pool.proto), which holds the credentials of many workspaces. The join token must have been made
+	// for a pool. A token made for a broker is refused with it, and one made for a pool without it.
+	Pool          bool `protobuf:"varint,9,opt,name=pool,proto3" json:"pool,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -323,6 +326,13 @@ func (x *RegisterRequest) GetSealingPubSig() []byte {
 		return x.SealingPubSig
 	}
 	return nil
+}
+
+func (x *RegisterRequest) GetPool() bool {
+	if x != nil {
+		return x.Pool
+	}
+	return false
 }
 
 type RegisterResult struct {
@@ -1123,7 +1133,10 @@ type Hello struct {
 	// A random id the broker makes when it starts, the same in the Hello of each of its tunnels. It orders what depends on
 	// the broker's store, which can come back from a backup only with a new start (CredentialResult.revision). The
 	// gateway refuses a broker that names none.
-	Run           string `protobuf:"bytes,13,opt,name=run,proto3" json:"run,omitempty"`
+	Run string `protobuf:"bytes,13,opt,name=run,proto3" json:"run,omitempty"`
+	// Only from a store of a broker pool: StorePermit.permit (pool.proto) of the pool's present connection. The gateway refuses
+	// such a store without it, and any other broker with it.
+	PoolPermit    []byte `protobuf:"bytes,14,opt,name=pool_permit,json=poolPermit,proto3" json:"pool_permit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1247,6 +1260,13 @@ func (x *Hello) GetRun() string {
 		return x.Run
 	}
 	return ""
+}
+
+func (x *Hello) GetPoolPermit() []byte {
+	if x != nil {
+		return x.PoolPermit
+	}
+	return nil
 }
 
 type ManifestRef struct {
@@ -4719,7 +4739,7 @@ var File_kelso_broker_v1_tunnel_proto protoreflect.FileDescriptor
 
 const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\n" +
-	"\x1ckelso/broker/v1/tunnel.proto\x12\x0fkelso.broker.v1\"\xfc\x02\n" +
+	"\x1ckelso/broker/v1/tunnel.proto\x12\x0fkelso.broker.v1\"\x90\x03\n" +
 	"\x0fRegisterRequest\x12\x1d\n" +
 	"\n" +
 	"join_token\x18\x01 \x01(\tR\tjoinToken\x12!\n" +
@@ -4731,7 +4751,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\vattestation\x18\x06 \x01(\fR\vattestation\x12Q\n" +
 	"\vhost_claims\x18\a \x03(\v20.kelso.broker.v1.RegisterRequest.HostClaimsEntryR\n" +
 	"hostClaims\x12&\n" +
-	"\x0fsealing_pub_sig\x18\b \x01(\fR\rsealingPubSig\x1a=\n" +
+	"\x0fsealing_pub_sig\x18\b \x01(\fR\rsealingPubSig\x12\x12\n" +
+	"\x04pool\x18\t \x01(\bR\x04pool\x1a=\n" +
 	"\x0fHostClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xce\x02\n" +
@@ -4790,7 +4811,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0eapprover_offer\x18\x0f \x01(\v2\x1e.kelso.broker.v1.ApproverOfferH\x00R\rapproverOffer\x12G\n" +
 	"\x0erecord_request\x18\x10 \x01(\v2\x1e.kelso.broker.v1.RecordRequestH\x00R\rrecordRequestB\a\n" +
 	"\x05frameJ\x04\b\t\x10\n" +
-	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xdd\x03\n" +
+	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xfe\x03\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tbroker_id\x18\x01 \x01(\tR\bbrokerId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
@@ -4806,7 +4827,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\rR\rwatchProtocol\x12#\n" +
 	"\rfile_protocol\x18\v \x01(\rR\ffileProtocol\x12)\n" +
 	"\x10destroy_protocol\x18\f \x01(\rR\x0fdestroyProtocol\x12\x10\n" +
-	"\x03run\x18\r \x01(\tR\x03run\"O\n" +
+	"\x03run\x18\r \x01(\tR\x03run\x12\x1f\n" +
+	"\vpool_permit\x18\x0e \x01(\fR\n" +
+	"poolPermit\"O\n" +
 	"\vManifestRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
