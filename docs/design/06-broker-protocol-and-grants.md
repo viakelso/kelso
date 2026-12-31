@@ -1420,6 +1420,10 @@ again at most 8 times, so a drained group still refuses its callers. A longer wa
 with `retry_after`. Declared reads ([10](10-content-pipeline.md)) are not paced: a refused one fails its call with
 `rate_limited` and the wait.
 
+An MCP server's own limit (429) is the caller's `rate_limited` too, with the time from its `Retry-After`, or a minute. The
+broker's result is `FAILED` with `upstream_error` and that `retry_after_ms`, since the request did go out; it isn't sent
+again by itself. A write that got this answer is `unknown_outcome` as after any other.
+
 ### Held requests
 
 An approved run can't be retried from the start: its first request may already have done what was approved (a mail
