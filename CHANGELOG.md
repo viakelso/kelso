@@ -259,10 +259,10 @@ This will be the first public release. **There is no upgrade path from an instal
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
-  `--until-ended`, for example for an agent that works rarely. The lists of devices and connected apps say in `access` when each
-  ends. A new login of the same device, agent or app is kept as well, unless an end is chosen for it. An agent login from the
-  web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent without one, and `until_ended` says
-  whether it is kept.
+  `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
+  connected apps say in `access` when each ends. A new login of the same device, agent or app is kept as well, unless an end is
+  chosen for it. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
+  without one, and `until_ended` says whether it is kept.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
   import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its

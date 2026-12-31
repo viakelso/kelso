@@ -781,10 +781,11 @@ If a refresh token had an end of its own, an access that says "never" would stil
 - Rotation at each use, the binding to key and client, and reuse detection stay. No process has to run to keep an unused
   access that never ends.
 
-**Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own stricter
-limit, the page and the notice. *Keep* and *keep until I end it* are in the API and the CLI (`kelso devices keep`). One function in the database, `kelso_family_end`, says when a family
-ends; the check of a request, the background work and all that is shown read it, and no table stores a date that it works
-out. So a request that comes before the background work is refused with the same reason as one after it.
+**Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
+stricter limit and the notice. *Keep* and *keep until I end it* are on the Devices and Apps pages, in the API and in the
+CLI (`kelso devices keep`). One function in the database, `kelso_family_end`, says when a family ends; the check of a
+request, the background work and all that is shown read it, and no table stores a date that it works out. So a request
+that comes before the background work is refused with the same reason as one after it.
 
 ### Going on with a session
 
