@@ -138,7 +138,7 @@ func (q *Queries) BrowserHostByKey(ctx context.Context, workspaceID string, keyI
 }
 
 const browserHostByName = `-- name: BrowserHostByName :many
-SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 AND name = $2
+SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 AND name = $2 AND status <> 'gone'
 `
 
 func (q *Queries) BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error) {
@@ -209,6 +209,61 @@ SELECT workspace_id, id, name, status, events_stored, connection, created_at, ke
 
 func (q *Queries) BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error) {
 	rows, err := q.db.Query(ctx, browserHostGet, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHost{}
+	for rows.Next() {
+		var i BrowserHost
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.EventsStored,
+			&i.Connection,
+			&i.CreatedAt,
+			&i.KeyID,
+			&i.IdentityPub,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.JoinTokenID,
+			&i.JoinGid,
+			&i.Sas,
+			&i.Version,
+			&i.RegisteredFrom,
+			&i.CertNotAfter,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.WithdrawnBy,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserHostGiveUp = `-- name: BrowserHostGiveUp :many
+UPDATE browser_hosts SET status = 'gone', withdrawn_by = COALESCE(withdrawn_by, $1::text),
+  withdrawn_at = COALESCE(withdrawn_at, $2::timestamptz)
+WHERE workspace_id = $3 AND id = $4 AND status <> 'gone'
+RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
+`
+
+// Final: the host doesn't come back. Its key is never let in again.
+func (q *Queries) BrowserHostGiveUp(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error) {
+	rows, err := q.db.Query(ctx, browserHostGiveUp,
+		by,
+		now,
+		workspaceID,
+		iD,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +518,85 @@ func (q *Queries) BrowserHostPause(ctx context.Context, pause bool, workspaceID 
 	return items, nil
 }
 
+const browserHostRetoken = `-- name: BrowserHostRetoken :many
+UPDATE browser_hosts SET name = $1, status = $2, scope = $3, owner_user_id = $4,
+  join_token_id = $5, sas = $6, version = $7, registered_from = $8,
+  approved_by = $9, approved_at = $10
+WHERE workspace_id = $11 AND id = $12 AND status = 'pending'
+RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
+`
+
+type BrowserHostRetokenParams struct {
+	Name           string
+	Status         string
+	Scope          string
+	OwnerUserID    *string
+	JoinTokenID    *string
+	Sas            string
+	Version        string
+	RegisteredFrom string
+	ApprovedBy     *string
+	ApprovedAt     *time.Time
+	WorkspaceID    string
+	ID             string
+}
+
+// A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+func (q *Queries) BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error) {
+	rows, err := q.db.Query(ctx, browserHostRetoken,
+		arg.Name,
+		arg.Status,
+		arg.Scope,
+		arg.OwnerUserID,
+		arg.JoinTokenID,
+		arg.Sas,
+		arg.Version,
+		arg.RegisteredFrom,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHost{}
+	for rows.Next() {
+		var i BrowserHost
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.EventsStored,
+			&i.Connection,
+			&i.CreatedAt,
+			&i.KeyID,
+			&i.IdentityPub,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.JoinTokenID,
+			&i.JoinGid,
+			&i.Sas,
+			&i.Version,
+			&i.RegisteredFrom,
+			&i.CertNotAfter,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.WithdrawnBy,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostSetEvents = `-- name: BrowserHostSetEvents :exec
 UPDATE browser_hosts SET events_stored = $1 WHERE workspace_id = $2 AND id = $3
 `
@@ -474,7 +608,7 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 
 const browserHostWithdraw = `-- name: BrowserHostWithdraw :many
 UPDATE browser_hosts SET status = 'removed', withdrawn_by = $1::text, withdrawn_at = $2::timestamptz
-WHERE workspace_id = $3 AND id = $4 AND status <> 'removed'
+WHERE workspace_id = $3 AND id = $4 AND status NOT IN ('removed', 'gone')
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
 `
 

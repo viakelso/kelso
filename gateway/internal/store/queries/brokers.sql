@@ -20,10 +20,10 @@ VALUES (@workspace_id, @id, @group_id, @secret_hash, @trust_bundle_hash, @create
 
 -- name: HostJoinTokenInsert :exec
 -- A join token for a browser host (38 Enrolment).
-INSERT INTO broker_join_tokens (workspace_id, id, kind, host_name, host_scope, host_owner, local_machine, secret_hash,
-                                trust_bundle_hash, created_by, expires_at, created_at)
+INSERT INTO broker_join_tokens (workspace_id, id, kind, host_name, host_scope, host_owner, local_machine, local_key,
+                                secret_hash, trust_bundle_hash, created_by, expires_at, created_at)
 VALUES (@workspace_id, @id, 'browser_host', @host_name, @host_scope, sqlc.narg(host_owner), sqlc.narg(local_machine),
-        @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
+        sqlc.narg(local_key), @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
 
 -- name: JoinTokenGetForUpdate :many
 -- Locks the token: registrations with one token are serialised (the first binds it to its identity key).

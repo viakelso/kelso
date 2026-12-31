@@ -339,6 +339,7 @@ type BrokerJoinToken struct {
 	HostScope       *string
 	HostOwner       *string
 	LocalMachine    *string
+	LocalKey        *string
 }
 
 type BrokerKeyset struct {

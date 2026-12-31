@@ -40,7 +40,9 @@ const (
 	HostPending = "pending" // registered with a token to paste; waits until a person compares the code
 	HostActive  = "active"
 	HostPaused  = "paused"  // let in no more until resumed; its certificate stays
-	HostRemoved = "removed" // withdrawn: nothing of it is let in, its profiles stay
+	HostLeaving = "leaving" // withdrawn in order: nothing new starts there until its browsers are confirmed gone. Not set yet
+	HostRemoved = "removed" // withdrawn: nothing of it is let in, its profiles stay; it may come back from its own state
+	HostGone    = "gone"    // whoever may manage it said that it doesn't come back: final, its key is never let in again
 )
 
 // MaxHostTokenTTL bounds a browser host's join token (38 Enrolment: one use, 10 minutes).
@@ -55,10 +57,12 @@ type HostToken struct {
 	// Owner is the person whose personal host it is, who may put only their own personal profiles on it. "": a shared host,
 	// which only an owner or an admin may enrol.
 	Owner core.UserID
-	// Local names the machine on which the person who makes the token starts the host with it, never showing it to anybody.
-	// Such a token makes the host active at once, with no code to compare: the same person holds both ends. "": a token to
-	// paste on another machine, whose host waits until a person compares the code (ApproveHost).
+	// Local names the machine on which the person who makes the token starts the host with it, never showing it to anybody,
+	// and Key is the key id (brk_…) of the key the host made there before. Such a token is good for that key alone, and makes
+	// its host active at once, with no code to compare: the same person holds both ends. Local "": a token to paste on another
+	// machine, whose host waits until a person types the code it shows (ApproveHost); Key is then "".
 	Local string
+	Key   core.BrokerID
 }
 
 // NewHostToken creates a single-use join token for a browser host, committing to the workspace's present trust bundle. The
@@ -70,6 +74,10 @@ func (h *Hub) NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.Pr
 	if len(t.Local) > 255 {
 		return IssuedJoinToken{}, kelso.New(problem.InvalidInput, "the machine's name is too long")
 	}
+	// Without the key, a local token would let in whoever comes first with it, with nobody asked.
+	if (t.Local == "") != (t.Key == "") || t.Key != "" && ids.Check(ids.PrefixBroker, string(t.Key)) != nil {
+		return IssuedJoinToken{}, kelso.New(problem.InvalidInput, "a local token names the machine and the key the host made there")
+	}
 	if ttl <= 0 || ttl > MaxHostTokenTTL {
 		ttl = MaxHostTokenTTL
 	}
@@ -79,16 +87,16 @@ func (h *Hub) NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.Pr
 	}
 	now := h.cfg.Clock.Now()
 	out, secretHash := newJoinToken(now.Add(ttl), bundleHash)
-	scope, owner, local := "shared", (*string)(nil), (*string)(nil)
+	scope, owner, local, key := "shared", (*string)(nil), (*string)(nil), (*string)(nil)
 	if t.Owner != "" {
 		scope, owner = "personal", ptr(string(t.Owner))
 	}
 	if t.Local != "" {
-		local = ptr(t.Local)
+		local, key = ptr(t.Local), ptr(string(t.Key))
 	}
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		return q.HostJoinTokenInsert(ctx, store.HostJoinTokenInsertParams{WorkspaceID: string(wsp), ID: out.ID, HostName: &t.Name,
-			HostScope: &scope, HostOwner: owner, LocalMachine: local, SecretHash: secretHash, TrustBundleHash: bundleHash,
+			HostScope: &scope, HostOwner: owner, LocalMachine: local, LocalKey: key, SecretHash: secretHash, TrustBundleHash: bundleHash,
 			CreatedBy: string(by), ExpiresAt: out.ExpiresAt, Now: now})
 	}); err != nil {
 		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
@@ -107,6 +115,7 @@ const (
 	EventHostApproved   = "browser.host_approved"   // host
 	EventHostPaused     = "browser.host_paused"     // host, paused
 	EventHostWithdrawn  = "browser.host_withdrawn"  // host
+	EventHostGone       = "browser.host_gone"       // host
 )
 
 // errNameTaken is a new host with the name of one the workspace has. A host that comes back from its own state keeps its
@@ -150,6 +159,7 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 	}
 	now := h.cfg.Clock.Now()
 	var row store.BrowserHost
+	var replaced *string // the token of a waiting host that came with a new one
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
@@ -165,6 +175,9 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(key) {
 			return denied // bound to another registrant
 		}
+		if t.LocalKey != nil && *t.LocalKey != string(key) {
+			return denied // made for the key of another host
+		}
 		if t.UsedAt != nil || (t.UsedByBrokerID == nil && !now.Before(t.ExpiresAt)) {
 			return denied
 		}
@@ -179,39 +192,56 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		if err != nil {
 			return err
 		}
-		if len(hs) == 1 {
+		if len(hs) == 1 && hs[0].JoinTokenID != nil && *hs[0].JoinTokenID == tok.ID {
 			// The same host asks again: it waits for its approval, or the answer that made it active was lost (then the token
-			// is used, and it was refused above). Any other token is not the one its record was made with.
-			if hs[0].JoinTokenID == nil || *hs[0].JoinTokenID != tok.ID {
-				return denied
-			}
+			// is used, and it was refused above).
 			row = hs[0]
 			return nil
 		}
-		if t.UsedByBrokerID != nil {
+		// A host that waits for its code may come with a new token, as when its setup runs again; a host that has been let
+		// in never does.
+		if (len(hs) == 1 && hs[0].Status != HostPending) || t.UsedByBrokerID != nil {
 			return denied
 		}
 		if named, err := q.BrowserHostByName(ctx, string(wsp), *t.HostName); err != nil {
 			return err
-		} else if len(named) != 0 {
+		} else if len(named) != 0 && (len(hs) == 0 || named[0].ID != hs[0].ID) {
 			return errNameTaken
 		}
 		status, approvedBy, approvedAt := HostPending, (*string)(nil), (*time.Time)(nil)
 		if t.LocalMachine != nil { // whoever made it started the host: nothing to compare
 			status, approvedBy, approvedAt = HostActive, &t.CreatedBy, &now
 		}
-		row, err = q.BrowserHostInsert(ctx, store.BrowserHostInsertParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixBrowserHost),
-			Name: *t.HostName, Status: status, Scope: *t.HostScope, OwnerUserID: t.HostOwner, KeyID: ptr(string(key)),
-			IdentityPub: idPub, JoinTokenID: &tok.ID, JoinGid: h.cfg.GID, Sas: code, Version: trim(m.GetVersion(), 64),
-			RegisteredFrom: peerHost(req.Peer().Addr), ApprovedBy: approvedBy, ApprovedAt: approvedAt, Now: now})
+		var rows []store.BrowserHost
+		if len(hs) == 1 {
+			replaced = hs[0].JoinTokenID
+			rows, err = q.BrowserHostRetoken(ctx, store.BrowserHostRetokenParams{WorkspaceID: string(wsp), ID: hs[0].ID,
+				Name: *t.HostName, Status: status, Scope: *t.HostScope, OwnerUserID: t.HostOwner, JoinTokenID: &tok.ID, Sas: code,
+				Version: trim(m.GetVersion(), 64), RegisteredFrom: peerHost(req.Peer().Addr), ApprovedBy: approvedBy,
+				ApprovedAt: approvedAt})
+			if err == nil && len(rows) != 1 {
+				err = denied
+			}
+			if err == nil && replaced != nil { // so that it can't take the record back
+				err = q.JoinTokenConsume(ctx, now, string(wsp), *replaced)
+			}
+		} else {
+			var r store.BrowserHost
+			r, err = q.BrowserHostInsert(ctx, store.BrowserHostInsertParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixBrowserHost),
+				Name: *t.HostName, Status: status, Scope: *t.HostScope, OwnerUserID: t.HostOwner, KeyID: ptr(string(key)),
+				IdentityPub: idPub, JoinTokenID: &tok.ID, JoinGid: h.cfg.GID, Sas: code, Version: trim(m.GetVersion(), 64),
+				RegisteredFrom: peerHost(req.Peer().Addr), ApprovedBy: approvedBy, ApprovedAt: approvedAt, Now: now})
+			rows = []store.BrowserHost{r}
+		}
 		if err != nil {
 			return err
 		}
+		row = rows[0]
 		if err := q.JoinTokenBind(ctx, string(key), string(wsp), tok.ID); err != nil {
 			return err
 		}
 		return h.note(ctx, wsp, EventHostRegistered, map[string]any{"host": row.ID, "name": row.Name, "status": status,
-			"from": row.RegisteredFrom})(q)
+			"from": row.RegisteredFrom, "again": replaced != nil})(q)
 	})
 	if err != nil {
 		var ce *connect.Error
@@ -220,6 +250,11 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		h.cfg.Log.ErrorContext(ctx, "browser host registration", "err", err)
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	if replaced != nil {
+		if err := h.cfg.Locators.DropLocator(ctx, store.LocatorJoinToken, *replaced, wsp); err != nil {
+			h.cfg.Log.WarnContext(ctx, "the locator of a replaced join token stays", "workspace", string(wsp), "err", err)
+		}
 	}
 	res := &brokerv1.RegisterResult{BrokerId: string(key), BrowserHostId: row.ID, Sas: code, Status: brokerv1.RegisterResult_STATUS_PENDING}
 	switch row.Status {
@@ -308,12 +343,17 @@ var (
 	errNotHost        = connect.NewError(connect.CodePermissionDenied, errors.New("not a browser host"))
 	errHostNotActive  = connect.NewError(connect.CodePermissionDenied, errors.New("the browser host isn't active"))
 	errHostWithdrawn  = connect.NewError(connect.CodePermissionDenied, errors.New(HostWithdrawnMessage))
+	errHostGone       = connect.NewError(connect.CodePermissionDenied, errors.New(HostGoneMessage))
 	errOtherWorkspace = connect.NewError(connect.CodePermissionDenied, errors.New("the browser host belongs to another workspace"))
 )
 
 // HostWithdrawnMessage is the refusal of a browser host that a person withdrew. kelso-browserd tells it apart: its profiles
 // stay on the machine until somebody removes them there.
 const HostWithdrawnMessage = "browser host withdrawn"
+
+// HostGoneMessage is the refusal of a browser host that somebody said doesn't come back. It is final: the host can only
+// delete its profiles' data on its machine, which kelso browser does without the gateway.
+const HostGoneMessage = "browser host gone for good"
 
 // HostIn returns who is at the other end of a Link request: the id of an active browser host of wsp, from its client
 // certificate alone. Every other certificate, and a host of another workspace, is refused.
@@ -327,6 +367,8 @@ func (h *Hub) HostIn(wsp core.WorkspaceID) func(ctx context.Context) (string, er
 			return "", errOtherWorkspace
 		case row.Status == HostRemoved:
 			return "", errHostWithdrawn
+		case row.Status == HostGone:
+			return "", errHostGone
 		case row.Status != HostActive:
 			return "", errHostNotActive
 		}
@@ -344,7 +386,9 @@ func (h *Hub) RenewHost(ctx context.Context, req *connect.Request[browserhostv1.
 		return nil, err
 	case row.Status == HostRemoved:
 		return nil, errHostWithdrawn
-	case row.Status != HostActive && row.Status != HostPaused:
+	case row.Status == HostGone:
+		return nil, errHostGone
+	case row.Status != HostActive && row.Status != HostPaused && row.Status != HostLeaving:
 		return nil, errHostNotActive
 	}
 	der, err := h.issueHost(ctx, p.wsp, p.ca, row, req.Msg.GetCsr(), nil)
@@ -378,6 +422,15 @@ func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pa
 func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
 	return h.changeHost(ctx, wsp, id, EventHostWithdrawn, nil, func(q *store.Queries) ([]store.BrowserHost, error) {
 		return q.BrowserHostWithdraw(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
+	})
+}
+
+// GiveUpHost records that a host doesn't come back, as whoever may manage it says with a step-up: its machine or its key
+// is lost. It is final. Its key is never let in again, also not to come back, so nothing can start in its profiles any
+// more, and their records may be closed. Their data may still be on that machine. The caller cuts its connection.
+func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, EventHostGone, nil, func(q *store.Queries) ([]store.BrowserHost, error) {
+		return q.BrowserHostGiveUp(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
 

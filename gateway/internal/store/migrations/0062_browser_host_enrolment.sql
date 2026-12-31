@@ -5,7 +5,10 @@
 
 --   key_id          brk_<hash of identity_pub>, the name in its certificate; NULL until it registered. A host that comes
 --                   back from its own state gets a new key and keeps its row: the older key then opens nothing;
---   status          pending: registered, and waits until a person compares the code and approves it;
+--   status          pending: registered, and waits until a person types the code it shows; leaving: withdrawn in order,
+--                   so nothing new starts there, and its certificate ends once its browsers are confirmed gone; removed:
+--                   withdrawn, and its certificate opens nothing; gone: whoever may manage it said that it doesn't come
+--                   back, which is final: its key is never let in again, and its profiles may be closed;
 --   scope,          a personal host holds only its owner's personal profiles, as a personal provider does; a shared one
 --   owner_user_id   any profile;
 --   join_token_id,  the token it registered with and the gateway identity hash that token carried, inputs of the code
@@ -28,11 +31,14 @@ ALTER TABLE browser_hosts
   ADD COLUMN withdrawn_by    text,
   ADD COLUMN withdrawn_at    timestamptz,
   DROP CONSTRAINT browser_hosts_status_check,
-  ADD CONSTRAINT browser_hosts_status_check CHECK (status IN ('pending', 'active', 'paused', 'removed')),
+  ADD CONSTRAINT browser_hosts_status_check CHECK (status IN ('pending', 'active', 'paused', 'leaving', 'removed', 'gone')),
+  DROP CONSTRAINT browser_hosts_workspace_id_name_key,
   ADD CONSTRAINT browser_hosts_owner CHECK (scope = 'shared' OR owner_user_id IS NOT NULL),
   ADD CONSTRAINT browser_hosts_key CHECK ((key_id IS NULL) = (identity_pub IS NULL)),
   ADD CONSTRAINT browser_hosts_owner_user FOREIGN KEY (workspace_id, owner_user_id) REFERENCES users (workspace_id, id);
 CREATE UNIQUE INDEX browser_hosts_key ON browser_hosts (workspace_id, key_id) WHERE key_id IS NOT NULL;
+-- A name is one host's while it may still come back: a machine set up again after its host is gone may take it.
+CREATE UNIQUE INDEX browser_hosts_name ON browser_hosts (workspace_id, name) WHERE status <> 'gone';
 
 -- A personal host has only personal profiles of the same owner: anybody else's sign-ins would be on a machine that only
 -- its owner manages.
@@ -56,8 +62,8 @@ CREATE TRIGGER connections_browser_host_profile BEFORE INSERT OR UPDATE OF brows
   FOR EACH ROW WHEN (NEW.browser_host_id IS NOT NULL) EXECUTE FUNCTION kelso_browser_host_profile();
 
 -- A join token is for a broker group or for a browser host. One for a host names the host, whose it is, and, if the
--- person who makes it starts the host on the same machine, that machine: such a token makes the host active at once,
--- with nobody comparing a code, and is good for one registration.
+-- person who makes it starts the host on the same machine, that machine and the key id of the key the host made there:
+-- such a token makes that key's host active at once, with nobody comparing a code, and is good for one registration.
 --   used_by_broker_id is, for a host's token, the key id that registered with it.
 ALTER TABLE broker_join_tokens
   ADD COLUMN kind          text NOT NULL DEFAULT 'broker' CHECK (kind IN ('broker', 'browser_host')),
@@ -65,11 +71,12 @@ ALTER TABLE broker_join_tokens
   ADD COLUMN host_scope    text CHECK (host_scope IN ('personal', 'shared')),
   ADD COLUMN host_owner    text,
   ADD COLUMN local_machine text,
+  ADD COLUMN local_key     text CHECK (local_key LIKE 'brk\_%'),
   ALTER COLUMN group_id DROP NOT NULL,
   ADD CONSTRAINT broker_join_tokens_kind CHECK (CASE kind
-    WHEN 'broker' THEN group_id IS NOT NULL AND num_nonnulls(host_name, host_scope, host_owner, local_machine) = 0
+    WHEN 'broker' THEN group_id IS NOT NULL AND num_nonnulls(host_name, host_scope, host_owner, local_machine, local_key) = 0
     ELSE group_id IS NULL AND host_name IS NOT NULL AND host_scope IS NOT NULL
-      AND (host_scope = 'personal') = (host_owner IS NOT NULL) END);
+      AND (host_scope = 'personal') = (host_owner IS NOT NULL) AND (local_machine IS NULL) = (local_key IS NULL) END);
 
 -- +goose Down
 -- Forward-only: migrations are never rolled back in production.

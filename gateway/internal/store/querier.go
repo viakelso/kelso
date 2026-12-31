@@ -235,11 +235,15 @@ type Querier interface {
 	BrowserHostCertificateIssued(ctx context.Context, certNotAfter time.Time, workspaceID string, iD string) error
 	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
+	// Final: the host doesn't come back. Its key is never let in again.
+	BrowserHostGiveUp(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostInsert(ctx context.Context, arg BrowserHostInsertParams) (BrowserHost, error)
 	BrowserHostList(ctx context.Context, workspaceID string) ([]BrowserHost, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	// Pausing and resuming change nothing but whether the host is let in.
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
+	// A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+	BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	// Its certificates and renewals are refused from now on. Its row and its profiles stay.
 	BrowserHostWithdraw(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)

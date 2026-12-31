@@ -88,7 +88,7 @@ UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @wo
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key_id::text;
 
 -- name: BrowserHostByName :many
-SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name;
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name AND status <> 'gone';
 
 -- name: BrowserHostList :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id ORDER BY name, id LIMIT 1000;
@@ -98,6 +98,14 @@ INSERT INTO browser_hosts (workspace_id, id, name, status, scope, owner_user_id,
                            sas, version, registered_from, approved_by, approved_at, created_at)
 VALUES (@workspace_id, @id, @name, @status, @scope, sqlc.narg(owner_user_id), @key_id, @identity_pub, @join_token_id,
         @join_gid, @sas, @version, @registered_from, sqlc.narg(approved_by), sqlc.narg(approved_at), @now)
+RETURNING *;
+
+-- name: BrowserHostRetoken :many
+-- A host that waits for its code comes with a new token: the record takes what the token says, and its code.
+UPDATE browser_hosts SET name = @name, status = @status, scope = @scope, owner_user_id = sqlc.narg(owner_user_id),
+  join_token_id = @join_token_id, sas = @sas, version = @version, registered_from = @registered_from,
+  approved_by = sqlc.narg(approved_by), approved_at = sqlc.narg(approved_at)
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending'
 RETURNING *;
 
 -- name: BrowserHostApprove :many
@@ -115,7 +123,14 @@ RETURNING *;
 -- name: BrowserHostWithdraw :many
 -- Its certificates and renewals are refused from now on. Its row and its profiles stay.
 UPDATE browser_hosts SET status = 'removed', withdrawn_by = @by::text, withdrawn_at = @now::timestamptz
-WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed'
+WHERE workspace_id = @workspace_id AND id = @id AND status NOT IN ('removed', 'gone')
+RETURNING *;
+
+-- name: BrowserHostGiveUp :many
+-- Final: the host doesn't come back. Its key is never let in again.
+UPDATE browser_hosts SET status = 'gone', withdrawn_by = COALESCE(withdrawn_by, @by::text),
+  withdrawn_at = COALESCE(withdrawn_at, @now::timestamptz)
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'gone'
 RETURNING *;
 
 -- name: BrowserHostCertificateIssued :exec

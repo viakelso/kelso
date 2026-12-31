@@ -129,7 +129,7 @@ func (w *world) host(id string) store.BrowserHost {
 // enrolHost makes b an active host with a local token.
 func (w *world) enrolHost(b *fakeBroker, name string) string {
 	w.t.Helper()
-	r, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: name, Local: "den"}))
+	r, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: name, Local: "den", Key: b.id}))
 	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE {
 		w.t.Fatalf("a local enrolment: %v, %v", r, err)
 	}
@@ -178,11 +178,62 @@ func TestAHostEnrolsWithATokenToPaste(t *testing.T) {
 	}
 }
 
+// A host that waits for its code may come with a new token: the record takes the token's name and its code, and the token
+// before is used up. A host that has been let in never takes another token.
+func TestAWaitingHostComesWithANewToken(t *testing.T) {
+	w := newHostWorld(t)
+	b := newBroker(t)
+	first := w.hostToken(tunnelhub.HostToken{Name: "office"})
+	r, err := w.registerHost(b, first)
+	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_PENDING {
+		t.Fatalf("first registration: %v, %v", r, err)
+	}
+	id, code := r.GetBrowserHostId(), r.GetSas()
+	w.enrolHost(newBroker(t), "den")
+	if _, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "den"})); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("a new token with another host's name: %v", err)
+	}
+	r, err = w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "attic"}))
+	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_PENDING || r.GetBrowserHostId() != id || r.GetSas() == code {
+		t.Fatalf("with a new token: %v, %v; code before %q", r, err, code)
+	}
+	if h := w.host(id); h.Name != "attic" || h.Sas != r.GetSas() {
+		t.Errorf("record: %s, code %q", h.Name, h.Sas)
+	}
+	if _, err := w.registerHost(b, first); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the token before: %v", err)
+	}
+	parsed, _ := tunnelhub.ParseJoinToken(first)
+	w.q(func(q *store.Queries) error { // the list of tokens doesn't show it as one that waits
+		toks, err := q.JoinTokensInUse(w.ctx, string(w.wsp), time.Now())
+		for _, t := range toks {
+			if t.ID == parsed.ID {
+				return errors.New("the token before can still be used")
+			}
+		}
+		return err
+	})
+	r, err = w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "attic", Local: "attic", Key: b.id}))
+	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE || r.GetBrowserHostId() != id {
+		t.Fatalf("with a local token: %v, %v", r, err)
+	}
+	if got, err := w.in(b.tlsCert()); err != nil || got != id {
+		t.Errorf("the Link lets in %q, %v", got, err)
+	}
+	if _, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "attic"})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("an active host with a new token: %v", err)
+	}
+}
+
 // A local token makes its host active at the first registration, and works once.
 func TestALocalTokenWorksOnce(t *testing.T) {
 	w := newHostWorld(t)
-	tok := w.hostToken(tunnelhub.HostToken{Name: "desk", Local: "the desk"})
 	b := newBroker(t)
+	tok := w.hostToken(tunnelhub.HostToken{Name: "desk", Local: "the desk", Key: b.id})
+	// Whoever else comes first with it gets nothing, and takes nothing from the host it was made for.
+	if _, err := w.registerHost(newBroker(t), tok); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("another key with a local token: %v", err)
+	}
 	r, err := w.registerHost(b, tok)
 	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE || len(r.GetCertificate()) == 0 || len(r.GetTrustBundle()) == 0 {
 		t.Fatalf("%v, %v", r, err)
@@ -210,7 +261,8 @@ func TestALocalTokenWorksOnce(t *testing.T) {
 	if _, err := w.registerHost(newBroker(t), w.hostToken(tunnelhub.HostToken{Name: "desk"})); connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Errorf("a second host with the name: %v", err)
 	}
-	for _, bad := range []tunnelhub.HostToken{{Name: ""}, {Name: "Desk"}, {Name: "a b"}, {Name: "d", Local: strings.Repeat("m", 256)}} {
+	for _, bad := range []tunnelhub.HostToken{{Name: ""}, {Name: "Desk"}, {Name: "a b"}, {Name: "d", Local: strings.Repeat("m", 256), Key: b.id},
+		{Name: "d", Local: "desk"}, {Name: "d", Key: b.id}, {Name: "d", Local: "desk", Key: "brh_x"}} {
 		if _, err := w.hub.NewHostToken(w.ctx, w.wsp, w.owner, bad, time.Minute); kelso.CodeOf(err) != problem.InvalidInput {
 			t.Errorf("%+v: %v", bad, err)
 		}
@@ -315,6 +367,53 @@ func TestPausingAndWithdrawingAHost(t *testing.T) {
 	}
 }
 
+// A host that doesn't come back is refused for good, also with a new token for its key, and nothing changes it any more. Its
+// name is free again, and only then.
+func TestAHostThatDoesntComeBack(t *testing.T) {
+	w := newHostWorld(t)
+	b := newBroker(t)
+	id := w.enrolHost(b, "den")
+	if _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); err != nil {
+		t.Fatal(err)
+	}
+	other := newBroker(t)
+	if _, err := w.registerHost(other, w.hostToken(tunnelhub.HostToken{Name: "den"})); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("the name of a withdrawn host: %v", err)
+	}
+	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.in(b.tlsCert()); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), tunnelhub.HostGoneMessage) {
+		t.Errorf("gone, on the Link: %v", err)
+	}
+	if _, err := w.renewHost(b.tlsCert(), b.csr(t)); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), tunnelhub.HostGoneMessage) {
+		t.Errorf("gone, it renews: %v", err)
+	}
+	if _, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "den2", Local: "den", Key: b.id})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("gone, its key enrols again: %v", err)
+	}
+	for _, again := range []func() error{
+		func() error { _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); return err },
+		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
+		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); return err },
+		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.owner); return err },
+	} {
+		if err := again(); kelso.CodeOf(err) != problem.Conflict {
+			t.Errorf("a change of a host that is gone: %v", err)
+		}
+	}
+	if h := w.host(id); h.Status != tunnelhub.HostGone || h.WithdrawnBy == nil {
+		t.Errorf("record: %s by %v", h.Status, h.WithdrawnBy)
+	}
+	r, err := w.registerHost(other, w.hostToken(tunnelhub.HostToken{Name: "den", Local: "den", Key: other.id}))
+	if err != nil || r.GetBrowserHostId() == id {
+		t.Errorf("the name of a host that is gone: %v, %v", r, err)
+	}
+	if _, err := w.registerHost(newBroker(t), w.hostToken(tunnelhub.HostToken{Name: "den"})); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Errorf("the name of the new host: %v", err)
+	}
+}
+
 // A host's certificate opens the Link of its own workspace only.
 func TestAHostOfAnotherWorkspace(t *testing.T) {
 	w := newHostWorld(t)
@@ -357,7 +456,7 @@ func TestAHostComesBackAfterItsCertificateExpired(t *testing.T) {
 func TestAPersonalHostHoldsItsOwnersProfilesOnly(t *testing.T) {
 	w := newHostWorld(t)
 	b := newBroker(t)
-	r, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "mine", Owner: core.UserID(w.owner), Local: "laptop"}))
+	r, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "mine", Owner: core.UserID(w.owner), Local: "laptop", Key: b.id}))
 	if err != nil {
 		t.Fatal(err)
 	}
