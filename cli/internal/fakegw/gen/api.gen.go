@@ -21796,6 +21796,8 @@ type BeginConnectionOAuthResponseObject interface {
 }
 
 type BeginConnectionOAuth200JSONResponse struct {
+	// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+	AsksMore     *bool   `json:"asks_more,omitempty"`
 	AuthorizeUrl string  `json:"authorize_url"`
 	Broker       string  `json:"broker"`
 	ClientId     *string `json:"client_id,omitempty"`

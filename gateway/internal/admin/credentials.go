@@ -935,6 +935,10 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 	if ran != "" {
 		out.Variant = ptr(ran)
 	}
+	// The scopes kept are the default slot's.
+	if _, again := a.signedIn(c, slot); again && slot == brokerlocal.SlotDefault && missingScopes(r.GetScopes(), c.CredentialScopes) {
+		out.AsksMore = ptr(true)
+	}
 	return out, nil
 }
 

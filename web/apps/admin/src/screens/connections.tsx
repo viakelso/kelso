@@ -1466,6 +1466,8 @@ function useOAuthSignIn(id: string, label: string, access: Access | undefined, c
   const [variant, setVariant] = useState<string | undefined>(() => pendingFor(id)?.variant);
   // Set when a button elsewhere would sign in again and the present kind isn't known: the credential card opens for the choice.
   const [choosing, setChoosing] = useState(false);
+  // The begun sign-in asks for more than the present one was granted (the gateway compares them).
+  const [asksMore, setAsksMore] = useState(false);
   // The slot the last sign-in filled: undefined for the connection's own sign-in, the MCP server's own slot otherwise.
   const [slot, setSlot] = useState<string | undefined>(undefined);
   const begin = useAction(async (v?: string, s?: string) => {
@@ -1475,6 +1477,7 @@ function useOAuthSignIn(id: string, label: string, access: Access | undefined, c
     setVariant(runs);
     setSlot(s);
     setChoosing(false);
+    setAsksMore(r.asks_more === true);
     setRedirect(httpsOnly(r.authorize_url));
     const p: Pending = { connection: id, at: Date.now(), checked, ...(r.flow ? { flow: r.flow } : {}), ...(runs ? { variant: runs } : {}) };
     savePending(p);
@@ -1549,6 +1552,8 @@ function useOAuthSignIn(id: string, label: string, access: Access | undefined, c
     begin,
     again,
     choosing,
+    stopChoosing: () => setChoosing(false),
+    asksMore,
     kinds,
     runs: variant,
     variant,
@@ -1584,7 +1589,7 @@ function SignInProgress({ signIn }: { signIn: SignIn }) {
             <strong>{redirect.host}</strong>
             {t.aboutToGo(redirect.host)[2]}
           </span>
-          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} />
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} asksMore={signIn.asksMore} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}
@@ -1770,7 +1775,15 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
         ) : null}
         {c.account_id ? (
           <div>
-            <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setReplacing(!open)}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={open}
+              onClick={() => {
+                setReplacing(!open);
+                signIn.stopChoosing();
+              }}
+            >
               {open ? t.hide : t.replace}
             </Button>
           </div>

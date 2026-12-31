@@ -39,7 +39,7 @@ This will be the first public release. **There is no upgrade path from an instal
   the connection. `--scopes` takes a scope with a comma in it as it reads: `--scopes read,write` for Linear.
 - Signing in again keeps the kind of sign-in the connection has, for example the read-only one; before, it ran the
   connector's first. Another kind is a choice (the page, `--variant`), and both say which one is about to run. If kelso
-  doesn't know the present kind, it asks. In the API, `beginConnectionOAuth` without `variant` then answers
+  doesn't know the present kind, it asks. Both also say when a sign-in asks for more than was granted last time. In the API, `beginConnectionOAuth` without `variant` then answers
   `invalid_input`, and `credentials[].variant` names the kind.
 - A sign-in that comes back with a permission that only another kind asks for is refused at every service, not only for
   Slack's user tokens.
@@ -57,8 +57,8 @@ This will be the first public release. **There is no upgrade path from an instal
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
 - The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, sign in again for the connections that signed in
-  or renewed since, or return to this version. Pasted tokens aren't affected.
+  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
+  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON

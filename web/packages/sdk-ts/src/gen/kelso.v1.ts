@@ -10770,6 +10770,8 @@ export interface operations {
                         client_id?: string;
                         /** @description The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker. */
                         variant?: string;
+                        /** @description True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known. */
+                        asks_more?: boolean;
                         /** @description This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state. */
                         flow?: string;
                         /**

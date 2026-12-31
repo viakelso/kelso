@@ -191,13 +191,18 @@ func TestConnectionsOAuthKind(t *testing.T) {
 		{"instead of a token", slots("token", nil), "oauth_app", nil, "Others, with --variant: oauth_app_read"},
 		{"again", slots("oauth2", &read), read, nil, "Kind of sign-in: Read only (oauth_app_read), the one this connection has now"},
 		{"another", slots("oauth2", &read), read, []string{"--variant", "oauth_app"}, "Kind of sign-in: Read and write (oauth_app). This changes the kind: until now it is Read only (oauth_app_read)"},
+		{"asks for more", slots("oauth2", &read), "", nil, "It asks for more than was granted last time.\n"},
 		{"not known, named", slots("oauth2", nil), "", []string{"--variant", "oauth_app"}, "Kind of sign-in: Read and write (oauth_app)\n"},
 	} {
 		h.g.Connections[0].Credentials, h.g.OAuthRuns, h.g.OAuthBegins = tc.creds, tc.runs, nil
+		h.g.OAuthMore = tc.name == "asks for more"
 		r := h.run(append([]string{"connections", "oauth", "work"}, tc.args...)...)
 		says, address := strings.Index(r.err, tc.says), strings.Index(r.err, "Sign in at linear.app")
 		if r.code != 0 || says < 0 || address < says {
 			t.Errorf("%s: %d, want %q before the address:\n%s", tc.name, r.code, tc.says, r.err)
+		}
+		if strings.Contains(r.err, "more than was granted") != h.g.OAuthMore {
+			t.Errorf("%s: what it asks for, compared with last time:\n%s", tc.name, r.err)
 		}
 		if len(h.g.OAuthBegins) != 1 || (h.g.OAuthBegins[0].Variant != nil) != (len(tc.args) > 0) {
 			t.Errorf("%s: began %+v", tc.name, h.g.OAuthBegins)
@@ -210,7 +215,12 @@ func TestConnectionsOAuthKind(t *testing.T) {
 		!strings.Contains(r.err, "--variant oauth_app: ") || !strings.Contains(r.err, "--variant oauth_app_read: ") || strings.Contains(r.err, "api_key") {
 		t.Fatalf("no terminal: %d %+v %s", r.code, h.g.OAuthBegins, r.err)
 	}
-	r = h.runTTYIn("2\n", "connections", "oauth", "work")
+	// The first kind may be the one with the most rights: Enter alone chooses nothing.
+	if r = h.runTTYIn("\n\n", "connections", "oauth", "work"); r.code == 0 || len(h.g.OAuthBegins) != 0 ||
+		strings.Count(r.err, "Which one do you want?") != 3 || strings.Contains(r.err, "enter: 1") {
+		t.Fatalf("Enter alone: %d %+v %s", r.code, h.g.OAuthBegins, r.err)
+	}
+	r = h.runTTYIn("\n2\n", "connections", "oauth", "work")
 	if r.code != 0 || len(h.g.OAuthBegins) != 1 || deref(h.g.OAuthBegins[0].Variant) != read {
 		t.Fatalf("chosen: %d %+v %s", r.code, h.g.OAuthBegins, r.err)
 	}

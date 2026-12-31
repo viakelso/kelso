@@ -25,6 +25,8 @@ export interface WizardSignIn {
   /** the connector's kinds of sign-in, and the one that is about to run */
   kinds: Kinds;
   runs: string | undefined;
+  /** it asks for more than the present sign-in was granted */
+  asksMore: boolean;
   /** the kind this tab's last sign-in ran */
   variant: string | undefined;
   waiting: boolean;
@@ -246,7 +248,7 @@ function StepList({ steps, start, value }: { steps: Step[]; start: number; value
  * SignInAsks says which kind of sign-in runs, what it asks the service for and that this isn't what agents get: a sign-in asks for all
  * rights of its kind, whatever the connection's ceiling.
  */
-export function SignInAsks({ redirect, readOnly, kinds, runs }: { redirect: URL; readOnly: boolean; kinds: Kinds; runs: string | undefined }) {
+export function SignInAsks({ redirect, readOnly, kinds, runs, asksMore }: { redirect: URL; readOnly: boolean; kinds: Kinds; runs: string | undefined; asksMore: boolean }) {
   const t = useWizardText();
   const asked = askedScopes(redirect);
   const title = (id: string) => kinds.all.find((k) => k.id === id)?.title ?? id;
@@ -274,6 +276,7 @@ export function SignInAsks({ redirect, readOnly, kinds, runs }: { redirect: URL;
       ) : (
         t.asksForNothing
       )}{" "}
+      {asksMore ? `${t.asksMore} ` : null}
       {readOnly ? t.stillReadOnly : t.stillLimited}
     </span>
   );
@@ -347,7 +350,7 @@ function SignInStep({
             <strong>{redirect.host}</strong>
             {t.aboutToGo[1]}
           </span>
-          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} />
+          <SignInAsks redirect={redirect} readOnly={signIn.readOnly} kinds={signIn.kinds} runs={signIn.runs} asksMore={signIn.asksMore} />
           <span className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => signIn.go(true)}>
               {t.continueTo(redirect.host)}

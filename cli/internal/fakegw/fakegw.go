@@ -189,6 +189,7 @@ type Gateway struct {
 	OAuthPoll    func(n int) (status, result, reason string)
 	OAuthRefusal string // the broker refuses to begin, with this code
 	OAuthRuns    string // the kind the broker runs when the request names none
+	OAuthMore    bool   // the sign-in asks for more than the present one was granted
 	OAuthNoFlow  bool
 	oauthPolls   int
 	// Brokers and Groups are what the broker admin routes answer from and change.
@@ -1332,6 +1333,9 @@ func (g *Gateway) BeginConnectionOAuth(_ context.Context, req gen.BeginConnectio
 	out := gen.BeginConnectionOAuth200JSONResponse{AuthorizeUrl: u, Broker: "brk_fake"}
 	if v := cmp.Or(deref(g.OAuthBegins[len(g.OAuthBegins)-1].Variant), g.OAuthRuns); v != "" {
 		out.Variant = &v
+	}
+	if g.OAuthMore {
+		out.AsksMore = &g.OAuthMore
 	}
 	if !g.OAuthNoFlow {
 		flow, exp := "oaf_AAAAAAAAAAAAAAAAAAAAAA", time.Now().Add(10*time.Minute)

@@ -24551,6 +24551,8 @@ type BeginConnectionOAuthResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
+		// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+		AsksMore     *bool   `json:"asks_more,omitempty"`
 		AuthorizeUrl string  `json:"authorize_url"`
 		Broker       string  `json:"broker"`
 		ClientId     *string `json:"client_id,omitempty"`
@@ -24570,6 +24572,8 @@ type BeginConnectionOAuthResponse struct {
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r BeginConnectionOAuthResponse) GetJSON200() *struct {
+	// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+	AsksMore     *bool   `json:"asks_more,omitempty"`
 	AuthorizeUrl string  `json:"authorize_url"`
 	Broker       string  `json:"broker"`
 	ClientId     *string `json:"client_id,omitempty"`
@@ -38698,6 +38702,8 @@ func ParseBeginConnectionOAuthResponse(rsp *http.Response) (*BeginConnectionOAut
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
+			// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+			AsksMore     *bool   `json:"asks_more,omitempty"`
 			AuthorizeUrl string  `json:"authorize_url"`
 			Broker       string  `json:"broker"`
 			ClientId     *string `json:"client_id,omitempty"`

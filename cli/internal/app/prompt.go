@@ -28,10 +28,13 @@ type choice struct {
 // prompter asks questions. Each returns errCancelled when the person cancels or the input ends.
 type prompter interface {
 	multi(title string, opts []choice, selected []int) ([]int, error)
+	// one has the option selected chosen in advance; with noneSelected an empty answer asks again.
 	one(title string, opts []choice, selected int) (int, error)
 	text(title, def string, check func(string) error) (string, error)
 	yes(title string, def bool) (bool, error)
 }
+
+const noneSelected = -1
 
 // errCancelled ends a command a person stopped; nothing it would have changed is changed.
 var errCancelled = clierr.New("cancelled", clierr.ExitDenied, "cancelled; nothing changed", "")
@@ -176,11 +179,15 @@ func (p *plainPrompter) one(title string, opts []choice, selected int) (int, err
 			}
 			return " "
 		})
-		a, err := p.ask(fmt.Sprintf("Number (enter: %d): ", selected+1))
+		prompt := "Number: "
+		if selected != noneSelected {
+			prompt = fmt.Sprintf("Number (enter: %d): ", selected+1)
+		}
+		a, err := p.ask(prompt)
 		if err != nil {
 			return 0, err
 		}
-		if a == "" {
+		if a == "" && selected != noneSelected {
 			return selected, nil
 		}
 		got, err := numbers(a, len(opts))
@@ -271,11 +278,21 @@ func (f *formPrompter) multi(title string, opts []choice, selected []int) ([]int
 
 func (f *formPrompter) one(title string, opts []choice, selected int) (int, error) {
 	out := selected
-	options := make([]huh.Option[int], len(opts))
-	for i, o := range opts {
-		options[i] = huh.NewOption(optionLabel(o), i)
+	options := make([]huh.Option[int], 0, len(opts)+1)
+	if selected == noneSelected {
+		// The form always has its cursor on an option: this one is no answer.
+		options = append(options, huh.NewOption("(choose one)", noneSelected))
 	}
-	return out, f.run(huh.NewSelect[int]().Title(output.Clean(title)).Options(options...).Value(&out))
+	for i, o := range opts {
+		options = append(options, huh.NewOption(optionLabel(o), i))
+	}
+	err := f.run(huh.NewSelect[int]().Title(output.Clean(title)).Options(options...).Value(&out).Validate(func(i int) error {
+		if i == noneSelected {
+			return errors.New("choose one of the options")
+		}
+		return nil
+	}))
+	return out, err
 }
 
 func (f *formPrompter) text(title, def string, check func(string) error) (string, error) {

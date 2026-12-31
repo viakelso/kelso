@@ -618,6 +618,7 @@ test("signing in again keeps the kind the connection has, and another kind is a 
   await confirmStepUp(page, "Connect an account with OAuth");
   const asks = page.getByTestId("sign-in-asks");
   await expect(asks).toContainText("read only, the one this connection has now.");
+  await expect(asks).not.toContainText("more than was granted");
   await expect(asks).toContainText("kelso lets this connection only read, until its broker's operator allows more.");
 
   await page.getByRole("radio", { name: "Sign in with your own Linear OAuth application", exact: true }).check({ force: true });
@@ -625,6 +626,7 @@ test("signing in again keeps the kind the connection has, and another kind is a 
   await page.getByRole("button", { name: "Sign in again" }).click();
   await confirmStepUp(page, "Connect an account with OAuth");
   await expect(asks).toContainText("this changes the kind; until now it is");
+  await expect(asks).toContainText("That is more than was granted last time.");
   const { log } = await mockLog();
   const asked = log.filter((e) => e.path.endsWith("/oauth") && e.method === "POST").map((e) => (JSON.parse(e.requestBody ?? "{}") as { variant?: string }).variant);
   expect(asked).toEqual(["oauth_app_read", "oauth_app"]);
@@ -634,7 +636,7 @@ test("when the kind of the present sign-in isn't known, signing in again waits f
   const inbox = "con_gmailgmailgmailgmailgmail";
   await go(page, "/connections");
   await page.evaluate(async (id) => {
-    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", status: "active", account_id: "1", account_label: "alex", app_client_id: "goog.mock", credentials: [{ slot: "default", kind: "oauth2" }] }) });
   }, inbox);
   await go(page, `/connections/${inbox}`);
   const card = page.getByTestId("connection-refresh");
@@ -648,6 +650,12 @@ test("when the kind of the present sign-in isn't known, signing in again waits f
   const start = page.getByTestId("wizard-test").getByRole("button", { name: /^(Sign in again|Test the sign-in)$/ });
   await expect(start).toBeDisabled();
   await axe(page, "setup wizard, unknown kind");
+  // Hide ends the choice, and the button that opened the card opens it again.
+  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(wizard).toHaveCount(0);
+  await card.getByRole("button", { name: "Sign in again" }).click();
+  await step(page, 3);
+  await expect(start).toBeDisabled();
   await wizard.getByRole("radio").nth(1).check({ force: true });
   await expect(start).toBeEnabled();
   const { log } = await mockLog();

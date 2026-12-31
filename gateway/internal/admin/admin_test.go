@@ -2414,6 +2414,17 @@ func TestOAuthKind(t *testing.T) {
 		t.Fatalf("the connection doesn't show the kind: %+v", l)
 	}
 
+	// The fake broker's sign-ins ask for repo, read:org and openid.
+	for granted, more := range map[string]bool{"NULL": false, "'{repo}'": true, "'{}'": true, "'{repo,read:org}'": false, "'{\"read:org,repo\",api}'": false} {
+		if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"seed.sql": {Data: []byte("-- +goose Up\nUPDATE connections SET credential_scopes = " +
+			granted + " WHERE id = '" + c.Id + "';\n")}}); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := begin(""); err != nil || (r.AsksMore != nil) != more {
+			t.Fatalf("granted %s last time: asks_more %v, %v", granted, r.AsksMore, err)
+		}
+	}
+
 	plan, err := w.admin.GetConnectionRefresh(w.as(), gen.GetConnectionRefreshRequestObject{Connection: "work"})
 	if err != nil {
 		t.Fatal(err)

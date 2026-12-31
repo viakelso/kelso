@@ -395,7 +395,7 @@ export class Api {
     this.data<Schemas["CredentialMetadata"]>("putConnectionCredential", { params: { connection }, body: j(b), stepUp });
   /** slot signs in to another credential slot than the default: the connector's own MCP server's (Connection.mcp_sign_in_slot). */
   beginConnectionOAuth = (connection: string, stepUp: StepUpSigner, scopes?: string[], variant?: string, slot?: string) =>
-    this.data<{ authorize_url: string; broker: string; client_id?: string; variant?: string; flow?: string; expires_at?: string }>("beginConnectionOAuth", { params: { connection }, stepUp, body: j({ ...(scopes ? { scopes } : {}), ...(variant ? { variant } : {}), ...(slot ? { slot } : {}) }) });
+    this.data<{ authorize_url: string; broker: string; client_id?: string; variant?: string; asks_more?: boolean; flow?: string; expires_at?: string }>("beginConnectionOAuth", { params: { connection }, stepUp, body: j({ ...(scopes ? { scopes } : {}), ...(variant ? { variant } : {}), ...(slot ? { slot } : {}) }) });
   /** getConnectionOAuthFlow: how a sign-in this principal began ended (beginConnectionOAuth's flow). */
   getConnectionOAuthFlow = (connection: string, flow: string) => this.data<Schemas["OAuthFlowStatus"]>("getConnectionOAuthFlow", { params: { connection, flow } });
   /** The connections' health view: one report per visible connection, each issue with its fix. Reading probes nothing. */

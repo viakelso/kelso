@@ -147,6 +147,9 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 		inv.note("%s", l)
 	}
 	inv.note("%s", signInAsks(u, before, slot))
+	if r.JSON200.AsksMore != nil && *r.JSON200.AsksMore {
+		inv.note("It asks for more than was granted last time.")
+	}
 	inv.note("Sign in at %s to connect %s (%s). The service sends its answer to the gateway; this command waits for it.\n  %s",
 		u.Hostname(), output.Clean(before.Label), id, link)
 	if !known {
@@ -489,7 +492,7 @@ func signInKinds(c *api.Connection, slot string) (kinds []signInKind, present st
 }
 
 // askKind asks which kind to sign in with when the present one isn't known: another could allow more than the person
-// chose before. Without a terminal it names the option instead.
+// chose before, so none is chosen in advance. Without a terminal it names the option instead.
 func (inv *invocation) askKind(ctx context.Context, c *api.Connection, kinds []signInKind) (string, error) {
 	why := "kelso doesn't know which kind of sign-in " + output.Clean(c.Label) + " has now"
 	p := inv.prompterFor(ctx, false)
@@ -504,7 +507,7 @@ func (inv *invocation) askKind(ctx context.Context, c *api.Connection, kinds []s
 	for i, k := range kinds {
 		opts[i] = choice{label: k.id, detail: k.title}
 	}
-	i, err := p.one(why+". Which one do you want?", opts, 0)
+	i, err := p.one(why+". Which one do you want?", opts, noneSelected)
 	if err != nil {
 		return "", err
 	}

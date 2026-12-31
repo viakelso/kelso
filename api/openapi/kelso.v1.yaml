@@ -3260,6 +3260,11 @@ paths:
                     description: >-
                       The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own
                       sign-in and from an older broker.
+                  asks_more:
+                    type: boolean
+                    description: >-
+                      True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise,
+                      and when the present one's scopes aren't known.
                   flow:
                     type: string
                     pattern: "^oaf_[A-Za-z0-9_-]{22}$"

@@ -410,6 +410,7 @@ const wizardEn = {
   testSignIn: "Test the sign-in",
   passkeyThen: (service: string) => `You confirm with your passkey, then sign in at ${service} in a new window.`,
   asksFor: "It asks for: ",
+  asksMore: "That is more than was granted last time.",
   asksForNothing: "It names no permissions: the service decides what it grants.",
   stillReadOnly: "Whatever it grants, kelso lets this connection only read, until its broker's operator allows more.",
   stillLimited: "Whatever it grants, kelso still limits this connection to its ceiling and your permission settings.",
