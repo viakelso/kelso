@@ -570,25 +570,48 @@ An access is what a person gave: the consent to an app, or a sign-in on a device
 
 | | Default | Operator | Workspace |
 |---|---|---|---|
-| ends after a time without use | 30 days | shorter (at least 1 day), longer or never | only stricter than the operator's |
+| ends after a time without use | 30 days; a person can lift it for one app or device | shorter (at least 1 day), longer or never | only stricter than the operator's |
 | absolute end, counted from the consent or the sign-in | none | any | only stricter than the operator's |
 
 Whoever doesn't want an unused access to end sets one line in `gateway.env` and restarts: `KELSO_ACCESS_IDLE_MAX='never'`.
-It holds for apps and for people's own sign-ins.
+It holds for apps and for people's own sign-ins. A stricter limit of a workspace stays.
 
 - **What counts** is what kelso carried out for the app: a request that was sent, an approved call when it runs, an
   authorized read of an existing subscription's events (also an empty one), an open event stream, a round of a watch it
-  holds, a delivery that was accepted. Renewals, exchanges, refused requests, dry runs, `GET /v1/me`, the state of
-  connections and lists don't count.
-- **Whose use:** the first token, the exchanged ones and the app's agents count for the app's access. A person's agents don't
-  count for the person's sign-in (still open).
-- **Enforced** at each request, exchange and renewal, from the smaller of the two limits as they are then. A tightened limit
-  ends accesses at once. A loosened one brings none back.
-- **Recorded** at most once a day for each access, or once in a thirtieth of a shorter limit. The access ends later by that
-  much, never earlier.
+  holds, a delivery that was accepted, a decision of an approval accepted as new, a change inside kelso that took effect, a
+  read of one approval, file or stored result. Renewals, exchanges, refused requests, failed and repeated decisions, dry
+  runs, `GET /v1/me`, the state of connections and all lists don't count.
+- **Whose use:** the first token, the exchanged ones and the app's agents count for the app's access. A person's agents count
+  for the person's sign-in (still open, the owner decides). `kelso logout --keep-agents` ends the person's own part of a
+  sign-in: it can then only renew the agents it has.
+- **The end** is worked out in one place, for the check, a dry run and everything shown:
+
+  ```text
+  end      = min(last_use + lag + idle_limit, consented_at + absolute_limit)
+  new use:   recorded when now > last_use + min(lag, lag_now);   then last_use = now, lag = lag_now
+  lag_now  = min(1 day, idle_limit / 30)
+  ```
+
+  The limits are those that hold now; `lag` is the one stored with `last_use`. A limit that is "never" or not set drops out,
+  and `lag_now` is then one day. Example: recorded at hour 0 under 30 days (lag 24 hours), used at hour 23, tightened to one
+  day at hour 25. The end is hour 48, not hour 24.
+- **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, on the page and
+  through their notification channel. "Keep" counts as a use; "Keep until I end it" lifts the default for that app or device.
+- **Enforced** at each request, exchange and renewal. A tightened limit ends accesses at once. A loosened one brings none
+  back: what had ended under the old limit is marked first.
 - **Ended** means what revoking means: the tokens, the agents and what waits under the access end with it. Its entry stays,
-  with the time and the reason (`authorization_inactive`, `authorization_expired`).
+  with the time and the reason (`authorization_inactive`, `authorization_expired`). A new consent begins a new access.
 - A change of an app's key that is marked as compromised ends all accesses of the app, as disabling it does.
+
+Tests that the build has to bring:
+
+- the example above, and each limit changed in both directions between a use and its check;
+- an app that only shows approvals, one that only decides them, and one that only asks for lists: the third ends;
+- a person's work through an agent alone, and the same after `kelso logout --keep-agents`;
+- the update: a first token that ran out with a living exchanged one, a consent with nothing living, a second start, and a new
+  consent or a looser limit, which revive no old token;
+- "never" by the operator with a stricter workspace;
+- the notice comes once, and neither an app nor an agent can choose "Keep".
 
 ## Scopes
 
