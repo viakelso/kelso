@@ -1259,7 +1259,8 @@ flowchart LR
   and a GraphQL endpoint when it declares `graphql:`. A raw request on a connection whose connector has no raw tier
   answers `400 invalid_input` ("the connector has no raw tier"), and a GraphQL request without `graphql:` "the
   connector has no GraphQL endpoint".
-- `POST /v1/connections/{conn}/http` with scope `http:raw`: the request is the JSON body
+- `POST /v1/connections/{conn}/http` with scope `http:raw`, and `ops:write` for a request
+  that isn't recognised as a read: the request is the JSON body
   `{method, path, query, headers, body, body_base64, content_type}`, not the route's own method and path: one route
   carries every method, and the request is stored for an approval as it was sent. A JSON `body` is sent as
   `application/json`; a string with its `content_type`; `body_base64` (standard base64) carries a body that isn't
@@ -1304,7 +1305,8 @@ flowchart LR
   segment is also made safe on its own. A held raw request shows the approver the request line and body as sent, and
   runs as that one request; it is classified again before it runs, and a class or a request (its hash, the
   statement's `rh`) that changed since is a conflict.
-- **GraphQL** (`POST /v1/connections/{conn}/graphql`, scope `graphql:raw`, body
+- **GraphQL** (`POST /v1/connections/{conn}/graphql`, scope `graphql:raw`, and `ops:write` for a document
+  the broker doesn't count as a read, body
   `{query, operation_name, variables}`): parsed without a schema. Refused: parse errors, several operations without
   `operation_name`, two operations of one name, subscriptions (a batch can't be expressed). Root fields are resolved
   through fragments, aliases don't hide them, and `@skip`/`@include` fields count as present. A query the manifest

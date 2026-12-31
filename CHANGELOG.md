@@ -218,6 +218,11 @@ This will be the first public release. **There is no upgrade path from an instal
   Or export the log first, with `kelso-gateway admin audit-export`.
   The update also adds an index to the log. Until it is built, which took under a second for a million entries on a fast
   disk, nothing can be written to the log, and calls wait. With a large log or a slow disk, update at a quiet time.
+- **A login without `ops:write` only reads, through the raw doors too.** A raw HTTP or GraphQL request that kelso doesn't
+  recognise as a read now needs `ops:write` beside `http:raw` or `graphql:raw`, whatever the policy and the connection
+  allow; the answer is `insufficient_scope` and starts with `ops:write`. A login that has only the raw scope keeps
+  reading; to change things it has to be made again with `ops:write`. A request of such a login that is still waiting
+  for approval ends as failed and says why.
 
 ### People and apps
 

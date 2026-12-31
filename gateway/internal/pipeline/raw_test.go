@@ -36,7 +36,7 @@ func (o *ownerPatterns) Patterns(context.Context, core.WorkspaceID, core.Connect
 
 func (w *world) raw(tier core.Tier, in reach.Input, scopes ...string) (pipeline.CallResponse, error) {
 	if scopes == nil {
-		scopes = []string{core.ScopeHTTPRaw, core.ScopeGraphQLRaw}
+		scopes = []string{core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw}
 	}
 	return w.p.CallRaw(context.Background(), pipeline.RawCallRequest{Principal: w.principal(scopes...),
 		Connection: "work-github", Tier: tier, Input: in})
@@ -251,6 +251,39 @@ func TestRawNeedsTheTierScope(t *testing.T) {
 	}
 	if len(w.router.Requests) != 0 {
 		t.Fatal("sent")
+	}
+}
+
+// A login without ops:write only reads through the raw doors, however loose the policy is: a request that isn't
+// recognised as a read is refused before it is sent, a dry run and one that would only be held too.
+func TestRawWriteNeedsTheWriteScope(t *testing.T) {
+	post := reach.Input{Method: "POST", Path: "/repos/acme/api/issues", Body: []byte(`{"title":"t"}`), ContentType: "application/json"}
+	mutation := reach.Input{GraphQL: "mutation { addStar(input: {}) { clientMutationId } }"}
+	beside := reach.Input{GraphQL: "query A { viewer { login } } mutation B { addStar(input: {}) { clientMutationId } }", OperationName: "A"}
+	for name, c := range map[string]struct {
+		tier core.Tier
+		in   reach.Input
+	}{
+		"a route's write": {core.TierHTTP, post},
+		"an unknown write": {core.TierHTTP, reach.Input{Method: "POST", Path: "/repos/acme/api/dispatches", Body: []byte(`{}`),
+			ContentType: "application/json"}},
+		"a mutation":              {core.TierGraphQL, mutation},
+		"a query with a mutation": {core.TierGraphQL, beside}, // the broker counts the document as a write
+	} {
+		for _, loose := range []bool{true, false} {
+			w := newWorld(t)
+			w.router.Func = okJSON(`{"number":1,"data":{}}`)
+			if loose {
+				w.policy.Func = allowAll
+			}
+			resp, err := w.raw(c.tier, c.in, core.ScopeOpsRead, core.ScopeHTTPRaw, core.ScopeGraphQLRaw)
+			if kelso.CodeOf(err) != problem.InsufficientScope || resp.Approval != nil || len(w.router.Requests) != 0 {
+				t.Errorf("%s, everything allowed %v: %q %v, %d requests sent", name, loose, resp.Status, err, len(w.router.Requests))
+			}
+			if _, err = w.raw(c.tier, c.in, core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw); err != nil {
+				t.Errorf("%s with ops:write, everything allowed %v: %v", name, loose, err)
+			}
+		}
 	}
 }
 
