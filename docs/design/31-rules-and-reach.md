@@ -387,6 +387,41 @@ read. The review and pins above are what the broker checks on every call; it kee
 Numbers in a tool's arguments go out as written, and an integer beyond 2^53 is refused (`invalid_input`, send it as a
 string), because the arguments hash is RFC 8785.
 
+### MCP servers with and without sessions
+
+The broker speaks the MCP versions 2025-03-26 to 2025-11-25, which open a session, and 2026-07-28, which has none. It finds
+out which with each action and there is nothing to set:
+
+- **It opens a session first.** A server that has them gets the same requests as before the new version. Only when a
+  server refuses `initialize` with a 400, a 404 or a JSON-RPC error does the broker ask `server/discover`; a server that
+  answers with 2026-07-28 is used without a session, and for any other its first refusal stands. The specification suggests
+  trying the new version first. That would send every older server a request it doesn't know, and a server that speaks both
+  works either way. The broker keeps no record of the answer, so a changed server needs no reset; a server without
+  sessions gets one request per action that it refuses.
+- **Without a session** every request names its version, the client and what it can do in `_meta`, and repeats version,
+  method and tool in headers, as well as the arguments the tool's definition marks with `x-mcp-header`. A tool whose marks
+  break the specification's rules isn't listed, and the broker's log names it. The marks are part of the definition hash.
+- **Everything else is the same code:** the fence and address checks, the credential, the limits, the listing before each call
+  with the check of the pin, and the leak scan.
+- **A lost or unreadable answer** to a call that may write is `unknown_outcome`, and the call isn't sent again. The new
+  version has no way to pick up a broken stream.
+
+**A question from the server.** In 2026-07-28 a server can answer a call with `input_required`: a question for the person, in
+a form or on a page of its own. kelso doesn't answer it. The call ends as `tool_error` with
+`{"input_required": {"questions": [{method, mode, message}]}}`, a member only the broker writes. The message is screened
+and always delimited as untrusted; it is the only text of the server's that is passed on. `method` and `mode` are words of the
+broker's own, `unsupported` for a request that is no question to the person. The address of a page and the server's
+`requestState` stay at the broker, since an agent could use them to answer in the person's place. The broker tells servers
+only what it can do, so it doesn't announce that it takes questions. A server that keeps to the specification then asks
+none: it finishes without asking or refuses the call with an error of its own.
+
+**Proposed, not built:** the question becomes an approval of its own kind, bound to the held call (tool, definition hash,
+arguments hash) and to a digest of the question. The broker keeps `requestState` sealed for a short time and gives the
+gateway a handle, and from then on it tells servers that it takes questions. The approval page shows the service's words as such, with the form's fields or the page's host; a person
+who may approve the call answers there with a passkey, never an agent, a rule or a standing permission. The broker then
+sends the call once more with that answer, under a new grant that names the digest; a further question starts over, up to
+a small number of rounds. A form that asks for a secret is refused.
+
 ## Staged sign-in flows
 
 Some services take no API token: a login and password give a session token that expires and is refreshed, sometimes

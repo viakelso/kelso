@@ -53,7 +53,7 @@ func TestRawRequestsFlow(t *testing.T) {
 	cli := w.newCLI("raw-cli")
 	cli.login(b, "--scope", "ops:read ops:write catalog:read approvals:wait http:raw graphql:raw")
 	ag, _ := cli.newAgent("raw-agent", "--connections", "github", "--ttl", "1h", "--resource", "api",
-		"--scope", "approvals:wait http:raw graphql:raw")
+		"--scope", "ops:write approvals:wait http:raw graphql:raw")
 	raw := func(tier string, body any) resp {
 		t.Helper()
 		return callWith(w, ag.c, "POST", "/v1/connections/"+url.PathEscape("github")+"/"+tier, body, nil)
@@ -159,7 +159,7 @@ func TestNewConnectionsMayChangeThings(t *testing.T) {
 	cli := w.newCLI("cli")
 	cli.login(b, "--scope", "ops:read ops:write catalog:read approvals:wait http:raw")
 	ag, _ := cli.newAgent("agent", "--connections", "github", "--ttl", "1h", "--resource", "api",
-		"--scope", "approvals:wait http:raw")
+		"--scope", "ops:write approvals:wait http:raw")
 	issues := "/repos/" + fakes.GitHubOrg + "/" + fakes.GitHubRepo + "/issues"
 	writes := w.countRequests(fakes.HostGitHubAPI, "POST", issues)
 	r := callWith(w, ag.c, "POST", "/v1/connections/github/http",
@@ -216,7 +216,7 @@ func TestRawTiersSlackGoogle(t *testing.T) {
 	cli := w.newCLI("raw-cli")
 	cli.login(b, "--scope", "ops:read ops:write catalog:read approvals:wait http:raw graphql:raw")
 	ag, _ := cli.newAgent("raw-agent", "--connections", "slack,gmail", "--ttl", "1h", "--resource", "api",
-		"--scope", "approvals:wait http:raw")
+		"--scope", "ops:write approvals:wait http:raw")
 	raw := func(con string, body any) resp {
 		t.Helper()
 		return callWith(w, ag.c, "POST", "/v1/connections/"+url.PathEscape(con)+"/http", body, nil)

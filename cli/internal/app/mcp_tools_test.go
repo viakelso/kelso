@@ -153,6 +153,21 @@ func TestMCPCallToolErrorExitsNonZero(t *testing.T) {
 	}
 }
 
+// A question of the service's tool exits non-zero and says that nobody answered it.
+func TestMCPCallQuestionExitsNonZero(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withGitHubAccount(h)
+	h.g.MCPResult = func(gen.CallMCPToolRequestObject) gen.CallMCPToolResponseObject {
+		var data any = map[string]any{"input_required": map[string]any{"questions": []any{map[string]any{"message": "Go on?"}}}}
+		return gen.CallMCPTool200JSONResponse(gen.CallResult{Call: "call_x", Status: gen.CallResultStatusToolError, Data: &data})
+	}
+	r := h.run("mcp", "call", "github", "get_me", "--json")
+	if r.code == 0 || !strings.Contains(r.out, "Go on?") || !strings.Contains(r.err, "kelso sent no answer") {
+		t.Fatalf("exit %d, out %q, err %q", r.code, r.out, r.err)
+	}
+}
+
 // The screening note counts what kelso changed: a field only marked as the service's text (injection base) is no
 // "filtered" value.
 func TestScreeningNoteCountsWhatChanged(t *testing.T) {

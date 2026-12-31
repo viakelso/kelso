@@ -253,7 +253,7 @@ const (
 	StatusDryRun           = "dry_run"
 	StatusApprovalRequired = "approval_required"
 	// StatusToolError is a vendor MCP tool call that ran and that the server answered with isError: true (the
-	// tool failed, 31 Custom MCP servers). Its answer is the data, screened like any; the call is not a success.
+	// tool failed, 31 Custom MCP servers) or with a question (MCPToolAsked). Its answer is the data, screened like any; the call is not a success.
 	StatusToolError = "tool_error"
 )
 

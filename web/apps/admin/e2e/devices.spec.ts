@@ -112,6 +112,17 @@ test("devices shows when this browser's session ends and what a copied profile c
   await expect(card.getByRole("button", { name: "Sign out everywhere" })).toBeVisible();
 });
 
+test("raw calls without the right to change things are named as reading only", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  const note = page.getByText("Reading only: without");
+  await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).check();
+  await expect(note).toBeHidden();
+  await page.getByRole("checkbox", { name: /^Change things through connections/ }).uncheck();
+  await expect(note).toBeVisible();
+  await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).uncheck();
+  await expect(note).toBeHidden();
+});
+
 test("an agent login is made with a passkey and shown once, as a file to import", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Review bot");

@@ -1033,7 +1033,7 @@ Done once, in the migration, and not again at a later start:
 | Scope | Allows |
 |---|---|
 | `ops:read`, `ops:write` | calling read or write ops (policy still decides per op), and with either, looking up the caller's own Idempotency-Key of a call ([13](13-public-api-and-integrations.md#looking-up-a-key)); a write whose op declares reads needs `ops:read` too ([09](09-connectors.md#declared-reads)) |
-| `http:raw`, `graphql:raw` | the raw doors; never implied by any other scope |
+| `http:raw`, `graphql:raw` | the raw doors; never implied by any other scope. Alone they only read: a raw request that isn't recognised as a read needs `ops:write` too, when it is sent and again when it runs after an approval. So a looser policy or a higher ceiling never turns a login that reads into one that writes |
 | `catalog:read` | listing visible connections and ops |
 | `approvals:wait` | waiting on approvals the chain requested |
 | `approvals:decide` | deciding approvals (needs level `reviewer` or a user session; an app's standard family holds it only while the app's `signed_approval_decisions` is on, and decides only with a decision the app signed, [35](35-client-approvals.md)) |

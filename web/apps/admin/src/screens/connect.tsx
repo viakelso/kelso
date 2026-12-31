@@ -279,6 +279,11 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </span>
               </label>
             ))}
+            {!scopes.includes("ops:write") && scopes.some((s) => s === "http:raw" || s === "graphql:raw") ? (
+              <p className="mt-1 text-sm" role="status">
+                Reading only: without “{scopeInfo["ops:write"]?.title}”, raw calls that change something are refused, whatever the policy allows.
+              </p>
+            ) : null}
             <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
