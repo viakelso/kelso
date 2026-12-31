@@ -40,8 +40,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 8. **An authorization ends in a fixed order:** mark, fence, drafts, then erasing and, beside it, revoking and
    destroying, then the outcome. Nothing can use the credential from the start. If revoking fails, the broker keeps it
    for that purpose only and tries for up to 7 days, unless the person has it destroyed at once. A failed ending is
-   shown as one; deleting doesn't prevent it, erasing doesn't wait for it, and it never ends a newer authorization.
-   This replaces what design 37 said about revoking.
+   shown as one; deleting doesn't prevent it, erasing doesn't wait for it, and kelso sends no further try once a newer
+   authorization is stored. This replaces what design 37 said about revoking.
 9. **Only operational data that may be kept stays afterwards.** Content from the service goes. How is a design of its
    own.
 10. **Several authorizations for one account are possible.** Its limit belongs to the account, so a further connection
@@ -56,6 +56,10 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - One connection can serve the workspace's people and several products of one app. Each takes one sign-in, once. A
   product's own app takes a further connection, within the account's limit.
 - Consumers of one credential share its fate: if the service ends it, it ends for all of them.
+- **The first version is smaller:** one active consent for each connection, one connection for each account, and a
+  list of apps that the operator writes by hand. What is stored fits the rest from the start. What is left out is
+  refused with a reason.
+- A withdrawn consent stays recorded with the connection. An empty list would mean "from before".
 - A consumer whose consent has fewer scopes than the credential can't send raw requests or use MCP tools on it.
 - On a hosted install a pasted token whose app can't be determined needs an owner's statement for a bound use. kelso
   can't check it.
@@ -67,6 +71,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - A person's own agent can't use kelso's shared app for Slack or for the scopes Google restricts until that is cleared.
 - **Accepted:** while the service can't be reached, a sealed credential that nobody can use for calls lives some days
   longer. After that the authorization may still stand there, and the page says so, with the way to end it by hand.
+- **Accepted:** a try to end an old authorization whose answer was lost may still be carried out by the service and
+  end a newer one. The person is warned before, sees the possible cause, and signs in again.
 
 ## Alternatives considered
 
