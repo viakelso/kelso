@@ -274,8 +274,8 @@ export function changeSetRoutes(cs: ChangeSetWorld, route: Route, agents: () => 
     if (v.status !== "applied" && v.status !== "failed" && v.status !== "ended") throw new MockError(409, "conflict", "nothing to undo");
     if (v.policy_changes_by_others?.length && !(c.body as S["ChangeSetUndo"] | undefined)?.undo_others) throw new MockError(409, "change_set_stale", "nothing was undone: the policy was also changed outside setup mode, and the undo goes back to the policy from before it");
     for (const it of v.items) if (it.status === "applied" && it.undo !== "manual") it.status = "undone";
-    // As the gateway: undone only when nothing is still applied, pending or unfinished (left to undo by hand).
-    if (v.items.every((it) => it.status !== "applied" && it.status !== "pending" && it.problem_detail !== unfinishedLog)) v.status = "undone";
+    // As the gateway: undone only when nothing is still applied, pending, unfinished (left to undo by hand) or held.
+    if (v.items.every((it) => it.status !== "applied" && it.status !== "pending" && it.problem_detail !== unfinishedLog && !it.problem_detail?.startsWith("held for approval "))) v.status = "undone";
     return v;
   });
 

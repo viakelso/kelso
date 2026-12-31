@@ -188,7 +188,10 @@ export function ChangeSetDetail({ id }: { id: string }) {
   const reasons = v.items.flatMap((it) => (it.diff.loosens ? (it.diff.reasons?.length ? it.diff.reasons : [it.diff.summary]) : []));
   const ticked = v.items.length - unticked.size;
   const stale = confirm.error instanceof ApiError && confirm.error.code === "change_set_stale";
-  const undoable = v.status === "applied" || v.status === "failed" || v.status === "ended";
+  // What Undo all covers, as the gateway sees it: offered for nothing, it would take a passkey and then be refused.
+  const undoable =
+    (v.status === "applied" || v.status === "failed" || v.status === "ended") &&
+    v.items.some((it) => it.status === "applied" || (v.kind === "setup_mode" && it.status === "pending"));
   const failedAt = v.items.find((it) => it.status === "failed");
   return (
     <Lang lang={lang} testid="change-set-page">

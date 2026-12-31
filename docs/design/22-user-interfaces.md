@@ -298,7 +298,7 @@ fields), a "loosens" tag and an **Include** box. **Confirm with passkey** applie
 boxes unticked it reads "Confirm N of M" and first narrows the set (a new set replaces it), then the touch confirms
 the narrowed one. **Deny** asks once and needs no touch. After applying, broker join tokens are shown once, here
 only, and **To finish** lists the steps the touch can't cover (credentials, OAuth sign-ins, broker-host commands).
-An applied set offers **Undo all** (and **Undo** per change) with a passkey; changes that can't be reversed say
+A set offers **Undo all** (and **Undo** per change) with a passkey while one of its changes is applied; changes that can't be reversed say
 "undo by hand". A set confirmed over a newer policy fails and asks the agent to propose again.
 
 **Setup mode** is turned on at `/setup-mode`: an agent picker (the person's signed-in agents), a 15, 30 or 60 minute

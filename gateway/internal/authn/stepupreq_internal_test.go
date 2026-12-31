@@ -312,6 +312,12 @@ func TestStepUpFieldsShownWhole(t *testing.T) {
 	if !strings.Contains(summary, "…") || !slices.Contains(lines, "redirect_uri, in full: "+long) {
 		t.Fatalf("summary %s, lines %q", summary, lines)
 	}
+	// Positions are shown as a person counts them, with what the request says.
+	_, lines, _ = describe(core.StepUpRequest{Method: "POST", Route: "/v1/admin/change-sets/{id}/undo",
+		Params: map[string]string{"id": "chs_x"}, Body: json.RawMessage(`{"items":[0,2]}`)})
+	if want := []string{"items: number 1 (0 in the request, which counts from 0)", "items: number 3 (2 in the request, which counts from 0)"}; !slices.Equal(lines, want) {
+		t.Fatalf("positions %q", lines)
+	}
 	// An empty list is shown as such, with no lines.
 	summary, lines, _ = describe(core.StepUpRequest{Method: "POST", Route: "/v1/admin/connections/{connection}/oauth",
 		Params: map[string]string{"connection": "con_x"}, Body: json.RawMessage(`{"scopes":[]}`)})

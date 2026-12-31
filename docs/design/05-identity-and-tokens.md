@@ -82,7 +82,8 @@ that manages workspaces ([37](37-managed-workspaces.md)) can't carry the stateme
   adding passkeys or approvers. Narrowing needs only a session. **What the person confirms names every widening**:
   the gateway writes the statement shown and signed, the route's summary with each listed body field, and below it
   detail lines, each shown whole. A field that carries a list (scopes, grants, redirect URIs, connections,
-  resources, members, rules) is counted in the summary and listed item by item; a value too long for the summary is
+  resources, members, rules) is counted in the summary and listed item by item, one that carries positions
+  (`x-kelso-step-up.numbered`: a change set's items) with the numbers a person sees, from 1; a value too long for the summary is
   cut there and shown whole below. Then what only the gateway's state says: where each credential of a connection
   created, adopted or refreshed is sent (slot by slot), every loosening of a policy activation, the permission
   settings or an owner's entry of their personal connection. Every other field the body sets is listed below too,

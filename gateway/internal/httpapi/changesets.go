@@ -1171,7 +1171,7 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 // (the items after it build on the policy it would leave); approved, the change runs then, as the approval's own.
 func heldItem(body []byte, ref string) changeset.ItemResult {
 	return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(problem.Conflict), Ref: ref,
-		Detail: "held for approval " + heldID(body) + ": a second owner or admin decides it, and it is made once " +
+		Detail: changeset.HeldPrefix + heldID(body) + ": a second owner or admin decides it, and it is made once " +
 			"approved; the set stops here"}
 }
 
@@ -1460,7 +1460,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		return nil, err
 	}
 	if len(items) == 0 {
-		return nil, kelso.New(problem.Conflict, "nothing to undo: none of these changes is applied")
+		return nil, kelso.New(problem.Conflict, "nothing to undo: Undo all covers none of these changes. The text of each one says how it stands")
 	}
 	policy := v.MovedPolicy() && slices.ContainsFunc(items, changeset.Item.MovesPolicy)
 	var before policyBefore

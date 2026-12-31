@@ -595,9 +595,10 @@ func TestSetupModeHeldChangeIsNotApplied(t *testing.T) {
 					t.Fatalf("undo: %d %s", r.code, r.body)
 				} else if !other {
 					wantProblem(t, r, http.StatusConflict, problem.Conflict)
-					if s := c.set(m.ChangeSet).Status; s != "ended" {
-						t.Fatalf("with nothing undone the set is %s", s)
-					}
+				}
+				// Shown as undone, the set would say that nothing of it holds.
+				if s := c.set(m.ChangeSet).Status; s != "ended" {
+					t.Fatalf("with its held change in force the set is %s", s)
 				}
 				held()
 				if now().Shortcut != "full-access" || now().Version != left {

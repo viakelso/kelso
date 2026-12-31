@@ -2555,6 +2555,7 @@ paths:
       x-kelso-step-up:
         summary: "Undo change set {id}"
         fields: [items, undo_others]
+        numbered: [items]
       x-kelso-cli: kelso admin change-sets undo
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
