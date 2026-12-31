@@ -551,9 +551,10 @@ func ApprovePending(ctx context.Context, q *store.Queries, wsp core.WorkspaceID,
 }
 
 // ApprovedWith reports whether broker id of wsp is active in group with exactly this SAS: approved before, so that
-// approving it again changes nothing.
+// approving it again changes nothing. It holds the broker's row for the rest of q's transaction: an approval running at
+// the same time is over by then, or waits, so a false can't turn into "not pending" in ApprovePending.
 func ApprovedWith(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id, code, group string) (bool, error) {
-	b, err := brokerOf(ctx, q, wsp, id, false)
+	b, err := brokerOf(ctx, q, wsp, id, true)
 	if err != nil {
 		return false, err
 	}
