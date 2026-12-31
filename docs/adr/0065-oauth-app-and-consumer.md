@@ -72,7 +72,8 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
 - **Accepted:** while the service can't be reached, a sealed credential that nobody can use for calls lives some days
   longer. After that the authorization may still stand there, and the page says so, with the way to end it by hand.
 - **Accepted:** a try to end an old authorization whose answer was lost may still be carried out by the service and
-  end a newer one. The person is warned before, sees the possible cause, and signs in again.
+  end a newer one. The person is warned before the sign-in, or after it when the account is only then found in another
+  workspace of the pool, sees the possible cause, and signs in again.
 
 ## Alternatives considered
 

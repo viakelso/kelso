@@ -599,7 +599,8 @@ Tests that decide:
 - "Destroy it now", the end of the time and "already gone" each destroy the credential, and only the last gives
   `ended`. An expired access token doesn't.
 - Content is erased while the service doesn't answer.
-- A credential replaced while its predecessor ends stays as it is.
+- A credential is replaced while its predecessor ends: kelso sends no further try and doesn't replace or destroy the new
+  credential.
 - A new sign-in to the same authorization is stored between two tries, during one, in another workspace of the pool, and
   before a restore: the fake service receives no try that was sent after that.
 - The fake service holds a try back, kelso gives up waiting, a new sign-in is stored and its check succeeds, and only
