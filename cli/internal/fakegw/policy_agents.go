@@ -2,8 +2,10 @@ package fakegw
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,8 @@ type PolicyState struct {
 	Activations []int // versions activated, in order
 	Agents      []gen.Agent
 	Removed     []string
+	Logins      []AgentLogin // made with CreateAgentLogin
+	FailLogin   bool         // CreateAgentLogin fails after its confirmation
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -240,6 +244,59 @@ func (g *Gateway) DeleteAgent(_ context.Context, req gen.DeleteAgentRequestObjec
 		}
 	}
 	return gen.DeleteAgentdefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+// AgentLogin is a login of an agent's own that the fake made.
+type AgentLogin struct {
+	Agent string
+	Body  gen.CreateAgentLoginJSONRequestBody
+}
+
+func familyOf(ctx context.Context) string { f, _ := ctx.Value(familyKey{}).(string); return f }
+
+// CreateAgentLogin gives a registered agent families of its own after a step-up by the login that asks.
+func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginRequestObject) (gen.CreateAgentLoginResponseObject, error) {
+	refuse := func(code string, status int) (gen.CreateAgentLoginResponseObject, error) {
+		return gen.CreateAgentLogindefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, ""), StatusCode: status}, nil
+	}
+	var h *string
+	if req.Params.KelsoStepUp != nil {
+		h = ptr(string(*req.Params.KelsoStepUp))
+	}
+	var body any
+	raw, _ := json.Marshal(req.Body)
+	_ = json.Unmarshal(raw, &body)
+	if !g.checkStepUp(h, kelso.StepUpRequest{Method: http.MethodPost, Route: "/v1/agents/{agent}/login", Params: map[string]string{"agent": req.Agent}, Body: body}) {
+		return refuse("step_up_required", http.StatusForbidden)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := slices.IndexFunc(g.Policy.Agents, func(a gen.Agent) bool { return a.Id == req.Agent })
+	if i < 0 {
+		return refuse("not_found", http.StatusNotFound)
+	}
+	if g.Policy.FailLogin {
+		return refuse("internal", http.StatusInternalServerError)
+	}
+	a := &g.Policy.Agents[i]
+	a.Parent = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	g.Policy.Logins = append(g.Policy.Logins, AgentLogin{Agent: a.Id, Body: *req.Body})
+	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, RefreshTokens: map[string]string{},
+		Scopes: []string{"ops:read"}, Session: ptr("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"), UntilEnded: req.Body.UntilEnded != nil && *req.Body.UntilEnded}
+	if v := req.Body.Ttl; v != nil {
+		d, err := time.ParseDuration(*v)
+		if err != nil || d > 720*time.Hour {
+			return refuse("invalid_input", http.StatusBadRequest)
+		}
+		out.ExpiresAt = ptr(g.now().Add(d))
+	}
+	for name, resource := range map[string]string{"api": kelso.ResourceAPI, "mcp": kelso.ResourceMCP} {
+		if r := req.Body.Resources; r == nil || slices.Contains(*r, gen.CreateAgentLoginJSONBodyResources(name)) {
+			g.n++
+			_, out.RefreshTokens[resource] = g.issue(a.Jkt, resource, fmt.Sprintf("fam_%d", g.n))
+		}
+	}
+	return out, nil
 }
 
 // ListSignedInDevices lists the user's devices and agents: the top level only, as the gateway.

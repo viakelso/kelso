@@ -249,6 +249,7 @@ type authCode struct {
 
 type stepUp struct {
 	hash      string
+	family    string // the login that asked: nobody else sees it or uses it
 	summary   string
 	polls     int
 	used      bool
@@ -274,7 +275,7 @@ type familyKey struct{}
 // token carries, as the gateway's scope check does.
 func needsTop(r *http.Request) bool {
 	p := r.URL.Path
-	return (strings.HasPrefix(p, "/v1/admin/") && !proposable(r)) || p == "/v1/auth/step-up/options" || p == "/v1/policy/test" ||
+	return (strings.HasPrefix(p, "/v1/admin/") && !proposable(r)) || p == "/v1/policy/test" ||
 		(r.Method == http.MethodPost && strings.HasPrefix(p, "/v1/approvals/") && strings.HasSuffix(p, "/decision"))
 }
 
@@ -1015,7 +1016,7 @@ func (g *Gateway) WaitApproval(_ context.Context, req gen.WaitApprovalRequestObj
 }
 
 // StepUpOptions issues a step-up challenge bound to request_hash.
-func (g *Gateway) StepUpOptions(_ context.Context, req gen.StepUpOptionsRequestObject) (gen.StepUpOptionsResponseObject, error) {
+func (g *Gateway) StepUpOptions(ctx context.Context, req gen.StepUpOptionsRequestObject) (gen.StepUpOptionsResponseObject, error) {
 	if g.UpstreamStepUp {
 		return gen.StepUpOptionsdefaultApplicationProblemPlusJSONResponse{StatusCode: http.StatusConflict,
 			Body: Prob("confirmation_method_mismatch", http.StatusConflict, "this workspace confirms through its identity provider")}, nil
@@ -1040,7 +1041,7 @@ func (g *Gateway) StepUpOptions(_ context.Context, req gen.StepUpOptionsRequestO
 	defer g.mu.Unlock()
 	g.n++
 	id := fmt.Sprintf("cch_%026d", g.n)
-	g.stepups[id] = &stepUp{hash: req.Body.RequestHash, summary: req.Body.Summary}
+	g.stepups[id] = &stepUp{hash: req.Body.RequestHash, summary: req.Body.Summary, family: familyOf(ctx)}
 	g.StepUpSummaries = append(g.StepUpSummaries, req.Body.Summary)
 	g.StepUpRequests = append(g.StepUpRequests, req.Body.Request)
 	return gen.StepUpOptions200JSONResponse{ChallengeId: id, PublicKey: gen.JSONObject{"challenge": "c", "rpId": "kelso.test", "userVerification": "required"}}, nil
@@ -1053,7 +1054,7 @@ func (g *Gateway) stepUpHandoff(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	s := g.stepups[id]
 	var st map[string]any
-	if s != nil && !g.NoStepUpRoute {
+	if s != nil && s.family == familyOf(r.Context()) && !g.NoStepUpRoute {
 		s.polls++
 		status := "pending"
 		switch {

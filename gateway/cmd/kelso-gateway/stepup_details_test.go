@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/admin"
@@ -18,7 +19,7 @@ import (
 // read when the step-up is asked for, not when authn is made.
 func TestPolicyStepUpDetailsRefresh(t *testing.T) {
 	asked := false
-	details := policyStepUpDetails(nil, nil, nil, func() *admin.Admin { asked = true; return nil })
+	details := policyStepUpDetails(nil, nil, nil, nil, func() *admin.Admin { asked = true; return nil })
 	p := core.Principal{Workspace: "wsp_test", ID: "usr_test"}
 	for _, route := range []string{"/v1/admin/connections", "/v1/admin/connections/{connection}/adopt",
 		"/v1/admin/connections/{connection}/refresh"} {
@@ -39,7 +40,7 @@ func TestPolicyStepUpDetailsRefresh(t *testing.T) {
 // An app's change gets its step-up details (what it widens) from the registry, read from the body as the route reads
 // it: a body that isn't an app's patch is refused before the registry is asked.
 func TestPolicyStepUpDetailsAppChange(t *testing.T) {
-	details := policyStepUpDetails(nil, nil, nil, func() *admin.Admin { return nil })
+	details := policyStepUpDetails(nil, nil, nil, nil, func() *admin.Admin { return nil })
 	p := core.Principal{Workspace: "wsp_test", ID: "usr_test"}
 	_, err := details(context.Background(), p, core.StepUpRequest{Method: "PATCH", Route: "/v1/admin/apps/{app}",
 		Params: map[string]string{"app": "app_x"}, Body: []byte(`{"scopes":"not a list"}`)})
@@ -100,5 +101,33 @@ func TestChangeSetStepUpLines(t *testing.T) {
 	}
 	if len(asked) != 2 || asked[1].Params["connection"] != "con_a" || asked[0].Method != "POST" {
 		t.Fatalf("derived for %+v", asked)
+	}
+}
+
+type agentLoginsFunc func(core.AgentID, core.AgentLoginRequest) ([]string, error)
+
+func (f agentLoginsFunc) AgentLoginStepUpDetails(_ context.Context, _ core.Principal, a core.AgentID, r core.AgentLoginRequest) ([]string, error) {
+	return f(a, r)
+}
+
+// The confirmation of an agent's login says what the token service says of the same request that the route carries out.
+func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
+	var agent core.AgentID
+	var got core.AgentLoginRequest
+	details := policyStepUpDetails(nil, nil, nil, agentLoginsFunc(func(a core.AgentID, r core.AgentLoginRequest) ([]string, error) {
+		agent, got = a, r
+		return []string{"a line"}, nil
+	}), func() *admin.Admin { return nil })
+	ask := func(body string) ([]string, error) {
+		return details(context.Background(), core.Principal{Workspace: "wsp_test", ID: "dev_test"}, core.StepUpRequest{Method: "POST",
+			Route: "/v1/agents/{agent}/login", Params: map[string]string{"agent": "agt_x"}, Body: []byte(body)})
+	}
+	lines, err := ask(`{"connections":["mail"],"ops":["mail.*"],"ttl":"48h"}`)
+	if err != nil || len(lines) != 1 || agent != "agt_x" || got.TTL != 48*time.Hour || len(got.Connections) != 1 || len(got.Ops) != 1 {
+		t.Errorf("%q, %v, asked for %s %+v", lines, err, agent, got)
+	}
+	agent = ""
+	if _, err := ask(`{"ttl":"soon"}`); err == nil || agent != "" {
+		t.Errorf("a body that the route refuses: %v", err)
 	}
 }

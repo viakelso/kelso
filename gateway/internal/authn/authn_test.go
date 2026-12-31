@@ -282,6 +282,35 @@ func TestStepUpBoundToTheExactRequestUsedOnce(t *testing.T) {
 	}
 }
 
+// The link for an agent's login is passed on to a person who isn't watching: it lives longer, and only this one, asked for by a CLI.
+func TestStepUpForAnAgentLoginFromTheCLILivesLonger(t *testing.T) {
+	w := newWorld(t)
+	web, _ := w.auth(w.mustEnrol().Cookie)
+	cli := core.Principal{Workspace: w.wsp, ID: core.PrincipalID(ids.New(ids.PrefixDevice)), Kind: ids.KindDevice,
+		Family: core.FamilyID(ids.New(ids.PrefixFamily))}
+	cli.Chain.IDs = []core.PrincipalID{core.PrincipalID(w.owner), cli.ID}
+	login := core.StepUpRequest{Workspace: testWorkspace, Method: "POST", Route: "/v1/agents/{agent}/login",
+		Params: map[string]string{"agent": ids.New(ids.PrefixAgent)}, Body: json.RawMessage(`{}`)}
+	for name, c := range map[string]struct {
+		p    core.Principal
+		req  core.StepUpRequest
+		want time.Duration
+	}{
+		"an agent's login, from the CLI":  {cli, login, 10 * time.Minute},
+		"an agent's login, from the page": {web, login, 2 * time.Minute},
+		"another change, from the CLI":    {cli, adopt("x"), 2 * time.Minute},
+	} {
+		o, err := w.svc.StepUpOptions(w.ctx, c.p, c.req, hashReq(c.req))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		st, err := w.svc.StepUpStatus(w.ctx, c.p, o.ChallengeID)
+		if err != nil || !st.ExpiresAt.Equal(w.clock.Now().Add(c.want)) {
+			t.Errorf("%s: ends at %s, now is %s: %v", name, st.ExpiresAt, w.clock.Now(), err)
+		}
+	}
+}
+
 func (w *world) mustSignIn() core.SignedIn {
 	w.t.Helper()
 	s, err := w.signIn(w.key)

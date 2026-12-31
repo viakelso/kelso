@@ -140,11 +140,12 @@ func TestPolicyApplyStopsOnAFailedFixture(t *testing.T) {
 	}
 }
 
-func TestAgentTokenWritesASeparateNarrowedLogin(t *testing.T) {
+// What is lent to an agent is a part of the CLI's own login, and needs no confirmation.
+func TestAgentTokenLendsANarrowedLogin(t *testing.T) {
 	h := newHarness(t)
 	h.login()
 	out := filepath.Join(t.TempDir(), "agent")
-	r := h.run("agent", "token", "triage", "--connections", "github, gmail", "--ttl", "1h", "--out", out)
+	r := h.run("agent", "token", "triage", "--lent", "--connections", "github, gmail", "--ttl", "1h", "--out", out)
 	if r.code != 0 {
 		t.Fatalf("agent token: %d %s", r.code, r.err)
 	}
@@ -197,38 +198,38 @@ func TestAgentTokenWritesASeparateNarrowedLogin(t *testing.T) {
 		t.Fatalf("the agent's login: %d %s", r.code, r.err)
 	}
 
-	if r := h.run("agent", "token", "again", "--connections", "github", "--out", out); r.code != 1 || !strings.Contains(r.err, "already holds a login") {
+	if r := h.run("agent", "token", "again", "--lent", "--connections", "github", "--out", out); r.code != 1 || !strings.Contains(r.err, "already holds a login") {
 		t.Fatalf("agent token over a login: %d %s", r.code, r.err)
 	}
-	if r := h.run("agent", "token", "self", "--connections", "github", "--out", h.dir); r.code != 2 {
+	if r := h.run("agent", "token", "self", "--lent", "--connections", "github", "--out", h.dir); r.code != 2 {
 		t.Fatalf("agent token into the CLI's own directory: %d %s", r.code, r.err)
 	}
-	if r := h.run("agent", "token", "x", "--connections", "github", "--out", filepath.Join(t.TempDir(), "y"), "--ttl", "soon"); r.code != 2 {
+	if r := h.run("agent", "token", "x", "--lent", "--connections", "github", "--out", filepath.Join(t.TempDir(), "y"), "--ttl", "soon"); r.code != 2 {
 		t.Fatalf("bad ttl: %d", r.code)
 	}
 	// The agent's work session lives at most 7 days, so --ttl does too: refused, not silently shortened.
-	if r := h.run("agent", "token", "x", "--connections", "github", "--out", filepath.Join(t.TempDir(), "y"), "--ttl", "169h"); r.code != 2 ||
+	if r := h.run("agent", "token", "x", "--lent", "--connections", "github", "--out", filepath.Join(t.TempDir(), "y"), "--ttl", "169h"); r.code != 2 ||
 		!strings.Contains(r.err, "at most 168h") {
 		t.Fatalf("--ttl 169h: %d %s", r.code, r.err)
 	}
-	if r := h.run("agent", "token", "week", "--connections", "github", "--resource", "api", "--out", filepath.Join(t.TempDir(), "week"), "--ttl", "168h"); r.code != 0 ||
+	if r := h.run("agent", "token", "week", "--lent", "--connections", "github", "--resource", "api", "--out", filepath.Join(t.TempDir(), "week"), "--ttl", "168h"); r.code != 0 ||
 		!strings.Contains(r.err, "24h without use") {
 		t.Fatalf("--ttl 168h: %d %s", r.code, r.err)
 	}
 	// Narrow defaults: connections are named (or `all`, by name), and the family ends after 8h without --ttl.
-	if r := h.run("agent", "token", "x", "--out", filepath.Join(t.TempDir(), "y")); r.code != 2 {
+	if r := h.run("agent", "token", "x", "--lent", "--out", filepath.Join(t.TempDir(), "y")); r.code != 2 {
 		t.Fatalf("no --connections: %d", r.code)
 	}
-	if r := h.run("agent", "token", "x", "--connections", "all,github", "--out", filepath.Join(t.TempDir(), "y")); r.code != 2 {
+	if r := h.run("agent", "token", "x", "--lent", "--connections", "all,github", "--out", filepath.Join(t.TempDir(), "y")); r.code != 2 {
 		t.Fatalf("--connections all,github: %d", r.code)
 	}
-	if r := h.run("agent", "token", "every", "--connections", "all", "--resource", "api", "--out", filepath.Join(t.TempDir(), "all")); r.code != 0 ||
+	if r := h.run("agent", "token", "every", "--lent", "--connections", "all", "--resource", "api", "--out", filepath.Join(t.TempDir(), "all")); r.code != 0 ||
 		h.g.Exchanges[len(h.g.Exchanges)-1].Constraints != `{"ttl":"8h"}` {
 		t.Fatalf("--connections all: %d %s %+v", r.code, r.err, h.g.Exchanges[len(h.g.Exchanges)-1])
 	}
 	// A failure after the registration removes the agent again.
 	removed := len(h.g.Policy.Removed)
-	if r := h.run("agent", "token", "bad", "--connections", "github", "--scope", "admin:policy", "--out", filepath.Join(t.TempDir(), "bad")); r.code == 0 ||
+	if r := h.run("agent", "token", "bad", "--lent", "--connections", "github", "--scope", "admin:policy", "--out", filepath.Join(t.TempDir(), "bad")); r.code == 0 ||
 		len(h.g.Policy.Removed) != removed+1 || !strings.Contains(r.err, "removed again") {
 		t.Fatalf("a failed exchange: %d %s (removed %v)", r.code, r.err, h.g.Policy.Removed)
 	}

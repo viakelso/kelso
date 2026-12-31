@@ -379,7 +379,7 @@ func (s *Service) CreateStepUp(ctx context.Context, p core.Principal, req core.S
 			return core.ConfirmChallenge{}, err
 		}
 		return core.ConfirmChallenge{ID: core.ConfirmChallengeID(o.ChallengeID), Purpose: core.ConfirmStepUp,
-			Method: core.ConfirmPasskey, Bound: requestHash[:], Options: &o, ExpiresAt: s.now().Add(core.StepUpTTL)}, nil
+			Method: core.ConfirmPasskey, Bound: requestHash[:], Options: &o, ExpiresAt: s.now().Add(core.StepUpLifetime(p, req))}, nil
 	}
 	b, err := pks.StepUpBind(ctx, p, req, requestHash)
 	if err != nil {
@@ -395,7 +395,7 @@ func (s *Service) CreateStepUp(ctx context.Context, p core.Principal, req core.S
 		}
 	}
 	ch, err := s.insert(ctx, p, core.ConfirmStepUp, "", core.ConfirmUpstream, requestHash[:], b.Canonical, &b.Summary,
-		s.now().Add(core.StepUpTTL), floor)
+		s.now().Add(core.StepUpLifetime(p, req)), floor)
 	if err != nil {
 		return ch, err
 	}
