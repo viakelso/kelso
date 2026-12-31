@@ -32,6 +32,9 @@ func Denial(d Decision) *kelso.Error {
 		e.Rule, e.Detail = d.Rules[0], d.Rules[0]
 		if code != problem.Transient {
 			e.Layer = layerOf(e.Rule)
+			if d.OwnersLimit {
+				e.Layer, e.Caller = kelso.LayerConnection, d.OwnerCalls
+			}
 		}
 		if len(d.DecidedAs) > 0 {
 			e.Detail += ", decided as " + strings.Join(d.DecidedAs, ", ")
@@ -41,7 +44,7 @@ func Denial(d Decision) *kelso.Error {
 }
 
 // hardLayers are the layers of the policy engine's hard rules (07 step 6). A new one needs a row
-// (policy.TestEveryHardRuleHasALayer).
+// (policy.TestEveryHardRuleHasALayer). "" is a request that has to be written otherwise, which is nobody's limit.
 var hardLayers = map[string]kelso.Layer{
 	"hard.access_read":             kelso.LayerBroker,
 	"hard.constraints_ops":         kelso.LayerAuthorization,
@@ -50,9 +53,9 @@ var hardLayers = map[string]kelso.Layer{
 	"hard.personal_root":           kelso.LayerKelso,
 	"hard.connection_scope":        kelso.LayerKelso,
 	"hard.level":                   kelso.LayerKelso,
-	"hard.http_path":               kelso.LayerKelso,
+	"hard.http_path":               "",
 	"hard.chain_depth":             kelso.LayerKelso,
-	"hard.descriptor":              kelso.LayerKelso,
+	"hard.descriptor":              "",
 }
 
 // layerOf is the place a deciding rule belongs to: a workspace's rules have ids of their own choice, kelso's have a prefix.

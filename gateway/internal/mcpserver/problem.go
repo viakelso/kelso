@@ -38,6 +38,7 @@ type DecidedBy struct {
 	Layer     string `json:"layer"`
 	Rule      string `json:"rule,omitempty"`
 	ChangedBy string `json:"changed_by"`
+	Caller    bool   `json:"caller,omitempty"` // with connection_owner: the caller is that owner
 }
 
 // Choice is one account a refusal offers: Choice of the REST API.
@@ -63,7 +64,7 @@ func problemOf(err error) Problem {
 		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
 	}
 	if d := ke.DecidedBy(); d != nil {
-		p.DecidedBy = &DecidedBy{Layer: string(d.Layer), Rule: d.Rule, ChangedBy: d.ChangedBy}
+		p.DecidedBy = &DecidedBy{Layer: string(d.Layer), Rule: d.Rule, ChangedBy: d.ChangedBy, Caller: d.Caller}
 	}
 	p.CanPass, p.History = ke.CanPass(), nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
@@ -122,7 +123,16 @@ func heldBack(d *DecidedBy) string {
 		case kelso.LayerAuthorization:
 			return "Don't retry; the access this agent was given doesn't include it. Ask the user whether it should."
 		case kelso.LayerProtection:
-			return "Don't retry; one of kelso's protections refused it, not the service. Ask the user whether this should be allowed."
+			s := "Don't retry; one of kelso's protections refused it, not the service. Ask the user whether this should be allowed"
+			if strings.HasPrefix(d.Rule, "taint.") {
+				s += ", or to start the task in a new work session"
+			}
+			return s + "."
+		case kelso.LayerConnection:
+			if d.Caller {
+				return "Don't retry; you set this yourself, on the connection, and can change it there."
+			}
+			return "Don't retry; the connection's owner set this for it and can change it there. Ask the user."
 		case kelso.LayerWorkspace:
 			return "Don't retry; the workspace's permissions refuse it, and an admin can change them. Ask the user whether this should be allowed."
 		}
@@ -166,7 +176,14 @@ func line(p Problem) string {
 		s = with("This call needs a higher access level") + ". Ask the user; don't retry."
 	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.NoEligibleApprover:
 		s = with(p.Title) + ". " + heldBack(p.DecidedBy)
+		if strings.HasPrefix(d, "hard.http_path") {
+			s = with(p.Title) + ". Write the path without empty, . or .. segments, backslashes or encoded separators, and call again."
+		}
 	case problem.SourceForbidden:
+		if d == "connection disabled" { // kelso's own word, not the service's
+			s = "The connection is disabled in kelso. Don't retry; tell the user."
+			break
+		}
 		s = "The service refused the request: the connected account lacks permission there"
 		if d != "" { // the service's code, as the connector knows it: missing_scope (needed: reactions:read)
 			s += " (" + d + ")"

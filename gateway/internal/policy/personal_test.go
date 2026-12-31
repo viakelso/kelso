@@ -8,6 +8,7 @@ import (
 	"pgregory.net/rapid"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // Personal connections stay private in team mode: the owner's entry for a personal connection, the effective policy it
@@ -371,4 +372,46 @@ func TestPersonalWideningProperty(t *testing.T) {
 			rt.Fatalf("widens = %v, want %v (reaches %v)\n%s", got, widens, reaches, strings.Join(lines, ""))
 		}
 	})
+}
+
+// What the owner of a personal connection set is told as theirs, since no admin can change it; what an admin set, the default
+// or a gate decides stays with its own place, also where the owner's entry says the same.
+func TestTheOwnersLimitIsNamed(t *testing.T) {
+	write := op("github.issue.create", "write", 2)
+	readOnly := `{"shortcut": "read-only"}`
+	rule := `{"rules": [{"id": "nowrite", "match": {"op": {"kind": ["write"]}}, "outcome": "deny"}]}`
+	adminToo := strings.Replace(personalBase, "permissions: { shortcut: approve-writes }",
+		"permissions: { shortcut: approve-writes, services: { mine: { write: deny } } }", 1)
+	person := func(d *core.Descriptor) {
+		d.Principal.Chain = core.Chain{IDs: []core.PrincipalID{core.PrincipalID(bob)}}
+		d.Principal.ID, d.Principal.App = core.PrincipalID(bob), ""
+	}
+	for name, tc := range map[string]struct {
+		src, entry, rule string
+		layer            kelso.Layer
+		opts             []func(*core.Descriptor)
+		caller           bool
+	}{
+		"shortcut":           {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, nil, false},
+		"rule":               {personalBase, rule, "connections.mine.owner.nowrite", kelso.LayerConnection, nil, false},
+		"the owner calls":    {personalBase, readOnly, "permissions.services.mine.write", kelso.LayerConnection, []func(*core.Descriptor){person}, true},
+		"an admin's setting": {adminToo, `{"shortcut": "full-access"}`, "permissions.services.mine.write", kelso.LayerWorkspace, nil, false},
+		"both set it":        {adminToo, readOnly, "permissions.services.mine.write", kelso.LayerWorkspace, nil, false},
+		"a workspace rule": {addLine(personalBase, "rules:\n", "  - { id: no-writes, match: { op: { kind: [write] } }, outcome: deny }\n"), readOnly,
+			"no-writes", kelso.LayerWorkspace, nil, false},
+		"the ceiling": {personalBase, `{"shortcut": "full-access"}`, "hard.access_read", kelso.LayerBroker,
+			[]func(*core.Descriptor){func(d *core.Descriptor) { d.Connection.Access = "read" }}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eff, errs := mustPolicyExact(t, "version: 1\n"+tc.src).WithPersonal([]PersonalConnection{mine(mustEntry(t, tc.entry))})
+			if len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			dec := Evaluate(eff, personalDesc("mine", mineID, "personal", append([]func(*core.Descriptor){write}, tc.opts...)...), core.DecisionContext{}).Decision
+			by := core.Denial(dec).DecidedBy()
+			if dec.Outcome != core.OutcomeDeny || by == nil || by.Layer != tc.layer || by.Rule != tc.rule || by.Caller != tc.caller {
+				t.Fatalf("%+v: %+v", dec, by)
+			}
+		})
+	}
 }

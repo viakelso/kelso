@@ -185,7 +185,7 @@ func TestALimitNamesItsLayer(t *testing.T) {
 	for layer, want := range map[kelso.Layer]string{
 		kelso.LayerKelso: "fixed rule of kelso", kelso.LayerBroker: "only the broker's operator can widen it",
 		kelso.LayerOperator: "the gateway's operator", kelso.LayerAuthorization: "the access this agent was given",
-		kelso.LayerWorkspace: "an admin can change them", kelso.LayerProtection: "one of kelso's protections",
+		kelso.LayerConnection: "the connection's owner set this", kelso.LayerWorkspace: "an admin can change them", kelso.LayerProtection: "one of kelso's protections",
 	} {
 		p := problemOf(&kelso.Error{Code: problem.PolicyDenied, Detail: "r1", Rule: "r1", Layer: layer})
 		if p.DecidedBy == nil || p.DecidedBy.Layer != string(layer) || p.DecidedBy.Rule != "r1" || *p.Detail != "r1" || !strings.Contains(line(p), want) {
@@ -195,6 +195,16 @@ func TestALimitNamesItsLayer(t *testing.T) {
 	p := problemOf(&kelso.Error{Code: problem.BrokerRefused, Detail: "ceiling_denied", Refusal: "ceiling_denied"})
 	if p.DecidedBy == nil || p.DecidedBy.Layer != "broker" || !strings.Contains(line(p), "only the broker's operator can widen it") {
 		t.Errorf("ceiling: %+v %q", p.DecidedBy, line(p))
+	}
+	for want, e := range map[string]*kelso.Error{
+		"you set this yourself":      {Code: problem.PolicyDenied, Layer: kelso.LayerConnection, Caller: true},
+		"a new work session":         {Code: problem.TaintDenied, Detail: "taint.opaque_write", Rule: "taint.opaque_write", Layer: kelso.LayerProtection},
+		"Write the path without":     {Code: problem.PolicyDenied, Detail: "hard.http_path", Rule: "hard.http_path"},
+		"The connection is disabled": {Code: problem.SourceForbidden, Detail: "connection disabled"},
+	} {
+		if l := line(problemOf(e)); !strings.Contains(l, want) || strings.Contains(l, "The service refused") {
+			t.Errorf("%q, want %q", l, want)
+		}
 	}
 	for name, e := range map[string]*kelso.Error{
 		"hidden rule":   {Code: problem.PolicyDenied, Rule: "r1", Layer: kelso.LayerBroker},

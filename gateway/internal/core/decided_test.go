@@ -17,7 +17,12 @@ func TestDecidedBy(t *testing.T) {
 	}{
 		{"hard.access_read", "policy_denied", kelso.LayerBroker, "broker_operator"},
 		{"hard.constraints_ops", "policy_denied", kelso.LayerAuthorization, "grantor"},
+		{"hard.constraints_connections", "policy_denied", kelso.LayerAuthorization, "grantor"},
+		{"hard.no_connection_policy", "policy_denied", kelso.LayerWorkspace, "workspace_admin"},
 		{"hard.personal_root", "policy_denied", kelso.LayerKelso, "nobody"},
+		{"hard.connection_scope", "policy_denied", kelso.LayerKelso, "nobody"},
+		{"hard.level", "policy_denied", kelso.LayerKelso, "nobody"},
+		{"hard.chain_depth", "policy_denied", kelso.LayerKelso, "nobody"},
 		{"taint.opaque_write", "taint_denied", kelso.LayerProtection, "workspace_admin"},
 		{"bots-never-write", "policy_denied", kelso.LayerWorkspace, "workspace_admin"},
 		{"policy.files.binary", "file_type_refused", kelso.LayerWorkspace, "workspace_admin"},
@@ -38,7 +43,12 @@ func TestDecidedBy(t *testing.T) {
 	if d := (&kelso.Error{Code: problem.BrokerRefused, Refusal: grant.RefusalCeilingDenied}).DecidedBy(); d == nil || d.Layer != kelso.LayerBroker {
 		t.Errorf("ceiling: %+v", d)
 	}
-	for _, d := range []Decision{{Rules: []string{"policy.unavailable"}, DenyCode: "transient"}, {DenyCode: "policy_denied"}, {Rules: []string{"hard.later"}}} {
+	owners := Denial(Decision{Rules: []string{"connections.mine.owner.x"}, OwnersLimit: true, OwnerCalls: true})
+	if d := owners.DecidedBy(); d == nil || *d != (kelso.DecidedBy{Layer: kelso.LayerConnection, Rule: owners.Rule, ChangedBy: "connection_owner", Caller: true}) {
+		t.Errorf("the owner's: %+v", d)
+	}
+	for _, d := range []Decision{{Rules: []string{"policy.unavailable"}, DenyCode: "transient"}, {DenyCode: "policy_denied"}, {Rules: []string{"hard.later"}},
+		{Rules: []string{"hard.http_path"}}, {Rules: []string{"hard.descriptor"}}} {
 		if by := Denial(d).DecidedBy(); by != nil {
 			t.Errorf("%+v: %+v", d, by)
 		}

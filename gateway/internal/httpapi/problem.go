@@ -34,6 +34,9 @@ func problemOf(err error) gen.Problem {
 	}
 	if d := ke.DecidedBy(); d != nil {
 		p.DecidedBy = &gen.DecidedBy{Layer: string(d.Layer), Rule: nonEmpty(d.Rule), ChangedBy: d.ChangedBy}
+		if d.Caller {
+			p.DecidedBy.Caller = &d.Caller
+		}
 	}
 	p.CanPass = ke.CanPass()
 	p.History = nonEmpty(ke.History)

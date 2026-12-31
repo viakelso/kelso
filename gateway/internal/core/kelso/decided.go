@@ -17,6 +17,7 @@ const (
 	LayerOperator      Layer = "operator"      // the gateway's configuration
 	LayerAuthorization Layer = "authorization" // what the token was given
 	LayerWorkspace     Layer = "workspace"     // the workspace's policy
+	LayerConnection    Layer = "connection"    // what the owner of a personal connection set for it
 	LayerProtection    Layer = "protection"    // the floor and the protection against steering
 )
 
@@ -31,6 +32,7 @@ var changedBy = map[Layer]string{
 	LayerOperator:      "operator",
 	LayerAuthorization: "grantor",
 	LayerWorkspace:     "workspace_admin",
+	LayerConnection:    "connection_owner",
 	LayerProtection:    "workspace_admin",
 }
 
@@ -39,6 +41,7 @@ type DecidedBy struct {
 	Layer     Layer
 	Rule      string // the deciding rule's id, "" when the layer has none
 	ChangedBy string
+	Caller    bool // the caller is the one who can change it
 }
 
 // DecidedBy is the limit that refused, nil when e isn't the refusal of a known one. It says nothing the caller isn't told
@@ -52,5 +55,5 @@ func (e *Error) DecidedBy() *DecidedBy {
 	if !ok || !strings.HasPrefix(e.Detail, e.Rule) {
 		return nil
 	}
-	return &DecidedBy{Layer: l, Rule: e.Rule, ChangedBy: by}
+	return &DecidedBy{Layer: l, Rule: e.Rule, ChangedBy: by, Caller: e.Caller && l == LayerConnection}
 }

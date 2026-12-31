@@ -173,6 +173,10 @@ type ServicePermissions struct {
 	// the owner reviewed. Only a pinned tool on its pinned definition is known; any other tool is unknown, and a
 	// pinned tool whose definition changed is refused until it is pinned again (31 Custom MCP servers; unknown.go).
 	Tools map[string]string `yaml:"tools" json:"tools,omitempty"`
+
+	// owners are the categories whose value a personal connection's owner set and no admin caps (capByAdmin): only in an
+	// effective policy.
+	owners []string
 }
 
 func (s ServicePermissions) isEmpty() bool {
@@ -602,14 +606,14 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	}
 	ws := p.perms
 	svc, hasSvc := ws.Services[label]
-	outcome, id, decidingCat := core.Outcome(""), "", ""
+	outcome, id, decidingCat, owners := core.Outcome(""), "", "", false
 	for _, c := range cats {
 		v, vid := svc.Get(c), "permissions.services."+label+"."+c
 		if !hasSvc || v == "" {
 			v, vid = ws.Get(c), "permissions."+c
 		}
 		if outcome == "" || v.Restrictiveness() > outcome.Restrictiveness() {
-			outcome, id, decidingCat = v, vid, c
+			outcome, id, decidingCat, owners = v, vid, c, slices.Contains(svc.owners, c)
 		}
 	}
 	asPerson := SendsAsPerson(d, cats)
@@ -619,7 +623,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 			vid = "permissions.services." + label + "." + CategorySendAsYou
 		}
 		if v.Restrictiveness() > outcome.Restrictiveness() {
-			outcome, id, decidingCat = v, vid, CategorySendAsYou
+			outcome, id, decidingCat, owners = v, vid, CategorySendAsYou, false
 		}
 	}
 	reason := "permission settings: " + categoryName(decidingCat) + " is " + permissionName(outcome)
@@ -636,7 +640,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 		holds := ov.Permission == core.OutcomeDeny || ov.Permission.Restrictiveness() >= outcome.Restrictiveness() ||
 			subsetOf(cats, ov.Categories)
 		if holds {
-			outcome, id = ov.Permission, "permissions.services."+label+".ops."+d.Op.ID
+			outcome, owners, id = ov.Permission, false, "permissions.services."+label+".ops."+d.Op.ID
 			reason = "permission settings: this action is " + permissionName(outcome)
 			reaches = true
 		} else {
@@ -649,7 +653,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	}
 	r := &compiledRule{
 		id: id, src: &Rule{ID: id, Outcome: outcome, Reason: reason}, outcome: outcome,
-		restrictive: outcome != core.OutcomeAllow, scope: label, generated: true, expires: DefaultExpires,
+		restrictive: outcome != core.OutcomeAllow, scope: label, generated: true, owners: owners, expires: DefaultExpires,
 	}
 	if outcome == core.OutcomeAsk {
 		r.approvers = p.permissionApprovers(svc, hasSvc, cats)

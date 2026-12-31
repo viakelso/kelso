@@ -122,7 +122,7 @@ func TestLimitHint(t *testing.T) {
 	for layer, want := range map[string]string{
 		"kelso": "no setting changes it", "service": "the service refused it", "broker": "`kelso-broker ceiling apply`",
 		"operator": "the gateway's operator", "authorization": "whoever gave it", "workspace": "kelso policy explain",
-		"protection": "kelso policy explain", "later": "kelso policy explain", "": "kelso policy explain",
+		"protection": "kelso policy explain", "connection": "the connection's owner set this", "later": "kelso policy explain", "": "kelso policy explain",
 	} {
 		p := &kelso.Problem{Code: "policy_denied", Detail: "d", Status: 403, DecidedBy: &kelso.DecidedBy{Layer: layer}}
 		if layer == "" {
@@ -131,6 +131,19 @@ func TestLimitHint(t *testing.T) {
 		e := FromProblem(p)
 		if !strings.Contains(e.Hint, want) || strings.Contains(want, "explain") != strings.Contains(e.Hint, "explain") || e.DecidedBy != p.DecidedBy {
 			t.Errorf("%q: %+v", layer, e)
+		}
+	}
+}
+
+// Three refusals have a nearer way on than asking somebody.
+func TestLimitHintSaysTheNextStep(t *testing.T) {
+	for want, p := range map[string]*kelso.Problem{
+		"you set this yourself":  {Code: "policy_denied", DecidedBy: &kelso.DecidedBy{Layer: "connection", Caller: true}},
+		"a new work session":     {Code: "taint_denied", DecidedBy: &kelso.DecidedBy{Layer: "protection", Rule: "taint.opaque_write"}},
+		"write the path without": {Code: "policy_denied", Detail: "hard.http_path"},
+	} {
+		if e := FromProblem(p); !strings.Contains(e.Hint, want) {
+			t.Errorf("%q, want %q", e.Hint, want)
 		}
 	}
 }

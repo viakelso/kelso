@@ -139,6 +139,7 @@ type compiledRule struct {
 	restrictive bool   // outcome is not allow: missing data makes it hold (fail closed)
 	scope       string // connection label for connection rules
 	generated   bool   // generated from the permission settings (top_direct may relax its high-risk ask)
+	owners      bool   // generated from what the owner of a personal connection set
 
 	connLabels, connectors, connScopes, connEnvs set
 	tiers, actions                               set

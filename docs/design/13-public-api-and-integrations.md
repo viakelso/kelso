@@ -183,12 +183,15 @@ RFC 9457 problem details, with a stable `code`:
 | `operator` | the gateway's configuration: raw requests switched off | `operator` |
 | `authorization` | the token's own operations, connections or addresses | `grantor`: whoever gave the token its access |
 | `workspace` | the workspace's policy, its file settings included | `workspace_admin` |
+| `connection` | what the owner of a personal connection set for it | `connection_owner`; `caller` is true when the caller is that person, not an agent of theirs. The owner isn't named |
 | `protection` | the floor or the protection against steering | `workspace_admin` |
 
-It adds nothing that `detail` and `refusal` don't name already, and those stay as they are. So a rule that is kept to the log
-isn't in it, and `not_found` never has it: a connection or an operation the caller can't see must not be told from one that
-doesn't exist. A replay under an `Idempotency-Key` names the layer without the rule. A problem without it isn't the refusal of one of these limits, or doesn't say; a missing scope or role is named
-in `detail`. The MCP text and the CLI's hint are made from it. Values may be added.
+If several limits refuse, one is named; another may remain. The member adds nothing that `detail` and `refusal` don't name
+already, and those stay as they are. So a rule that is kept to the log isn't in it, and `not_found` never has it: a
+connection or an operation the caller can't see must not be told from one that doesn't exist. A replay under an
+`Idempotency-Key` names the layer without the rule and without `caller`. A problem without it isn't the refusal of one of
+these limits, or doesn't say; a missing scope or role is named in `detail`. The MCP text and the CLI's hint are made from
+it. Values may be added.
 
 `reached_service` says whether a request of the refused call may have reached the service:
 

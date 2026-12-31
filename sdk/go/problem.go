@@ -50,6 +50,7 @@ type DecidedBy struct {
 	Layer     string `json:"layer"`
 	Rule      string `json:"rule,omitempty"`
 	ChangedBy string `json:"changed_by"`
+	Caller    bool   `json:"caller,omitempty"` // with connection_owner: the caller is that owner
 }
 
 // Choice is one candidate of an ambiguity: Ref names it ("github@github-work", or a profile name for

@@ -286,6 +286,9 @@ func scopeHint(scope string) string {
 // limitHint says whose limit refused a call and who can change it, "" for a problem that doesn't name one.
 func limitHint(p *kelso.Problem) string {
 	if p.DecidedBy == nil {
+		if strings.HasPrefix(p.Detail, "hard.http_path") {
+			return "write the path without empty, . or .. segments, backslashes or encoded separators"
+		}
 		return ""
 	}
 	switch p.DecidedBy.Layer {
@@ -301,7 +304,15 @@ func limitHint(p *kelso.Problem) string {
 		return "the access this token was given doesn't include it; whoever gave it can change that"
 	case "workspace":
 		return "the workspace's permissions refuse it, and an admin can change them; `kelso policy explain` shows which rule decided"
+	case "connection":
+		if p.DecidedBy.Caller {
+			return "you set this yourself, on the connection, and can change it there"
+		}
+		return "the connection's owner set this for it and can change it there"
 	case "protection":
+		if strings.HasPrefix(p.DecidedBy.Rule, "taint.") {
+			return "one of kelso's protections refused it; start the task in a new work session, or see with `kelso policy explain` which rule decided"
+		}
 		return "one of kelso's protections refused it; `kelso policy explain` shows which rule decided"
 	}
 	return ""

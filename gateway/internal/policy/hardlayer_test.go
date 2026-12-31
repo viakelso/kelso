@@ -19,8 +19,10 @@ func TestEveryHardRuleHasALayer(t *testing.T) {
 		t.Fatalf("%d hard rules in engine.go", len(rules))
 	}
 	for _, m := range rules {
-		if core.Denial(core.Decision{Outcome: core.OutcomeDeny, Rules: []string{string(m[1])}}).DecidedBy() == nil {
-			t.Errorf("%s names no layer", m[1])
+		by := core.Denial(core.Decision{Outcome: core.OutcomeDeny, Rules: []string{string(m[1])}}).DecidedBy()
+		// A request that has to be written otherwise is nobody's limit.
+		if rule := string(m[1]); (by == nil) != (rule == "hard.http_path" || rule == "hard.descriptor") {
+			t.Errorf("%s: %+v", rule, by)
 		}
 	}
 }

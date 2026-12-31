@@ -50,7 +50,7 @@ func TestIPAllowEnforced(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 		// Told as the token's own limit: the workspace's admin would look for a rule in vain.
-		if ke, ok := errors.AsType[*kelso.Error](err); !ok || ke.DecidedBy() == nil || ke.DecidedBy().Layer != kelso.LayerAuthorization {
+		if layer(err) != kelso.LayerAuthorization {
 			t.Errorf("%q: %+v doesn't name the token's limits", bad, err)
 		}
 	}
