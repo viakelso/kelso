@@ -102,10 +102,15 @@ lease, and names the profiles that stay uncertain until the worker is back.
 **Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the list and one worker, pause and
 resume, and withdraw. A pause or a withdrawal changes the record first,
 which also raises the number of the worker's connection, so that nothing the connection says counts any more on any
-gateway. Then every gateway process on the database is told to cut it, and the answer names the processes, seen alive,
-that didn't confirm within 5 seconds. Each process also reads every 30 seconds whether a connected worker is still let
-in, so the connection ends there too. For now both are the way at once: the order that waits for the browsers comes
-with the message in which the worker confirms that they ended.
+gateway. A connection gets its number only from an active worker, in one statement, so one that was let in just before
+the change gets none. Then every gateway process on the database is told to cut the connections numbered below the new
+number, so that one after a resume stays, and the answer names the processes, seen alive, that didn't confirm within 5
+seconds. Each process also looks every 10 seconds whether the worker is still let in on that very connection, and ends
+a connection that no look has confirmed for 30 seconds, also when the database can't be reached or a frame doesn't get
+out; when its listener for the cuts is back, it looks at once. An outage of the database of up to 20 seconds ends no
+connection, and an ended connection stops no browser, only the streams on it: the worker connects again by itself. For
+now pause and withdraw are the way at once: the order that waits for the browsers comes with the message in which the
+worker confirms that they ended.
 
 **"This worker doesn't come back"** is a statement of whoever may manage the worker, with a step-up, and it is final: its
 key is never accepted again, not even to come back. A shared worker that holds other people's personal profiles names them

@@ -47,14 +47,22 @@ func (s *Service) ofHost(ctx context.Context, f from, con string, fn func(p *pro
 	})
 }
 
-// connected gives a new connection of host its number, which ends every older one.
+// connected gives a new connection of host its number, which ends every older one: errNotLetIn if the host isn't active
+// any more.
 func (s *Service) connected(ctx context.Context, host string) (f from, err error) {
 	f.host = host
-	err = s.tx(ctx, func(q *store.Queries) (err error) {
-		f.number, err = q.BrowserHostConnected(ctx, string(s.cfg.Workspace), host)
+	var numbers []int64
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		numbers, err = q.BrowserHostConnected(ctx, string(s.cfg.Workspace), host)
 		return err
-	})
-	return f, err
+	}); err != nil {
+		return f, err
+	}
+	if len(numbers) != 1 {
+		return f, errNotLetIn
+	}
+	f.number = numbers[0]
+	return f, nil
 }
 
 // hello compares what the host has with what is wanted, and sends it everything that is wanted.

@@ -427,10 +427,10 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/settings (the `NarrowBrokerSettings` operationId).
 	NarrowBrokerSettings(ctx context.Context, broker string, body NarrowBrokerSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	//
 	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
-	ListBrowserHosts(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListBrowserHosts(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetBrowserHost One browser host, for whoever may manage it.
 	//
@@ -3927,11 +3927,11 @@ func (c *Client) NarrowBrokerSettings(ctx context.Context, broker string, body N
 	return c.Client.Do(req)
 }
 
-// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 //
 // Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
-func (c *Client) ListBrowserHosts(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListBrowserHostsRequest(c.Server)
+func (c *Client) ListBrowserHosts(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBrowserHostsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -11082,7 +11082,7 @@ func NewNarrowBrokerSettingsRequestWithBody(server string, broker string, conten
 }
 
 // NewListBrowserHostsRequest constructs an http.Request for the ListBrowserHosts method
-func NewListBrowserHostsRequest(server string) (*http.Request, error) {
+func NewListBrowserHostsRequest(server string, params *ListBrowserHostsParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -11098,6 +11098,33 @@ func NewListBrowserHostsRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.IncludeRemoved != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include_removed", *params.IncludeRemoved, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -21096,12 +21123,12 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/settings (the `NarrowBrokerSettings` operationId).
 	NarrowBrokerSettingsWithResponse(ctx context.Context, broker string, body NarrowBrokerSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowBrokerSettingsResponse, error)
 
-	// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
-	ListBrowserHostsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error)
+	ListBrowserHostsWithResponse(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error)
 
 	// GetBrowserHostWithResponse One browser host, for whoever may manage it.
 	//
@@ -35802,13 +35829,13 @@ func (c *ClientWithResponses) NarrowBrokerSettingsWithResponse(ctx context.Conte
 	return ParseNarrowBrokerSettingsResponse(rsp)
 }
 
-// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
-func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error) {
-	rsp, err := c.ListBrowserHosts(ctx, reqEditors...)
+func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error) {
+	rsp, err := c.ListBrowserHosts(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

@@ -5499,7 +5499,7 @@ type BrowserHostCut struct {
 	Host BrowserHost `json:"host"`
 
 	// Unreached The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
-	// What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+	// What that connection says counts for nothing already, and it ends there within 30 seconds.
 	// "*" stands for every other process, when the cut couldn't be sent.
 	Unreached []string `json:"unreached"`
 }
@@ -10316,6 +10316,12 @@ type RevokeBrokerParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// ListBrowserHostsParams defines parameters for ListBrowserHosts.
+type ListBrowserHostsParams struct {
+	// IncludeRemoved List withdrawn hosts and those that don't come back too. Off by default.
+	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -12115,9 +12121,9 @@ type ServerInterface interface {
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
 	// (POST /v1/admin/brokers/{broker}/settings)
 	NarrowBrokerSettings(w http.ResponseWriter, r *http.Request, broker string)
-	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	// (GET /v1/admin/browser-hosts)
-	ListBrowserHosts(w http.ResponseWriter, r *http.Request)
+	ListBrowserHosts(w http.ResponseWriter, r *http.Request, params ListBrowserHostsParams)
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(w http.ResponseWriter, r *http.Request, host string)
@@ -13971,8 +13977,27 @@ func (siw *ServerInterfaceWrapper) NarrowBrokerSettings(w http.ResponseWriter, r
 // ListBrowserHosts operation middleware
 func (siw *ServerInterfaceWrapper) ListBrowserHosts(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBrowserHostsParams
+
+	// ------------- Optional query parameter "include_removed" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_removed", r.URL.Query(), &params.IncludeRemoved, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "include_removed"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_removed", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListBrowserHosts(w, r)
+		siw.Handler.ListBrowserHosts(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22587,6 +22612,7 @@ func (response NarrowBrokerSettingsdefaultApplicationProblemPlusJSONResponse) Vi
 }
 
 type ListBrowserHostsRequestObject struct {
+	Params ListBrowserHostsParams
 }
 
 type ListBrowserHostsResponseObject interface {
@@ -31071,7 +31097,7 @@ type StrictServerInterface interface {
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
 	// (POST /v1/admin/brokers/{broker}/settings)
 	NarrowBrokerSettings(ctx context.Context, request NarrowBrokerSettingsRequestObject) (NarrowBrokerSettingsResponseObject, error)
-	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	// (GET /v1/admin/browser-hosts)
 	ListBrowserHosts(ctx context.Context, request ListBrowserHostsRequestObject) (ListBrowserHostsResponseObject, error)
 	// GetBrowserHost One browser host, for whoever may manage it.
@@ -32562,8 +32588,10 @@ func (sh *strictHandler) NarrowBrokerSettings(w http.ResponseWriter, r *http.Req
 }
 
 // ListBrowserHosts operation middleware
-func (sh *strictHandler) ListBrowserHosts(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ListBrowserHosts(w http.ResponseWriter, r *http.Request, params ListBrowserHostsParams) {
 	var request ListBrowserHostsRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ListBrowserHosts(ctx, request.(ListBrowserHostsRequestObject))

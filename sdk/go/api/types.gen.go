@@ -5492,7 +5492,7 @@ type BrowserHostCut struct {
 	Host BrowserHost `json:"host"`
 
 	// Unreached The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
-	// What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+	// What that connection says counts for nothing already, and it ends there within 30 seconds.
 	// "*" stands for every other process, when the cut couldn't be sent.
 	Unreached []string `json:"unreached"`
 }
@@ -10307,6 +10307,12 @@ type RenameBrokerParams struct {
 type RevokeBrokerParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ListBrowserHostsParams defines parameters for ListBrowserHosts.
+type ListBrowserHostsParams struct {
+	// IncludeRemoved List withdrawn hosts and those that don't come back too. Off by default.
+	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.

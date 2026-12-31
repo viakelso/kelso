@@ -31,18 +31,22 @@ func (a *Admin) hosts() (BrowserHosts, error) {
 	return a.cfg.Hosts, nil
 }
 
-// ListBrowserHosts lists the hosts that the caller may manage.
-func (a *Admin) ListBrowserHosts(ctx context.Context, _ gen.ListBrowserHostsRequestObject) (gen.ListBrowserHostsResponseObject, error) {
+// maxHostsListed bounds the list of hosts. There is no paging yet: the answer says when it was cut.
+const maxHostsListed = 1000
+
+// ListBrowserHosts lists the hosts that the caller may manage. The database leaves out the others before it cuts the list.
+func (a *Admin) ListBrowserHosts(ctx context.Context, req gen.ListBrowserHostsRequestObject) (gen.ListBrowserHostsResponseObject, error) {
 	p, err := a.caller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.browserHosts(ctx, nil)
+	removed := req.Params.IncludeRemoved != nil && *req.Params.IncludeRemoved
+	rows, err := a.browserHosts(ctx, p, nil, removed, maxHostsListed+1)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListBrowserHosts200JSONResponse{Items: []gen.BrowserHost{}, Complete: true}
-	for _, r := range rows {
+	out := gen.ListBrowserHosts200JSONResponse{Items: []gen.BrowserHost{}, Complete: len(rows) <= maxHostsListed}
+	for _, r := range rows[:min(len(rows), maxHostsListed)] {
 		if mayManageHost(p, r.BrowserHost.Scope, r.BrowserHost.OwnerUserID) {
 			out.Items = append(out.Items, hostView(r))
 		}
@@ -65,18 +69,18 @@ func (a *Admin) GetBrowserHost(ctx context.Context, req gen.GetBrowserHostReques
 
 // PauseBrowserHost pauses a host and cuts its connection on every gateway process (step-up, checked by the caller).
 func (a *Admin) PauseBrowserHost(ctx context.Context, req gen.PauseBrowserHostRequestObject) (gen.PauseBrowserHostResponseObject, error) {
-	h, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
+	h, number, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
 		return hs.PauseHost(ctx, a.cfg.Workspace, req.Host, true, p.ID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.PauseBrowserHost200JSONResponse(a.cut(ctx, h)), nil
+	return gen.PauseBrowserHost200JSONResponse(a.cut(ctx, h, number)), nil
 }
 
 // ResumeBrowserHost lets a paused host in again (step-up, checked by the caller).
 func (a *Admin) ResumeBrowserHost(ctx context.Context, req gen.ResumeBrowserHostRequestObject) (gen.ResumeBrowserHostResponseObject, error) {
-	h, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
+	h, _, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
 		return hs.PauseHost(ctx, a.cfg.Workspace, req.Host, false, p.ID)
 	})
 	if err != nil {
@@ -89,48 +93,52 @@ func (a *Admin) ResumeBrowserHost(ctx context.Context, req gen.ResumeBrowserHost
 // caller). The record comes first: from its commit on, the host is let in nowhere and nothing its connection says
 // counts, so a process that misses the cut ends the connection at its next check.
 func (a *Admin) WithdrawBrowserHost(ctx context.Context, req gen.WithdrawBrowserHostRequestObject) (gen.WithdrawBrowserHostResponseObject, error) {
-	h, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
+	h, number, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
 		return hs.WithdrawHost(ctx, a.cfg.Workspace, req.Host, p.ID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.WithdrawBrowserHost200JSONResponse(a.cut(ctx, h)), nil
+	return gen.WithdrawBrowserHost200JSONResponse(a.cut(ctx, h, number)), nil
 }
 
-// cut ends the host's connection on every gateway process.
-func (a *Admin) cut(ctx context.Context, h gen.BrowserHost) gen.BrowserHostCut {
+// cut ends the host's connections numbered below number on every gateway process: those of before the change, which
+// raised the number to number.
+func (a *Admin) cut(ctx context.Context, h gen.BrowserHost, number int64) gen.BrowserHostCut {
 	out := gen.BrowserHostCut{Host: h, Unreached: []string{}}
 	if a.cfg.Cut != nil {
-		if u := a.cfg.Cut(ctx, h.Id); u != nil {
+		if u := a.cfg.Cut(ctx, h.Id, number); u != nil {
 			out.Unreached = u
 		}
 	}
 	return out
 }
 
-// changeHost applies change to a host that the caller may manage, and returns it as it is then.
-func (a *Admin) changeHost(ctx context.Context, id string, change func(BrowserHosts, core.Principal) (store.BrowserHost, error)) (gen.BrowserHost, error) {
+// changeHost applies change to a host that the caller may manage, and returns it as it is then, with the number of its
+// connection as the change left it.
+func (a *Admin) changeHost(ctx context.Context, id string, change func(BrowserHosts, core.Principal) (store.BrowserHost, error)) (gen.BrowserHost, int64, error) {
 	p, err := a.caller(ctx)
 	if err != nil {
-		return gen.BrowserHost{}, err
+		return gen.BrowserHost{}, 0, err
 	}
 	hs, err := a.hosts()
 	if err != nil {
-		return gen.BrowserHost{}, err
+		return gen.BrowserHost{}, 0, err
 	}
 	if _, err := a.managedHost(ctx, p, id); err != nil {
-		return gen.BrowserHost{}, err
+		return gen.BrowserHost{}, 0, err
 	}
-	if _, err := change(hs, p); err != nil {
-		return gen.BrowserHost{}, err
+	row, err := change(hs, p)
+	if err != nil {
+		return gen.BrowserHost{}, 0, err
 	}
-	return a.managedHost(ctx, p, id)
+	h, err := a.managedHost(ctx, p, id)
+	return h, row.Connection, err
 }
 
 // managedHost returns a host that p may manage. Any other is not found, so that a member learns nothing of others' hosts.
 func (a *Admin) managedHost(ctx context.Context, p core.Principal, id string) (gen.BrowserHost, error) {
-	rows, err := a.browserHosts(ctx, &id)
+	rows, err := a.browserHosts(ctx, p, &id, true, 1)
 	if err != nil {
 		return gen.BrowserHost{}, err
 	}
@@ -140,9 +148,16 @@ func (a *Admin) managedHost(ctx context.Context, p core.Principal, id string) (g
 	return hostView(rows[0]), nil
 }
 
-func (a *Admin) browserHosts(ctx context.Context, id *string) (rows []store.BrowserHostListRow, err error) {
+// browserHosts reads hosts, at most max: for a caller who may not manage every host, only their own personal ones.
+func (a *Admin) browserHosts(ctx context.Context, p core.Principal, id *string, removed bool, max int32) (rows []store.BrowserHostListRow, err error) {
+	var owner *string
+	if !p.HasScope(core.ScopeAdminBrokers) {
+		o := string(p.Root())
+		owner = &o
+	}
 	err = a.tx(ctx, func(q *store.Queries) error {
-		rows, err = q.BrowserHostList(ctx, string(a.cfg.Workspace), id)
+		rows, err = q.BrowserHostList(ctx, store.BrowserHostListParams{WorkspaceID: string(a.cfg.Workspace), Pick: id,
+			Owner: owner, Removed: removed, Max: max})
 		return internal(err)
 	})
 	return rows, err

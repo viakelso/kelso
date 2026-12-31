@@ -3,6 +3,7 @@ package admin_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,10 @@ type hostRecords struct {
 
 func (h *hostRecords) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool, _ core.PrincipalID) (row store.BrowserHost, err error) {
 	h.w.q(func(q *store.Queries) error {
-		_, err = q.BrowserHostPause(ctx, pause, string(wsp), id)
+		rows, e := q.BrowserHostPause(ctx, pause, string(wsp), id)
+		if err = e; len(rows) == 1 {
+			row = rows[0]
+		}
 		return nil
 	})
 	return row, err
@@ -32,24 +36,30 @@ func (h *hostRecords) PauseHost(ctx context.Context, wsp core.WorkspaceID, id st
 
 func (h *hostRecords) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (row store.BrowserHost, err error) {
 	h.w.q(func(q *store.Queries) error {
-		_, err = q.BrowserHostWithdraw(ctx, string(by), time.Now(), string(wsp), id)
+		rows, e := q.BrowserHostWithdraw(ctx, string(by), time.Now(), string(wsp), id)
+		if err = e; len(rows) == 1 {
+			row = rows[0]
+		}
 		return nil
 	})
 	return row, err
 }
 
-// hostsWorld is a world whose admin manages browser hosts. cut is what the cut saw of the host's record.
+// hostsWorld is a world whose admin manages browser hosts. cut is what the cut saw of the host's record, below the
+// number below which it ended connections.
 type hostsWorld struct {
 	*world
 	hosts *hostRecords
 	cut   []store.BrowserHost
+	below []int64
 }
 
 func newHostsWorld(t *testing.T) *hostsWorld {
 	hw := &hostsWorld{}
 	hw.world = newWorldWith(t, func(c *admin.Config) {
 		c.Hosts = &hostRecords{}
-		c.Cut = func(ctx context.Context, host string) []string {
+		c.Cut = func(ctx context.Context, host string, below int64) []string {
+			hw.below = append(hw.below, below)
 			hw.q(func(q *store.Queries) error {
 				rows, err := q.BrowserHostGet(ctx, string(hw.wsp), host)
 				hw.cut = append(hw.cut, rows...)
@@ -152,5 +162,48 @@ func TestAWithdrawalChangesTheRecordFirst(t *testing.T) {
 	}
 	if len(w.cut) != 2 || w.cut[0].Status != "paused" || w.cut[0].Connection != 1 || w.cut[1].Status != "removed" || w.cut[1].Connection != 2 {
 		t.Errorf("the cuts saw %+v", w.cut)
+	}
+	if !slices.Equal(w.below, []int64{1, 2}) {
+		t.Errorf("the cuts end connections below %v", w.below)
+	}
+}
+
+// The list leaves out the hosts the caller may not manage before it is cut at 1,000, and says when it was cut. Withdrawn
+// hosts are in it only when asked for.
+func TestTheListOfBrowserHosts(t *testing.T) {
+	w := newHostsWorld(t)
+	ann, bob := w.join("ann"), w.join("bob")
+	w.q(func(q *store.Queries) error {
+		for i := range 1001 {
+			if _, err := q.BrowserHostInsert(w.ctx, store.BrowserHostInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixBrowserHost),
+				Name: fmt.Sprintf("a%04d", i), Status: "active", Scope: "personal", OwnerUserID: ptr(string(bob)), Now: time.Now()}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	den, study := w.addHost("den", ann), w.addHost("study", ann)
+	if _, err := w.admin.WithdrawBrowserHost(w.asMember(ann), gen.WithdrawBrowserHostRequestObject{Host: study}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(ctx context.Context, removed bool) gen.ListBrowserHosts200JSONResponse {
+		t.Helper()
+		res, err := w.admin.ListBrowserHosts(ctx, gen.ListBrowserHostsRequestObject{Params: gen.ListBrowserHostsParams{IncludeRemoved: &removed}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(gen.ListBrowserHosts200JSONResponse)
+	}
+	if got := list(w.asMember(ann), false); len(got.Items) != 1 || got.Items[0].Id != den || !got.Complete {
+		t.Errorf("ann sees %+v", got)
+	}
+	if got := list(w.asMember(ann), true); len(got.Items) != 2 || got.Items[1].Id != study || !got.Complete {
+		t.Errorf("ann sees, with the withdrawn ones, %+v", got)
+	}
+	if got := list(w.as(), false); len(got.Items) != 1000 || got.Complete {
+		t.Errorf("the owner sees %d hosts, complete %v", len(got.Items), got.Complete)
+	}
+	if _, err := w.admin.GetBrowserHost(w.asMember(ann), gen.GetBrowserHostRequestObject{Host: study}); err != nil {
+		t.Errorf("ann looks at her withdrawn host: %v", err)
 	}
 }

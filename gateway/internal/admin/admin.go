@@ -117,9 +117,9 @@ type Config struct {
 	Drafts Drafts
 	// Hosts, optional, enrols and changes browser hosts (*tunnelhub.Hub). Without it their routes are unavailable.
 	Hosts BrowserHosts
-	// Cut, optional, ends a browser host's connection on every gateway process, and names those that didn't confirm it
-	// (*browsers.Service.CutEverywhere).
-	Cut func(ctx context.Context, host string) (unreached []string)
+	// Cut, optional, ends a browser host's connections numbered below below on every gateway process, and names those
+	// that didn't confirm it (*browsers.Service.CutEverywhere).
+	Cut func(ctx context.Context, host string, below int64) (unreached []string)
 }
 
 // Drafts ends the items kelso keeps alive on connections the gateway has stopped, and says what is left.

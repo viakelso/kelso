@@ -3849,8 +3849,15 @@ paths:
       x-kelso-scopes: [admin:brokers, admin:personal_connections]
       summary: >-
         Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a
-        waiting host shows is never in the answer: a person types it from the host.
+        waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name;
+        complete is false when there are more.
       x-kelso-stability: beta
+      parameters:
+        - name: include_removed
+          in: query
+          required: false
+          description: List withdrawn hosts and those that don't come back too. Off by default.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Hosts.
@@ -10330,7 +10337,7 @@ components:
           items: { type: string }
           description: |
             The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
-            What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+            What that connection says counts for nothing already, and it ends there within 30 seconds.
             "*" stands for every other process, when the cut couldn't be sent.
     AuditKind:
       type: string

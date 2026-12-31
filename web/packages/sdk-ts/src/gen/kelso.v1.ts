@@ -2677,7 +2677,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. */
+        /** Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more. */
         get: operations["listBrowserHosts"];
         put?: never;
         post?: never;
@@ -7103,7 +7103,7 @@ export interface components {
             host: components["schemas"]["BrowserHost"];
             /**
              * @description The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
-             *     What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+             *     What that connection says counts for nothing already, and it ends there within 30 seconds.
              *     "*" stands for every other process, when the cut couldn't be sent.
              */
             unreached: string[];
@@ -12034,7 +12034,10 @@ export interface operations {
     };
     listBrowserHosts: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description List withdrawn hosts and those that don't come back too. Off by default. */
+                include_removed?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

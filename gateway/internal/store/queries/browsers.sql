@@ -74,8 +74,11 @@ ORDER BY p.connection_id;
 -- name: BrowserHostGet :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id;
 
--- name: BrowserHostConnected :one
-UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id RETURNING connection;
+-- name: BrowserHostConnected :many
+-- A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
+-- lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
+UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
+RETURNING connection;
 
 -- name: BrowserHostLock :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
@@ -91,11 +94,14 @@ SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name AND status <> 'gone';
 
 -- name: BrowserHostList :many
--- Hosts with the machine that their local token named, if any. pick, if given, picks one.
+-- Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
+-- that user's personal hosts. Withdrawn hosts and those that don't come back only with removed.
 SELECT sqlc.embed(h), t.local_machine FROM browser_hosts h
   LEFT JOIN broker_join_tokens t ON t.workspace_id = h.workspace_id AND t.id = h.join_token_id
 WHERE h.workspace_id = @workspace_id AND (sqlc.narg(pick)::text IS NULL OR h.id = sqlc.narg(pick))
-ORDER BY h.name, h.id LIMIT 1000;
+  AND (sqlc.narg(owner)::text IS NULL OR h.scope = 'personal' AND h.owner_user_id = sqlc.narg(owner))
+  AND (@removed::boolean OR h.status NOT IN ('removed', 'gone'))
+ORDER BY h.name, h.id LIMIT @max;
 
 -- name: BrowserHostCutNotify :exec
 -- Tells every gateway process on the database to cut a host's connection, or that one has, at the commit
