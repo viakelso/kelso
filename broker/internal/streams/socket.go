@@ -175,7 +175,7 @@ func (r *runner) session(ctx context.Context, st stream) retry {
 		if op != opText {
 			continue
 		}
-		rt, done := s.handle(m, msg)
+		rt, done := s.handle(ctx, m, msg)
 		if done {
 			return rt
 		}
@@ -359,7 +359,7 @@ func (s *socket) markUp() {
 }
 
 // handle processes one text message; done ends the session.
-func (s *socket) handle(m *state.Manifest, msg []byte) (retry, bool) {
+func (s *socket) handle(ctx context.Context, m *state.Manifest, msg []byte) (retry, bool) {
 	doc, err := pollspec.DecodeMessage(msg)
 	if err != nil {
 		s.r.dropped(1)
@@ -376,7 +376,7 @@ func (s *socket) handle(m *state.Manifest, msg []byte) (retry, bool) {
 			if !ok {
 				return retry{wait: RetryRefused}, true
 			}
-			s.r.h.c.Scheduler.ShareBudget(s.r.key.con, m.Manifest.ID+"\x00"+app)
+			s.r.h.c.Scheduler.StreamApp(ctx, s.r.key.con, app)
 			own, gone := s.r.h.reg.joinApp(m.Manifest.ID, app, s.r)
 			if !own {
 				// Another connection's socket streams with this app: this one closes (Slack would deliver each

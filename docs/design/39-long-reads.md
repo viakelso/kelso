@@ -1,8 +1,8 @@
 # 39. Long reads: everything written in a place since a time
 
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
-> conformance test, and so is the [half of a rate group](#budget) for background work, for each connection's own budget.
-> No operation uses them yet, and the rest isn't built.
+> conformance test, and so is the [half of a rate group](#budget) for background work, also
+> shared by the connections that share a limit. No operation uses them yet, and the rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -408,11 +408,14 @@ share one half, however many connections and callers there are. It has the same 
 | Service | The limit is shared by |
 |---|---|
 | Slack | the connections of one app in one Slack workspace: a person's and the bot's too |
-| GitHub | the connections of one account |
+| GitHub | the connections of one user, whatever token they carry ([GitHub's page](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-authenticated-users)); an installation of a GitHub App has a limit of its own |
 
-The manifest declares it. The ordinary budget follows the same key, so calls, polls and long reads count together. The
-broker must know the key without a live stream, from the sign-in or the check of the credential. As long as it can't
-tell a connection's app, all connections of that service to the same workspace there count as sharing one. For a shared
+The manifest declares it (`rate_share`). The ordinary budget follows the same key, so calls, polls and long reads count
+together ([23](23-events-and-watches.md#cadence-budgets-and-backoff)). The broker knows the key without a live stream
+from the sign-in or the check of the credential. **As long as it can't tell a connection's app** (a pasted token
+without a stream), calls and polls of the connection keep a budget of their own, and only long reads share: those of
+all such connections to one Slack workspace have one half together, and what the known apps' long reads take there counts
+against it. So watches that work aren't slowed down on a guess. For a shared
 app the budget is [kept across kelso's workspaces](37-managed-workspaces.md#oauth-apps).
 
 **It comes before the first operation,** not after it: a caller can ask for pages in a loop, or for several at once.

@@ -286,3 +286,36 @@ func TestBackgroundRunsBetweenOverlappingCalls(t *testing.T) {
 		}
 	})
 }
+
+// Connections of one place whose app isn't known have one half together for background work, and what a known app takes
+// there counts against it. Their calls and polls keep a budget each.
+func TestBackgroundOfAnUnknownApp(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	for _, con := range []string{"con_a", "con_b", "con_known"} {
+		g.Place(con, "workspace")
+	}
+	g.Share("con_known", "app")
+	for range 2 {
+		if err := g.Background("con_known", m, "core", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := background(t, g, "con_a", m, t0); n != 3 {
+		t.Fatalf("con_a got %d of the half with 3 left", n)
+	}
+	if n, wait := background(t, g, "con_b", m, t0); n != 0 || wait != 2*time.Second {
+		t.Fatalf("con_b got %d of the half con_a used, then a wait of %v", n, wait)
+	}
+	if n, _ := background(t, g, "con_known", m, t0); n != 3 {
+		t.Fatalf("a known app got %d of its own half with 3 left", n)
+	}
+	for i := range 10 {
+		if err := g.Call("con_b", m, "core", t0); err != nil {
+			t.Fatalf("call %d of con_b: %v", i, err)
+		}
+	}
+	g.Place("con_b", "")
+	if n, _ := background(t, g, "con_b", m, t0.Add(10*time.Second)); n != 5 {
+		t.Fatalf("con_b got %d in a place of its own", n)
+	}
+}

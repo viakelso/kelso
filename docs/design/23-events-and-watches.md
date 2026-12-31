@@ -529,10 +529,15 @@ the event in the subscriber's queue while the source is healthy.
   for its token rather than refused ([06 Held requests](06-broker-protocol-and-grants.md#held-requests)): it takes
   the token when it arrives, ahead of its time, so the calls and polls after it wait behind it, and it keeps an
   urgent poll's claim. Admission is unchanged: a held request is a call, drawn from the calls' reserve.
-- **Connections of one service app share its budget.** Some services limit an app, not a token (Slack: per app and
-  workspace). Once a connection's stream names its app (Slack's socket hello, [Near real time](#near-real-time)),
-  the broker polls it, and its calls, from one bucket per (connector, app, rate group) with every other connection
-  of that app (`ShareBudget`, `ceiling.Groups.Share`). What the connection's own buckets had spent is carried into
+- **Connections that share a service's limit share one budget.** The manifest says who does (`rate_share`): Slack counts
+  an app's requests in each workspace, GitHub a user's, whatever token they carry
+  ([Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)).
+  The broker knows the account from its check of the credential. It knows the app from the service's answer to the
+  sign-in, or for a pasted token from the connection's stream (Slack's socket hello,
+  [Near real time](#near-real-time)); it asks the service nothing for it. From then on polls and calls of these
+  connections draw on one bucket per rate group (`ShareBudget`, `ceiling.Groups.Share`). A connection whose app isn't
+  known has a budget of its own. When the service answers with a rate limit, only the connection that got the answer
+  waits for it. What the connection's own buckets had spent is carried into
   the shared ones when it joins, so start-up isn't reserved twice: a new shared bucket starts full (one poll of
   every source on it) less that shortfall, an existing one is charged it. A connection that leaves the app (another
   token) starts a fresh budget of its own. The broker tells the gateway (`BudgetShare`,
@@ -811,7 +816,7 @@ message SourceStatus {         // BrokerFrame 14: a source's health changed
 }
 message BudgetShare {          // BrokerFrame 17: which poll budget a connection's polls draw on
   string connection_id = 1;
-  string share = 2;            // hex SHA-256 over the connector id and the app id; "" for a budget of its own
+  string share = 2;            // hex SHA-256 over what is shared (app and place, or account); "" for a budget of its own
 }
 ```
 
@@ -822,10 +827,10 @@ state it kept from before, such as one an older broker reported); the gateway re
 source that leaves `failing` is proposed again: `failing` may be a proposal the broker refused while it still polls the
 source as it had it, and a report that its polls are fine doesn't answer that refusal.
 
-The broker sends `BudgetShare` when a connection starts or stops sharing its app's budget, and at the start of each
+The broker sends `BudgetShare` when a connection starts or stops sharing a budget, and at the start of each
 session for every connection that shares one or has sources (`""` for a budget of its own, so the gateway drops a
 share it kept from before). The key names no service id (the hash), and is equal on every broker for
-the connections of one app. The gateway keeps one row per connection (`connection_budget_shares`), set only by the
+the connections that share a limit. The gateway keeps one row per connection (`connection_budget_shares`), set only by the
 broker that holds the connection, and admits and reports against it (above). `SourceStatus` and `BudgetShare`, like
 `PollSummary`, take the session's summary queue, drained before batches: the broker re-sends neither before a change
 or the next session, so they mustn't wait behind slow batches nor be dropped with them.

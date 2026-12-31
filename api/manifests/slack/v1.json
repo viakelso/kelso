@@ -2199,6 +2199,10 @@
       "rps": 0.33
     }
   },
+  "rate_share": {
+    "by": "app",
+    "within": "/team_id"
+  },
   "raw": {
     "base": "https://slack.com/api",
     "prefix_rate_groups": {
@@ -2243,7 +2247,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

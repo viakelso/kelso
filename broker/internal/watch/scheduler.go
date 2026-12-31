@@ -17,6 +17,7 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -107,6 +108,14 @@ type Config struct {
 	// source would miss its cap, the floor polls keep), and requests beyond them are debited after the poll down to
 	// the calls' reserve. A poll the group can't serve waits like one its poll share can't.
 	Groups PollGroups
+	// Keys, when set, says which connections share a service's limit (package ratekey).
+	Keys RateKeys
+}
+
+// RateKeys are the rate limits connections share (ratekey.Keys).
+type RateKeys interface {
+	Of(ctx context.Context, con string) ratekey.Key
+	StreamApp(con, app string)
 }
 
 // PollGroups is the rate group budget as polls use it (ceiling.Groups).
@@ -114,6 +123,7 @@ type PollGroups interface {
 	Poll(con string, m *manifest.Manifest, group string, n float64, urgent bool, now time.Time) (bool, time.Duration)
 	Debit(con string, m *manifest.Manifest, group string, n float64, now time.Time)
 	Share(con, shared string)
+	Place(con, place string)
 }
 
 // PollLimiter is the ceiling limiter as polls use it.
@@ -327,6 +337,7 @@ func (s *PollScheduler) Run(ctx context.Context) error {
 	s.timer = timer
 	s.mu.Unlock()
 	for {
+		s.shareKeys(ctx)
 		next := s.dispatch(ctx)
 		s.shareTick()
 		s.keepStates() // before statusTick: a state the gateway has heard is still there after a restart
@@ -1528,6 +1539,43 @@ func (s *PollScheduler) StreamStatus(id, state, reason string, expected time.Dur
 	}
 }
 
+// StreamApp notes the app a connection's stream named, and lets the connection share that app's budget from now on.
+func (s *PollScheduler) StreamApp(ctx context.Context, con, app string) {
+	if s.c.Keys == nil {
+		return
+	}
+	s.c.Keys.StreamApp(con, app)
+	s.ShareKey(ctx, con)
+}
+
+// ShareKey makes a connection draw on the budget its rate limit's key names now. The executor calls it before a request
+// takes from a rate group, the scheduler before it reserves polls: a new sign-in may have changed the key.
+func (s *PollScheduler) ShareKey(ctx context.Context, con string) {
+	if s.c.Keys == nil {
+		return
+	}
+	k := s.c.Keys.Of(ctx, con)
+	if s.c.Groups != nil {
+		s.c.Groups.Place(con, k.Place)
+	}
+	s.ShareBudget(con, k.Limit)
+}
+
+func (s *PollScheduler) shareKeys(ctx context.Context) {
+	if s.c.Keys == nil {
+		return
+	}
+	cons := map[string]bool{}
+	s.mu.Lock()
+	for _, src := range s.srcs {
+		cons[src.rec.Con] = true
+	}
+	s.mu.Unlock()
+	for con := range cons {
+		s.ShareKey(ctx, con)
+	}
+}
+
 // ShareBudget makes a connection's polls draw from a budget shared by key with every other connection sharing it
 // (the connections of one Slack app share the app's rate limits); "" gives the connection its own
 // budget again. Its own poll budgets carry into the shared ones when it starts sharing (as ceiling.Groups.Share
@@ -1542,6 +1590,8 @@ func (s *PollScheduler) ShareBudget(con, shared string) {
 	}
 	old, had := s.shared[con]
 	switch {
+	case shared == "" && !had:
+		return
 	case shared == "":
 		delete(s.shared, con)
 	case had && old == shared:

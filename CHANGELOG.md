@@ -106,6 +106,11 @@ This will be the first public release. **There is no upgrade path from an instal
   behind gets a new token too. A 401 for another reason doesn't say it.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
+- Connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those of one
+  Slack app in one workspace, also without Socket Mode when they signed in with the app. **Watches on two such
+  connections can then be polled later than before,** and new ones refused with `poll_budget_shared`. The connection
+  page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
+  `max_latency_s`. A Slack app used in several workspaces now has a budget in each.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso

@@ -803,15 +803,14 @@ message SourceStatus {
 }
 
 // BudgetShare reports which poll budget a connection's polls draw on (23 Cadence, budgets and backoff). The
-// connections of one service app share the app's rate limit (Slack: per app and workspace), and the broker learns
-// that a connection belongs to an app only from its stream (the socket's hello): from then on the connection's polls
-// draw on the app's one budget, and the gateway admits its sources against the app's poll share counted over every
-// connection that shares it. Sent when a connection starts sharing, and again for every sharing connection at the
+// connections that share a service's rate limit (Slack: one app in one workspace; GitHub: one user) draw on one budget
+// once the broker knows that they share it, from the sign-in, the account or the stream's hello. The gateway admits a
+// source against the poll share counted over every connection that shares it. Sent when a connection starts sharing, and again for every sharing connection at the
 // start of each session.
 message BudgetShare {
   string connection_id = 1;
-  // An opaque key, equal for the connections that share a budget: hex of SHA-256 over the connector id and the app
-  // the hello named, so it carries no service content. "" when the connection draws on its own budget again.
+  // An opaque key, equal for the connections that share a budget: hex of SHA-256 over the connector id and the
+  // app and place, or the account, so it carries no service content. "" when the connection draws on its own budget again.
   string share = 2;
 }
 

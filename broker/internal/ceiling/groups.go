@@ -194,6 +194,14 @@ func (b *groupBucket) waiting(n float64, wait time.Duration, now time.Time) {
 // backBurst is the most background calls may take at once.
 func (b *groupBucket) backBurst() float64 { return backBurst(b.burst) }
 
+// backWait is how long until background calls may take one more.
+func (b *groupBucket) backWait() time.Duration {
+	if b.back >= 1 {
+		return 0
+	}
+	return time.Duration(math.Ceil((1-b.back)/(b.rate*manifest.BackgroundShare)*1e3)) * time.Millisecond
+}
+
 // waitFor is how long until the bucket holds n, at its rate.
 func (b *groupBucket) waitFor(n float64) time.Duration {
 	if n <= b.tokens {
@@ -207,11 +215,12 @@ type Groups struct {
 	mu      sync.Mutex
 	buckets map[groupKey]*groupBucket
 	shared  map[string]string // connection → the budget it shares (Share)
+	places  map[string]string // connection → where its app's limit is counted (Place)
 }
 
 // NewGroups returns empty rate group budgets.
 func NewGroups() *Groups {
-	return &Groups{buckets: map[groupKey]*groupBucket{}, shared: map[string]string{}}
+	return &Groups{buckets: map[groupKey]*groupBucket{}, shared: map[string]string{}, places: map[string]string{}}
 }
 
 // Share makes a connection draw from a budget shared by key with every other connection sharing it; "" gives the
@@ -244,6 +253,19 @@ func (g *Groups) Share(con, shared string) {
 	}
 }
 
+// Place says where the limit of a connection's app is counted, whichever app it is. Background calls of the connections of
+// one place that share no budget, since their app isn't known, have one half together; what the others there take counts
+// against it too. Calls and polls are not affected. "" ends it.
+func (g *Groups) Place(con, place string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if place == "" {
+		delete(g.places, con)
+		return
+	}
+	g.places[con] = place
+}
+
 // carryGroup carries what was taken from bucket b into the bucket at k: a copy of b when there is none, otherwise
 // b's shortfall from its burst (both brought to the later of their times) is taken from it.
 func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
@@ -271,6 +293,11 @@ func (g *Groups) bucket(con, group string, rg manifest.RateGroup, now time.Time)
 	if sh, ok := g.shared[con]; ok {
 		k.con = "\x00" + sh // no connection id starts with NUL
 	}
+	return g.bucketAt(k, rg, now)
+}
+
+// bucketAt returns the bucket at k, refilled to now under the group's rate. Callers hold g.mu.
+func (g *Groups) bucketAt(k groupKey, rg manifest.RateGroup, now time.Time) *groupBucket {
 	b := g.buckets[k]
 	burst := rg.BurstOf()
 	if b == nil {
@@ -380,16 +407,22 @@ func (g *Groups) Background(con string, m *manifest.Manifest, group string, now 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	b := g.bucket(con, group, rg, now)
-	wait := b.waitFor(b.spare(now) + 1)
-	if b.back < 1 {
-		own := time.Duration(math.Ceil((1-b.back)/(b.rate*manifest.BackgroundShare)*1e3)) * time.Millisecond
-		wait = max(wait, own)
+	wait := max(b.waitFor(b.spare(now)+1), b.backWait())
+	var place *groupBucket
+	if at, ok := g.places[con]; ok {
+		place = g.bucketAt(groupKey{con: "\x01" + at, group: group}, rg, now)
+		if _, known := g.shared[con]; !known {
+			wait = max(wait, place.backWait())
+		}
 	}
 	if wait > 0 {
 		return &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
 	}
 	b.tokens--
 	b.back--
+	if place != nil {
+		place.back = math.Max(place.back-1, 0)
+	}
 	return nil
 }
 

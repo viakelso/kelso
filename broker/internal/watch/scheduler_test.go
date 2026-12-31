@@ -2,6 +2,7 @@ package watch_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/ratekey"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/watch"
@@ -1569,6 +1571,43 @@ func TestBudgetShareReports(t *testing.T) {
 	h.settle()
 	if got := h.gw.budgetShares()[n:]; len(got) != 1 || got[0].GetShare() != "" {
 		t.Fatalf("new session: %v", got)
+	}
+}
+
+// rateKeys are fixed keys by connection.
+type rateKeys map[string]ratekey.Key
+
+func (k rateKeys) Of(_ context.Context, con string) ratekey.Key { return k[con] }
+func (rateKeys) StreamApp(string, string)                       {}
+
+// Connections with one key share a budget from their first poll, without a stream, and the gateway hears of it. One that
+// has only a place, as its app isn't known, keeps its own.
+func TestKeysShareTheBudget(t *testing.T) {
+	keys := rateKeys{}
+	h := newHarness(t, func(h *harness) { h.keys = keys })
+	keys[h.conA], keys[h.conB] = ratekey.Key{Limit: "sample\x00user"}, ratekey.Key{Limit: "sample\x00user"}
+	expectApplied(t, h.source(h.messageSource(h.conA, "a")))
+	expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, "b"))))
+	h.settle()
+	last := func() map[string]string {
+		out := map[string]string{}
+		for _, b := range h.gw.budgetShares() {
+			out[b.GetConnectionId()] = b.GetShare()
+		}
+		return out
+	}
+	if got := last(); len(got[h.conA]) != 64 || got[h.conA] != got[h.conB] {
+		t.Fatalf("shares %v", got)
+	}
+
+	keys = rateKeys{}
+	h = newHarness(t, func(h *harness) { h.keys = keys })
+	keys[h.conA], keys[h.conB] = ratekey.Key{Place: "sample\x00here"}, ratekey.Key{Place: "sample\x00here"}
+	expectApplied(t, h.source(h.messageSource(h.conA, "a")))
+	expectApplied(t, h.source(sourceOfB(h.messageSource(h.conB, "b"))))
+	h.settle()
+	if got := last(); got[h.conA] != "" || got[h.conB] != "" {
+		t.Fatalf("connections of unknown apps report shares %v", got)
 	}
 }
 

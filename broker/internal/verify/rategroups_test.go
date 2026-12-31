@@ -1,6 +1,7 @@
 package verify_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -171,6 +172,28 @@ func TestRouteGroupOverridesAndSharedBudgets(t *testing.T) {
 	// Leaving the app: a fresh budget of its own.
 	groups.Share(h.conRO, "")
 	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
+}
+
+// The executor asks for a connection's shared limit before its request takes from the group: the very first request of a
+// second connection finds what the first one spent.
+func TestCallAsksForItsSharedLimitFirst(t *testing.T) {
+	h, groups := groupsHarness(t, func(m *manifest.Manifest) {
+		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 0.1}}
+	})
+	exec, err := verify.New(verify.Config{BrokerID: h.brokerID, Workspace: workspace, Boot: h.clock.Now().Add(-time.Minute),
+		Now: h.clock.Now, Keys: h.keys, State: h.state, Limiter: h.limiter, Groups: groups, Outbound: h.out,
+		ShareKey: func(_ context.Context, con string) { groups.Share(con, "user") },
+		Scanner:  testScanner{}, Credentials: h.state, Receipts: h.receipts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.exec = exec
+	r := issueGet()
+	call := func(con string) verify.Result {
+		return h.execHTTP(h.sign(h.gk, h.baseGrant(con, "github.issue.get@1", r)), r)
+	}
+	expectStatus(t, call(h.con), brokerv1.ExecResult_OK, "")
+	expectStatus(t, call(h.conRO), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
 }
 
 // The mail connector's imap group has ceiling_rate: its calls run at the connection's ceiling rate, not at the
