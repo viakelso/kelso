@@ -63,8 +63,12 @@ func (q *Queries) FenceSealedAt(ctx context.Context, workspaceID string, generat
 }
 
 const removalRevokeFamilies = `-- name: RemovalRevokeFamilies :execrows
-UPDATE token_families SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
-WHERE workspace_id = $2 AND revoked_at IS NULL
+UPDATE token_families tf SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
+WHERE tf.workspace_id = $2 AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = $2 AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE)
 `
 
 func (q *Queries) RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error) {

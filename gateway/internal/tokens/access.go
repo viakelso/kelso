@@ -769,11 +769,15 @@ func (s *Service) RevokeFamily(ctx context.Context, wsp core.WorkspaceID, family
 	if ids.Check(ids.PrefixFamily, string(family)) != nil {
 		return kelso.New(problem.NotFound, "family")
 	}
-	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	return asKelso(s.stop(ctx, wsp, func(q *store.Queries) error {
 		_, err := s.revokeTree(ctx, q, wsp, string(family), reason)
 		return err
-	})
-	return asKelso(err)
+	}))
+}
+
+// stop is the transaction of whatever ends an access, run again after a deadlock.
+func (s *Service) stop(ctx context.Context, wsp ids.WorkspaceID, fn func(q *store.Queries) error) error {
+	return store.AgainAfterDeadlock(func() error { return s.st.WithWorkspace(ctx, wsp, fn) })
 }
 
 func (s *Service) revokeTree(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, family, reason string) ([]string, error) {
