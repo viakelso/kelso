@@ -29,7 +29,8 @@ type connState struct {
 	back     float64 // what background requests may still take, refilled at BackgroundShare of the rate
 	last     time.Time
 	inflight uint
-	calls    callsWaiting
+	calls    callsWaiting // for a token
+	slots    callsWaiting // for a slot
 }
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to
@@ -104,6 +105,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 	case l.inflight >= l.maxInflight:
 		return nil, h, limitedFor("broker in-flight cap", BusyRetry)
 	case cs.inflight >= r.Concurrency:
+		cs.slots.refused(BusyRetry, cs.last)
 		return nil, h, limitedFor("concurrency", BusyRetry)
 	case cs.tokens < 1:
 		wait := BusyRetry // a rate of 0 never refills: the ceiling allows no requests now
@@ -111,7 +113,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 			wait = time.Duration(math.Ceil((1-cs.tokens)/float64(r.RPS)*1e3)) * time.Millisecond
 		}
 		if r.RPS <= 0 || wait > hold {
-			cs.calls.refused(wait, l.now())
+			cs.calls.refused(wait, cs.last)
 			return nil, h, limitedFor("rate", wait)
 		}
 		h = Hold{Wait: wait, Reason: "rate", undo: func() {
@@ -122,6 +124,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 	}
 	cs.tokens--
 	cs.calls.served()
+	cs.slots.served()
 	return l.slot(cs), h, nil
 }
 
@@ -170,15 +173,16 @@ func (e *NoRoomError) Unwrap() error { return denied("no room for background wor
 
 // AcquireBackground is Acquire for a request that is background work (manifest.Op.Background). All of them together take at
 // most half of the rate. They leave one slot and half of the burst to calls and polls, less when that would leave no room
-// for one request; then they go after the calls that wait (callsWaiting). Such a request is never held. refund gives its token back when another limit refuses it; call it at most once, beside release.
+// for one request; then they go after the calls that wait (callsWaiting). The only slot of a connection they take when nothing
+// runs and no call waits for it. Such a request is never held. refund gives its token back when another limit refuses it; call it at most once, beside release.
 func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, refund func(), err error) {
 	switch {
 	case r.RPS < 1:
 		return nil, nil, &NoRoomError{"its rps must be at least 1"}
 	case r.Burst < 1:
 		return nil, nil, &NoRoomError{"its burst must be at least 1"}
-	case r.Concurrency < 2:
-		return nil, nil, &NoRoomError{"its concurrency must be at least 2"}
+	case r.Concurrency < 1:
+		return nil, nil, &NoRoomError{"its concurrency must be at least 1"}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -190,7 +194,8 @@ func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, re
 	switch {
 	case l.inflight >= l.maxInflight:
 		return nil, nil, limitedFor("broker in-flight cap", BusyRetry)
-	case cs.inflight+1 >= r.Concurrency:
+	case r.Concurrency > 1 && cs.inflight+1 >= r.Concurrency,
+		r.Concurrency == 1 && (cs.inflight > 0 || cs.slots.waiting(cs.last)):
 		return nil, nil, limitedFor("concurrency", BusyRetry)
 	case short > 0:
 		return nil, nil, limitedFor("rate", time.Duration(math.Ceil(short*1e3))*time.Millisecond)

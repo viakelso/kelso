@@ -106,7 +106,7 @@ type groupBucket struct {
 	calls      callsWaiting
 }
 
-// callsWaiting counts the refused calls that wait for their token. Where background calls can't leave a whole request to
+// callsWaiting counts the refused calls that wait for a token or a slot. Where background calls can't leave a whole request to
 // calls, they come after those. The count lapses claimGrace after the longest wait a call was told, since one that gave up,
 // or was refused twice, is never served.
 type callsWaiting struct {
@@ -126,11 +126,13 @@ func (c *callsWaiting) refused(wait time.Duration, now time.Time) {
 
 func (c *callsWaiting) served() { c.n = max(c.n-1, 0) }
 
+func (c *callsWaiting) waiting(now time.Time) bool { return c.n > 0 && now.Before(c.until) }
+
 // keep is what background calls must leave of a bucket of burst: reserve, but never so much that a full bucket has no
 // request left for them, and a whole request while a call waits.
 func (c *callsWaiting) keep(reserve, burst float64, now time.Time) float64 {
 	reserve = math.Min(reserve, burst-1)
-	if reserve < 1 && c.n > 0 && now.Before(c.until) {
+	if reserve < 1 && c.waiting(now) {
 		return 1
 	}
 	return reserve

@@ -382,9 +382,12 @@ raw request on the same route is an ordinary call.
 **The connection's own limit follows the same half.** A connection has a rate, a burst and a number of requests at once
 from its [ceiling](06-broker-protocol-and-grants.md#verification-order-at-the-broker), whatever the service allows.
 Background requests take at most half of that rate and burst, and always leave one of the slots free. A request that its
-rate group refuses costs the connection nothing. A ceiling with one request at a time has no slot to leave free, so
-there a background request is refused as `ceiling_denied`, and the answer names the setting to change instead of a wait
-that never helps.
+rate group refuses costs the connection nothing.
+
+**A connection with one request at a time is the exception:** a background request takes the only slot when nothing runs
+and no call waits for it. A call that comes meanwhile waits until that one request has ended. No setting that lets calls
+run keeps background requests out for good. A ceiling with a rate, a burst or a number of requests of 0 is refused as
+`ceiling_denied`, and the answer names the setting instead of a wait that never helps.
 
 **With a small burst they still get their turn.** What a background request has to leave is never more than the bucket
 can hold beside it: of a burst of 2, one request, and of a burst of 1, nothing. With a burst of 1 it comes after the

@@ -182,13 +182,13 @@ func TestBackgroundReadIsNotHeldForTheConnection(t *testing.T) {
 	}
 }
 
-// A ceiling that never leaves room for background work refuses it for good and names the setting, instead of a wait that
-// never helps. Ordinary calls run.
+// A ceiling without a rate refuses background work for good and names the setting, instead of a wait that never helps.
+// Ordinary calls use up its burst.
 func TestBackgroundReadWithoutRoomNamesTheSetting(t *testing.T) {
-	h, _, send := backgroundHarness(t, manifest.RateGroup{RPS: 10, Burst: 100}, brokerlocal.Rate{RPS: 5, Burst: 20, Concurrency: 1})
+	h, _, send := backgroundHarness(t, manifest.RateGroup{RPS: 10, Burst: 100}, brokerlocal.Rate{RPS: 0, Burst: 20, Concurrency: 4})
 	res := send(backgroundRead)
 	expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalCeilingDenied)
-	if d := res.Frame.GetRefusalDetail(); !strings.Contains(d, "concurrency must be at least 2") || res.Frame.GetRetryAfterMs() != 0 {
+	if d := res.Frame.GetRefusalDetail(); !strings.Contains(d, "rps must be at least 1") || res.Frame.GetRetryAfterMs() != 0 {
 		t.Fatalf("detail %q, retry_after_ms %d", d, res.Frame.GetRetryAfterMs())
 	}
 	if n := h.out.count(); n != 0 {
@@ -248,4 +248,52 @@ func TestBackgroundReadGetsItsTurnWithASmallBurst(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A connection with one request at a time: a background read takes the only slot when nothing runs, a call beside it waits
+// until it ends, and a call that waits for the slot goes first.
+func TestBackgroundReadTakesTheOnlySlotLast(t *testing.T) {
+	h, _, send := backgroundHarness(t, manifest.RateGroup{RPS: 10, Burst: 100}, brokerlocal.Rate{RPS: 5, Burst: 20, Concurrency: 1})
+	started, finish := make(chan struct{}, 1), make(chan struct{})
+	h.out.answer = func(verify.Call, []byte) (*verify.Response, error) {
+		started <- struct{}{}
+		<-finish
+		return &verify.Response{Status: 200, Body: []byte("{}")}, nil
+	}
+	refused := func(op string) {
+		t.Helper()
+		done := make(chan verify.Result, 1)
+		go func() { done <- send(op) }()
+		var res verify.Result
+		select {
+		case <-started:
+			close(finish)
+			t.Fatalf("%s was sent", op)
+		case res = <-done:
+		}
+		expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+		if ms := res.Frame.GetRetryAfterMs(); int64(ms) != ceiling.BusyRetry.Milliseconds() {
+			t.Fatalf("retry_after_ms %d", ms)
+		}
+	}
+	// runs sends a request, does during while the service works on it, and lets it end.
+	runs := func(op string, during func()) {
+		t.Helper()
+		done := make(chan verify.Result, 1)
+		go func() { done <- send(op) }()
+		select {
+		case <-started:
+		case res := <-done:
+			t.Fatalf("%s: %v %s", op, res.Frame.GetStatus(), res.Frame.GetRefusal())
+		}
+		during()
+		finish <- struct{}{}
+		expectStatus(t, <-done, brokerv1.ExecResult_OK, "")
+	}
+	runs(backgroundRead, func() { refused(ordinaryCall) }) // the slot is free
+	refused(backgroundRead)                                // the call waits for it
+	runs(ordinaryCall, func() { refused(backgroundRead) })
+	runs(backgroundRead, func() { refused(ordinaryCall) })
+	h.clock.Advance(time.Minute) // that call gave up
+	runs(backgroundRead, func() {})
 }
