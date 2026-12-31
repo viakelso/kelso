@@ -505,8 +505,9 @@ was up. After a gap those can't be found again.
 - **By link:** `slack.link.resolve` and `github.link.resolve` take the link somebody pasted and give the place, and the
   item it points to. The address itself is never opened. The operation takes the ids from it, refuses one of another
   workspace or host before anything is sent, and reads the place with the ordinary operation.
-- **`--all`** on the command line follows `next`, waits when it is told to, and prints one item a line. When it ends or
-  is interrupted, it prints the `resume` or `cursor` to go on with to the error output.
+- **[`--all`](24-agent-interface.md#all-pages)** on the command line (built) follows `next`, waits when it is told to, and
+  prints one item a line. When it ends or is interrupted, it prints a short command that goes on, so nobody has to carry
+  the `resume` or `cursor`.
 
 ## Another connector
 

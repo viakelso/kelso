@@ -8,8 +8,7 @@ metadata:
 # kelso
 
 kelso reaches the user's services for you. It holds the credentials; you never see or pass them. Use it for the
-user's own service content (issues, messages, documents, files). For the project's own git repository, keep using
-git and the forge's own CLI (gh, glab) as the project already does.
+user's own service content. For the project's own git repository, keep to the project's git, gh or glab.
 
 ## First steps
 
@@ -43,9 +42,10 @@ Long text goes through a file or a heredoc: `kelso github issue comment create b
 Without a terminal, files outside the working directory (unless it is your home directory), the temporary directory
 and the folder's `read_roots` are refused (`file_refused`), and kelso's own files always are. `--input @file.json` gives the whole input; fields override it.
 
-Output: the result's data as JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `screening`,
-`decision` and `account`, `--plain` prints tab-separated lines. Notes go to stderr, one line each.
+Output: the data as JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `screening`,
+`decision` and `account`, `--plain` prints tab-separated lines. Notes go to stderr.
 `--dry-run` shows the decision and the account without acting.
+`--all` reads every page of a list, one JSON item a line. If it breaks off, run the `kelso continue …` it names.
 
 ## Accounts
 
@@ -92,8 +92,8 @@ exact commands that fix or continue the call, as argv arrays; run them as they a
 
 ## Changing kelso's setup
 
-Outside setup mode you don't change kelso's own settings directly: with the
-`admin:propose` scope you propose, and your user confirms with one passkey touch.
+Outside setup mode you don't change kelso's settings directly: with the `admin:propose` scope you propose, and your
+user confirms with a passkey.
 
 1. Add `--propose` to each admin command: `kelso --propose permissions set --connection github-org --write allow`.
    Reads and previews go out; the change is only recorded. Put all changes to one setting in one command.
