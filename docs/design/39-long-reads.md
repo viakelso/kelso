@@ -1,8 +1,9 @@
 # 39. Long reads: everything written in a place since a time
 
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
-> conformance test, and so is the [half of a rate group](#budget) for background work, also
-> shared by the connections that share a limit. No operation uses them yet, and the rest isn't built.
+> conformance test, and so are the [half of a rate group](#budget) for background work, also shared by the connections
+> that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). No operation uses them yet, and
+> the rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -253,6 +254,25 @@ is never an empty page. GitHub answers the same for a repository that is gone an
   read or after 24 hours. It covers only pages that follow from its first one. The person sees how far back the read
   goes, and that its size isn't known. It is built before the first operation, so no long read is refused for lack of
   it.
+
+### One approval for a whole read
+
+An operation marked `long_read` in the manifest is held like any call, with the place, `since` and its option in the
+signed statement. `since` is a time there also when the read goes on from a `resume`. Once approved, the first page runs
+as the approved call.
+
+- **Its `next` names the approval,** and so does the `next` of every page after it. The seal covers the name, so it can't
+  be moved to another cursor, and a cursor from a read that needed no approval names none.
+- **A page that asks goes ahead without a person** if its cursor names an approval that holds for it: the first page was
+  executed, the read hasn't given its last page, fewer than 24 hours have passed since the decision, and the page is
+  asked for by the same chain, login, session and app. A stop of the workspace or its app in between ends it.
+- **The rules are those of now.** One that forbids the read refuses the page. One that names other approvers than those
+  who decided makes it ask again. The same is checked before each request of the page.
+- **Otherwise the page asks,** as a call of its own, and its approval then holds for the pages that follow it. So a read
+  of more than 24 hours asks once a day, and goes on where it was.
+- **The entry of a covered page** names the approval as `read_approval` ([12](12-audit-log.md#entry-shape)). `approval`
+  stays for the call that the approval was given for.
+- A first page that fails ends its approval, as for every call. A later page that fails changes nothing.
 
 ## Possible and permitted
 

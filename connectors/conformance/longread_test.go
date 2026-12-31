@@ -111,20 +111,30 @@ func boardOp(mistake string) kit.AnyOp {
 	return kit.Op[boardIn, longread.Output]{
 		ID: "demo.board.activity.list", Version: 1, Title: "Read a board", Summary: "Read {board} since {since}",
 		Targets: kit.Targets{"board": func(_ kit.Ctx, v string) (string, error) { return v, nil }},
+		Preview: func(ctx kit.Ctx, in boardIn) (kit.Preview, error) {
+			if mistake == "no preview" {
+				return kit.Preview{Text: "Reads a board"}, nil
+			}
+			return longread.Preview(ctx, in.Input, boardReader(ctx, in.Board, mistake))
+		},
 		Run: func(ctx kit.Ctx, in boardIn) (longread.Output, error) {
-			out, err := longread.Read(ctx, in.Input, longread.Reader[boardPlace]{
-				Op: "demo.board.activity.list", Place: longread.Place{Type: "demo.board", ID: in.Board},
-				Always: func(w longread.Window) []longread.Gap {
-					return []longread.Gap{{What: longread.GapThreadsBefore, Time: w.Since}, {What: longread.GapDeletions}}
-				},
-				Begin: func(w longread.Window) (boardPlace, error) { return boardPlace{At: w.Since}, nil },
-				Step:  func(t *longread.Turn[boardPlace]) error { return boardStep(ctx, t, in.Board, mistake) },
-			})
+			out, err := longread.Read(ctx, in.Input, boardReader(ctx, in.Board, mistake))
 			if mistake == "no signs" {
 				out.NotCovered = slices.DeleteFunc(out.NotCovered, func(g longread.Gap) bool { return g.What == longread.GapTooLarge })
 			}
 			return out, err
 		},
+	}
+}
+
+func boardReader(ctx kit.Ctx, board, mistake string) longread.Reader[boardPlace] {
+	return longread.Reader[boardPlace]{
+		Op: "demo.board.activity.list", Place: longread.Place{Type: "demo.board", ID: board},
+		Always: func(w longread.Window) []longread.Gap {
+			return []longread.Gap{{What: longread.GapThreadsBefore, Time: w.Since}, {What: longread.GapDeletions}}
+		},
+		Begin: func(w longread.Window) (boardPlace, error) { return boardPlace{At: w.Since}, nil },
+		Step:  func(t *longread.Turn[boardPlace]) error { return boardStep(ctx, t, board, mistake) },
 	}
 }
 
@@ -250,9 +260,10 @@ func boardItem(p post) longread.Item {
 
 func boardRead(mistake string) LongRead {
 	m := base()
-	m.Ops = []manifest.Op{{ID: "demo.board.activity.list", Version: 1, Kind: "read", Risk: 1, Routes: []manifest.Route{
-		{Method: "GET", Path: boardList}, {Method: "GET", Path: "/posts/{post}/replies"},
-	}}}
+	m.Ops = []manifest.Op{{ID: "demo.board.activity.list", Version: 1, Kind: "read", Risk: 1, Background: true,
+		LongRead: mistake != "no mark", Routes: []manifest.Route{
+			{Method: "GET", Path: boardList}, {Method: "GET", Path: "/posts/{post}/replies"},
+		}}}
 	return LongRead{
 		Manifest: m, Op: boardOp(mistake), New: func() LongReadService { return &board{} },
 		Place: map[string]any{"board": "b1"}, Other: map[string]any{"board": "b2"},
@@ -273,7 +284,8 @@ func TestLongRead(t *testing.T) {
 
 // The suite finds the mistakes a long read is likely to have. Without this a check that never fails would pass for one.
 func TestLongReadSuiteFindsMistakes(t *testing.T) {
-	for _, mistake := range []string{"offset", "read ahead", "cut thread", "own requests", "no signs", "time only", "time only in threads"} {
+	for _, mistake := range []string{"offset", "read ahead", "cut thread", "own requests", "no signs", "time only", "time only in threads",
+		"no preview", "no mark"} {
 		t.Run(mistake, func(t *testing.T) {
 			var found []string
 			for _, c := range longReadChecks {

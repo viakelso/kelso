@@ -78,6 +78,31 @@ var longReadChecks = []struct {
 	{"failed page", LongRead.checkFailedPage},
 	{"rate limited", LongRead.checkRateLimited},
 	{"input", LongRead.checkInput},
+	{"approval", LongRead.checkApproval},
+}
+
+// checkApproval checks what one approval for the whole read stands on: the mark, and what the approver is told.
+func (lr LongRead) checkApproval() []string {
+	r := lr.start()
+	since := longReadEpoch.Add(-time.Hour)
+	raw, err := json.Marshal(with(lr.Place, "since", since.Format(time.RFC3339)))
+	if err != nil {
+		return []string{err.Error()}
+	}
+	id := lr.Op.Definition().ID
+	i := slices.IndexFunc(lr.Manifest.Ops, func(o manifest.Op) bool { return o.ID == id })
+	if i < 0 || !lr.Manifest.Ops[i].LongRead || !lr.Manifest.Ops[i].Background {
+		return []string{id + " is not marked long_read and background in the manifest"}
+	}
+	ctx := NewCtx(context.Background(), lr.Manifest, lr.Manifest.Ops[i], kit.Connection{ID: "con_x"}, r.svc.Backend(), r.now)
+	p, err := lr.Op.RenderPreview(ctx, raw)
+	if err != nil {
+		return []string{"preview: " + err.Error()}
+	}
+	if at := since.Format(time.RFC3339); p.Names["place"] == "" || p.Names["since"] != at || !strings.Contains(p.Text, at) {
+		r.fail("the approver isn't told the place and since: %+v", p)
+	}
+	return r.problems
 }
 
 // longReadEpoch is when the fake's first items are written.

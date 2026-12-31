@@ -241,7 +241,8 @@ type fakeApproval struct {
 	dh    [32]byte
 	rh    []byte
 	locks []string
-	n     int // grants left
+	n     int  // grants left
+	read  bool // a long read that goes on
 }
 
 func (s *ApprovalService) now() time.Time {
@@ -294,7 +295,7 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		a.Effects, a.Critical = h.Descriptor.Op.Effects, h.Descriptor.Op.Critical()
 	}
 	s.approvals[a.ID] = &fakeApproval{a: a, d: h.Descriptor, input: h.Input, dh: h.DH, rh: slices.Clone(h.RH),
-		locks: slices.Clone(h.Locks), n: max(1, h.N)}
+		locks: slices.Clone(h.Locks), n: max(1, h.N), read: h.LongRead}
 	a.Preview = kit.Preview{}
 	return a, nil
 }
@@ -568,6 +569,28 @@ func (s *ApprovalService) UseGrant(_ context.Context, _ core.WorkspaceID, id cor
 		return kelso.New(problem.ApprovalClosed, "grants used up")
 	}
 	fa.n--
+	return nil
+}
+
+// CoversPage implements core.ApprovalService: the read goes on for the principal that asked, and any decision counts.
+func (s *ApprovalService) CoversPage(_ context.Context, id core.ApprovalID, d core.Descriptor, asked core.Decision, _ bool) (core.Decision, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fa, err := s.get(id)
+	if err != nil || !fa.read || fa.a.Status != core.ApprovalExecuted || !slices.Equal(fa.a.Requester.IDs, d.Principal.Chain.IDs) {
+		return asked, false, nil //nolint:nilerr // an approval that doesn't exist
+	}
+	asked.Outcome = core.OutcomeAllow
+	return asked, true, nil
+}
+
+// EndRead implements core.ApprovalService. The fake has no transaction: it counts at once.
+func (s *ApprovalService) EndRead(_ context.Context, _ *store.Queries, id core.ApprovalID, p core.Principal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fa, err := s.get(id); err == nil && slices.Equal(fa.a.Requester.IDs, p.Chain.IDs) {
+		fa.read = false
+	}
 	return nil
 }
 

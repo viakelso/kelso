@@ -51,6 +51,9 @@ type recordContext struct {
 	// TwoPerson marks a change held under the two-person rule (Config.RuleOps): its approvers are fixed when it is
 	// held, and the requester's own user never decides it.
 	TwoPerson bool `json:"two_person,omitempty"`
+	// LongRead: the approval covers the pages after its own (longread.go), until ReadEnded.
+	LongRead  bool `json:"long_read,omitempty"`
+	ReadEnded bool `json:"read_ended,omitempty"`
 }
 
 // record is a decoded approvals row.

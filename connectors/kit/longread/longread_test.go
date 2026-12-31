@@ -350,3 +350,37 @@ func TestPositionTooLong(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The approver of a read sees the place and how far back it goes, also when it goes on from a resume, on any page.
+func TestPreview(t *testing.T) {
+	c := &ctx{Context: t.Context()}
+	r := reader(func(t *turn) error { t.End(t.Window().Until); return nil })
+	r.Option, r.OptionName = "2025-12-01", "threads_from"
+	out, err := longread.Read(c, since(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := r
+	resumed.Option = ""
+	for name, tc := range map[string]struct {
+		in    longread.Input
+		r     longread.Reader[int]
+		since string
+	}{
+		"since":        {since(), r, "2026-02-01T00:00:00Z"},
+		"a later page": {since("kc1.x"), r, "2026-02-01T00:00:00Z"},
+		"resume":       {longread.Input{Resume: out.Resume}, resumed, out.CoveredUntil.Format(time.RFC3339)},
+	} {
+		p, err := longread.Preview(c, tc.in, tc.r)
+		if err != nil || p.Names["place"] != "demo a" || p.Names["since"] != tc.since || p.Names["threads_from"] != "2025-12-01" ||
+			!strings.Contains(p.Text, tc.since) || !strings.Contains(p.Text, "2025-12-01") {
+			t.Errorf("%s: %+v %v", name, p, err)
+		}
+	}
+	if _, err := longread.Preview(c, longread.Input{Resume: "x"}, resumed); code(err) != problem.CursorInvalid {
+		t.Errorf("a wrong resume: %v", err)
+	}
+	if c.sent != 0 {
+		t.Errorf("%d requests", c.sent)
+	}
+}

@@ -124,6 +124,7 @@ func TestLintRules(t *testing.T) {
 		{"rate_share", func(m *Manifest) { m.RateShare = &RateShare{By: RateShareAccount, Within: "/id"} }},
 		{"rate_share", func(m *Manifest) { m.RateShare, m.RateGroups = &RateShare{By: RateShareAccount}, nil }},
 		{"op_background_write", func(m *Manifest) { op(m, "github.issue.comment.create").Background = true }},
+		{"op_long_read", func(m *Manifest) { op(m, "github.issue.get").LongRead = true }},
 		{"op_background_no_rate", func(m *Manifest) {
 			o := op(m, "github.issue.get")
 			o.Background, o.RateGroup = true, ""

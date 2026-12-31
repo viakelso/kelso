@@ -734,6 +734,9 @@ func (l *linter) ops() {
 			l.add(p+".covers_when", "op_covers_when_read", "only a write has covers_when; a read names what it shows in covers")
 		}
 		l.lintBackground(p, op)
+		if op.LongRead && (op.Kind != KindRead || !op.Background || op.Transfer != nil || len(op.Effects) > 0) {
+			l.add(p+".long_read", "op_long_read", "a long read is a background read without effects and without a file")
+		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}

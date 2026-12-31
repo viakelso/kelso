@@ -568,6 +568,8 @@ type OpDef struct {
 	// files it carries, as a mail upload sends every staged file within each of its append and submit verbs
 	// (32 Attachments). Not part of the op's API form.
 	PerVerb bool `json:"-"`
+	// LongRead marks a long read (manifest long_read): one approval holds for all its pages. Not part of the op's API form.
+	LongRead bool `json:"-"`
 	// Keep and Unkeep (pkg/manifest keep.go; gateway/internal/keeper): after a successful call the pipeline records the
 	// item Keep names in the call's output, for the keeper to renew; Unkeep is the renew op whose item the call ends,
 	// named by the input field UnkeepField; UnkeepMatch are the input fields whose values must equal the item's
