@@ -55,6 +55,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin join-token", // its join command joins a second broker
   "kelso-gateway admin apps", // add, list, show and disable a registered app from the host
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
+  "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
   "kelso-gateway admin upstream", // show and test with none set; set refused when discovery fails (nothing stored)
@@ -777,6 +778,16 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(await asRoot(`kelso-gateway admin managing-apps stop --app ${managingID}`)).toMatch(/^status\s+stopped/m);
       expect(await asRoot(`kelso-gateway admin managing-apps start --app ${managingID}`)).toMatch(/^status\s+active$/m);
       expect(await asRoot(`kelso-gateway admin managing-apps show --app ${managingID}`)).toMatch(/^act key\s+/m);
+
+      // A broker pool is paired on the host alone. A token that no pool used is listed by its id, without its secret, and taken back.
+      expect(await asRoot("kelso-gateway admin broker-pools list")).toContain("No broker pools");
+      const poolToken = (await asRoot("kelso-gateway admin broker-pools token")).match(/kelso-broker pool setup --gateway \S+ --token (kelso_join_\S+)/)![1]!;
+      const pools = await asRoot("kelso-gateway admin broker-pools list");
+      const poolTokenID = pools.match(/^(join_\S+)/m)![1]!;
+      expect(pools).not.toContain(poolToken);
+      const noPool = await asRootResult(`kelso-gateway admin broker-pools approve --pool brk_${"a".repeat(26)} --sas 00000-00000-00000-00000`);
+      expect(noPool.code, noPool.out).not.toBe(0);
+      expect(await asRoot(`kelso-gateway admin broker-pools revoke --pool ${poolTokenID} --yes`)).toContain(`Took back join token ${poolTokenID}`);
 
       // The upstream provider from the host. The test network has no OpenID provider (the Go tests run set, show
       // and test against the fake one), so: none is set, a provider whose discovery fails is refused and nothing is
