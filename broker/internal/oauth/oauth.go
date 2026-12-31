@@ -493,7 +493,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	defer clear(secret)
 	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
 	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		App: &is.app, Consent: p.agreed(is.app, scopes),
+		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Source: p.source, Destination: m.c.State.Destination(p.rec),
 		Generation: p.generation})
 	if err != nil {

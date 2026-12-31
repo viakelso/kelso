@@ -3,6 +3,9 @@ package brokerlocal
 import (
 	"regexp"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // HostListID is the change-log id of a change to the host's list (kind "settings", local operator only): prev_digest and
@@ -18,7 +21,8 @@ type HostList struct {
 // Product is one outside product and its apps in kelso, which nothing else ties together: an equal name or client id
 // doesn't.
 type Product struct {
-	ID          string   `cbor:"id"` // consents name it
+	ID          string   `cbor:"id"`             // consents name it, so it stays
+	Name        string   `cbor:"name,omitempty"` // display only
 	ManagingApp string   `cbor:"managing_app,omitempty"`
 	Apps        []string `cbor:"apps,omitempty"` // registered in workspaces that it doesn't manage
 }
@@ -51,6 +55,9 @@ func ValidateHostList(l HostList) error {
 			return invalid("products", "%s stands in the list twice", p.ID)
 		}
 		products[p.ID] = true
+		if len(p.Name) > 100 || !utf8.ValidString(p.Name) || strings.ContainsFunc(p.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return invalid("products", "%s: a name is at most 100 bytes of printable text", p.ID)
+		}
 		if len(p.Apps) > MaxProductApps {
 			return invalid("products", "%s: at most %d apps", p.ID, MaxProductApps)
 		}

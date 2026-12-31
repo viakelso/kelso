@@ -621,6 +621,7 @@ check_downgrade() {
 		[ "$ALLOW_DOWNGRADE" = 1 ] ||
 			die "kelso $_have is installed and this release is $VERSION, which is older; refusing to downgrade (a downgrade can undo security fixes; --allow-downgrade if you mean it)"
 		warn "WARNING: downgrading kelso $_have to $VERSION (--allow-downgrade)"
+		warn "WARNING: a release from before the broker recorded which OAuth app made a credential can't use the connections that signed in or renewed since: sign in again there, or return to the newer release. Pasted tokens aren't affected."
 	fi
 }
 

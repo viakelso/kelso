@@ -325,7 +325,9 @@ func splitList(s string) []string {
 	return out
 }
 
-// readJSONInput reads a JSON document (YAML is not accepted; JSON is valid YAML) from a file or stdin.
+const maxJSONInput = 1 << 20
+
+// readJSONInput reads one JSON document (YAML is not accepted; JSON is valid YAML) from a file or stdin.
 func readJSONInput(file string, e *env, v any) error {
 	r := e.stdin
 	if file != "" && file != "-" {
@@ -336,10 +338,20 @@ func readJSONInput(file string, e *env, v any) error {
 		defer func() { _ = f.Close() }()
 		r = f
 	}
-	dec := json.NewDecoder(io.LimitReader(r, 1<<20))
+	b, err := io.ReadAll(io.LimitReader(r, maxJSONInput+1))
+	if err != nil {
+		return fmt.Errorf("input: %w", err)
+	}
+	if len(b) > maxJSONInput {
+		return fmt.Errorf("input: larger than %d KiB", maxJSONInput>>10)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("input: %w (expected JSON)", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("input: something follows the JSON document (expected one alone)")
 	}
 	return nil
 }

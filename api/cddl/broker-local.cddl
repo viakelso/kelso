@@ -101,6 +101,7 @@ approver = {
 host-list = { v: 1, products: [* product] }
 product = {
   id: tstr .regexp "[a-z0-9][a-z0-9-]{0,62}", ; the host's own name for it; consents name it, so it stays
+  ? name: tstr,                               ; display only
   ? managing_app: tstr,                       ; "app_…": the app that manages this product's workspaces
   ? apps: [+ tstr],                           ; "app_…": its apps registered in workspaces that it doesn't manage
 }

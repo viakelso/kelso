@@ -42,7 +42,7 @@ func must(t *testing.T, err error) {
 }
 
 // A sign-in on the broker's host records the client the service accepted and the workspace's consent, with the scopes that
-// were asked for. One that the gateway began records the app alone: nothing says yet for whom it is.
+// were asked for. One of which the gateway doesn't say for whom it is, as an older one, records the app alone.
 func TestSignInRecordsAppAndConsent(t *testing.T) {
 	w := newWorld(t)
 	con := w.connection("github", false)
@@ -215,5 +215,110 @@ func TestSignedConsumerIsRecorded(t *testing.T) {
 		if got != want || len(c.Consents) > 1 || c.App == nil {
 			t.Errorf("signed %q: consents %+v, app %+v, want %+v", signed, c.Consents, c.App, want)
 		}
+	}
+}
+
+// A service may grant more than was asked for, such as what an earlier sign-in of the same app got. The credential shows it,
+// but the person agreed only to what this sign-in asked.
+func TestConsentHoldsOnlyTheScopesAsked(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("github", false)
+	w.app(con, fakes.GitHubClient)
+	b, err := w.oauth.Begin(w.ctx, con, "", []string{"repo"}, "", state.SourceLocal)
+	must(t, err)
+	code, st := w.consent(b.AuthorizeURL)
+	w.answer(fakes.HostOAuth, fakes.GitHubToken, "", "repo,read:org")
+	_, err = w.oauth.Complete(w.ctx, con, "", st, code, "")
+	must(t, err)
+	c := w.credentialOf(con)
+	if !slices.Contains(c.Scopes, "read:org") {
+		t.Fatalf("the credential shows %q, so the test shows nothing", c.Scopes)
+	}
+	if len(c.Consents) != 1 || !slices.Equal(c.Consents[0].Scopes, []string{"repo"}) {
+		t.Errorf("consents %+v, want one for repo alone", c.Consents)
+	}
+}
+
+// An app that nobody listed is no weaker a stranger than a listed one: neither takes the credential of another consumer, at the
+// beginning or at the end. An older gateway, which says nothing, still can.
+func TestUnlistedAppIsAnotherConsumer(t *testing.T) {
+	w := newWorld(t)
+	_, err := w.state.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", Apps: []string{"app_listed"}}}})
+	must(t, err)
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "github", Major: 1})
+	must(t, err)
+	con := rec.ID
+	w.app(con, fakes.GitHubClient)
+	begin := func(signed string) *brokerv1.ExecResult {
+		return w.credentialFor(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthBegin, Slot: "default"}, nil, signed)
+	}
+	complete := func(r *brokerv1.ExecResult) *brokerv1.ExecResult {
+		t.Helper()
+		if r.GetStatus() != brokerv1.ExecResult_OK {
+			t.Fatalf("begin: %s %s", r.GetStatus(), r.GetRefusal())
+		}
+		code, st := w.consent(r.GetCredential().GetAuthorizeUrl())
+		sh := sha256.Sum256([]byte(st))
+		return w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "default", OauthState: st, OauthCode: code}, sh[:])
+	}
+	early := begin("app_unlisted")
+	if r := complete(begin(grant.ConsumerPrograms)); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Fatalf("the workspace's sign-in: %s %s", r.GetStatus(), r.GetRefusal())
+	}
+	held := w.credentialOf(con)
+	for _, app := range []string{"app_listed", "app_unlisted"} {
+		if r := begin(app); r.GetRefusal() != grant.RefusalRequestMismatch {
+			t.Errorf("%s begins: %s %s, want request_mismatch", app, r.GetStatus(), r.GetRefusal())
+		}
+	}
+	if r := complete(early); r.GetRefusal() != grant.RefusalRequestMismatch {
+		t.Errorf("an unlisted app that began before ends: %s %s, want request_mismatch", r.GetStatus(), r.GetRefusal())
+	}
+	if now := w.credentialOf(con); now.Fingerprint != held.Fingerprint {
+		t.Fatal("the credential was replaced")
+	}
+	if r := complete(begin("")); r.GetStatus() != brokerv1.ExecResult_OK {
+		t.Errorf("an older gateway's sign-in: %s %s", r.GetStatus(), r.GetRefusal())
+	}
+}
+
+// A product that is renamed, or whose app moves, is told with the sign-ins it concerns. One that merely gets another name isn't.
+func TestLostAppsAreCounted(t *testing.T) {
+	w := newWorld(t)
+	list := func(id, name string, apps ...string) brokerlocal.HostList {
+		return brokerlocal.HostList{V: brokerlocal.Version, Products: []brokerlocal.Product{{ID: id, Name: name, Apps: apps}}}
+	}
+	_, err := w.state.SetHostList(list("planner", "Planner", "app_1", "app_2"))
+	must(t, err)
+	con := w.connection("github", false)
+	n, err := w.st.NewConsent()
+	must(t, err)
+	app := store.App{Client: fakes.GitHubClient.ID}
+	_, err = w.st.CommitRotated(w.ctx, store.Credential{Connection: con, Slot: brokerlocal.SlotDefault, Kind: store.KindOAuth2,
+		Secret: store.NewSecret([]byte("x")), App: &app, Consents: []store.Consent{{Consumer: store.Consumer{Kind: store.ConsumerProduct, ID: "planner"},
+			App: app, Generation: n}}}, 0)
+	must(t, err)
+	for name, tc := range map[string]struct {
+		next brokerlocal.HostList
+		apps []string
+	}{
+		"renamed":           {list("planner2", "", "app_1", "app_2"), []string{"app_1", "app_2"}},
+		"removed":           {brokerlocal.HostList{V: brokerlocal.Version}, []string{"app_1", "app_2"}},
+		"one app less":      {list("planner", "", "app_1"), []string{"app_2"}},
+		"another name only": {list("planner", "Planner 2", "app_1", "app_2"), nil},
+	} {
+		lost, unread, err := w.state.LostApps(w.ctx, tc.next)
+		if err != nil || unread != 0 || (len(lost) == 1) != (tc.apps != nil) {
+			t.Fatalf("%s: %+v, %d unread, %v", name, lost, unread, err)
+		}
+		if len(lost) == 1 && (lost[0].Product != "planner" || lost[0].SignIns != 1 || !slices.Equal(lost[0].Apps, tc.apps)) {
+			t.Errorf("%s: %+v", name, lost)
+		}
+	}
+	must(t, w.st.Update(func(tx *store.Tx) error {
+		return tx.WithdrawConsent(con, brokerlocal.SlotDefault, store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, n)
+	}))
+	if lost, _, err := w.state.LostApps(w.ctx, brokerlocal.HostList{V: brokerlocal.Version}); err != nil || len(lost) != 0 {
+		t.Errorf("a withdrawn consent counts: %+v, %v", lost, err)
 	}
 }

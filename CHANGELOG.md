@@ -51,6 +51,8 @@ This will be the first public release. **There is no upgrade path from an instal
   or renewed since, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
+- `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
+  document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
   this version. With an older one on either side it works as before, without that record.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.

@@ -236,9 +236,12 @@ the product and refuses.
 
 Part of this is there already: the gateway signs for whom a sign-in begins, and the broker records it. In an ordinary
 workspace a compromised gateway can have a consent recorded for the wrong consumer: for the workspace, or for a
-product of the host's list. Nothing is permitted by such an entry yet. All it does is that a sign-in for another
-consumer on this connection is refused until the credential is deleted or replaced by a pasted token.
-In a managed workspace the broker ignores what the gateway signs. The list itself can only be changed on the host.
+product of the host's list. Nothing is permitted by such an entry yet, but it refuses a sign-in for another consumer
+on this connection until the credential is deleted or replaced by a pasted token. A compromised gateway can also end
+an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
+had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
+see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
+gateway signs. The list itself can only be changed on the host.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys

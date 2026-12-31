@@ -336,6 +336,14 @@ Do it yourself in two cases:
 3. If it isn't 0, start the newer gateway again, wait a minute until it has ended those calls, and go back to step 1.
 4. At 0, run the older release's installer. Don't start a newer gateway beside it.
 
+### The release that records whose app signed in
+
+From this release on, the broker records with a credential which OAuth app made it and for whom the person agreed. An
+older broker can't read such a credential: it refuses to use it and sends nothing.
+
+**Going back to a release before it.** The connections that signed in or renewed since have to sign in again there, or
+you return to the newer release, which reads them again. Pasted tokens and the secrets of OAuth apps aren't affected.
+
 Builds from source (`make dist`) are versioned `v0.0.0-dev.<UTC commit time>.g<commit>` (`.dirty` with uncommitted
 changes), so a later commit's build is an upgrade. Builds from before that format, `v0.0.0-dev.<commit>`, sort below
 every one of them.

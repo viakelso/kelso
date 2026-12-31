@@ -170,11 +170,16 @@ A small list on the broker host. No API route, owner, managing app or agent can 
 of it. An app stands in it once.
 
 ```json
-{"products": [{"id": "planner", "managing_app": "app_…", "apps": ["app_…"]}]}
+{"products": [{"id": "planner", "name": "Planner", "managing_app": "app_…", "apps": ["app_…"]}]}
 ```
 
-A product keeps its id for good, because consents name it: under another id it is another consumer. An app that the list
-doesn't name is recorded without a consent. Today an app's token can't begin a sign-in at all, because no app gets the
+**A product's id stays for good; its name may change.** Consents name the id: under another one the product is another
+consumer, and its own people can't sign in again on their connections. `host-list apply` warns of that, and says how
+many sign-ins it concerns. The list belongs to one broker, so a host with several applies it on each.
+
+An app that the list doesn't name is recorded without a consent. It is another consumer than anybody who has one, so its
+sign-in on their credential is refused like a listed app's. Only a gateway that doesn't say who begins, because it is
+older, can still replace such a credential. Today an app's token can't begin a sign-in at all, because no app gets the
 scope for it.
 
 | Entry | Holds |
@@ -589,7 +594,8 @@ For the first version:
    with the step that reads them.
 2. The decision, the consumer, and the mode in the handshake.
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
-   store (step 5): otherwise a restore would permit again what was withdrawn.
+   store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
+   entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

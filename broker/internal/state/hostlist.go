@@ -2,7 +2,10 @@ package state
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"errors"
+	"slices"
 
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -28,9 +31,83 @@ func (s *State) HostList() (brokerlocal.HostList, error) {
 	return l, nil
 }
 
+// LostApps is a product that lost apps by a change of the list. Its consents still name it, so the apps can't sign in again on
+// those connections: they are another consumer now, or nobody's.
+type LostApps struct {
+	Product string
+	Apps    []string
+	SignIns int // credentials with an active consent for the product
+}
+
+// LostApps tells what l would take from products, with the sign-ins that name them, and of how many credentials that can't be
+// told because they don't open.
+func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []LostApps, unread int, err error) {
+	have, err := s.HostList()
+	if err != nil {
+		return nil, 0, err
+	}
+	at := map[string]int{}
+	for _, p := range have.Products {
+		var gone []string
+		for _, a := range p.Apps {
+			if l.ProductOf(a) != p.ID {
+				gone = append(gone, a)
+			}
+		}
+		if p.ManagingApp != "" && l.ProductManagedBy(p.ManagingApp) != p.ID {
+			gone = append(gone, p.ManagingApp)
+		}
+		if len(gone) > 0 {
+			at[p.ID] = len(lost)
+			lost = append(lost, LostApps{Product: p.ID, Apps: gone})
+		}
+	}
+	if len(lost) == 0 {
+		return nil, 0, nil
+	}
+	type slot struct{ con, slot string }
+	var slots []slot
+	if err := s.st.View(func(tx *store.Tx) error {
+		recs, err := tx.Records()
+		for _, r := range recs {
+			for _, m := range tx.Credentials(r.ID) {
+				if m.Kind == store.KindOAuth2 {
+					slots = append(slots, slot{r.ID, m.Slot})
+				}
+			}
+		}
+		return err
+	}); err != nil {
+		return nil, 0, refuse(grant.RefusalStoreUnavailable, "")
+	}
+	for _, x := range slots {
+		c, err := s.st.Credential(ctx, x.con, x.slot)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			unread++
+			continue
+		}
+		c.Secret.Clear()
+		if err := s.st.View(func(tx *store.Tx) error {
+			states, err := tx.Consents(x.con, x.slot, c.Consents)
+			for _, e := range states {
+				if i, ok := at[e.Consumer.ID]; ok && e.Consumer.Kind == store.ConsumerProduct && !e.Withdrawn {
+					lost[i].SignIns++
+				}
+			}
+			return err
+		}); err != nil {
+			unread++
+		}
+	}
+	return slices.DeleteFunc(lost, func(p LostApps) bool { return p.SignIns == 0 }), unread, nil
+}
+
 // SetHostList replaces the host's list as the local operator (`kelso-broker host-list apply`). It reports whether the list
 // changed; a change is logged as kind "settings", id "host-list". A credential's consents stay as they are: they name a
-// product, not its apps.
+// product, not its apps (LostApps).
 func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
 	l.V = brokerlocal.Version
 	next, err := brokerlocal.MarshalHostList(l)

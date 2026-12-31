@@ -62,3 +62,23 @@ func TestRenewedByAnotherApp(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in that ends with another client than the one the person was asked about brings no consent, as when the connection's
+// app is replaced while the code is exchanged. Nor does one of which nobody knows for whom it was.
+func TestConsentIsForTheClientAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		consumer      store.Consumer
+		asked, signed string
+		agreed        bool
+	}{
+		{"the client asked", store.Workspace, "client-1", "client-1", true},
+		{"another client", store.Workspace, "client-1", "client-2", false},
+		{"nobody known", store.Consumer{}, "client-1", "client-1", false},
+	} {
+		p := pendingAuth{consumer: tc.consumer, clientID: tc.asked, consent: 1}
+		if got := p.agreed(store.App{Client: tc.signed}, []string{"repo"}); (got != nil) != tc.agreed {
+			t.Errorf("%s: %+v", tc.name, got)
+		}
+	}
+}
