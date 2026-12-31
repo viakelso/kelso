@@ -2,6 +2,7 @@ package opruntime_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,6 +262,34 @@ func TestARefusalAfterARequestIsNotNothingSent(t *testing.T) {
 			}
 			if e.approvals.used != c.from || e.approvals.returned != 0 {
 				t.Fatalf("%d grants counted, %d returned", e.approvals.used, e.approvals.returned)
+			}
+		})
+	}
+}
+
+// A call of a service's MCP tool is a session: a refusal about its credential can follow the session's first request, so it
+// doesn't say that nothing was sent. One from before the session does.
+func TestNothingSentInAnMCPSession(t *testing.T) {
+	for code, want := range map[string]bool{grant.RefusalCredentialMoved: false, grant.RefusalCeilingDenied: true} {
+		t.Run(code, func(t *testing.T) {
+			e := newEnv(t)
+			ah := make([]byte, 32)
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if req.Exec.GetMcp() == nil {
+					t.Error("not an MCP action")
+				}
+				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+					Refusal: code, Receipt: e.refusalReceipt(t, req, code, func(r *grant.Receipt) { r.RH = ah })}}, nil
+			}
+			res, err := e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", DH: [32]byte{1},
+				Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
+				Descriptor: core.Descriptor{Workspace: "wsp_t", Principal: principal, Tier: core.TierMCP,
+					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
+					Op:         &core.OpRef{ID: "github.mcp.write", Version: 1, Kind: "write"},
+					MCP:        &core.MCPRef{Server: "github", Tool: "create_issue", Class: "write"}},
+				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: ah}})
+			if kelso.CodeOf(err) != problem.BrokerRefused || res.NothingSent != want {
+				t.Fatalf("nothing sent %v, want %v (%v)", res.NothingSent, want, err)
 			}
 		})
 	}

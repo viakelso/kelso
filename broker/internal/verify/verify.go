@@ -910,11 +910,12 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 			code, sent = oe.Code, oe.Sent
 		}
 		switch {
-		case code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || (code == grant.RefusalConflict && !sent),
-			!sent && (code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
-				code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved):
-			// The service refused to renew the OAuth credential, or the slot holds none for this server: nothing was
-			// sent, and only a new sign-in or credential fixes it, so the gateway's health says so.
+		case !sent && (code == grant.RefusalFenceViolation || code == grant.RefusalSSRFBlocked || code == grant.RefusalConflict ||
+			code == grant.RefusalOAuthRefreshRejected || code == grant.RefusalOAuthClientRejected ||
+			code == grant.RefusalCredentialMissing || code == grant.RefusalCredentialMoved):
+			// Only while nothing was sent: the gateway tells the caller so for these codes (06 Which refusals sent nothing).
+			// Where the service refused to renew the OAuth credential, or the slot holds none for this server, only a new
+			// sign-in or credential fixes it, so the gateway's health says so.
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, oe.refusalDetail()
 		case sent && ck.write:
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError

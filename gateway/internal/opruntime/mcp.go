@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -171,7 +172,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		return nil, refusalOf(r)
+		return nil, mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
 		return nil, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 	default:
@@ -182,6 +183,16 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 		return nil, kelso.New(problem.UnknownOutcome, "no mcp result")
 	}
 	return m.GetResult(), nil
+}
+
+// mcpRefusal is refusalOf for a session with an MCP server: a credential_moved can come after its first request, so its text
+// doesn't say that nothing was sent (sentNothing).
+func mcpRefusal(r *brokerv1.ExecResult) error {
+	err := refusalOf(r)
+	if ke, ok := errors.AsType[*kelso.Error](err); ok {
+		ke.Detail = strings.TrimPrefix(ke.Detail, nothingWasSent)
+	}
+	return err
 }
 
 // MCPManifest returns the manifest of a connection's connector, for its MCP server and tool patterns.

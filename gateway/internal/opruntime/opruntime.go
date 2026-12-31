@@ -973,6 +973,9 @@ func refusal(code string) error {
 	return &kelso.Error{Code: problem.BrokerRefused, Detail: code, Refusal: code}
 }
 
+// nothingWasSent begins the detail of a refusal of which that is certain.
+const nothingWasSent = "Nothing was sent: "
+
 // refusalOf maps a refused ExecResult to the caller's error (refusal), with the broker's wait (retry_after_ms, a
 // rate group's refusal) as the retry delay of rate_limited, and the servers a credential_moved refusal names.
 func refusalOf(r *brokerv1.ExecResult) error {
@@ -982,7 +985,7 @@ func refusalOf(r *brokerv1.ExecResult) error {
 	}
 	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" && r.GetRefusal() == grant.RefusalCredentialMoved {
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(),
-			Detail: "Nothing was sent: " + d + " (an admin: kelso connections credential)"}
+			Detail: nothingWasSent + d + " (an admin: kelso connections credential)"}
 	}
 	return refusal(r.GetRefusal())
 }
