@@ -41,7 +41,10 @@ func (c *Catalog) Accounts(ctx context.Context, p core.Principal, service string
 	}
 	var out []Connection
 	for _, conn := range all {
-		if conn.Ref.Connector == service && c.visible(ctx, p, conn) {
+		if conn.Ref.Connector != service {
+			continue
+		}
+		if ok, err := c.visible(ctx, p, conn); err == nil && ok {
 			out = append(out, c.withKind(conn))
 		}
 	}
@@ -57,7 +60,7 @@ func (c *Catalog) Accounts(ctx context.Context, p core.Principal, service string
 // Fit reports how conn fits op opID (version 0: the newest the connection's major has) for p, and the version of
 // the op it would run.
 func (c *Catalog) Fit(ctx context.Context, p core.Principal, conn Connection, opID string, version int) (Fit, int) {
-	if !c.visible(ctx, p, conn) {
+	if ok, err := c.visible(ctx, p, conn); err != nil || !ok {
 		return FitNone, 0
 	}
 	entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)

@@ -83,6 +83,10 @@ This will be the first public release. **There is no upgrade path from an instal
   session is still open, what it may do, whether it may still use the connection, and what the policy says now. If that no
   longer allows the call, or would ask for an approval, nothing more is sent. A write that had already sent something ends
   as `unknown_outcome`, and says that the rest was not sent and why. A change that takes nothing from the call doesn't stop it.
+- The result of an approved call, which kelso keeps for 15 minutes, is handed out only while its reader may still have it.
+  If the policy, the access or the connection no longer allows that, a read is refused; a write still says that it was
+  done, with `[kelso:withheld read-not-allowed]` in place of what the service answered. For a raw request the service's
+  HTTP status stays.
 - An MCP `subscriptions/listen` stream ends when its access token expires or its access ends, and after 10 minutes at
   most. A client that doesn't open a new one shows its old tool list until it asks again. `kelso mcp` opens the new one
   for its client, except where it serves several profiles, which has no such stream yet.

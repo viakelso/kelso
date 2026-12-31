@@ -648,6 +648,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
 			return outsideAuthorization("constraints: op")
 		}
+		if asked := d.Principal.Scopes; len(asked) > 0 {
+			p.Scopes = intersectScopes(p.Scopes, asked)
+		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
 			return kelso.New(problem.InsufficientScope, sc)
@@ -656,9 +659,6 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
 		if d.Session.ID != "" && d.Session.ID != p.Session || ws != nil && !s.sessionUsable(*ws, l.root) {
 			return kelso.New(problem.Unauthenticated, "session ended")
-		}
-		if asked := d.Principal.Scopes; len(asked) > 0 {
-			p.Scopes = intersectScopes(p.Scopes, asked)
 		}
 		return nil
 	})
