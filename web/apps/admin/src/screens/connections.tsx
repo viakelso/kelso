@@ -1189,7 +1189,7 @@ function WorkspaceExplainer({ workspace, connector, ops }: { workspace: Schemas[
   const shortcut = presets.find((x) => x === workspace.shortcut);
   const p = permText[lang];
   // Marked actions have their row among the tiers.
-  const reach = (["unknown", "tool_definitions"] as const).filter((f) => workspace[f] !== strictReach[f]).map((f) => `${p.reach[f].name}: ${p.reachValue[workspace[f]]}`);
+  const reach = (["unknown", "tool_definitions", "sensitive"] as const).filter((f) => workspace[f] !== strictReach[f]).map((f) => `${p.reach[f].name}: ${p.reachValue[workspace[f]]}`);
   return (
     <TierList testid="workspace-explainer" outcomes={workspaceOutcomes(workspace)} connector={connector} ops={ops} footer={[...(reach.length ? [t.workspaceReach(reach.join("; "))] : []), t.workspaceFooter].join(" ")}>
       {t.workspaceNow(shortcut ? permText[lang].shortcut[shortcut] : t.workspaceCustom)}

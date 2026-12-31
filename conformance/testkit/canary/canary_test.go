@@ -19,6 +19,7 @@ func TestShapes(t *testing.T) {
 		{Refresh("x"), "rt_", 0},
 		{ClientSecret("x"), "cs_", 0},
 		{TelegramBot("x"), "4242424242:", 0},
+		{JWT("x", "at+jwt", "https://gw.example"), "eyJ", 0},
 	} {
 		if !strings.HasPrefix(c.v, c.prefix) || !strings.Contains(c.v, Marker) {
 			t.Errorf("%q: want prefix %q and marker", c.v, c.prefix)

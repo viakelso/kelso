@@ -40,12 +40,13 @@ export const reachValues = {
   marked: ["own_choice", "follow"],
   unknown: ["deny", "reads", "reads_ask", "allow"],
   tool_definitions: ["pinned", "any"],
+  sensitive: ["hold", "mark"],
 } as const;
-export const reachFields = ["marked", "unknown", "tool_definitions"] as const;
+export const reachFields = ["marked", "unknown", "tool_definitions", "sensitive"] as const;
 export type ReachField = (typeof reachFields)[number];
 export type Reach = { [F in ReachField]: (typeof reachValues)[F][number] };
-export const strictReach: Reach = { marked: "own_choice", unknown: "deny", tool_definitions: "pinned" };
-export const fullReach: Reach = { marked: "follow", unknown: "allow", tool_definitions: "any" };
+export const strictReach: Reach = { marked: "own_choice", unknown: "deny", tool_definitions: "pinned", sensitive: "hold" };
+export const fullReach: Reach = { marked: "follow", unknown: "allow", tool_definitions: "any", sensitive: "mark" };
 
 const reviewerConfirm = (): NonNullable<Settings["confirm_by"]> => ({ write: ["person", "reviewer"], outward: ["person", "reviewer"] });
 
@@ -158,10 +159,10 @@ export function shortcutOf(four: Record<Category, Perm>, confirmBy: Settings["co
 /** reachOf is how far allow reaches for the workspace, or for a service: its own value, else the workspace's. */
 export function reachOf(s: Settings, label?: string): Reach {
   const own = label ? s.services?.[label] : undefined;
-  return { marked: own?.marked ?? s.marked ?? "own_choice", unknown: own?.unknown ?? s.unknown ?? "deny", tool_definitions: own?.tool_definitions ?? s.tool_definitions ?? "pinned" };
+  return { marked: own?.marked ?? s.marked ?? "own_choice", unknown: own?.unknown ?? s.unknown ?? "deny", tool_definitions: own?.tool_definitions ?? s.tool_definitions ?? "pinned", sensitive: own?.sensitive ?? s.sensitive ?? "hold" };
 }
 
-/** setReach sets some of the three for the workspace, or for one service (undefined: as the workspace). */
+/** setReach sets some of the four for the workspace, or for one service (undefined: as the workspace). */
 export function setReach(s: Settings, v: Partial<Record<ReachField, string | undefined>>, label?: string): Settings {
   const out = clone(s);
   const put = <T extends Settings | Service>(x: T): T => without({ ...x, ...v }, (k) => k in v && v[k as ReachField] === undefined) as T;
@@ -177,7 +178,7 @@ export const ownReach = (s: Settings): string[] => ownIn(s, reachFields);
 const ownIn = (s: Settings, fields: readonly (keyof Service)[]): string[] =>
   Object.entries(s.services ?? {}).filter(([, svc]) => fields.some((f) => svc[f] !== undefined)).map(([label]) => label).sort();
 
-/** heldBack lists what full access leaves shut: settings that allow all four categories and were made before the three
+/** heldBack lists what full access leaves shut: settings that allow all four categories and were made before the four
  * settings, or changed since. Nothing for any other choice. */
 export function heldBack(s: Settings, label?: string): ReachField[] {
   const r = reachOf(s, label);
@@ -383,7 +384,7 @@ export function settingChanges(t: Text, before: Settings, after: Settings): { la
   return out;
 }
 
-const reachWords = (fs: readonly ReachField[]) => fs.map((f) => ({ marked: "actions a service marks as far-reaching", unknown: "requests kelso doesn't recognise", tool_definitions: "tools you haven't reviewed" })[f]).join(", ");
+const reachWords = (fs: readonly ReachField[]) => fs.map((f) => ({ marked: "actions a service marks as far-reaching", unknown: "requests kelso doesn't recognise", tool_definitions: "tools you haven't reviewed", sensitive: "sign-in codes, links and keys" })[f]).join(", ");
 
 /** The page's words, one table per locale. Category names and descriptions, action labels and the summary come
  * from the gateway in the same language. */
@@ -416,17 +417,20 @@ export const text = {
       const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)!}` : labels.join("");
       return `A change here doesn't reach ${names} where ${labels.length > 1 ? "they have their" : "it has its"} own values (see Per service).`;
     },
+    sensitiveByRule: (labels: string) => `A lock or a data rule in the policy still holds some sign-in codes, links or keys back${labels ? ` for ${labels}` : ""}.`,
     reachTitle: "How far Allowed reaches",
     reachHint: "What an allowed category includes. A rule, a setting for one action and the limits on the broker still hold.",
     reach: {
       marked: { name: "Far-reaching actions", hint: "Actions a service marks because they reach further than others, such as a search across everything the account can read." },
       unknown: { name: "Requests kelso doesn't recognise", hint: "Requests to a service that match no action kelso knows. Where a single action asks or is forbidden, a change among them still asks, as it could be that one." },
       tool_definitions: { name: "A service's own tools", hint: "On any version, a tool also runs when nobody reviewed it or it changed since. The log says which version ran." },
+      sensitive: { name: "Sign-in codes, links and keys", hint: "Those that kelso recognises reach the agent, marked, when you let them. Whoever tricks this agent can use such a code. kelso marks what it recognises; it can miss some." },
     } as Record<ReachField, { name: string; hint: string }>,
     reachValue: {
       own_choice: "Need your choice", follow: "Follow their category",
       deny: "Refused", reads: "Reads only", reads_ask: "Reads; changes ask me", allow: "Follow the categories",
       pinned: "Only the version you reviewed", any: "Any version, reviewed or not",
+      hold: "Held back", mark: "Reach the agent, marked",
     } as Record<Reach[ReachField], string>,
     perm: { allow: "Allowed", ask: "Ask me", deny: "Forbidden" } as Record<Perm, string>,
     permShort: { allow: "Allowed", ask: "Ask me", deny: "Forbid" } as Record<Perm, string>,
@@ -491,7 +495,7 @@ export const text = {
     touchGroup: "Can be approved together",
     alwaysYours: "Always yours",
     alwaysYoursText:
-      "Agents can never change kelso itself: credentials, keys, these settings, new connections, trust, or other people's approvals. Each such change needs your passkey.",
+      "Credentials, keys, these settings, new connections, trust and other people's approvals. An agent can change some of them, but only after your passkey: when you confirm what it proposes, or for a short time in setup mode.",
     unsaved: "Unsaved changes",
     discard: "Discard",
     save: "Save",

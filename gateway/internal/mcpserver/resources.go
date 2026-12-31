@@ -48,6 +48,9 @@ func handleOf(uri string) core.FileHandleID {
 	return core.FileHandleID(id)
 }
 
+// metaUntrusted says why a file's content is untrusted, as Kelso-Untrusted does on REST.
+const metaUntrusted = "kelso/untrusted"
+
 // readFile answers resources/read of a handle. A refusal is a JSON-RPC error whose data is the problem, so a
 // client sees the same code as on REST (file_handle_gone, file_policy_changed, file_too_large_for_mcp).
 func (sess *session) readFile(ctx context.Context, uri string) (mcp.Result, error) {
@@ -68,7 +71,11 @@ func (sess *session) readFile(ctx context.Context, uri string) (mcp.Result, erro
 	if sess.s.cfg.Used != nil {
 		sess.s.cfg.Used(ctx, sess.p)
 	}
-	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: b.Type, Blob: b.Data}}}, nil
+	c := &mcp.ResourceContents{URI: uri, MIMEType: b.Type, Blob: b.Data}
+	if b.Sent.Untrusted != "" {
+		c.Meta = mcp.Meta{metaUntrusted: b.Sent.Untrusted}
+	}
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{c}}, nil
 }
 
 // rpcError renders a refusal as a JSON-RPC error carrying the problem.

@@ -75,7 +75,8 @@ in [24](24-agent-interface.md):
   warns that it replaces the earlier item (each command builds on the state now, not on the draft).
   `kelso admin propose [--title T] [--notes N]` sends the draft as one change set (scope `admin:propose`, which a
   device login asks for) and prints its review link; `--dry-run` shows the draft and `--discard` drops it.
-  `kelso admin change-sets list|show <id>` follow sets; `confirm`, `deny` and `undo [--item N]` are the person's,
+  `kelso admin change-sets list|show <id>` follow sets; `confirm`, `deny` and `undo [--item N]` are the person's (items count
+  from 1, as on the page; the API's `index` starts at 0),
   with a passkey step-up for confirm and undo. `kelso admin setup-mode show|end` shows and ends setup mode; it is
   turned on only in the web admin.
 - `kelso tui` (an interactive approvals inbox in the terminal) is a later addition on the same API.
@@ -158,8 +159,9 @@ What agents may do                                              Shortcuts: [Read
 
  ▸ Advanced: per service, who confirms                                          2 services differ
 
- Always yours  Agents can never change kelso itself: credentials, keys, these settings, new connections,
-               trust, or other members' approvals. An agent may propose such changes for you to confirm.
+ Always yours  Credentials, keys, these settings, new connections, trust and other people's approvals.
+               An agent can change some of them, but only after your passkey: when you confirm what it
+               proposes, or for a short time in setup mode.
 ```
 
 - **Rows.** Four rows, one per category, each with a three-way segmented control (`radiogroup`, arrow keys move,
@@ -188,7 +190,7 @@ What agents may do                                              Shortcuts: [Read
   them; *Full access* shows its warning there ([30](30-agent-permissions.md#shortcuts)). From a CLI with a
   software key the same dialog is the browser hand-off page.
 - **Still held back.** Where all four are allowed and [how far that reaches](30-agent-permissions.md#how-far-allow-reaches)
-  is set stricter, one line under the shortcuts names what stays shut, with one button that opens it. The three settings
+  is set stricter, one line under the shortcuts names what stays shut, with one button that opens it. The four settings
   themselves are in Advanced, for all services and in each one's block.
 - **Protection against steering** ([30](30-agent-permissions.md#protection-against-steering)) is a three-way
   control under the rows with its honest description always visible, not in a tooltip. *Per service* moves the

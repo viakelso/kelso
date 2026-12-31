@@ -28,10 +28,7 @@ const (
 	notSentPause = time.Minute
 	firstLook    = 5 * time.Second // for a start without an answer; then twice as long each time, up to longestPause
 	longestPause = 5 * time.Minute
-	// lateStart is how much later than its time limit an unclear start frees the profile. No provider promises how late it
-	// carries out a request, so this is an assumption.
-	lateStart  = time.Hour
-	runsAtOnce = 20
+	runsAtOnce   = 20
 )
 
 // The states of a run, as browser_runs keeps them.
@@ -41,6 +38,8 @@ const (
 	runRefused = "refused"
 	runRunning = "running"
 	runEnding  = "ending"
+	runEnded   = "ended"
+	runSaved   = "saved"
 	runFreed   = "freed"
 )
 
@@ -48,7 +47,7 @@ func (p *profile) atProvider() bool { return p.con.BrowserProviderID != nil }
 
 func (p *profile) provider() Provider { return p.s.cfg.Providers[deref(p.row.Provider)] }
 
-// holding is the run that has the profile, or may have it. nil for none.
+// holding is the run that keeps the profile from everybody else. nil for none.
 func (p *profile) holding() (*store.BrowserRun, error) {
 	rows, err := p.q.BrowserRunHolding(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
 	if err != nil || len(rows) == 0 {
@@ -58,14 +57,21 @@ func (p *profile) holding() (*store.BrowserRun, error) {
 }
 
 func (s *Service) setRun(ctx context.Context, q *store.Queries, r *store.BrowserRun) error {
+	if r.Tries == 0 && r.FreedBy == nil {
+		r.UncertainSince = nil
+	}
 	return q.BrowserRunSet(ctx, store.BrowserRunSetParams{ExternalID: r.ExternalID, State: r.State, Holds: r.Holds, StartedAt: r.StartedAt,
 		SearchedAt: r.SearchedAt, EndedAt: r.EndedAt, EndReason: r.EndReason, FreedBy: r.FreedBy, Tries: r.Tries, NextTry: r.NextTry,
-		WorkspaceID: r.WorkspaceID, ID: r.ID})
+		UncertainSince: r.UncertainSince, WorkspaceID: r.WorkspaceID, ID: r.ID})
 }
 
 func (s *Service) runOf(r *store.BrowserRun) Run {
-	return Run{Workspace: s.cfg.Workspace, Provider: core.ConnectionID(r.ProviderID), Namespace: namespaceOf(s.cfg.Workspace), ID: r.ID,
+	out := Run{Workspace: s.cfg.Workspace, Provider: core.ConnectionID(r.ProviderID), Namespace: namespaceOf(s.cfg.Workspace), ID: r.ID,
 		Root: core.PrincipalID(r.Root), Session: deref(r.SessionID), External: deref(r.ExternalID)}
+	if r.EndedAt != nil {
+		out.Ended = *r.EndedAt
+	}
+	return out
 }
 
 // begin has the browser of the current session started once this transaction has committed.
@@ -83,6 +89,9 @@ func (p *profile) begin() {
 
 // start starts a browser for the session whose turn it is, unless there is one or may be one.
 func (s *Service) start(ctx context.Context, con string) error {
+	if err := s.searchedFor(ctx, con); err != nil {
+		return err
+	}
 	// From before the attempt is stored. A gateway that was stopped in between, for however long, then sends nothing.
 	call, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
@@ -141,9 +150,20 @@ func (p *profile) attempt() (*store.BrowserRun, Start, error) {
 	if ask.Limit > 0 {
 		run.LimitS = new(int32(ask.Limit / time.Second)) //nolint:gosec // at most MaxLength and MaxUnused
 	}
-	return run, ask, p.q.BrowserRunInsert(p.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: run.ProviderID,
+	run.OverAt = overAt(at, p.now, ask.Limit)
+	_, err = p.q.BrowserRunInsert(p.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: run.ProviderID,
 		ConnectionID: run.ConnectionID, SessionID: run.SessionID, Number: run.Number, Root: run.Root, State: run.State, Holds: run.Holds,
-		LimitS: run.LimitS, SentAt: run.SentAt, NextTry: next})
+		LimitS: run.LimitS, OverAt: run.OverAt, SentAt: run.SentAt, NextTry: next})
+	return run, ask, err
+}
+
+// overAt is when no browser of a start sent at sent can run any more, by what the provider itself guarantees. nil if it
+// guarantees too little: then only its word or a person settles the start, and no time of kelso's own.
+func overAt(at Provider, sent time.Time, limit time.Duration) *time.Time {
+	if at == nil || limit <= 0 || at.StartsWithin() <= 0 {
+		return nil
+	}
+	return new(sent.Add(callTime + at.StartsWithin() + limit + limitGrace))
 }
 
 // changeRun is change for the profile of a run, which it reads again under the lock.
@@ -156,16 +176,20 @@ func (s *Service) changeRun(ctx context.Context, id string, fn func(p *profile, 
 		if len(cons) != 1 || cons[0] == nil {
 			return notFound("browser run")
 		}
-		return s.changeIn(ctx, q, *cons[0], func(p *profile) error {
-			rows, err := q.BrowserRunLock(p.ctx, string(s.cfg.Workspace), id)
-			if err != nil {
-				return err
-			}
-			if len(rows) != 1 {
-				return notFound("browser run")
-			}
-			return fn(p, &rows[0])
-		})
+		return s.changeRunIn(ctx, q, *cons[0], id, fn)
+	})
+}
+
+func (s *Service) changeRunIn(ctx context.Context, q *store.Queries, con, id string, fn func(p *profile, r *store.BrowserRun) error) error {
+	return s.changeIn(ctx, q, con, func(p *profile) error {
+		rows, err := q.BrowserRunLock(p.ctx, string(s.cfg.Workspace), id)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return notFound("browser run")
+		}
+		return fn(p, &rows[0])
 	})
 }
 
@@ -173,6 +197,9 @@ func (s *Service) changeRun(ctx context.Context, id string, fn func(p *profile, 
 func (p *profile) answered(r *store.BrowserRun, b Browser, err error) error {
 	switch {
 	case externalRe.MatchString(b.ID): // also beside an error: there is one
+		if b.Profile == "" { // an answer needn't repeat it
+			b.Profile = deref(p.row.ProviderProfile)
+		}
 		return p.found(r, b)
 	case r.State != runSending && r.State != runUnclear:
 		return nil // settled since
@@ -186,6 +213,9 @@ func (p *profile) answered(r *store.BrowserRun, b Browser, err error) error {
 		}
 		if errors.Is(err, ErrRefused) && p.cur != nil && p.cur.ID == deref(r.SessionID) {
 			return p.finish("browser_failed")
+		}
+		if p.cur != nil && p.cur.State == stateWaiting {
+			return nil // it gets another start, but not at once
 		}
 		return p.released()
 	case r.State == runUnclear:
@@ -211,8 +241,8 @@ func (p *profile) endBrowser(reason string) error {
 	return p.s.setRun(p.ctx, p.q, r)
 }
 
-// found is called when the browser of a start is there, at once or late. It is used if its session still waits for it, and
-// ended otherwise. After its profile was freed somebody else may have that, so it is only ended, without holding anything.
+// found is called when the browser of a start is there, at once or late. It is used if its session still waits for it and it is
+// in the right profile, and ended otherwise. After its profile was freed somebody else may have that, so it is only ended, without holding anything.
 func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	freed := r.State == runFreed
 	if r.ExternalID != nil || r.State != runSending && r.State != runUnclear && !freed {
@@ -223,7 +253,8 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 		started = p.now
 	}
 	r.ExternalID, r.StartedAt, r.Tries = &b.ID, &started, 0
-	if !freed && p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting {
+	other, waits := b.Profile != deref(p.row.ProviderProfile), !freed && p.cur != nil && p.cur.ID == deref(r.SessionID) && p.cur.State == stateWaiting
+	if waits && !other {
 		r.State, r.NextTry = runRunning, new(p.now.Add(checkTime))
 		if err := p.s.setRun(p.ctx, p.q, r); err != nil {
 			return err
@@ -240,23 +271,40 @@ func (p *profile) found(r *store.BrowserRun, b Browser) error {
 	}
 	r.State, r.NextTry = runEnding, &p.now
 	r.EndReason = new("not_wanted")
-	return p.s.setRun(p.ctx, p.q, r)
+	if other {
+		r.EndReason = new(endOther)
+	}
+	if !r.Holds || other {
+		if err := p.s.late(p.ctx, p.q, p, r); err != nil {
+			return err
+		}
+	}
+	if err := p.s.setRun(p.ctx, p.q, r); err != nil || !waits {
+		return err
+	}
+	return p.end(p.cur, "browser_failed") // another start would only do the same
 }
 
-// released goes on after the profile has no browser any more, and won't get the one that was asked for.
+// released goes on after a browser doesn't keep the profile any more, unless another one does.
 func (p *profile) released() error {
+	if other, err := p.holding(); err != nil || other != nil {
+		return err
+	}
 	switch {
 	case p.cur == nil:
 		_, err := p.next()
 		return err
 	case p.cur.State == stateEnding:
 		return p.finish("closed")
+	case p.cur.State == stateWaiting:
+		p.begin() // its turn goes on
 	}
-	return nil // its turn goes on: it gets another start
+	return nil
 }
 
-// Round does what is due for browsers at providers: it looks for those whose start got no answer, and starts those that
-// nothing was sent for. A provider that hangs holds up only its own runs, for callTime.
+// Round does what is due for browsers at providers: it checks those that run, ends those that nobody may have any more, looks
+// for those whose start got no answer and for forgotten ones, and starts those that nothing was sent for. A provider that
+// hangs holds up only its own runs, for callTime.
 func (s *Service) Round(ctx context.Context) error {
 	now := s.now()
 	var due []store.BrowserRun
@@ -271,7 +319,8 @@ func (s *Service) Round(ctx context.Context) error {
 		return err
 	}
 	var wg sync.WaitGroup
-	errs := make([]error, len(due)+len(con))
+	errs := make([]error, len(due)+len(con)+1)
+	wg.Go(func() { errs[len(errs)-1] = s.searchAll(ctx) })
 	for i := range due {
 		wg.Go(func() { errs[i] = s.work(ctx, &due[i]) })
 	}
@@ -291,6 +340,12 @@ func (s *Service) work(ctx context.Context, r *store.BrowserRun) error {
 			r.NextTry = nil // it only woke the round that starts again
 			return s.setRun(p.ctx, p.q, r)
 		})
+	case runRunning:
+		return s.changeRun(ctx, r.ID, (*profile).check)
+	case runEnding:
+		return s.endRun(ctx, r)
+	case runEnded:
+		return s.saveRun(ctx, r)
 	}
 	return nil
 }
@@ -298,47 +353,51 @@ func (s *Service) work(ctx context.Context, r *store.BrowserRun) error {
 // look searches for the browser of a start that got no answer. Whoever sent it may have stopped before storing one.
 func (s *Service) look(ctx context.Context, r *store.BrowserRun) error {
 	var at Provider
-	var external string
 	if err := s.changeRun(ctx, r.ID, func(p *profile, r *store.BrowserRun) error {
-		at, external = p.provider(), deref(p.row.ProviderProfile)
+		at = p.provider()
 		return nil
 	}); err != nil {
 		return err
 	}
 	begun := s.now()
-	var list []Browser
-	err := errors.New("browsers: no such provider")
-	if at != nil {
+	var mine *Browser
+	runs := false // also one that can't be used, because of its id
+	var err error
+	if at != nil && at.KeepsMark() && r.SessionID != nil { // without a session it stands for starts whose marks nobody knows
 		call, cancel := context.WithTimeout(ctx, callTime)
 		defer cancel()
-		list, err = at.Find(call, s.runOf(r))
-	}
-	list = slices.DeleteFunc(list, func(b Browser) bool { return b.Namespace != namespaceOf(s.cfg.Workspace) || b.Run != r.ID })
-	mine := slices.IndexFunc(list, func(b Browser) bool { return externalRe.MatchString(b.ID) && b.Profile == external })
-	if err == nil && mine < 0 && len(list) > 0 {
-		err = errors.New("browsers: the provider lists the browser with another profile, or without a usable id")
-	}
-	if err != nil {
-		s.cfg.Log.WarnContext(ctx, "browser search", "run", r.ID, "err", err.Error())
+		var list []Browser
+		if list, err = at.Find(call, s.runOf(r)); err != nil {
+			s.cfg.Log.WarnContext(ctx, "browser search", "run", r.ID, "err", err.Error())
+		}
+		for i, b := range list {
+			if err != nil || b.Namespace != namespaceOf(s.cfg.Workspace) || b.Run != r.ID {
+				continue
+			}
+			runs = true
+			if externalRe.MatchString(b.ID) {
+				mine = &list[i]
+			}
+		}
 	}
 	return s.changeRun(ctx, r.ID, func(p *profile, r *store.BrowserRun) error {
 		if r.State != runSending && r.State != runUnclear {
 			return nil
 		}
-		if err == nil && mine >= 0 {
-			return p.found(r, list[mine])
+		if mine != nil {
+			return p.found(r, *mine)
 		}
 		if r.State == runSending {
 			r.State = runUnclear
 		}
-		r.Tries++
-		r.NextTry = new(p.now.Add(pause(r.Tries)))
-		if err != nil {
-			return s.setRun(p.ctx, p.q, r)
+		if err == nil {
+			r.SearchedAt = &begun
 		}
-		r.SearchedAt = &begun
-		if ok, err := p.freesItself(r, begun); err != nil || !ok {
-			return errors.Join(err, s.setRun(p.ctx, p.q, r))
+		if err := s.again(p.ctx, p.q, r); err != nil || runs || r.OverAt == nil || p.now.Before(*r.OverAt) {
+			return err
+		}
+		if choice, err := p.q.BrowserUnclearStart(p.ctx, p.row.WorkspaceID, p.row.ConnectionID); err != nil || choice != "free" {
+			return err
 		}
 		return p.free(r, "")
 	})
@@ -348,22 +407,20 @@ func pause(tries int32) time.Duration {
 	return min(firstLook<<min(tries, 10), longestPause)
 }
 
-// freesItself says whether a search that began then, and found nothing, was late enough to give the profile back.
-func (p *profile) freesItself(r *store.BrowserRun, searched time.Time) (bool, error) {
-	if r.LimitS == nil {
-		return false, nil // nothing to count from
-	}
-	choice, err := p.q.BrowserUnclearStart(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
-	return choice == "free" && !searched.Before(r.SentAt.Add(time.Duration(*r.LimitS)*time.Second+lateStart)), err
-}
-
-// free gives the profile back although the browser of an unclear start may still turn up.
+// free gives the profile back: by itself after a start that is certainly over, or because a person says so. If one that is
+// known may still run or save, its end is still asked for.
 func (p *profile) free(r *store.BrowserRun, by core.PrincipalID) error {
-	r.State, r.Holds, r.NextTry, r.FreedBy = runFreed, false, nil, optional(string(by))
+	r.Holds, r.FreedBy = false, optional(string(by))
+	if r.UncertainSince == nil {
+		r.UncertainSince = &p.now
+	}
+	if r.State == runUnclear {
+		r.State, r.NextTry = runFreed, nil
+	}
 	if err := p.s.setRun(p.ctx, p.q, r); err != nil {
 		return err
 	}
-	f := map[string]any{"connection": p.row.ConnectionID, "run": r.ID, "session": deref(r.SessionID)}
+	f := map[string]any{"connection": p.row.ConnectionID, "run": r.ID, "session": deref(r.SessionID), "state": r.State}
 	if by != "" {
 		f["actor"] = string(by)
 	}
@@ -373,10 +430,124 @@ func (p *profile) free(r *store.BrowserRun, by core.PrincipalID) error {
 	return p.released()
 }
 
-// Free gives a profile back at once after an unclear start. Its owner can, or for a shared one the workspace's owners and
-// admins, who also can if a personal one was removed or its owner has left. They have been told that a browser that still turns
-// up can replace newer sign-ins.
-func (s *Service) Free(ctx context.Context, by core.Principal, ref string) error {
+// FreeRisk is what a person reads before they free a profile.
+const FreeRisk = "The old browser may still be running. If it is, two browsers write to the profile, and the profile may lose its state or mix it up."
+
+// Free gives a profile back at once although nobody can tell whether its last browser still runs or saves. Its owner can, or for
+// a shared one the workspace's owners and admins, who also can if a personal one was removed or its owner has left. Whoever
+// serves it shows FreeRisk first. run is the browser that they were shown (Uncertain): said twice, it changes nothing more, and
+// never the browser of the next session.
+func (s *Service) Free(ctx context.Context, by core.Principal, ref, run string) error {
+	return s.managed(ctx, by, ref, func(p *profile) error {
+		r, err := p.run(run)
+		switch {
+		case err != nil:
+			return err
+		case r.FreedBy != nil || r.State == runFreed || r.State == runRefused || r.State == runSaved:
+			return nil
+		case r.State != runUnclear && r.State != runEnding && r.State != runEnded:
+			return kelso.New(problem.Conflict, "the browser profile isn't waiting for a start or an end without an answer")
+		}
+		return p.free(r, by.ID)
+	})
+}
+
+// run is one browser of this profile, whether it keeps the profile or not.
+func (p *profile) run(id string) (*store.BrowserRun, error) {
+	rows, err := p.q.BrowserRunLock(p.ctx, p.row.WorkspaceID, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 || deref(rows[0].ConnectionID) != p.row.ConnectionID {
+		return nil, notFound("browser run")
+	}
+	return &rows[0], nil
+}
+
+// Uncertain is a browser of a profile of which nobody can tell what it does.
+type Uncertain struct {
+	Run string // what Free and SayEnded take
+	// ReleasedBy is who has freed the profile from it. Empty for the one that keeps the profile from everybody.
+	ReleasedBy core.PrincipalID
+	Since      time.Time
+	Reason     string
+	// Until is when it is over by itself, nil if only the provider's word or a person says so.
+	Until *time.Time
+}
+
+// uncertain is nil while the provider has answered lately.
+func (p *profile) uncertain() (*Uncertain, error) {
+	r, err := p.holding()
+	if err != nil || r == nil || r.UncertainSince == nil || r.Tries < unconfirmedAfter {
+		return nil, err
+	}
+	return p.describe(r)
+}
+
+func (p *profile) describe(r *store.BrowserRun) (*Uncertain, error) {
+	u := &Uncertain{Run: r.ID, ReleasedBy: core.PrincipalID(deref(r.FreedBy)), Since: *r.UncertainSince}
+	switch r.State {
+	case runEnding:
+		u.Reason = "the provider hasn't confirmed that its last browser has ended"
+	case runEnded:
+		u.Reason = "the provider hasn't confirmed that the profile is saved"
+	default:
+		u.Reason = "a start got no clear answer, so its browser may run or still come"
+		if r.SessionID == nil {
+			u.Reason = "the gateway was restored from a backup, and a browser that it doesn't know may run or still come"
+		}
+		choice, err := p.q.BrowserUnclearStart(p.ctx, p.row.WorkspaceID, p.row.ConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		if choice == "free" || r.FreedBy != nil {
+			u.Until = r.OverAt
+		}
+	}
+	return u, nil
+}
+
+// uncertainText says the same to an agent, and who can release the profile. It is empty if nothing is uncertain.
+func (p *profile) uncertainText() (string, error) {
+	u, err := p.uncertain()
+	if err != nil || u == nil {
+		return "", err
+	}
+	who := "an owner or admin of the workspace"
+	if p.con.OwnerUserID != nil {
+		who = "the profile's owner"
+	}
+	return "the browser profile is uncertain since " + u.Since.Format(time.RFC3339) + ": " + u.Reason + "; " + who + " can release it", nil
+}
+
+// Uncertain tells whoever may free a profile why it is kept, and which browsers it was freed from that may still
+// come, run or save.
+func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) (out []Uncertain, err error) {
+	err = s.managed(ctx, by, ref, func(p *profile) error {
+		u, err := p.uncertain()
+		if err != nil {
+			return err
+		}
+		if u != nil {
+			out = append(out, *u)
+		}
+		released, err := p.q.BrowserRunReleased(p.ctx, p.row.WorkspaceID, p.row.ConnectionID, p.now)
+		if err != nil {
+			return err
+		}
+		for i := range released {
+			if u, err = p.describe(&released[i]); err != nil {
+				return err
+			}
+			out = append(out, *u)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// managed is change for a person who decides about the profile.
+func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn func(p *profile) error) error {
 	if err := s.here(by); err != nil {
 		return err
 	}
@@ -384,19 +555,10 @@ func (s *Service) Free(ctx context.Context, by core.Principal, ref string) error
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, row.Connection.ID, func(p *profile) error {
-		r, err := p.holding()
-		if err != nil {
-			return err
-		}
-		if r == nil || r.State != runUnclear {
-			return kelso.New(problem.Conflict, "the browser profile isn't waiting for a start without an answer")
-		}
-		return p.free(r, by.ID)
-	})
+	return s.change(ctx, row.Connection.ID, fn)
 }
 
-// decidedBy finds a profile that by may free. A removed one, by its id, or one whose owner has left would otherwise stay
+// decidedBy finds a profile whose browser by may give up. A removed one, by its id, or one whose owner has left would otherwise stay
 // taken for ever. Freeing it gives no access to its sign-ins.
 func (s *Service) decidedBy(ctx context.Context, by core.Principal, ref string) (row store.BrowserProfileConnectionRow, err error) {
 	var left bool
@@ -422,7 +584,7 @@ func (s *Service) decidedBy(ctx context.Context, by core.Principal, ref string) 
 		return row, nil
 	}
 	if row, err = s.profileFor(ctx, by, ref); err == nil && !manages(by, row.Connection) {
-		err = kelso.New(problem.PolicyDenied, "only the profile's owner frees it, or an owner or admin for a shared one")
+		err = kelso.New(problem.PolicyDenied, "only the profile's owner can do this, or an owner or admin for a shared one")
 	}
 	return row, err
 }

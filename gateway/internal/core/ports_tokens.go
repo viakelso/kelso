@@ -451,22 +451,23 @@ type AccessEnd struct {
 
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {
-	ID          PrincipalID
-	Kind        string // "device" | "agent"
-	Name        string
-	Parent      PrincipalID // agents
-	AppName     string      // agents: the app that registered it, "" if none did
-	ClientID    string
-	ClientName  string
-	CreatedAt   time.Time
-	LastUsedAt  *time.Time
-	LastAddress string
-	Level       Level
-	Scopes      []string
-	Connections []string // nil: not limited
-	ExpiresAt   *time.Time
-	Families    int
-	Access      *AccessEnd // nil: it holds none of its own, but was lent one
+	ID               PrincipalID
+	Kind             string // "device" | "agent"
+	Name             string
+	Parent           PrincipalID // agents
+	AppName          string      // agents: the app that registered it, "" if none did
+	ClientID         string
+	ClientName       string
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	LastAddress      string
+	Level            Level
+	Scopes           []string
+	Connections      []string          // ids; nil: not limited, empty: it reaches none
+	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
+	ExpiresAt        *time.Time
+	Families         int
+	Access           *AccessEnd // nil: it holds none of its own, but was lent one
 	// WithoutAgentAt is when the user stated of a device that no AI agent is behind it; nil: not stated.
 	WithoutAgentAt *time.Time
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
@@ -475,7 +476,7 @@ type SignedInDevice struct {
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string      // nil: every connection the user can use
+	Connections []string      // ids or labels; nil: every connection the user can use
 	TTL         time.Duration // 0: no chosen end
 	UntilEnded  bool          // as KeepUntilEnded
 	Scopes      []string      // nil: the default agent scopes within the user's roles

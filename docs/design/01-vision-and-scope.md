@@ -44,7 +44,8 @@ A gateway with a separate credential broker:
 
 - "Give this agent access to *these* repos, read-only, for the next hour."
 - "Let agents comment and open MRs, but ask me before anything is merged, deleted or sent outside."
-- "My mail is full of codes and personal data; agents may triage it but never see a one-time code."
+- "My mail is full of codes and personal data; agents may triage it, but keep the codes kelso recognises away from
+  them unless I say otherwise."
 - "If an agent read a stranger's issue, don't let it post anywhere without me."
 - "Our internal Jira is only reachable inside the VPN; agents must still work with it, without our
   token ever leaving the network."

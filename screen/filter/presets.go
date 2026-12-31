@@ -19,6 +19,19 @@ func DefaultRules() []screen.DataRule {
 	}
 }
 
+// markRules are DefaultRules for a connection whose sensitive text is let through (screen.SensitiveMark): each finding is
+// flagged in the response and taken out of the log.
+func markRules() []screen.DataRule {
+	var out []screen.DataRule
+	for _, r := range DefaultRules() {
+		logged := r
+		logged.Sinks = []string{sinkLog}
+		r.Action, r.Sinks = screen.ActionFlag, []string{sinkResponse}
+		out = append(out, r, logged)
+	}
+	return out
+}
+
 // DefaultLocks are the locks a connector's manifest suggests for a new connection (defaults.locks), as the locks of
 // the connection labelled connection. They apply only once written into the policy document, which happens when the
 // connection is added (policy.Store.EnsureConnection); nothing applies them on its own. The connector conformance run

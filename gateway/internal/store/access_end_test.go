@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"io/fs"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // The update to 0035 ends no access that could still be used or renewed under the old rule, however long ago its last use
@@ -144,7 +146,7 @@ func databaseBefore(t *testing.T, first string) (*testkit.DB, *pgxpool.Pool) {
 }
 
 // An agent that a person gave a login of its own, before kelso recorded any use, works on after the update without anybody
-// doing something: with the same rights, key and tokens until the end that was chosen, for /v1 and for /mcp.
+// doing something: with the same rights, key and tokens (its connection by id instead of by label) until the end that was chosen, for /v1 and for /mcp.
 func TestTheUpdateCarriesOverAnAgentsOwnLogin(t *testing.T) {
 	ctx := t.Context()
 	db, owner := databaseBefore(t, "0027")
@@ -156,6 +158,7 @@ func TestTheUpdateCarriesOverAnAgentsOwnLogin(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, 'w', 'w')`, wsp)
+	work := storetest.AddConnection(t, db, wsp, "work", "")
 	for _, f := range []struct {
 		id     string
 		parent any
@@ -182,11 +185,11 @@ func TestTheUpdateCarriesOverAnAgentsOwnLogin(t *testing.T) {
 		}
 		return s
 	}
-	before := read()
+	before := strings.ReplaceAll(read(), `["work"]`, `["`+work+`"]`)
 	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
 		t.Fatal(err)
 	}
-	if after := read(); after != before {
+	if after := read(); after != before || strings.Count(after, work) != 2 {
 		t.Errorf("the update changed the login from\n%s\nto\n%s", before, after)
 	}
 	for _, id := range []string{"api", "mcp"} {

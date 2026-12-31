@@ -55,8 +55,8 @@ RETURNING stops;
 -- name: ConnectionEnd :many
 -- Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 -- already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
--- label for good: policy entries and token constraints name connections by label, so a new
--- connection under the same label would inherit them.
+-- label for good: policy entries name connections by label, so a new connection under the same
+-- label would inherit them.
 UPDATE connections SET status = 'removed', updated_at = @now,
   stops = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END,
   end_stop = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END
@@ -86,8 +86,9 @@ WHERE c.workspace_id = @workspace_id AND c.status IN ('disabled', 'removed') AND
   AND NOT kelso_deleted_at_broker(c.absent_run, c.absent_revision, c.record_run, c.record_revision)
   AND c.updated_at <= @before AND b.id = ANY(@brokers::text[]) AND c.id > @after::text
   AND NOT (c.end_stop IS NOT NULL AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
-           AND EXISTS (SELECT 1 FROM kept_items k
-                       WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL))
+           AND (EXISTS (SELECT 1 FROM kept_items k
+                        WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+                OR kelso_browsers_left(c.workspace_id, c.id, now())))
 ORDER BY c.id LIMIT @lim;
 
 -- name: ConnectionStopConfirmed :execrows

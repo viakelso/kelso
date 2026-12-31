@@ -3,10 +3,12 @@ package streams_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/watch"
@@ -159,6 +161,102 @@ func TestWithdrawalBetweenTwoRequests(t *testing.T) {
 		if b.GetGap() {
 			t.Error("a gap, though nothing was missed")
 		}
+	}
+}
+
+// What was dropped for want of a consent is confirmed to the service, so it never comes again. The gap that says so is owed across
+// a restart of the broker, until the gateway has the batch that reports it, and is reported once.
+func TestDroppedEventIsAGapAfterARestart(t *testing.T) {
+	h := newHarness(t)
+	con := h.telegramConnection(fakes.TelegramBotToken)
+	src := h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramSupergroup)})
+	s := h.env.Telegram.Script
+	h.waitFor("the fixtures' update", 10*time.Second, func() bool { return len(h.batchesOf(src)) > 0 })
+	h.waitFor("the next held request", 10*time.Second, h.env.Telegram.Holding)
+	h.withdraw(con, store.Workspace)
+	tgSay(s, fakes.TelegramSupergroup, "for nobody")
+	h.waitFor("the reason", 10*time.Second, func() bool { return h.notPermitted(src) })
+	h.waitFor("the end of the stream", 10*time.Second, h.host.Ended)
+	restart := func() {
+		h.stop()
+		h.start()
+	}
+	restart()
+
+	if _, err := h.state.LocalSetCredential(context.Background(), state.Commit{Connection: con, Slot: "default", Kind: store.KindToken,
+		Secret: []byte(fakes.TelegramBotToken)}); err != nil {
+		t.Fatal(err)
+	}
+	reported := func(text string) bool {
+		t.Helper()
+		n := len(h.batchesOf(src))
+		tgSay(s, fakes.TelegramSupergroup, text)
+		h.advanceUntil(s, 5*time.Second, text, func() bool { return h.pagesHave(src, text) })
+		return slices.ContainsFunc(h.batchesOf(src)[n:], (*brokerv1.WatchBatch).GetGap)
+	}
+	h.gw.setHold(true)
+	if !reported("agreed again") {
+		t.Error("what was dropped before the restart isn't reported as a gap")
+	}
+	n := len(h.batchesOf(src))
+	restart() // the gateway never confirmed that batch
+	h.gw.setHold(false)
+	h.advanceUntil(s, 5*time.Second, "the batch again", func() bool { return len(h.batchesOf(src)) > n })
+	if !slices.ContainsFunc(h.batchesOf(src)[n:], (*brokerv1.WatchBatch).GetGap) {
+		t.Error("the gap went with a batch that the gateway never confirmed")
+	}
+	if h.pagesHave(src, "for nobody") {
+		t.Error("something was delivered without a consent")
+	}
+
+	h.waitFor("the confirmation", 10*time.Second, func() bool { return len(h.env.Telegram.Pending()) == 0 })
+	if reported("later") {
+		t.Error("the gap reported again")
+	}
+	restart()
+	if reported("after another restart") {
+		t.Error("the gap reported again after a restart")
+	}
+}
+
+// The gap doesn't wait for an event of its source: one for somebody else, or none at all, brings it too.
+func TestOwedGapNeedsNoEvent(t *testing.T) {
+	for name, text := range map[string]string{"an empty answer": "", "an event for another source": "for the other"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			con := h.telegramConnection(fakes.TelegramBotToken)
+			var src, other string
+			h.together(func() {
+				src = h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramSupergroup)})
+				other = h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramGroup)})
+			})
+			s := h.env.Telegram.Script
+			h.waitFor("the fixtures' update", 10*time.Second, func() bool { return len(h.batchesOf(src)) > 0 })
+			h.waitFor("the next held request", 10*time.Second, h.env.Telegram.Holding)
+			h.withdraw(con, store.Workspace)
+			tgSay(s, fakes.TelegramSupergroup, "for nobody")
+			h.waitFor("the end of the stream", 10*time.Second, h.host.Ended)
+			h.stop()
+			h.start()
+			n := len(h.batchesOf(src))
+			if _, err := h.state.LocalSetCredential(context.Background(), state.Commit{Connection: con, Slot: "default", Kind: store.KindToken,
+				Secret: []byte(fakes.TelegramBotToken)}); err != nil {
+				t.Fatal(err)
+			}
+			h.advanceUntil(s, 5*time.Second, "the next held request", h.env.Telegram.Holding)
+			if text != "" {
+				tgSay(s, fakes.TelegramGroup, text)
+				h.waitFor("the other's event", 10*time.Second, func() bool { return h.pagesHave(other, text) })
+			} else {
+				h.advance(s, 2*time.Minute, 5*time.Second)
+			}
+			h.waitFor("the gap", 10*time.Second, func() bool { return len(h.batchesOf(src)) > n })
+			h.advance(s, 2*time.Minute, 5*time.Second) // more empty answers
+			got := h.batchesOf(src)[n:]
+			if len(got) != 1 || !got[0].GetGap() || len(got[0].GetPages()) != 0 {
+				t.Errorf("%d batches, want one that only reports the gap: %v", len(got), got)
+			}
+		})
 	}
 }
 

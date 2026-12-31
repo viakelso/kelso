@@ -84,12 +84,12 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   const bad = (path: string) => new MockError(400, "invalid_input", path);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("permissions");
   const s = structuredClone(raw) as Settings & Record<string, unknown>;
-  const known = new Set(["shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "confirm_by", "steering", "send_as_you", "marked", "unknown", "tool_definitions", "services"]);
+  const known = new Set(["shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "confirm_by", "steering", "send_as_you", "marked", "unknown", "tool_definitions", "sensitive", "services"]);
   for (const k of Object.keys(s)) if (!known.has(k)) throw bad(`permissions.${k}`);
   const perm = (p: unknown, path: string) => {
     if (p !== undefined && !(typeof p === "string" && p in rank)) throw bad(path);
   };
-  const expand = (x: { shortcut?: S["Shortcut"]; marked?: S["MarkedActions"]; unknown?: S["UnknownRequests"]; tool_definitions?: S["ToolDefinitions"] } & Partial<Record<Cat, Perm>>, path: string) => {
+  const expand = (x: { shortcut?: S["Shortcut"]; marked?: S["MarkedActions"]; unknown?: S["UnknownRequests"]; tool_definitions?: S["ToolDefinitions"]; sensitive?: S["SensitiveText"] } & Partial<Record<Cat, Perm>>, path: string) => {
     if (x.shortcut !== undefined) {
       const f = four[x.shortcut];
       if (!f) throw bad(`${path}.shortcut`);
@@ -98,6 +98,7 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
       x.marked ??= full ? "follow" : "own_choice";
       x.unknown ??= full ? "allow" : "deny";
       x.tool_definitions ??= full ? "any" : "pinned";
+      x.sensitive ??= full ? "mark" : "hold";
       delete x.shortcut;
     }
     for (const c of cats) perm(x[c], `${path}.${c}`);
@@ -109,6 +110,7 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   if (s.marked === "own_choice") delete s.marked;
   if (s.unknown === "deny") delete s.unknown;
   if (s.tool_definitions === "pinned") delete s.tool_definitions;
+  if (s.sensitive === "hold") delete s.sensitive;
   perm(s.send_as_you, "permissions.send_as_you");
   if (s.high_risk_touch !== undefined && s.high_risk_touch !== "each" && s.high_risk_touch !== "group") throw bad("permissions.high_risk_touch");
   for (const [label, svc] of Object.entries(s.services ?? {})) {
@@ -138,6 +140,7 @@ const reachOf = (s: Settings, label?: string) => {
     marked: svc?.marked ?? s.marked ?? "own_choice",
     unknown: svc?.unknown ?? s.unknown ?? "deny",
     tool_definitions: svc?.tool_definitions ?? s.tool_definitions ?? "pinned",
+    sensitive: svc?.sensitive ?? s.sensitive ?? "hold",
   } as const;
 };
 
@@ -166,7 +169,7 @@ function resolve(s: Settings, label: string, op: S["ConnectorOp"]): { perm: Perm
 
 function shortcutOf(f: Record<Cat, Perm>, cb: Settings["confirm_by"], reach: ReturnType<typeof reachOf>): string {
   const reviewers = !!cb?.write?.includes("reviewer") && !!cb?.outward?.includes("reviewer");
-  const further = reach.marked !== "own_choice" || reach.unknown !== "deny" || reach.tool_definitions !== "pinned";
+  const further = reach.marked !== "own_choice" || reach.unknown !== "deny" || reach.tool_definitions !== "pinned" || reach.sensitive !== "hold";
   for (const [name, x] of Object.entries(four)) if (cats.every((c) => x[c] === f[c]) && (name === "reviewer-assisted") === reviewers && (name === "full-access" || !further)) return name;
   return "custom";
 }
@@ -266,6 +269,7 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
         steering: steeringOf(s, con.label),
         send_as_you: sendAsYouOf(s, con.label),
         ...reachOf(s, con.label),
+        sensitive_held_by_rule: false,
         permissions: f,
         confirm_by: {},
         overrides: Object.entries(ops).map(([id, o]) => {

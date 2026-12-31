@@ -32,6 +32,9 @@ type PersonalPolicyView struct {
 	// Reach is how far the connection's permissions reach now: the entry's values, the workspace's where it has none, an
 	// admin's own for the connection and what it keeps. Empty without a policy.
 	Reach core.PermissionReach
+	// SensitiveHeldByRule: the connection lets sensitive text through, and a lock or a data rule of the workspace's policy
+	// still holds some of it back.
+	SensitiveHeldByRule bool
 }
 
 // KeptView is what a loosening by somebody else left with a personal connection (kept.go): since when, what it keeps, and
@@ -79,7 +82,8 @@ func (s *Store) personalEntries(ctx context.Context, q *store.Queries, wsp core.
 		if r.ID == "" {
 			continue
 		}
-		c := PersonalConnection{ID: core.ConnectionID(r.ID), Label: r.Label, Connector: r.Connector, Env: r.Env, Owner: core.UserID(r.OwnerUserID)}
+		c := PersonalConnection{ID: core.ConnectionID(r.ID), Label: r.Label, Connector: r.Connector, Env: r.Env, Owner: core.UserID(r.OwnerUserID),
+			own: s.ownLocks[r.Connector]}
 		var v int32
 		if r.EntryVersion != nil {
 			v = *r.EntryVersion
@@ -462,7 +466,7 @@ func (s *Store) ensurePersonal(wsp core.WorkspaceID, prev, doc *Document, con co
 	if err != nil {
 		return err
 	}
-	pc := PersonalConnection{ID: con.ID, Label: con.Label, Connector: con.Connector, Env: con.Env, Owner: con.Owner}
+	pc := PersonalConnection{ID: con.ID, Label: con.Label, Connector: con.Connector, Env: con.Env, Owner: con.Owner, own: s.ownLocks[con.Connector]}
 	reasons := PersonalWidening(nbase, ndoc, ix, []PersonalConnection{pc})[con.ID]
 	if len(reasons) == 0 {
 		return nil
@@ -594,19 +598,22 @@ func (s *Store) PersonalPolicy(ctx context.Context, p core.Principal, con core.C
 			return err
 		}
 		cons, err := s.personalConnections(ctx, q, p.Workspace)
-		v.Reach = reachOnPersonal(base.doc, cons, con)
+		v.reached(base.doc, cons, con)
 		return err
 	})
 	return v, err
 }
 
-// reachOnPersonal is how far the permissions reach on personal connection con of cons.
-func reachOnPersonal(doc *Document, cons []PersonalConnection, con core.ConnectionID) core.PermissionReach {
+// reached fills in what holds on personal connection con of cons under doc: the reach, and whether a rule holds sensitive text
+// back. Nothing when con isn't among them.
+func (v *PersonalPolicyView) reached(doc *Document, cons []PersonalConnection, con core.ConnectionID) {
 	i := slices.IndexFunc(cons, func(c PersonalConnection) bool { return c.ID == con })
 	if i < 0 {
-		return core.PermissionReach{}
+		return
 	}
-	return documentPermissions(mergePersonal(doc, cons[i:i+1])).reach(cons[i].Label)
+	merged := mergePersonal(doc, cons[i:i+1])
+	v.Reach = documentPermissions(merged).reach(cons[i].key())
+	v.SensitiveHeldByRule = heldByRule(merged, cons[i].ref())
 }
 
 // errPersonalStepUp is SetPersonalPolicy's signal that the entry widens and the step-up wasn't verified yet.
@@ -739,7 +746,7 @@ func entrySummary(e PersonalEntry) map[string]any {
 		ids = append(ids, r.ID)
 	}
 	out := map[string]any{"shortcut": e.Shortcut, "rules": ids}
-	for k, v := range map[string]string{"marked": e.Marked, "unknown": e.Unknown, "tool_definitions": e.ToolDefinitions} {
+	for k, v := range map[string]string{"marked": e.Marked, "unknown": e.Unknown, "tool_definitions": e.ToolDefinitions, "sensitive": e.Sensitive} {
 		if v != "" {
 			out[k] = v
 		}
@@ -866,7 +873,7 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if v, err = entryView(con, []store.ConnectionPolicy{row}); err != nil {
 			return err
 		}
-		v.Reach = reachOnPersonal(base.doc, []PersonalConnection{after}, con)
+		v.reached(base.doc, []PersonalConnection{after}, con)
 		event := audit.EventConnectionPolicyChanged
 		if edit.follow {
 			event = audit.EventConnectionFollowsWorkspace

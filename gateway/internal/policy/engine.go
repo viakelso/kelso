@@ -924,7 +924,7 @@ func hardInvariants(d *core.Descriptor, norm normalised, hasEntry bool) []hardFi
 		}
 	}
 	if c := p.Constraints.Connections; len(c) > 0 {
-		if !hasString(c, d.Connection.Label) && !hasString(c, string(d.Connection.ID)) {
+		if !hasString(c, string(d.Connection.ID)) {
 			found = append(found, hardFinding{"hard.constraints_connections", "the token's constraints don't include this connection", ""})
 		}
 	}

@@ -64,11 +64,13 @@ type PermissionsView struct {
 }
 
 // PermissionReach is how far the permissions reach, resolved: for marked actions (own_choice or follow), requests kelso
-// doesn't recognise (deny, reads, reads_ask or allow) and tool definitions (pinned or any).
+// doesn't recognise (deny, reads, reads_ask or allow) and tool definitions (pinned or any), and whether
+// recognised sign-in codes, links and keys are held back or reach the agent marked (hold or mark).
 type PermissionReach struct {
 	Marked          string `json:"marked"`
 	Unknown         string `json:"unknown"`
 	ToolDefinitions string `json:"tool_definitions"`
+	Sensitive       string `json:"sensitive"`
 }
 
 // PermissionService is one connection's resolved settings.
@@ -82,9 +84,11 @@ type PermissionService struct {
 	Steering  string  `json:"steering"`    // its own value or the workspace's
 	SendAsYou Outcome `json:"send_as_you"` // its own value, its own shortcut's or the workspace's
 	PermissionReach
-	Permissions map[string]Outcome   `json:"permissions"`
-	ConfirmBy   map[string][]string  `json:"confirm_by"`
-	Overrides   []PermissionOverride `json:"overrides"`
+	// SensitiveHeldByRule: Sensitive is mark, and a lock or a data rule still holds some of it back.
+	SensitiveHeldByRule bool                 `json:"sensitive_held_by_rule"`
+	Permissions         map[string]Outcome   `json:"permissions"`
+	ConfirmBy           map[string][]string  `json:"confirm_by"`
+	Overrides           []PermissionOverride `json:"overrides"`
 }
 
 // PermissionOverride is a per-action override as stored, with the op's categories now.

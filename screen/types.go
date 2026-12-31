@@ -57,9 +57,10 @@ const (
 	KindNationalID = "national_id"
 	KindIP         = "ip"
 	KindURLToken   = "url_token"
-	KindPerson     = "person"  // NER, later
-	KindAddress    = "address" // NER, later
-	KindOrg        = "org"     // NER, later
+	KindKelsoToken = "kelso_token" // kelso's own tokens: always removed, whatever the rules say
+	KindPerson     = "person"      // NER, later
+	KindAddress    = "address"     // NER, later
+	KindOrg        = "org"         // NER, later
 )
 
 // Item classes.
@@ -221,7 +222,15 @@ type Connection struct {
 	Locks     []Lock            `json:"locks"`
 	Senders   []string          `json:"auth_senders,omitempty"` // configured auth-mail senders
 	Partition map[string]string `json:"partition,omitempty"`    // partition values of this call (mailbox, repo)
+	// Sensitive is SensitiveMark where secrets, sign-in codes, sign-in links and sign-in mail stay in the response, marked;
+	// empty where they are taken out.
+	Sensitive string `json:"sensitive,omitempty"`
+	// Issuer is the gateway's own, which tells its access tokens from other JWTs. Empty: every access token is taken for kelso's.
+	Issuer string `json:"issuer,omitempty"`
 }
+
+// SensitiveMark is Connection.Sensitive's value for letting recognised sensitive text through, marked.
+const SensitiveMark = "mark"
 
 // Op identifies the op whose output is filtered, and the caller for principal-scoped rules.
 type Op struct {

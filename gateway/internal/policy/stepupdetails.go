@@ -115,7 +115,11 @@ func (s *Store) PermissionsStepUpDetails(ctx context.Context, wsp core.Workspace
 			return nil, err
 		}
 	}
-	next, _, _, err := s.withPermissions(wsp, prev, settings, ix)
+	own, err := s.ownLocksOf(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	next, _, _, err := s.withPermissions(wsp, prev, settings, ix, own)
 	if err != nil {
 		return nil, err
 	}

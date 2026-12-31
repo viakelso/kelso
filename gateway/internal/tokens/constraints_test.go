@@ -95,7 +95,7 @@ func setGen() *rapid.Generator[constraintSet] {
 // allows reports whether a set allows a connection label, an op string and an address.
 func allows(c constraintSet, label, op string, addr netip.Addr) bool {
 	cc := c.toCore(time.Time{}, nil)
-	connOK := c.Connections == nil || ConnectionAllowed(cc, "", label)
+	connOK := c.Connections == nil || ConnectionAllowed(cc, core.ConnectionID(label))
 	opOK := c.Ops == nil || slices.ContainsFunc(c.Ops, func(g string) bool { return g != emptyMark && globMatch(g, op) })
 	ipOK := c.IPAllow == nil || IPAllowed(cc, addr)
 	return connOK && opOK && ipOK
@@ -172,7 +172,7 @@ func TestIntersectAfterLaterNarrowing(t *testing.T) {
 		t.Fatalf("got %v", eff.Connections)
 	}
 	cc := eff.toCore(time.Now(), nil)
-	if ConnectionAllowed(cc, "con_x", "work") || ConnectionAllowed(cc, "con_x", emptyMark) {
+	if ConnectionAllowed(cc, "con_x") || ConnectionAllowed(cc, "") {
 		t.Fatal("emptyMark allowed something")
 	}
 	if !OpAllowed(core.Constraints{}, "github.issue.get", 1) || OpAllowed(core.Constraints{Ops: []string{emptyMark}}, "x", 1) {

@@ -407,8 +407,8 @@ An admin can mark sources or authors as trusted, which keeps reads from them fro
   may use its cached policy for up to 5 seconds), finds no entry and is denied (`hard.no_connection_policy`); within
   one gateway no cached policy is served while an activation commits. A rename names the same connection, so the
   version is stored and activated as not widening. The old label stays reserved to the connection (it may take it
-  back), like a removed connection's: token constraints and agent configurations that name it stop matching (fail
-  closed) and no other connection can take it.
+  back), like a removed connection's: no other connection can take it, and an agent configuration that names it stops
+  matching (fails closed). A login that is limited to connections holds their ids and goes on.
 - **Explain:** `kelso policy explain --as agt_… --conn github-org github.issue.delete '{…}'` prints the matched
   rules, floor and taint effects and the final outcome. Explain and dry runs describe the call through the live
   runtime, so an op whose canonicaliser looks a target up sends that declared read: explaining a GitHub write sends an

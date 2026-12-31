@@ -333,6 +333,9 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		set.stand(keptTools, "tools ran only on the definition the owner pinned",
 			Rule{Match: Match{Tier: List{string(core.TierMCP)}}, When: "false", Outcome: core.OutcomeDeny})
 	}
+	if was.p.sensitive(c.key()) != SensitiveMark && is.p.sensitive(c.key()) == SensitiveMark {
+		set.stand(keptHold, "sign-in codes, links and keys were held back", Rule{When: "false", Outcome: core.OutcomeDeny})
+	}
 
 	pd, nd := projectOnto(prev, c), projectOnto(next, c)
 	before, after := allowed(pd, c), allowed(nd, c)

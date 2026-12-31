@@ -159,7 +159,7 @@ func TestCallOpAnyChoosesTheAccount(t *testing.T) {
 	}
 	// Token constraints count: a token limited to one connection has one account.
 	limited := me
-	limited.Constraints = core.Constraints{Connections: []string{"oss"}}
+	limited.Constraints = core.Constraints{Connections: []string{string(oss)}}
 	wantAccount(t, w.send(limited, http.MethodPost, path, callAny(repoInput, "")), "github@oss", gen.Only)
 
 	// 0 accounts for an op: not_found, as the per-connection route.
@@ -240,7 +240,7 @@ func TestCallOpAnyAppliesTheView(t *testing.T) {
 	}
 	// A view that only narrows to an account the token can't see doesn't widen the token's own limits.
 	limited := me
-	limited.Constraints = core.Constraints{Connections: []string{"work-github"}}
+	limited.Constraints = core.Constraints{Connections: []string{string(work)}}
 	r = w.send(limited, http.MethodPost, path, callAny(repoInput, ""), sdkview.Header,
 		encodeView(t, sdkview.View{Defaults: map[string]string{"github": string(oss)}}))
 	wantChoices(t, r, problem.AccountUnknown, "github@work-github")

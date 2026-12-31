@@ -1666,6 +1666,58 @@ func (q *Queries) ListTokenFamilyTree(ctx context.Context, workspaceID string, a
 	return items, nil
 }
 
+const listUsableConnections = `-- name: ListUsableConnections :many
+SELECT c.id, c.label, c.connector, c.status FROM connections c
+WHERE c.workspace_id = $1 AND c.status <> 'removed'
+  AND ($2::text[] IS NULL OR c.id = ANY($2::text[]) OR c.label = ANY($2::text[]))
+  AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
+                                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $3::text AND u.status = 'active')
+          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = $3::text
+                   ELSE EXISTS (SELECT 1 FROM connection_members m
+                                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+                                  AND (m.principal_id = $3::text
+                                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
+                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = $3::text
+                                                          AND b.scope = 'workspace'))) END)
+ORDER BY c.label, c.id
+`
+
+type ListUsableConnectionsRow struct {
+	ID        string
+	Label     string
+	Connector string
+	Status    string
+}
+
+// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+// role held workspace-wide. A disabled one too, since it may be enabled again.
+func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, listUsableConnections, workspaceID, refs, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsableConnectionsRow{}
+	for rows.Next() {
+		var i ListUsableConnectionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Connector,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserAgents = `-- name: ListUserAgents :many
 SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active'

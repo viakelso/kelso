@@ -533,9 +533,10 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -549,9 +550,10 @@ type ClientInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -986,14 +988,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2344,7 +2346,8 @@ type ClientInterface interface {
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+	// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+	// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
 	// Corresponds with GET /v1/files/{handle} (the `FetchFile` operationId).
@@ -3950,9 +3953,10 @@ func (c *Client) NarrowChangeSet(ctx context.Context, id string, body NarrowChan
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3976,9 +3980,10 @@ func (c *Client) UndoChangeSetWithBody(ctx context.Context, id string, params *U
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4793,7 +4798,7 @@ func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath
 	return c.Client.Do(req)
 }
 
-// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4810,7 +4815,7 @@ func (c *Client) RenameConnectionWithBody(ctx context.Context, connection Connec
 	return c.Client.Do(req)
 }
 
-// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -7561,7 +7566,8 @@ func (c *Client) ListCLIDownloads(ctx context.Context, reqEditors ...RequestEdit
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 // committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 // within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //
 // Corresponds with GET /v1/files/{handle} (the `FetchFile` operationId).
@@ -19929,9 +19935,10 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -19945,9 +19952,10 @@ type ClientWithResponsesInterface interface {
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
 	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-	// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-	// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+	// refused in any case when such a change wasn't recorded.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20400,14 +20408,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error)
 
-	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
 
-	// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21860,7 +21868,8 @@ type ClientWithResponsesInterface interface {
 	// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 	// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 	// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-	// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+	// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+	// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 	// that writes the file says so to its user, since the bytes carry no delimiters.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -33749,9 +33758,10 @@ func (c *ClientWithResponses) NarrowChangeSetWithResponse(ctx context.Context, i
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33771,9 +33781,10 @@ func (c *ClientWithResponses) UndoChangeSetWithBodyWithResponse(ctx context.Cont
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
 // Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
 // stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
-// changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
-// (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34454,7 +34465,7 @@ func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, 
 	return ParseRemoveConnectionResponse(rsp)
 }
 
-// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34467,7 +34478,7 @@ func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.C
 	return ParseRenameConnectionResponse(rsp)
 }
 
-// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36760,7 +36771,8 @@ func (c *ClientWithResponses) ListCLIDownloadsWithResponse(ctx context.Context, 
 // complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
 // committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
 // within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-// taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
 // that writes the file says so to its user, since the bytes carry no delimiters.
 //
 // Returns a wrapper object for the known response body format(s).

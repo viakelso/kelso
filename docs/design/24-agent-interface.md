@@ -425,9 +425,9 @@ The first rule that gives an answer wins:
 | Use it for | keeping context small and agents on task | running agents you don't fully trust, in a sandbox or as another OS user |
 
 A child profile's `connections` may be written as labels, but the CLI resolves them to connection ids when it
-first mints, stores the ids in `profiles/<child>/profile.json` and sends ids in `kelso_constraints` (R1 matches
-constraint entries by id or label at use time, so a label renamed or reused later would otherwise change what the
-child covers). A renewal re-resolves the labels; if one now names a different id, the renewal is refused with the
+first mints, stores the ids in `profiles/<child>/profile.json` and sends ids in `kelso_constraints`. The gateway
+would resolve a label too, but each time a login is made, so a label renamed or reused in between would change what
+the child covers. A renewal re-resolves the labels; if one now names a different id, the renewal is refused with the
 change printed, until a person confirms it on a terminal (`kelso profile init acme-ro`).
 
 A child profile is created the first time it's used, from the parent, without the browser: `kelso` registers an agent

@@ -154,14 +154,14 @@ func testConnectionEventsFollowTheReader(t *testing.T, typ string) {
 	}
 
 	narrowed := reader
-	narrowed.Constraints.Connections = []string{"con_a", "Bee"}
+	narrowed.Constraints.Connections = []string{"con_a", "con_b"}
 	sub := w.create(reader, core.SubscriptionRequest{SystemTypes: []string{typ}})
 	send("con_a", "Ay")
 	send("con_b", "Bee")
 	send("con_c", "Sea")
 	evs := w.read(narrowed, sub.ID, "", 10).Events
 	if len(evs) != 2 || !strings.Contains(string(evs[0]), `"con_a"`) || !strings.Contains(string(evs[1]), `"con_b"`) {
-		t.Fatalf("a token limited to con_a and Bee got %d events: %s", len(evs), evs)
+		t.Fatalf("a token limited to con_a and con_b got %d events: %s", len(evs), evs)
 	}
 
 	unscoped := reader

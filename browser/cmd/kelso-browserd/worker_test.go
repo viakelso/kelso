@@ -64,6 +64,18 @@ func TestWorkerInAContainer(t *testing.T) {
 	}
 	w.hello(p, v1.Presence_PRESENCE_RUNNING)
 
+	// The agent's CDP reaches the browser through a stream of the worker's own connection.
+	cdp, err := w.gateway.OpenCDP(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cdp.Send([]byte(`{"id":1,"method":"Browser.getVersion"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := cdp.Receive(); err != nil || !bytes.Contains(reply, []byte(`"product":"`)) {
+		t.Errorf("the browser's answer: %s, %v", reply, err)
+	}
+
 	w.gateway.End(session)
 	w.until(session, browserhost.Ended, time.Minute)
 	if n := w.browsers(); n != 0 {

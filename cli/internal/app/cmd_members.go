@@ -46,15 +46,15 @@ func init() {
 	})
 	register(&command{
 		name: "connections policy set",
-		summary: "Replace your own policy entry for your personal connection from a JSON file ({shortcut, marked, unknown, tool_definitions, rules}); " +
+		summary: "Replace your own policy entry for your personal connection from a JSON file ({shortcut, marked, unknown, tool_definitions, sensitive, rules}); " +
 			"a widening one needs your step-up. Admins can only narrow it through the workspace policy",
 		examples: []string{
 			"kelso connections policy set my-gmail --file entry.json",
 			`echo '{"shortcut":"read-only"}' | kelso connections policy set my-gmail --file -`,
-			`echo '{"shortcut":"full-access","marked":"follow","unknown":"allow","tool_definitions":"any"}' | kelso connections policy set my-gmail --file -`,
+			`echo '{"shortcut":"full-access","marked":"follow","unknown":"allow","tool_definitions":"any","sensitive":"mark"}' | kelso connections policy set my-gmail --file -`,
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
-			{Name: "file", Kind: argv.String, Required: true, Help: "the entry as JSON; - reads standard input. The shortcut sets the four permissions; marked, unknown and tool_definitions beside it say how far they reach"},
+			{Name: "file", Kind: argv.String, Required: true, Help: "the entry as JSON; - reads standard input. The shortcut sets the four permissions; marked, unknown, tool_definitions and sensitive beside it say how far they reach"},
 			noBrowser,
 		}},
 		run: runConnectionPolicySet,

@@ -518,7 +518,7 @@ func (r DataRule) screenRule() screen.DataRule {
 
 // FilterConnection returns the content-filter configuration of a connection under this policy (10 Data rules): the
 // workspace-wide data rules and those naming the connection by label or id, the locks naming it (or "*"; a
-// connector's default locks are written in when the connection is added, so they are the document's like any other),
+// connector's own locks are the document's like any other: sensitive.go), whether recognised sensitive text is let through,
 // and the connection's mode from the modes section ("enforce" when it names none). ok is false when the document
 // configures nothing for the connection: the caller then keeps the default (pipeline.DefaultFilterConnection), which
 // this would equal. The partitions of the call are the caller's.
@@ -536,11 +536,20 @@ func (p *Policy) FilterConnection(con core.ConnectionRef) (c screen.Connection, 
 			ok = true
 		}
 	}
+	if p.LetsSensitiveThrough(con) {
+		c.Sensitive, ok = screen.SensitiveMark, true
+	}
 	if m := p.ModeOf(con); m != "" {
 		c.Mode = string(m)
 		ok = true
 	}
 	return c, ok
+}
+
+// LetsSensitiveThrough reports whether recognised sensitive text reaches the agent, marked, on con. It follows
+// a personal connection's owner's entry, so two effective policies of one version (Hash) can differ in it.
+func (p *Policy) LetsSensitiveThrough(con core.ConnectionRef) bool {
+	return documentPermissions(p.doc).sensitive(entryKey(con)) == SensitiveMark
 }
 
 // DefaultMode is the data filter's mode for a connection the modes section gives none (no entry and no modes.default):

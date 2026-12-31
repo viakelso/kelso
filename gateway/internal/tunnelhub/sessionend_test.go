@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -83,6 +84,15 @@ func (w *world) gone() {
 	eventually(w.t, 10*time.Second, func() bool { return len(w.hub.Connected(w.wsp)) == 0 })
 }
 
+// sayHello sends h on s. The hub may refuse the certificate before the Hello is written. Send then fails with io.EOF, and
+// the reason comes with the next Receive: the test that expects a refusal, or a Welcome, reads it there.
+func sayHello(t testing.TB, s stream, h *brokerv1.Hello) {
+	t.Helper()
+	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+}
+
 // hello opens a Connect stream as b with a receive window of 1 MiB, and sends its Hello without waiting for the
 // Welcome.
 func (w *world) hello(b *fakeBroker) stream {
@@ -93,10 +103,8 @@ func (w *world) hello(b *fakeBroker) stream {
 	present(tr.TLSClientConfig, b.tlsCert())
 	s := brokerv1connect.NewTunnelClient(&http.Client{Transport: tr}, w.srv.URL, connect.WithGRPC()).Connect(w.ctx)
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
-		w.t.Fatal(err)
-	}
+	sayHello(w.t, s, &brokerv1.Hello{
+		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8})
 	return s
 }
 
@@ -256,11 +264,9 @@ func TestCancelledUploadsReleaseTheWindow(t *testing.T) {
 	w.join(b)
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
+	sayHello(t, s, &brokerv1.Hello{
 		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8,
-		FileProtocol: grant.UploadProtocol}}}); err != nil {
-		t.Fatal(err)
-	}
+		FileProtocol: grant.UploadProtocol})
 	if _, err := s.Receive(); err != nil {
 		t.Fatal(err)
 	}

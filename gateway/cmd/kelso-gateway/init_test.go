@@ -76,6 +76,12 @@ func TestPrintMigrationsSummarizes(t *testing.T) {
 		!strings.Contains(sum.String(), "\n            "+ms[0].Name) {
 		t.Fatalf("init summary:\n%s", sum.String())
 	}
+	// What an update couldn't carry over is named, without letting a login's name write to the terminal.
+	b.Reset()
+	printMigrations(&b, store.MigrateResult{Applied: ms[:1], Notes: []string{"login fam_x of agt_x (bot\x1b[2J)"}}, false)
+	if !strings.Contains(b.String(), "migrations: 1 logins to look at:\n  login fam_x of agt_x (bot?[2J)\n") {
+		t.Fatalf("notes: %q", b.String())
+	}
 	b.Reset()
 	printMigrations(&b, store.MigrateResult{}, false)
 	if b.String() != "migrations: up to date\n" {
