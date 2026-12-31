@@ -1065,6 +1065,7 @@ type OauthFlow struct {
 	Reason       *string
 	DoneAt       *time.Time
 	Provisional  bool
+	Detail       *string
 }
 
 type OidcLink struct {

@@ -267,6 +267,22 @@ func TestConnectionsOAuthExplainsFailures(t *testing.T) {
 	}
 }
 
+// A broker that couldn't reach the service names the server from the flow's record, and points at its log without one.
+func TestConnectionsOAuthUnreachableService(t *testing.T) {
+	for detail, want := range map[string]string{
+		"https://auth.fakes.test: connection refused": "could not reach https://auth.fakes.test: connection refused. ",
+		"": "could not reach the service; its log names the server. ",
+	} {
+		h := oauthHarness(t)
+		h.g.OAuthDetail = detail
+		h.g.OAuthPoll = func(int) (string, string, string) { return "done", "refused", "endpoint_unreachable" }
+		r := h.run("connections", "oauth", "work")
+		if msg := r.errJSON(t)["message"].(string); r.code != 4 || !strings.Contains(msg, want) || strings.Contains(msg, "refused the account") {
+			t.Errorf("%q: %d %s", detail, r.code, msg)
+		}
+	}
+}
+
 // When the flow's outcome isn't at the instance the CLI asks (the answer reached another one, or it restarted), the
 // connection tells: a check newer than the one before the sign-in, with an account. An unanswered sign-in expires.
 func TestConnectionsOAuthFallsBackToTheConnection(t *testing.T) {

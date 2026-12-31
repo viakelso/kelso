@@ -189,6 +189,7 @@ type Gateway struct {
 	OAuthBegins  []gen.BeginConnectionOAuthJSONRequestBody
 	AuthorizeURL string
 	OAuthPoll    func(n int) (status, result, reason string)
+	OAuthDetail  string // the outcome's detail, when not empty
 	OAuthRefusal string // the broker refuses to begin, with this code
 	OAuthRuns    string // the kind the broker runs when the request names none
 	OAuthMore    bool   // the sign-in asks for more than the present one was granted
@@ -1369,6 +1370,9 @@ func (g *Gateway) GetConnectionOAuthFlow(_ context.Context, req gen.GetConnectio
 	}
 	if reason != "" {
 		out.Reason = &reason
+	}
+	if g.OAuthDetail != "" {
+		out.Detail = &g.OAuthDetail
 	}
 	return out, nil
 }

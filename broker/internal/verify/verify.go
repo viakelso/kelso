@@ -40,6 +40,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -855,6 +856,10 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
 			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code != grant.RefusalCeilingDenied {
 				frame.RefusalDetail = grant.RefusalDetail(ge.Code, ge.Reason) // state.Unreachable, state.Moved
+				if ge.Code == grant.RefusalEndpointUnreachable && strings.HasPrefix(a.Credential.GetOp(), "oauth.") {
+					e.c.Log.Warn("sign-in refused: the broker could not reach the service", "connection", ck.g.Con, "op", a.Credential.GetOp(),
+						"detail", frame.RefusalDetail)
+				}
 			}
 		} else {
 			frame.Status, frame.Credential = brokerv1.ExecResult_OK, res

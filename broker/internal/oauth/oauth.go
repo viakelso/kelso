@@ -466,6 +466,9 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		if errors.Is(err, ErrFence) {
 			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token url")
 		}
+		if r := unreachable(err); r != nil {
+			return state.Committed{}, r
+		}
 		return state.Committed{}, refusal(exchangeRefusal(err), "code exchange")
 	}
 	defer is.tokens.Clear()
@@ -517,8 +520,8 @@ var (
 )
 
 // exchangeRefusal maps a failed code exchange to its refusal code: the client, the redirect URI or the code when
-// the token endpoint named the cause, a bare 401 as the client, anything else (a transport failure, an unknown
-// code) upstream_error. Only the code is kept; nothing the endpoint wrote reaches the caller.
+// the token endpoint named the cause, a bare 401 as the client, anything else (an answer that was lost or
+// makes no sense, an unknown code) upstream_error; a token endpoint that couldn't be reached is unreachable's. Only the code is kept; nothing the endpoint wrote reaches the caller.
 func exchangeRefusal(err error) string {
 	var re *refusedError
 	if !errors.As(err, &re) {
@@ -579,8 +582,8 @@ func grantCode(err error) string {
 	case brokerlocal.CodeAccountPinnedElsewhere:
 		return grant.RefusalAccountPinnedElsewhere
 	case brokerlocal.CodeAccountProbeFailed, brokerlocal.CodeEndpointUnreachable:
-		// A sign-in's result names no endpoint (its results are the setup's): an unreachable server is a failed
-		// probe there.
+		// After the exchange an unreachable server is a failed probe: the service answered the sign-in, the account is
+		// what couldn't be checked.
 		return grant.RefusalAccountProbeFailed
 	case brokerlocal.CodeAppSecretLocalOnly, brokerlocal.CodeCeilingLocked:
 		return grant.RefusalLocalOnly

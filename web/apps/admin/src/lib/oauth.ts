@@ -30,6 +30,8 @@ export interface OAuthOutcome {
   result: OAuthResult;
   connection?: string;
   reason?: string;
+  /** the server the broker couldn't reach and how, for endpoint_unreachable: only from the gateway's record (flowOutcome) */
+  detail?: string;
 }
 
 /** OAuthMessage is what the result page and the admin's tab say to each other. */
@@ -82,7 +84,8 @@ const refusals: Record<string, string> = {
   account_pinned_elsewhere: "That account is already connected on another connection of this broker. The Connections list shows which one: remove it there first, or let this connection share the account on the broker host.",
   account_mismatch: "The account you signed in with is not the one this connection is pinned to. Sign in with that account, or create a new connection for the other one.",
   account_probe_failed: "The broker could not check the account with the service. The service may be down, or the app lacks the scope the check needs.",
-  upstream_error: "The service did not accept the authorization code. Check the OAuth app's client id, secret and redirect URI, then try again.",
+  upstream_error: "The service did not give the broker a usable answer when it exchanged the authorization code. Try again; if it stays, check the OAuth app's client id, secret and redirect URI.",
+  endpoint_unreachable: "This is the network of the broker's host, not an answer of the service: check its name resolution, its firewall and its way out.",
   oauth_client_rejected: "The service refused the OAuth app's client ID or secret when the broker exchanged the code: the secret doesn't belong to that client ID, or it was reset. Enter the current client ID and secret again.",
   oauth_redirect_mismatch: "The service refused the code because it was issued for another redirect URL. The OAuth app must list this gateway's callback URL exactly.",
   oauth_code_rejected: "The service refused the authorization code: it expired, was used already, or belongs to another sign-in. Start the sign-in again and finish it in one go.",
@@ -125,8 +128,8 @@ export function describeOutcome(o: OAuthOutcome, lang: Lang = "en"): OutcomeText
       return { title: o.reason && o.reason !== "access_denied" ? "The service stopped the sign-in" : "Sign-in not allowed", detail: denials[o.reason ?? "access_denied"] ?? denials.provider_error!, retry: true, ok: false };
     case "refused":
       return {
-        title: "The broker refused the account",
-        detail: `${refusals[o.reason ?? ""] ?? "The broker refused the account."} Nothing was stored.${o.reason ? ` (${o.reason})` : ""}`,
+        title: o.reason === "endpoint_unreachable" ? "The broker couldn't reach the service" : "The broker refused the account",
+        detail: `${o.reason === "endpoint_unreachable" ? `The broker could not reach ${o.detail ?? "the service; its log names the server"}. ` : ""}${refusals[o.reason ?? ""] ?? "The broker refused the account."} Nothing was stored.${o.reason ? ` (${o.reason})` : ""}`,
         retry: true,
         ok: false,
       };
@@ -164,9 +167,9 @@ const flowPattern = /^oaf_[A-Za-z0-9_-]{22}$/;
  * as the result page's address, but from the gateway itself, so they need no corroboration. Null while pending, for
  * an expired flow, and for an answer it can't read.
  */
-export function flowOutcome(s: { status: string; result?: string; reason?: string } | null): OAuthOutcome | null {
+export function flowOutcome(s: { status: string; result?: string; reason?: string; detail?: string } | null): OAuthOutcome | null {
   if (!s || s.status !== "done" || !s.result || !results.includes(s.result)) return null;
-  return { result: s.result as OAuthResult, ...(s.reason && codePattern.test(s.reason) ? { reason: s.reason } : {}) };
+  return { result: s.result as OAuthResult, ...(s.reason && codePattern.test(s.reason) ? { reason: s.reason } : {}), ...(s.detail ? { detail: s.detail } : {}) };
 }
 
 const pendingKey = "kelso-oauth-pending";

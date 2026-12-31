@@ -313,6 +313,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- A sign-in that fails because the broker can't reach the service says so (`endpoint_unreachable`): which server, how the
+  connection failed, and that it is the network of the broker's host. The broker logs the same line. Before, it was
+  `upstream_error` and a text about the OAuth app's settings.
 - Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
