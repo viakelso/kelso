@@ -4,7 +4,8 @@
 - Date: 2026-12-31
 - Deciders: owner, maintainers
 - Related: [05 Accesses](../design/05-identity-and-tokens.md#accesses) has the rules in full;
-  amends [ADR-0063](0063-an-app-outlives-its-work-session.md) points 5 to 7; extends
+  amends [ADR-0063](0063-an-app-outlives-its-work-session.md) points 5 to 7 and
+  [ADR-0026](0026-one-generic-upstream-oidc.md) §6; extends
   [ADR-0017](0017-work-sessions.md) and [ADR-0031](0031-registered-app-clients.md) §3
 
 ## Context
@@ -31,9 +32,10 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
    to an agent by authorizing it. Identity, access, credentials and work session are four things with four lives. No new
    table stands for the access.
 2. **An agent can have an access of its own.** It takes a person's confirmation, because otherwise a stolen sign-in
-   could give itself an access that outlives it. It doesn't end with the person's sign-in. Setting up an agent offers
-   this first, on the page and in the CLI; lending is chosen on purpose. An agent without an access of its own is
-   *lent*: it is a child of somebody else's access, ends with it, and keeps today's limits.
+   could give itself an access that outlives it. It doesn't end with the person's sign-in, and doesn't wait for a fresh
+   one at their sign-in provider. What that provider reports about the person holds for it all the same. Setting up an
+   agent offers this first, on the page and in the CLI; lending is chosen on purpose. An agent without an access of its
+   own is *lent*: it is a child of somebody else's access, ends with it, and keeps today's limits.
 3. **An access ends when it isn't used,** after 30 days by default. A person can lift that for one access. Whoever runs
    kelso and a workspace can set another default, which never ends an access that its person chose to keep, and a
    maximum, which may. There is no absolute end by default, and one can be chosen. A renewal is no use.
@@ -41,18 +43,20 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
    app. The work of an agent lent by a person's sign-in **doesn't count** for that sign-in.
 5. **The last use is stored with how inexact it is.** One formula gives the end, and one threshold says when a use is
    written. Changing a limit never ends an access that was used within the new limit, and never brings back one that had
-   ended. All gateways use the stored limits, and a stricter one from whoever runs kelso waits for a command that shows
-   what it ends, or for 7 days.
+   ended. All gateways use the stored limits and the database's clock, and a stricter limit from whoever runs kelso
+   waits for a command that shows what it ends.
 6. **The refresh token has no end of its own** where the holder couldn't get another one without a person.
 7. **An agent's session goes on as an app's does:** with its taint and confidentiality mark. Only a person starts a
    clean one, with a confirmation where the protection against steering is on. An approval survives the change if the
    policy still allows it, and running it starts the next session where a renewal hasn't.
 8. **One live check** says what an access may do now. It runs at each request, **before each order that the gateway
-   signs for a broker**, and wherever something outlives its request. Each of these places has a stated bound. It uses
-   the one place that hands out signers, and asks there for managed workspaces too.
-9. **A person can reset an agent's credentials.** The old ones end at the confirmation, not when the new ones arrive.
-   Each access has a number that this raises, and what began under an older one is refused. Limits, clock and taint
-   stay. An agent can't replace its own key yet.
+   signs for a broker**, and wherever something outlives its request. Each of these places has a stated bound. It
+   compares the version of the policy that really decides, owners' entries and the way of confirming included. A call
+   whose policy changed is judged once more and stops only if that refuses or asks. It uses the one place that hands out
+   signers, and asks there for managed workspaces too.
+9. **A person can reset an agent's credentials,** in a later step of its own. The old ones end at the confirmation, not
+   when the new ones arrive. Each access has a number that this raises, and what began under an older one is refused.
+   Limits, clock and taint stay. An agent can't replace its own key yet.
 10. **The update throws nobody out and brings nobody back.** What had ended stays ended, and a stored date keeps the
     idle limit from ending anything in the first 7 days.
 
@@ -66,16 +70,25 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
 - **An unattended agent keeps its taint** for as long as its access lives. With the protection against steering on, it
   asks before outward writes for months. That is what the protection is for. It should read with helpers
   ([23](../design/23-events-and-watches.md#an-app-that-keeps-its-taint)).
-- A person who works only through agents is asked to sign in again after 30 days. Agents with an access of their own go
+- A person who works only through agents is asked to sign in again after 30 days, and after 7 where kelso has no refresh
+  token from their sign-in provider, which is so unless `--offline-access` is on. Agents with an access of their own go
   on.
+- **Without that token a person removed at the provider isn't noticed any more,** unless it sends events. Today their
+  agents and apps stop after 7 days. After this they go on until somebody disables the person in kelso as well. Whoever
+  runs kelso can choose the stricter rule for a provider; then all agents and apps of a person stop who hasn't signed in
+  for 7 days.
 - An app that only renews ends after 30 days. This changes the contract for API clients
   ([13](../design/13-public-api-and-integrations.md#when-an-apps-access-ends)).
 - `Client.KeepLogin` of the Go SDK, its note in the token store and `ErrLoginLost` lose their purpose, since use through
   an exchanged token counts for the sign-in. They go with the clock, not before. That breaks the SDK before the first
   release.
 - `kelso agent token` no longer lends unless `--lent` is given. Scripts without a terminal have to say so.
-- One more read before each signed order, and one more write for each access and day. Their cost is measured when they
-  are built.
+- One more read before each signed order. Its cost is measured when it is built, together with the reads that the check
+  of managed workspaces adds there.
+- One more write for each access and day at the default of 30 days. A shorter limit costs more: at 1 day, up to 30
+  writes a day for an access in constant use.
+- The first version is smaller than the design.
+  [05](../design/05-identity-and-tokens.md#what-the-first-version-leaves-out) lists what it leaves out.
 - Managed workspaces ([37](../design/37-managed-workspaces.md)) have no refresh tokens and no consents, so the clock
   isn't for them. The live check is.
 
@@ -94,6 +107,9 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
 - **Storing the end with each access.** A tightened limit then wouldn't hold for living ones without rewriting them all.
 - **The recorded time and the present limit alone.** The first example in
   [05](../design/05-identity-and-tokens.md#the-clock) would end an access two hours after it was used.
+- **The weekly sign-in at the provider for agents too.** It would notice a removed person everywhere, but every agent of
+  a person on holiday would stop. It stays as a choice.
+- **Comparing the hash of the policy document.** It doesn't change when the owner of a personal connection narrows it.
 - **One limit instead of default and maximum.** Who sets 90 days to be generous would end what persons wanted to keep.
 - **Taking a stricter limit from the environment at the next start.** A slip would end accesses that nothing brings
   back.
