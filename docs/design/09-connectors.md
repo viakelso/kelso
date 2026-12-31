@@ -272,7 +272,7 @@ runs no connector code, so a watch kind is data only:
 - per rate group: its rate, the assumption behind it (the documented limit for the app type a self-hoster
   registers), the poll share, and `sources_at_cap`, which the conformance kit checks against the caps
   ([23](23-events-and-watches.md#latency-classes-and-caps));
-- `background: true` on a read whose calls take at most half of their rate group, and
+- `background: true` on a read whose calls take at most half of their rate group and of the connection's own rate, and
   never the part reserved for calls. Beside them, polls may run later, up to their cap
   ([39](39-long-reads.md#budget)). Lint refuses it on a write and on a route without a rate group;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its

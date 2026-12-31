@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"viakelso.com/kelso/broker/internal/ceiling"
+	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -173,21 +175,44 @@ func TestBackgroundLeavesTheLargerPollItsRoom(t *testing.T) {
 
 // With a burst of 1, a call that comes first doesn't end the turn of another one that waits.
 func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
-	g, m := ceiling.NewGroups(), &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
-	call := func(now time.Time) error { return g.Call("con_a", m, "core", now) }
-	if call(t0) != nil || call(t0) == nil || call(t0) == nil {
-		t.Fatal("want one call served and two that wait")
-	}
-	for s := 1; s < 3; s++ {
-		now := t0.Add(time.Duration(s) * time.Second)
-		if n, _ := background(t, g, "con_a", m, now); n != 0 {
-			t.Fatal("background work went before a call that waits")
-		}
-		if err := call(now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n, _ := background(t, g, "con_a", m, t0.Add(3*time.Second)); n != 1 {
-		t.Fatalf("%d background calls once no call waits", n)
+	r := brokerlocal.Rate{RPS: 1, Burst: 1, Concurrency: 4}
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 1}}}
+	clock := testkit.NewClock(t0)
+	l, g := ceiling.NewLimiter(clock.Now, 32), ceiling.NewGroups()
+	for name, c := range map[string]struct{ call, back func() error }{
+		"connection": {func() error {
+			release, err := l.Acquire("a", r)
+			if err == nil {
+				release()
+			}
+			return err
+		}, func() error {
+			release, _, err := l.AcquireBackground("a", r)
+			if err == nil {
+				release()
+			}
+			return err
+		}},
+		"group": {func() error { return g.Call("a", m, "core", clock.Now()) },
+			func() error { return g.Background("a", m, "core", clock.Now()) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.call() != nil || c.call() == nil || c.call() == nil {
+				t.Fatal("want one call served and two that wait")
+			}
+			for range 2 {
+				clock.Advance(time.Second)
+				if c.back() == nil {
+					t.Fatal("background work went before a call that waits")
+				}
+				if err := c.call(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clock.Advance(time.Second)
+			if err := c.back(); err != nil {
+				t.Fatalf("no call waits any more: %v", err)
+			}
+		})
 	}
 }

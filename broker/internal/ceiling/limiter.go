@@ -8,6 +8,7 @@ import (
 
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Limiter enforces the ceiling's rate (requests per second with a burst), the concurrency per connection, and the
@@ -25,8 +26,10 @@ type Limiter struct {
 
 type connState struct {
 	tokens   float64
+	back     float64 // what background requests may still take, refilled at BackgroundShare of the rate
 	last     time.Time
 	inflight uint
+	calls    callsWaiting
 }
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to
@@ -95,17 +98,7 @@ func (l *Limiter) Acquire(con string, r brokerlocal.Rate) (func(), error) {
 func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Duration) (func(), Hold, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.now()
-	cs := l.conns[con]
-	if cs == nil {
-		cs = &connState{tokens: float64(r.Burst), last: now}
-		l.conns[con] = cs
-	}
-	if el := now.Sub(cs.last).Seconds(); el > 0 {
-		cs.tokens += el * float64(r.RPS)
-	}
-	cs.last = now
-	cs.tokens = min(cs.tokens, float64(r.Burst))
+	cs := l.conn(con, r)
 	var h Hold
 	switch {
 	case l.inflight >= l.maxInflight:
@@ -118,6 +111,7 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 			wait = time.Duration(math.Ceil((1-cs.tokens)/float64(r.RPS)*1e3)) * time.Millisecond
 		}
 		if r.RPS <= 0 || wait > hold {
+			cs.calls.refused(wait, l.now())
 			return nil, h, limitedFor("rate", wait)
 		}
 		h = Hold{Wait: wait, Reason: "rate", undo: func() {
@@ -127,6 +121,29 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 		}}
 	}
 	cs.tokens--
+	cs.calls.served()
+	return l.slot(cs), h, nil
+}
+
+// conn returns the state of con, refilled to now under r. Callers hold l.mu.
+func (l *Limiter) conn(con string, r brokerlocal.Rate) *connState {
+	now, burst := l.now(), float64(r.Burst)
+	cs := l.conns[con]
+	if cs == nil {
+		cs = &connState{tokens: burst, back: backBurst(burst), last: now}
+		l.conns[con] = cs
+	}
+	if el := now.Sub(cs.last).Seconds(); el > 0 {
+		cs.tokens += el * float64(r.RPS)
+		cs.back += el * float64(r.RPS) * manifest.BackgroundShare
+	}
+	cs.last = now
+	cs.tokens, cs.back = min(cs.tokens, burst), min(cs.back, backBurst(burst))
+	return cs
+}
+
+// slot takes a concurrency slot and returns its release. Callers hold l.mu.
+func (l *Limiter) slot(cs *connState) func() {
 	cs.inflight++
 	l.inflight++
 	var once sync.Once
@@ -137,7 +154,54 @@ func (l *Limiter) AcquireWithin(con string, r brokerlocal.Rate, hold time.Durati
 			cs.inflight--
 			l.inflight--
 		})
-	}, h, nil
+	}
+}
+
+// NoRoomError refuses background work that the ceiling never leaves room for, however long it waits: a *grant.Error with
+// ceiling_denied through errors.As. Its text names the setting.
+type NoRoomError struct{ setting string }
+
+func (e *NoRoomError) Error() string {
+	return "the connection's ceiling leaves no room for a background read: " + e.setting
+}
+
+// Unwrap returns the *grant.Error.
+func (e *NoRoomError) Unwrap() error { return denied("no room for background work") }
+
+// AcquireBackground is Acquire for a request that is background work (manifest.Op.Background). All of them together take at
+// most half of the rate. They leave one slot and half of the burst to calls and polls, less when that would leave no room
+// for one request; then they go after the calls that wait (callsWaiting). Such a request is never held. refund gives its token back when another limit refuses it; call it at most once, beside release.
+func (l *Limiter) AcquireBackground(con string, r brokerlocal.Rate) (release, refund func(), err error) {
+	switch {
+	case r.RPS < 1:
+		return nil, nil, &NoRoomError{"its rps must be at least 1"}
+	case r.Burst < 1:
+		return nil, nil, &NoRoomError{"its burst must be at least 1"}
+	case r.Concurrency < 2:
+		return nil, nil, &NoRoomError{"its concurrency must be at least 2"}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cs := l.conn(con, r)
+	burst := float64(r.Burst)
+	keep := cs.calls.keep(burst*(1-manifest.BackgroundShare), burst, cs.last)
+	short := max((keep+1-cs.tokens)/float64(r.RPS),
+		(1-cs.back)/(float64(r.RPS)*manifest.BackgroundShare))
+	switch {
+	case l.inflight >= l.maxInflight:
+		return nil, nil, limitedFor("broker in-flight cap", BusyRetry)
+	case cs.inflight+1 >= r.Concurrency:
+		return nil, nil, limitedFor("concurrency", BusyRetry)
+	case short > 0:
+		return nil, nil, limitedFor("rate", time.Duration(math.Ceil(short*1e3))*time.Millisecond)
+	}
+	cs.tokens--
+	cs.back--
+	return l.slot(cs), func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		cs.tokens, cs.back = min(cs.tokens+1, burst), min(cs.back+1, backBurst(burst))
+	}, nil
 }
 
 // Forget drops the limiter state of a deleted connection.

@@ -1105,9 +1105,14 @@ func refusalOf(r *brokerv1.ExecResult) error {
 		return &kelso.Error{Code: problem.RateLimited, Refusal: r.GetRefusal(),
 			RetryAfter: time.Duration(r.GetRetryAfterMs()) * time.Millisecond}
 	}
-	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" && r.GetRefusal() == grant.RefusalCredentialMoved {
-		return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(),
-			Detail: nothingWasSent + d + " (an admin: kelso connections credential)"}
+	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" {
+		switch r.GetRefusal() {
+		case grant.RefusalCredentialMoved:
+			d += " (an admin: kelso connections credential)"
+			fallthrough
+		case grant.RefusalCeilingDenied:
+			return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
+		}
 	}
 	return refusal(r.GetRefusal())
 }

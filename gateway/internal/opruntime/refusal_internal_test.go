@@ -62,6 +62,13 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	if err := mcpRefusal(moved); !errors.As(err, &ke) || ke.Detail != servers+" (an admin: kelso connections credential)" {
 		t.Errorf("mcp: %#v", err)
 	}
+	// A ceiling without room for a background read: the caller learns which setting, and no wait.
+	const setting = "the connection's ceiling leaves no room for a background read: its concurrency must be at least 2"
+	noRoom := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCeilingDenied, RefusalDetail: setting}
+	if err := refusalOf(noRoom); !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.RetryAfter != 0 ||
+		ke.Refusal != grant.RefusalCeilingDenied || ke.Detail != "Nothing was sent: "+setting {
+		t.Errorf("no room: %#v", err)
+	}
 	other := &kelso.Error{Code: problem.Transient}
 	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {
 		t.Fatal("another error changed")

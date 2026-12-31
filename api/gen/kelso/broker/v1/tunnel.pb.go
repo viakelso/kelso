@@ -2982,7 +2982,8 @@ type ExecResult struct {
 	// "submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker
 	// host's network". Made by the broker from the connection's config and its own dial, never from a service's
 	// answer. With refusal "credential_moved" (the slot goes to a server its pasted credential wasn't entered for): the
-	// servers it was entered for and the new ones, from the broker's own records. Empty otherwise.
+	// servers it was entered for and the new ones, from the broker's own records. With refusal "ceiling_denied" of a
+	// background read that the connection's ceiling never leaves room for: the setting. Empty otherwise.
 	RefusalDetail string `protobuf:"bytes,11,opt,name=refusal_detail,json=refusalDetail,proto3" json:"refusal_detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
