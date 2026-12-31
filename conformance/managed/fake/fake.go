@@ -128,7 +128,7 @@ var Checks = []string{
 	"account at activation", "account after a wait", "newer sign-in", "newer sign-in that waits", "newer sign-in that ended",
 	"waiting sign-in taken over", "click not taken over", "disconnect ends sign-ins", "disconnect while completing", "named connection",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",
-	"key of another request", "ack", "external id forgotten",
+	"key of another request", "ack", "external id forgotten", "external id not found",
 }
 
 // New makes a gateway. The ceiling of each app allows everything the fake has, outward actions ask.

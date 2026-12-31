@@ -5482,8 +5482,8 @@ paths:
       security: [{ dpop: [] }]
       summary: The app's workspaces, or the one of a customer.
       description: |
-        Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
-        Without it, deleted ones come without their external_id: know them by their id.
+        Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+        one: nothing is kept of a deleted workspace's external_id, so know it by its id.
         An empty list is no refusal and ends no access.
       parameters:
         - { name: external_id, in: query, required: false, schema: { $ref: "#/components/schemas/ManagedExternalId" } }
@@ -10467,8 +10467,7 @@ components:
         external_id:
           allOf: [{ $ref: "#/components/schemas/ManagedExternalId" }]
           description: >-
-            In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an
-            answer to a request that names it, the list with external_id.
+            In every state but deleted. kelso keeps nothing of it after that, not even a hash, and finds no deleted workspace by it.
         state: { $ref: "#/components/schemas/ManagedWorkspaceState" }
         policy: { $ref: "#/components/schemas/ManagedPolicyView" }
         created_at: { $ref: "#/components/schemas/Time" }

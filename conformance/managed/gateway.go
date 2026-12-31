@@ -342,8 +342,7 @@ func (r *run) connection(ws, id string) map[string]any {
 	return list[i]
 }
 
-// gone checks a deleted workspace: its proof, and what it answers. Its external_id is only in an answer to a request that
-// names it.
+// gone checks a deleted workspace: its proof, and what it answers. Nothing knows its external_id any more.
 func (r *run) gone(ws, external string) {
 	a := r.is(r.manage(get, "/"+ws, nil), http.StatusOK)
 	r.check(a.text("state") == "deleted" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
@@ -351,17 +350,15 @@ func (r *run) gone(ws, external string) {
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "workspace_deleted", "")
 	r.refused(r.manage(get, "/"+ws+"/connections", nil), "workspace_deleted", "")
 	r.refused(r.manage(post, "/"+ws+"/restore", nil), "workspace_deleted", "")
-	listed := func(query string) map[string]any {
-		list := r.is(r.manage(get, query, nil), http.StatusOK).items()
-		i := slices.IndexFunc(list, func(w map[string]any) bool { return w["id"] == ws })
-		r.check(i >= 0, "the deleted workspace isn't in the list %q", query)
-		return list[i]
-	}
-	for _, m := range []map[string]any{a.body, r.is(r.manage(del, "/"+ws, nil), http.StatusOK).body, listed("?state=deleted")} {
+	list := r.is(r.manage(get, "?state=deleted", nil), http.StatusOK).items()
+	i := slices.IndexFunc(list, func(w map[string]any) bool { return w["id"] == ws })
+	r.check(i >= 0, "the deleted workspace isn't in the list")
+	for _, m := range []map[string]any{a.body, r.is(r.manage(del, "/"+ws, nil), http.StatusOK).body, list[i]} {
 		_, named := m["external_id"]
 		r.check(!named, "a deleted workspace still has its external_id: %v", m)
 	}
-	r.check(listed("?external_id=" + external)["external_id"] == external, "a deleted workspace isn't found by its external_id")
+	found := r.is(r.manage(get, "?external_id="+external, nil), http.StatusOK).items()
+	r.check(len(found) == 0, "a deleted workspace is still found by its external_id: %v", found)
 	again := r.is(r.manage(post, "", object{"external_id": external}), http.StatusAccepted)
 	r.check(again.text("id") != ws, "a new workspace has the id of a deleted one")
 }

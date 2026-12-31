@@ -203,13 +203,10 @@ func (g *Gateway) list(c *call) (int, any, *refusal) {
 	q := c.r.URL.Query()
 	items := []any{}
 	for _, w := range g.s.Workspaces {
-		if (w.App == c.a.ClientID || !g.has("ownership")) && (!q.Has("external_id") || q.Get("external_id") == w.ExternalID) &&
+		forgotten := w.State == "deleted" && g.has("external id not found")
+		if (w.App == c.a.ClientID || !g.has("ownership")) && (!q.Has("external_id") || q.Get("external_id") == w.ExternalID && !forgotten) &&
 			(!q.Has("state") || q.Get("state") == w.State) {
-			m := g.view(w)
-			if q.Has("external_id") {
-				m["external_id"] = w.ExternalID // the request named it
-			}
-			items = append(items, m)
+			items = append(items, g.view(w))
 		}
 	}
 	return http.StatusOK, map[string]any{"items": items, "complete": true, "history": g.s.History}, nil

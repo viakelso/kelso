@@ -1292,9 +1292,12 @@ allow is refused with that state's code:
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
-  `external_id` may say something about a person, so kelso keeps only a keyed digest of it then. It is absent in every
-  answer about a deleted workspace, also in the list, except where the request itself names it. The product knows a
-  deleted workspace by kelso's id.
+  `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
+  is known by kelso's id only, and a search by its `external_id` finds nothing.
+- **What the product keeps** is kelso's id, with every deletion it ordered. A deletion repeated by that id answers with the
+  proof, for good. If only the `external_id` is left, a search that finds nothing means that the workspace is gone or never
+  was, and there is nothing to delete. Right after a restore that holds only for a client that has
+  [reconciled](#when-the-history-changes), and it ends no person's access by itself: that takes `workspace_deleted`.
 - **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
