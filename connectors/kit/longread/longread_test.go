@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -162,6 +163,73 @@ func TestEmptyBudget(t *testing.T) {
 		}))
 		if room == 0 && !errors.Is(err, kit.ErrRateBudget) || room > 0 && (err != nil || len(out.Items) != room || out.Next == "") {
 			t.Errorf("room for %d: %+v %v", room, out, err)
+		}
+	}
+}
+
+// A step may go on changing the position it passed with an item, or the one State returned: the page ends behind the last
+// item given, and the next one begins with the item that had no room.
+func TestPositionIsKeptAsGiven(t *testing.T) {
+	type place struct {
+		N    int
+		Seen map[string]bool
+	}
+	r := longread.Reader[*place]{Op: "demo.read",
+		Begin: func(longread.Window) (*place, error) { return &place{Seen: map[string]bool{}}, nil },
+		Step: func(t *longread.Turn[*place]) error {
+			p, ids := t.State(), []string{""}
+			for p.N < 5 {
+				p.N++
+				id := strconv.Itoa(p.N)
+				p.Seen[id], ids[0] = true, id
+				t.Sign(longread.Gap{What: longread.GapReviews, IDs: ids})
+				if err := t.Give(longread.Item{Type: "x", ID: id, Kind: "message", At: now}, p, ""); err != nil {
+					return err
+				}
+			}
+			t.State().N = 9
+			if n := t.State().N; n != 5 {
+				return errors.New("the stored position is " + strconv.Itoa(n))
+			}
+			t.End(now)
+			return nil
+		}}
+	for limit := 1; limit <= 6; limit++ {
+		var got, signed []string
+		in := since()
+		in.Limit = limit
+		for range 10 {
+			out, err := longread.Read(&ctx{Context: t.Context()}, in, r)
+			if err != nil {
+				t.Fatalf("limit %d: %v", limit, err)
+			}
+			for _, it := range out.Items {
+				got = append(got, it.ID)
+			}
+			if in.Cursor = out.Next; out.Next == "" {
+				signed = out.NotCovered[0].IDs
+				break
+			}
+		}
+		if want := []string{"1", "2", "3", "4", "5"}; !slices.Equal(got, want) || !slices.Equal(signed, want) {
+			t.Errorf("limit %d: got items %v and signs %v, want %v", limit, got, signed, want)
+		}
+	}
+}
+
+// A position that can't be written as JSON fails the page, by whatever method it was stored.
+func TestPositionNotJSON(t *testing.T) {
+	for name, store := range map[string]func(*longread.Turn[float64]) error{
+		"give": func(t *longread.Turn[float64]) error {
+			return t.Give(longread.Item{Type: "x", ID: "1", Kind: "message", At: now}, math.Inf(1), "")
+		},
+		"move, then end": func(t *longread.Turn[float64]) error { t.Move(math.Inf(1), ""); t.End(now); return nil },
+	} {
+		out, err := longread.Read(&ctx{Context: t.Context()}, since(), longread.Reader[float64]{Op: "demo.read",
+			Begin: func(longread.Window) (float64, error) { return 0, nil }, Step: store})
+		var bad *json.UnsupportedValueError
+		if !errors.As(err, &bad) {
+			t.Errorf("%s: %+v %v", name, out, err)
 		}
 	}
 }

@@ -445,6 +445,7 @@ One **conformance test** holds for all (`conformance.RunLongRead`). A fake servi
 between any two requests, and the test checks that:
 
 - every item that existed throughout the read is in it, or the sign for that case is there; a repeat is recognisable;
+- items of the same time are all read, at the top and in a thread, also when a page ends between them;
 - a page keeps its bounds with thousands of small threads or reviews, and a cut thread goes on without a hole;
 - every page moves on, also through 2 000 reviews older than `since`, and through an item too large to read; the same
   `cursor` can be used again after an error;

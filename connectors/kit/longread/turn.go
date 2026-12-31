@@ -1,7 +1,9 @@
 package longread
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/connectors/kit"
@@ -22,9 +24,12 @@ type Turn[S any] struct {
 	limit  int
 	began  time.Time
 
-	sent  int
-	size  int // the last number of items an answer had room for, 0 when none was too large
-	state S
+	sent int
+	size int // the last number of items an answer had room for, 0 when none was too large
+	// state is the position stored last, as JSON: a step may change the value it passed on.
+	state json.RawMessage
+	// broken is why a position couldn't be stored or read. It fails the page.
+	broken error
 	// within is the item whose replies go on at state.
 	within string
 	items  []Item
@@ -37,8 +42,14 @@ type Turn[S any] struct {
 	until   time.Time
 }
 
-// State is the position stored last.
-func (t *Turn[S]) State() S { return t.state }
+// State is the position stored last, a new value each time.
+func (t *Turn[S]) State() S {
+	var state S
+	if err := json.Unmarshal(t.state, &state); err != nil && t.broken == nil {
+		t.broken = err
+	}
+	return state
+}
 
 // Window is what the read covers.
 func (t *Turn[S]) Window() Window { return t.window }
@@ -50,6 +61,9 @@ func (t *Turn[S]) Request(method, path string, opts ...kit.RequestOption) *kit.R
 
 // DoRaw sends a request, unless the page is over.
 func (t *Turn[S]) DoRaw(req *kit.Request) (*kit.Response, error) {
+	if t.broken != nil {
+		return nil, t.broken
+	}
 	if t.sent >= MaxRequests || len(t.items) >= t.limit || time.Since(t.began) >= StartWindow {
 		return nil, errPageOver
 	}
@@ -90,6 +104,17 @@ func (t *Turn[S]) Fetch(most int, ask func(size int) error) (int, error) {
 }
 
 func (t *Turn[S]) store(state S, within string) {
+	b, err := json.Marshal(state)
+	if err != nil {
+		if t.broken == nil {
+			t.broken = err
+		}
+		return
+	}
+	t.keep(b, within)
+}
+
+func (t *Turn[S]) keep(state json.RawMessage, within string) {
 	t.state, t.within = state, within
 	t.gaps = merge(t.gaps, t.pending)
 	for _, reason := range t.short {
@@ -111,7 +136,7 @@ func (t *Turn[S]) Give(item Item, state S, within string) error {
 	item.At, item.ChangedAt = item.At.UTC(), item.ChangedAt.UTC()
 	t.items = append(t.items, item)
 	t.store(state, within)
-	return nil
+	return t.broken
 }
 
 // Withhold leaves an item out, says so on the page, and stores the position after it.
@@ -131,7 +156,10 @@ func (t *Turn[S]) TooLarge(state S, within string, before time.Time) {
 func (t *Turn[S]) Move(state S, within string) { t.store(state, within) }
 
 // Sign names something the read may have missed, on this page and on every later one.
-func (t *Turn[S]) Sign(g Gap) { t.pending = append(t.pending, g) }
+func (t *Turn[S]) Sign(g Gap) {
+	g.IDs, g.Kinds = slices.Clone(g.IDs), slices.Clone(g.Kinds)
+	t.pending = append(t.pending, g)
+}
 
 // Short says that the service answered only in part (a kit.Incomplete reason), on this page and on every later one.
 func (t *Turn[S]) Short(reason string) { t.short = append(t.short, reason) }
@@ -148,7 +176,7 @@ func (t *Turn[S]) Horizon() time.Time {
 
 // End ends the read: it gave everything up to until, which never is later than Horizon.
 func (t *Turn[S]) End(until time.Time) {
-	t.store(t.state, "")
+	t.keep(t.state, "")
 	if h := t.Horizon(); until.After(h) {
 		until = h
 	}

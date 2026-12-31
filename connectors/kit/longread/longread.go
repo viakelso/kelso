@@ -124,12 +124,12 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 	if l, ok := ctx.(kit.StartLimiter); ok {
 		l.StartBy(began.Add(StartWindow))
 	}
-	pos, state, err := start(ctx, in, r)
+	pos, err := start(ctx, in, r)
 	if err != nil {
 		return Output{}, err
 	}
 	t := &Turn[S]{ctx: ctx, window: Window{Since: pos.Since, Until: pos.Until, Option: pos.Option}, began: began,
-		limit: kit.Limit(in.Limit, DefaultLimit, MaxLimit), state: state, gaps: pos.Gaps}
+		limit: kit.Limit(in.Limit, DefaultLimit, MaxLimit), state: pos.State, gaps: pos.Gaps}
 	for _, reason := range pos.Reasons {
 		t.page.Short(reason)
 	}
@@ -152,10 +152,7 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 		return out, err
 	}
 	out.Continues = t.within
-	pos.Gaps, pos.Reasons = t.gaps, t.page.Incomplete
-	if pos.State, err = json.Marshal(t.state); err != nil {
-		return Output{}, err
-	}
+	pos.State, pos.Gaps, pos.Reasons = t.state, t.gaps, t.page.Incomplete
 	b, err := json.Marshal(pos)
 	if err != nil {
 		return Output{}, err
@@ -170,15 +167,15 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 func resumeOf(op string, p Place) []string { return []string{"long read", op, p.Type, p.ID} }
 
 // start returns the position a page begins at: the cursor's, or the first of a new read.
-func start[S any](ctx kit.Ctx, in Input, r Reader[S]) (position, S, error) {
+func start[S any](ctx kit.Ctx, in Input, r Reader[S]) (position, error) {
 	var pos position
-	var state S
-	fail := func(err error) (position, S, error) { return position{}, state, err }
+	fail := func(err error) (position, error) { return position{}, err }
 	if in.Cursor != "" {
+		var state S
 		if json.Unmarshal([]byte(in.Cursor), &pos) != nil || json.Unmarshal(pos.State, &state) != nil {
 			return fail(kit.ErrCursorInvalid)
 		}
-		return pos, state, nil
+		return pos, nil
 	}
 	now := time.Now()
 	if c, ok := ctx.(kit.Clock); ok {
@@ -219,7 +216,7 @@ func start[S any](ctx kit.Ctx, in Input, r Reader[S]) (position, S, error) {
 	if pos.State, err = json.Marshal(state); err != nil {
 		return fail(err)
 	}
-	return pos, state, nil
+	return pos, nil
 }
 
 func notBefore(t, floor time.Time) time.Time {
@@ -235,26 +232,25 @@ func (t *Turn[S]) run(step func(*Turn[S]) error, first json.RawMessage) error {
 	for !t.ended {
 		err := step(t)
 		t.pending, t.short = nil, nil
+		if t.broken != nil {
+			return t.broken
+		}
 		if err != nil && !t.stops(err) {
 			return err
 		}
 		if t.ended {
 			return nil
 		}
-		now, merr := json.Marshal(t.state)
-		if merr != nil {
-			return merr
-		}
 		if err != nil {
-			if bytes.Equal(now, first) {
+			if bytes.Equal(t.state, first) {
 				return t.stuck(err)
 			}
 			return nil
 		}
-		if bytes.Equal(now, last) {
+		if bytes.Equal(t.state, last) {
 			return refuse(problem.Internal, "a step of the long read left its position as it was")
 		}
-		last = now
+		last = t.state
 	}
 	return nil
 }

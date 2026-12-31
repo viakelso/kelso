@@ -132,6 +132,9 @@ const boardList = "/boards/{board}/posts"
 
 func boardStep(ctx kit.Ctx, t *longread.Turn[boardPlace], name, mistake string) error {
 	fetch := func(path, of string, at time.Time, id string, offset int) (list []post, more bool, err error) {
+		if id != "" && (mistake == "time only" && path == boardList || mistake == "time only in threads" && path != boardList) {
+			at, id = at.Add(1), ""
+		}
 		ask := func(size int, text string) error {
 			list = nil
 			opts := []kit.RequestOption{kit.Path(of), kit.Query("after", at.Format(time.RFC3339Nano)), kit.QueryIf("after_id", id),
@@ -270,7 +273,7 @@ func TestLongRead(t *testing.T) {
 
 // The suite finds the mistakes a long read is likely to have. Without this a check that never fails would pass for one.
 func TestLongReadSuiteFindsMistakes(t *testing.T) {
-	for _, mistake := range []string{"offset", "read ahead", "cut thread", "own requests", "no signs"} {
+	for _, mistake := range []string{"offset", "read ahead", "cut thread", "own requests", "no signs", "time only", "time only in threads"} {
 		t.Run(mistake, func(t *testing.T) {
 			var found []string
 			for _, c := range longReadChecks {

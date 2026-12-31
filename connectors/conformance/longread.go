@@ -73,6 +73,7 @@ var longReadChecks = []struct {
 	{"changes", LongRead.checkChanges},
 	{"small threads", LongRead.checkSmallThreads},
 	{"cut thread", LongRead.checkCutThread},
+	{"equal times", LongRead.checkEqualTimes},
 	{"too large", LongRead.checkTooLarge},
 	{"failed page", LongRead.checkFailedPage},
 	{"rate limited", LongRead.checkRateLimited},
@@ -107,6 +108,11 @@ func (r *longReadRun) fail(format string, args ...any) {
 
 func (r *longReadRun) write(parent LongReadItem, size int) LongReadItem {
 	r.now = r.now.Add(time.Second)
+	return r.writeNow(parent, size)
+}
+
+// writeNow writes at the time of the item before it.
+func (r *longReadRun) writeNow(parent LongReadItem, size int) LongReadItem {
 	it := r.svc.Write(parent.ID, r.now, size)
 	it.Parent, it.ParentAt, it.At = parent.ID, parent.At, r.now
 	r.items = append(r.items, it)
@@ -378,6 +384,29 @@ func (lr LongRead) checkCutThread() []string {
 		}
 	}
 	return r.problems
+}
+
+// checkEqualTimes: a page ends between items of the same time, at the top and in a thread. The groups are of a few items
+// and of more than a service gives in one answer.
+func (lr LongRead) checkEqualTimes() []string {
+	var problems []string
+	for _, c := range []struct{ group, limit int }{{3, 1}, {4, 3}, {130, 7}} {
+		r := lr.start()
+		parent := r.write(LongReadItem{}, 10)
+		for _, below := range []LongReadItem{{}, parent} {
+			r.now = r.now.Add(time.Second)
+			for range c.group {
+				r.writeNow(below, 10)
+			}
+		}
+		r.write(LongReadItem{}, 10)
+		r.now = r.now.Add(10 * time.Minute)
+		r.missing(r.items, r.follow(with(lr.Place, "since", longReadEpoch.Format(time.RFC3339)), c.limit))
+		for _, p := range r.problems {
+			problems = append(problems, fmt.Sprintf("%d items of one time, %d a page: %s", c.group, c.limit, p))
+		}
+	}
+	return problems
 }
 
 // checkTooLarge: an item over the response limit is left out with a sign, and everything else is read.
