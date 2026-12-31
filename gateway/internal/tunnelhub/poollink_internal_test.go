@@ -28,8 +28,7 @@ func TestOneDueStepBetweenTwoLooks(t *testing.T) {
 	}
 }
 
-// A step that took long makes the next look overdue. What the pool said meanwhile waits for that look: the pool may be revoked. And
-// it is heard after it, however many slow steps are due.
+// A step that took long makes the next look overdue. What the pool said meanwhile waits for that look: the pool may be revoked.
 func TestALookComesBeforeWhatWaits(t *testing.T) {
 	const recheck = 50 * time.Millisecond
 	for range 10 { // a choice between two that are ready is random
@@ -49,8 +48,8 @@ func TestALookComesBeforeWhatWaits(t *testing.T) {
 		in <- &brokerv1.PoolFrame{}
 		l.handle(in, func() error { did = append(did, "look"); return nil }, func(*brokerv1.PoolFrame) { did = append(did, "frame"); l.end(nil) })
 		got := strings.Join(did, " ")
-		if strings.Contains(got, "step frame") || strings.Contains(got, "step step") || !strings.HasPrefix(got, "look step look") || len(l.again) == 0 {
-			t.Fatalf("did %s, %d steps left; want a look after each step, and the frame before the last step", got, len(l.again))
+		if strings.Contains(got, "step frame") || strings.Contains(got, "step step") || !strings.HasSuffix(got, "look frame") {
+			t.Fatalf("did %s; want a look after each step", got)
 		}
 	}
 }

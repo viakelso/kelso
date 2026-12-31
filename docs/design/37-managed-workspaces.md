@@ -1186,7 +1186,8 @@ that rule. The store then connects but refuses every call. A broker would join a
 `pool repin` changes only the gateway's identity.
 
 **One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
-what the key is there: a pool, a store or a broker, never two of them, also when it joins in two roles at once. Across workspaces
+what the key is there: a pool, a store or a broker, never two of them. A key that joins as a pool and as a broker at the same moment
+is a pool: the gateway asks again whenever a broker connects or renews, and while its tunnel is open. Across workspaces
 two things are refused: a store with the key of a pool or of another store, and an ordinary broker with a pool's. Otherwise kelso
 doesn't compare: somebody can have the key of an ordinary broker let in elsewhere as a pool or a store later. Neither role lends the
 other anything. Revoking the pool doesn't end the ordinary broker, which is revoked where it was paired. A pool and its stores make keys of their own, and the

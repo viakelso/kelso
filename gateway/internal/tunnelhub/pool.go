@@ -51,16 +51,10 @@ func (h *Hub) NewPoolToken(ctx context.Context, wsp core.WorkspaceID, ttl time.D
 	return out, nil
 }
 
-// isPool reports whether the key with this broker id is a pool's. Until q's transaction ends, the key can't become one in wsp, so
-// that is where the caller makes it a broker's.
-func (h *Hub) isPool(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, id core.BrokerID) (bool, error) {
+// isPool reports whether the key with this broker id is a pool's.
+func (h *Hub) isPool(ctx context.Context, id core.BrokerID) (bool, error) {
 	if h.cfg.Pools == nil {
 		return false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, lookupTime) // the transaction holds a connection meanwhile
-	defer cancel()
-	if err := q.BrokerKeyLock(ctx, string(wsp), string(id)); err != nil {
-		return false, err
 	}
 	p, err := h.cfg.Pools.Get(ctx, id)
 	return p != nil, err
@@ -85,27 +79,16 @@ func (h *Hub) registerPool(ctx context.Context, m *brokerv1.RegisterRequest, r p
 	if h.cfg.Pools == nil {
 		return nil, denied
 	}
-	now := h.cfg.Clock.Now()
-	var status string
 	// Within a workspace a key is a pool's or a broker's. Other workspaces aren't asked: a role there gives nothing here.
-	err := h.cfg.Tx(ctx, r.home, func(q *store.Queries) error {
-		ctx, cancel := context.WithTimeout(ctx, lookupTime) // as in isPool
-		defer cancel()
-		if err := q.BrokerKeyLock(ctx, string(r.home), string(r.id)); err != nil {
-			return err
-		}
-		bs, err := q.BrokerGet(ctx, string(r.home), string(r.id))
-		if err != nil {
-			return err
-		}
-		if len(bs) != 0 {
-			return brokerpools.ErrRefused
-		}
-		status, err = h.cfg.Pools.Register(ctx, brokerpools.Registration{Home: r.home, TokenID: r.tok.ID, SecretHash: SecretHash(r.tok.Secret),
-			TrustBundleHash: r.bundleHash, ID: r.id, IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SAS: r.sas, Proved: ownsIdentity(m.GetCsr(), m.GetIdentityPub()),
-			Version: trim(m.GetVersion(), 64), From: addrText(r.from)}, now)
-		return err
-	})
+	if _, err := h.brokerRow(ctx, r.home, r.id); err == nil {
+		return nil, denied
+	} else if kelso.CodeOf(err) != problem.NotFound {
+		return nil, failed
+	}
+	now := h.cfg.Clock.Now()
+	status, err := h.cfg.Pools.Register(ctx, brokerpools.Registration{Home: r.home, TokenID: r.tok.ID, SecretHash: SecretHash(r.tok.Secret),
+		TrustBundleHash: r.bundleHash, ID: r.id, IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SAS: r.sas, Proved: ownsIdentity(m.GetCsr(), m.GetIdentityPub()),
+		Version: trim(m.GetVersion(), 64), From: addrText(r.from)}, now)
 	switch {
 	case errors.Is(err, brokerpools.ErrRevoked) && ownsIdentity(m.GetCsr(), m.GetIdentityPub()):
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New(RevokedMessage))

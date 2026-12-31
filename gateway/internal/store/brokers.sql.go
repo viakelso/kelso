@@ -511,17 +511,6 @@ func (q *Queries) BrokerInsert(ctx context.Context, arg BrokerInsertParams) (Bro
 	return i, err
 }
 
-const brokerKeyLock = `-- name: BrokerKeyLock :exec
-SELECT pg_advisory_xact_lock(hashtextextended('kelso.broker_key:' || $1::text || '/' || $2::text, 0))
-`
-
-// Whether a key is a broker's or a pool's is kept on two sides that share no transaction. Whoever gives a key a role in a workspace
-// takes this lock, looks at the other side, and writes before letting go.
-func (q *Queries) BrokerKeyLock(ctx context.Context, workspaceID string, iD string) error {
-	_, err := q.db.Exec(ctx, brokerKeyLock, workspaceID, iD)
-	return err
-}
-
 const brokerList = `-- name: BrokerList :many
 SELECT workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, assurance, version, sas, host_claims, store_mode, state_digest, manifests, join_token_id, approved_by, approved_at, cert_not_after, last_seen, created_at, join_gid, disconnected_at, registered_from, name, runs FROM brokers
 WHERE workspace_id = $1 AND id > $2 AND ($3::text IS NULL OR group_id = $3)

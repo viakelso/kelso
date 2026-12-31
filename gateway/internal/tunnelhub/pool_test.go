@@ -1,7 +1,6 @@
 package tunnelhub_test
 
 import (
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -345,53 +344,51 @@ func TestAKeyIsAPoolsOrABrokers(t *testing.T) {
 	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
 }
 
-// Somebody joins with one key as a broker and as a pool at the same moment. One of them is let in, never both: a key with two roles
-// would open an ordinary tunnel with the pool's certificate.
-func TestAKeyThatJoinsInTwoRolesAtOnceGetsOne(t *testing.T) {
-	for _, poolFirst := range []bool{false, true} {
-		t.Run(map[bool]string{false: "the broker first", true: "the pool first"}[poolFirst], func(t *testing.T) {
-			p := newPoolWorld(t, quick)
-			p.sql(`UPDATE broker_groups SET auto_approve = true WHERE workspace_id = $1`, string(p.wsp))
-			b, asBroker, asPool := newBroker(t), p.token(t, false), p.token(t, true)
-			broker := func() error {
-				_, err := p.client(nil).Register(p.ctx, connect.NewRequest(b.registerRequest(t, asBroker)))
-				return err
-			}
-			pool := func() error { _, err := p.registerPool(b, asPool); return err }
-			first, second, token := broker, pool, asBroker
-			if poolFirst {
-				first, second, token = pool, broker, asPool
-			}
-			tok, _ := tunnelhub.ParseJoinToken(token)
+// A key can join as a broker and as a pool at the same moment, since the two are kept on two sides of the database. It is a pool then:
+// otherwise its certificate would open an ordinary tunnel, which goes on when the pool is revoked.
+func TestAKeyThatJoinsInTwoRolesAtOnceIsAPool(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	p.sql(`UPDATE broker_groups SET auto_approve = true WHERE workspace_id = $1`, string(p.wsp))
+	b, token := newBroker(t), p.token(t, true)
+	tok, _ := tunnelhub.ParseJoinToken(token)
 
-			// The first one stops at its token's row, after everything that it checks before.
-			table, column := "broker_join_tokens", "id"
-			if poolFirst {
-				table, column = "broker_pools", "join_token_id"
-			}
-			release := storetest.HoldRow(t, p.db, poolFirst, table, column, tok.ID)
-			end := time.Now().Add(20 * time.Second)
-			one, two := make(chan error, 1), make(chan error, 1)
-			go func() { one <- first() }()
-			for storetest.LockWaiters(t, p.db) == 0 {
-				if time.Now().After(end) {
-					t.Fatal("the first registration doesn't wait")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			go func() { two <- second() }()
-			for len(two) == 0 && storetest.LockWaiters(t, p.db) < 2 && time.Now().Before(end) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			release()
-			firstErr, secondErr := <-one, <-two
-			if (firstErr == nil) == (secondErr == nil) {
-				t.Errorf("the first: %v, the second: %v; want one of them refused", firstErr, secondErr)
-			} else if connect.CodeOf(cmp.Or(firstErr, secondErr)) != connect.CodePermissionDenied {
-				t.Errorf("refused with %v", cmp.Or(firstErr, secondErr))
-			}
-		})
+	// The pool's registration stops at its token, after it saw that the key is no broker's.
+	release := storetest.HoldRow(t, p.db, "broker_pools", "join_token_id", tok.ID)
+	registered := make(chan error, 1)
+	go func() { _, err := p.registerPool(b, token); registered <- err }()
+	for end := time.Now().Add(20 * time.Second); !storetest.WaitsForLock(t, p.db); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the pool's registration doesn't wait")
+		}
 	}
+	p.join(b)
+	broker := *b
+	ended, err := p.storeTunnel(&broker, nil)
+	if err != nil {
+		t.Fatalf("the broker, before there is a pool: %v", err)
+	}
+	release()
+	if err := <-registered; err != nil {
+		t.Fatalf("the pool: %v", err)
+	}
+
+	select {
+	case <-ended: //nolint:errcheck // whatever the reason
+	case <-time.After(20 * time.Second):
+		t.Error("the broker's tunnel goes on")
+	}
+	if _, err := p.storeTunnel(&broker, nil); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the broker connects: %v", err)
+	}
+	if _, err := p.client(broker.tlsCert()).RenewCertificate(p.ctx, connect.NewRequest(&brokerv1.RenewCertificateRequest{Csr: b.csr(t)})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the broker gets a new certificate: %v", err)
+	}
+	p.approve(t, token, string(b.id))
+	res, err := p.registerPool(b, token)
+	if err != nil {
+		t.Fatalf("the approved pool: %v", err)
+	}
+	p.connectPool(b.asPool(res.GetCertificate()))
 }
 
 // Two workspaces may each let the same key in, in another role. What it may do then follows from the workspace whose CA signed the

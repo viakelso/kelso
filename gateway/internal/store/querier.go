@@ -190,9 +190,6 @@ type Querier interface {
 	// its run that follow in the same transaction.
 	BrokerHello(ctx context.Context, arg BrokerHelloParams) error
 	BrokerInsert(ctx context.Context, arg BrokerInsertParams) (Broker, error)
-	// Whether a key is a broker's or a pool's is kept on two sides that share no transaction. Whoever gives a key a role in a workspace
-	// takes this lock, looks at the other side, and writes before letting go.
-	BrokerKeyLock(ctx context.Context, workspaceID string, iD string) error
 	// Brokers by id after the cursor (empty: from the start), optionally of one group.
 	BrokerList(ctx context.Context, workspaceID string, after string, groupID *string, lim int32) ([]Broker, error)
 	BrokerListActiveInGroup(ctx context.Context, workspaceID string, groupID string) ([]Broker, error)

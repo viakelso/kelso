@@ -48,6 +48,7 @@ func poolBrokerGroups(yield func(string) bool) {
 var (
 	errNoPermit    = connect.NewError(connect.CodePermissionDenied, errors.New("no permit of the pool's present connection"))
 	errStoreGone   = connect.NewError(connect.CodePermissionDenied, errors.New("the pool doesn't hold this store any more"))
+	errPoolsKey    = connect.NewError(connect.CodePermissionDenied, errors.New("the key is a broker pool's"))
 	errStoreTaken  = errors.New("tunnelhub: another broker or store has the key, or the store is revoked")
 	errPermitStale = errors.New("tunnelhub: a newer connection gave a permit")
 )
@@ -55,13 +56,23 @@ var (
 func ofPool(b store.Broker) bool { return strings.HasPrefix(b.JoinTokenID, prefixEnrolment) }
 
 // poolStoreStands checks that the pool still holds the store that row is the broker of, and returns the epoch of the pool's
-// newest connection. For another broker there is nothing to check.
+// newest connection. An ordinary broker's key must not be a pool's in the same workspace: Register asks that too, but the two are
+// kept on two sides that share no transaction, so a key that joins twice at once gets both.
 func (h *Hub) poolStoreStands(ctx context.Context, row store.Broker) (epoch int64, err error) {
-	if !ofPool(row) {
+	if h.cfg.Pools == nil {
+		if ofPool(row) {
+			return 0, errStoreGone
+		}
 		return 0, nil
 	}
-	if h.cfg.Pools == nil {
-		return 0, errStoreGone
+	if !ofPool(row) {
+		switch pool, err := h.cfg.Pools.Get(ctx, core.BrokerID(row.ID)); {
+		case err != nil:
+			return 0, errStore
+		case pool != nil && pool.WorkspaceID == row.WorkspaceID:
+			return 0, errPoolsKey
+		}
+		return 0, nil
 	}
 	epoch, ok, err := h.cfg.Pools.Holds(ctx, core.WorkspaceID(row.WorkspaceID), core.BrokerID(row.ID))
 	if err != nil {
@@ -76,15 +87,15 @@ func (h *Hub) poolStoreStands(ctx context.Context, row store.Broker) (epoch int6
 // checkPermit lets the tunnel of a pool's store in only with the permit that its pool got for it in its newest connection. Every
 // other broker has none.
 func (h *Hub) checkPermit(ctx context.Context, row store.Broker, permit []byte) error {
+	epoch, err := h.poolStoreStands(ctx, row)
+	if err != nil {
+		return err
+	}
 	if !ofPool(row) {
 		if len(permit) > 0 {
 			return errNoPermit
 		}
 		return nil
-	}
-	epoch, err := h.poolStoreStands(ctx, row)
-	if err != nil {
-		return err
 	}
 	var known []store.StoreStanding
 	if err := h.cfg.Tx(ctx, core.WorkspaceID(row.WorkspaceID), func(q *store.Queries) (err error) {
@@ -370,11 +381,6 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 				return errStoreTaken
 			}
 			return nil
-		}
-		if isPool, err := h.isPool(ctx, q, core.WorkspaceID(wsp), core.BrokerID(ref.GetBrokerId())); err != nil {
-			return err
-		} else if isPool {
-			return errStoreTaken
 		}
 		if group, err = storeGroup(ctx, q, wsp, now); err != nil {
 			return err
