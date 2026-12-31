@@ -114,7 +114,7 @@ func (l *linter) surfaces() {
 			l.add(p+".id", "pattern_surface", "pattern ids are <connector>.<surface>.<…> with a declared surface")
 		case pt.Match.HTTP != nil && (m.Raw == nil || !underBases(m.Raw.Base+pt.Match.HTTP.Path, s.Bases)):
 			l.add(p+".match.http.path", "pattern_surface", "the path lies outside surface %q's bases", s.ID)
-		case pt.Match.MCP != nil && (m.MCP == nil || !slices.Contains(s.Bases, m.MCP.URL)):
+		case pt.Match.MCP != nil && !toolsOnSurface(m, pt.Match.MCP.Tools, s):
 			l.add(p+".match.mcp", "pattern_surface", "surface %q is not the MCP server's", s.ID)
 		}
 	}
@@ -123,6 +123,15 @@ func (l *linter) surfaces() {
 			l.add("watches."+name, "watch_surface", "watch kinds are <connector>.<surface>.<noun>.<change> with a declared surface")
 		}
 	}
+}
+
+// toolsOnSurface reports whether every tool glob names a server at one of s's bases.
+func toolsOnSurface(m Manifest, globs []string, s Surface) bool {
+	return !slices.ContainsFunc(globs, func(g string) bool {
+		id, _ := SplitTool(g)
+		server, ok := m.MCPServer(id)
+		return !ok || !slices.Contains(s.Bases, server.URL)
+	})
 }
 
 // routeOnSurface reports whether a route of the default slot lies under one of s's bases: its base as written, or

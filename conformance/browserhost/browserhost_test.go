@@ -58,7 +58,7 @@ func TestWrongFakes(t *testing.T) {
 		{cutsLongLease, "a lease is too long"},
 		{takesAnyLength, "a lease of less than nothing"},
 		{waitsForever, "the gateway never answers"},
-		{keepsQuestions, "the gateway never answers"},
+		{keepsQuestions, "half of the answers get lost"},
 		{staysOnSilentLink, "the gateway never answers"},
 		{keepsOldHosts, "other hosts in a hand-over"},
 		{keepsQuestions, "sessions end with questions open"},

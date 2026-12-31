@@ -15,8 +15,8 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 )
 
-// Remote vendor MCP servers (tier 2r; 31 Custom MCP servers). An mcp action whose server is the connection's
-// connector id names the connector's remote MCP server (manifest mcp), and the broker is its MCP client: it lists the
+// Remote vendor MCP servers (tier 2r; 31 Custom MCP servers). An mcp action whose server is one the connection's
+// connector names (manifest.MCPServerNamed) is for that remote MCP server, and the broker is its MCP client: it lists the
 // server's tools and calls one itself, each HTTP request through the outbound (steps 10 and 11) with the
 // connection's credential. Any other server name is a tier-2 sandboxed server (Config.MCP).
 //
@@ -31,27 +31,31 @@ import (
 // mcpClientName is the clientInfo the broker sends in initialize.
 const mcpClientName = "kelso-broker"
 
-// remoteMCP reports whether an mcp action names the connection's remote MCP server.
-func remoteMCP(ck *checked, c *brokerv1.McpCall) bool {
-	return ck.m != nil && ck.m.Manifest.MCP != nil && c != nil && c.GetServer() == ck.m.Manifest.ID
+// remoteMCP returns the remote MCP server of the connection's connector that an mcp action names, or nil.
+func remoteMCP(ck *checked, c *brokerv1.McpCall) *manifest.MCP {
+	if ck.m == nil || c == nil {
+		return nil
+	}
+	srv, _ := ck.m.Manifest.MCPServerNamed(c.GetServer())
+	return srv
 }
 
 // listArgs is the arguments of a tool listing.
 var listArgs = []byte(`{}`)
 
 // matchTool is step 8 for a remote MCP action.
-func (e *Executor) matchTool(c *brokerv1.McpCall, ck *checked) *refusal {
+func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked) *refusal {
 	if r := noFileStep(ck.g); r != nil {
 		return r
 	}
 	bad := refusedCode(8, grant.RefusalRouteMismatch)
 	g, m := ck.g, &ck.m.Manifest
-	slot := m.MCPSlot()
+	slot := srv.CredentialSlot()
 	if !slices.Contains(ck.rec.Slots, slot) {
 		return bad
 	}
 	ck.slot = slot
-	if own := m.MCPSignInSlot(); own != "" && own != slot && slices.Contains(ck.rec.Slots, own) {
+	if own := m.SignInSlot(srv); own != "" && own != slot && slices.Contains(ck.rec.Slots, own) {
 		// The server takes the connection's credential and has a sign-in of its own: that slot first, while filled.
 		ck.signIn = own
 	}
@@ -65,7 +69,7 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, ck *checked) *refusal {
 	if !manifest.ValidToolName(c.GetTool()) {
 		return bad
 	}
-	class := m.ClassifyTool(c.GetTool(), nil)
+	class := m.ClassifyTool(manifest.ToolAddress(srv.ID, c.GetTool()), nil)
 	if class.Kind == manifest.KindWrite && g.Cls.Kind != manifest.KindWrite || g.Act.Egress != g.Cls.Kind {
 		return bad
 	}
@@ -99,8 +103,7 @@ var errDefinitionChanged = errors.New("tool definition changed")
 
 // executeRemoteMCP runs a remote MCP action that passed steps 1–9, then step 12 (the leak scan over the answer) and
 // step 13.
-func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, ck *checked, frame *brokerv1.ExecResult, t0 time.Time) Result {
-	srv := ck.m.Manifest.MCP
+func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, srv *manifest.MCP, ck *checked, frame *brokerv1.ExecResult, t0 time.Time) Result {
 	maxb := e.responseLimit(ck)
 	var injected [][]byte
 	defer func() {

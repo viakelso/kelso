@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/issued"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tunnelwire"
 	"viakelso.com/kelso/screen"
 )
 
@@ -191,6 +192,10 @@ type Config struct {
 	// without Pins no tool is known.
 	MCPServers MCPServers
 	Pins       PinSource
+	// ListTimeout and MaxResponse bound a listing of tools over all servers of a connector: the time in which they must
+	// have answered, and the size, of one answer. Defaults: opruntime.DefaultTimeout and tunnelwire.DefaultMaxResponse.
+	ListTimeout time.Duration
+	MaxResponse int64
 
 	// Activity (optional) notes each call's outcome on its connection in the transaction of the call's audit entry,
 	// for the connection's health view; StoreActivity implements it. Nil records nothing.
@@ -212,6 +217,12 @@ func New(cfg Config) (*Pipeline, error) {
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
+	}
+	if cfg.ListTimeout <= 0 {
+		cfg.ListTimeout = opruntime.DefaultTimeout
+	}
+	if cfg.MaxResponse <= 0 {
+		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
 	}
 	if cfg.Results != nil && cfg.Taints != nil {
 		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)
@@ -295,24 +306,28 @@ type run struct {
 	stages  []core.StageID   // the call's staged files, once Describe resolved them
 	raw     *core.RawRequest // A raw call's request (raw.go)
 	mcp     *core.MCPCall    // 2r: a vendor tool call (mcp.go)
-	// mcpServer is the manifest whose tool patterns classified the call's tool.
-	mcpServer *manifest.Manifest
-	pinned    bool // the tool call is bound to the definition the owner pinned
+	// mcpManifest is the manifest whose tool patterns classified the call's tool, mcpTool that tool's address.
+	mcpManifest *manifest.Manifest
+	mcpTool     string
+	pinned      bool // the tool call is bound to the definition the owner pinned
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
-	renewal     *Renewal                                                          // a renewal the keeper runs (keep.go)
-	joint       *Ending                                                           // what ends with the call (CallRequest.Ending, ExecuteApproved)
-	stopped     atomic.Pointer[kelso.Error]                                       // why the next request of the running call wasn't signed (judged)
-	shown       []core.OpRef                                                      // the reads that filled the answer (leaveOut)
-	hidErrors   bool                                                              // the answer left out errors that the service reported
-	forCall     bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
-	released    string                                                            // the reason a renewal released its item (keep.go recordKeeps)
-	ending      bool                                                              // renewal is ended instead of renewed (keep.go End)
-	start       *callstart.Record                                                 // set once the call runs, if Config.Starts is
-	again       func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)
-	taken       bool                                                              // another gateway took the call for lost and has recorded its end
-	browser     *core.BrowserCall                                                 // the gateway's own call at a browser provider (browser.go)
+	// answerBy, unless zero, is when the service must have answered. It doesn't bound kelso's own work on the answer: a
+	// large tool list that arrived in time would be lost to a slow machine's screening.
+	answerBy  time.Time
+	renewal   *Renewal                                                          // a renewal the keeper runs (keep.go)
+	joint     *Ending                                                           // what ends with the call (CallRequest.Ending, ExecuteApproved)
+	stopped   atomic.Pointer[kelso.Error]                                       // why the next request of the running call wasn't signed (judged)
+	shown     []core.OpRef                                                      // the reads that filled the answer (leaveOut)
+	hidErrors bool                                                              // the answer left out errors that the service reported
+	forCall   bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
+	released  string                                                            // the reason a renewal released its item (keep.go recordKeeps)
+	ending    bool                                                              // renewal is ended instead of renewed (keep.go End)
+	start     *callstart.Record                                                 // set once the call runs, if Config.Starts is
+	again     func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)
+	taken     bool                                                              // another gateway took the call for lost and has recorded its end
+	browser   *core.BrowserCall                                                 // the gateway's own call at a browser provider (browser.go)
 }
 
 // end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
@@ -986,7 +1001,13 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
 	defer r.recordStart(&rr)()
-	res, err := p.cfg.Runtime.Run(r.using(r.judged(ctx)), rr)
+	runCtx := r.using(r.judged(ctx))
+	if !r.answerBy.IsZero() {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithDeadline(runCtx, r.answerBy)
+		defer cancel()
+	}
+	res, err := p.cfg.Runtime.Run(runCtx, rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, r.toolChanged(err), res)

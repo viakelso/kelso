@@ -39,12 +39,8 @@ import (
 )
 
 const (
-	// The defaults and bounds of the limits of 38 Streams: at most streams Carry streams, each with window unread, and
-	// a reserve on top for Connect. A connection's window as large as all of them together means that data nobody reads
-	// never holds up the renewals, a Want or an end. HTTP/2 allows no window above maxConnection.
-	streams, minStreams, maxStreams = 32, 1, 256
-	window, minWindow, maxWindow    = 1 << 20, 64 << 10, 16 << 20
-	maxConnection                   = 1<<31 - 1
+	// The defaults of the limits of 38 Streams.
+	streams, window = host.DefaultStreams, host.DefaultWindow
 
 	// The gateway answers a ping within this time, or the connection is dead. Without pings a connection that died
 	// without a word would be noticed only when a renewal gets no answer, and never while nothing runs.
@@ -73,11 +69,12 @@ type options struct {
 type limits struct{ streams, window, control int }
 
 func (l limits) check() error {
-	if l.streams < minStreams || l.streams > maxStreams || l.window < minWindow || l.window > maxWindow ||
-		l.control < minWindow || l.control > maxWindow {
-		return fmt.Errorf("-streams must be %d to %d, -stream-window and -control-reserve %d to %d", minStreams, maxStreams, minWindow, maxWindow)
+	if l.streams < host.MinStreams || l.streams > host.MaxStreams || l.window < host.MinWindow || l.window > host.MaxWindow ||
+		l.control < host.MinWindow || l.control > host.MaxWindow {
+		return fmt.Errorf("-streams must be %d to %d, -stream-window and -control-reserve %d to %d", host.MinStreams,
+			host.MaxStreams, host.MinWindow, host.MaxWindow)
 	}
-	if int64(l.streams)*int64(l.window)+int64(l.control) > maxConnection {
+	if int64(l.streams)*int64(l.window)+int64(l.control) > host.MaxConnection {
 		return errors.New("-streams times -stream-window plus -control-reserve is more than one HTTP/2 window can hold")
 	}
 	return nil

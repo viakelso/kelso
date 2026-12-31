@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -541,7 +542,11 @@ func (s *session) writeUnit(u unit) bool {
 
 func (s *session) sendFrame(f *brokerv1.BrokerFrame) bool {
 	if err := s.stream.Send(f); err != nil {
-		s.cancel(fmt.Errorf("tunnel: send: %w", err))
+		// The gateway may refuse the stream before the Hello is written. Then Send has only io.EOF and the reason comes with
+		// Receive, where welcome waits: ending the session here would lose it.
+		if f.GetHello() == nil || !errors.Is(err, io.EOF) {
+			s.cancel(fmt.Errorf("tunnel: send: %w", err))
+		}
 		return false
 	}
 	return true

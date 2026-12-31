@@ -2786,6 +2786,24 @@ func (e Level) Valid() bool {
 	}
 }
 
+// Defines values for MCPServerListedReason.
+const (
+	ServerTimeout  MCPServerListedReason = "timeout"
+	ServerTooLarge MCPServerListedReason = "too_large"
+)
+
+// Valid indicates whether the value is a known member of the MCPServerListedReason enum.
+func (e MCPServerListedReason) Valid() bool {
+	switch e {
+	case ServerTimeout:
+		return true
+	case ServerTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MCPToolClassBy.
 const (
 	Default MCPToolClassBy = "default"
@@ -7500,6 +7518,22 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
+// MCPServerListed defines model for MCPServerListed.
+type MCPServerListed struct {
+	// Error The problem code of a server that couldn't be listed; its tools are missing.
+	Error *string `json:"error,omitempty"`
+
+	// Id The server's short name
+	Id *string `json:"id,omitempty"`
+
+	// Reason Set when the limits of the whole listing are why: it was over before the server had answered, or the server's tools don't fit beside the others'.
+	Reason *MCPServerListedReason `json:"reason,omitempty"`
+	Url    string                 `json:"url"`
+}
+
+// MCPServerListedReason Set when the limits of the whole listing are why: it was over before the server had answered, or the server's tools don't fit beside the others'.
+type MCPServerListedReason string
+
 // MCPTool defines model for MCPTool.
 type MCPTool struct {
 	// Class The class calls get once the tool is pinned; by default, an unknown write.
@@ -7518,8 +7552,10 @@ type MCPTool struct {
 	DefinitionHash string `json:"definition_hash"`
 
 	// Known Calls are actions with the class now (classified
-	Known bool   `json:"known"`
-	Name  string `json:"name"`
+	Known bool `json:"known"`
+
+	// Name The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here.
+	Name string `json:"name"`
 
 	// Pin Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
 	Pin MCPToolPin `json:"pin"`
@@ -7542,17 +7578,17 @@ type MCPToolCall struct {
 	// Arguments The tool's arguments; left out, {}.
 	Arguments *map[string]any `json:"arguments,omitempty"`
 
-	// Tool The tool's name as the server lists it.
+	// Tool The tool's name as listMCPTools gives it, after the server's id and a / if the server has one ("mail/search").
 	Tool string `json:"tool"`
 }
 
 // MCPToolList defines model for MCPToolList.
 type MCPToolList struct {
-	Connection string `json:"connection"`
-
-	// Server The MCP server's URL.
-	Server string    `json:"server"`
-	Tools  []MCPTool `json:"tools"`
+	// Complete False when the tools of a server are missing; servers says which and why.
+	Complete   bool              `json:"complete"`
+	Connection string            `json:"connection"`
+	Servers    []MCPServerListed `json:"servers"`
+	Tools      []MCPTool         `json:"tools"`
 }
 
 // ManagedConnection defines model for ManagedConnection.
@@ -8984,7 +9020,7 @@ type ServicePermissionSettings struct {
 	// ToolDefinitions The connection's own setting for tool definitions; left out, the workspace's.
 	ToolDefinitions *ToolDefinitions `json:"tool_definitions,omitempty"`
 
-	// Tools The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing.
+	// Tools The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name, as listMCPTools gives it, to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing.
 	Tools *map[string]string `json:"tools,omitempty"`
 
 	// Unknown The connection's own setting for requests kelso doesn't recognise; left out, the workspace's.

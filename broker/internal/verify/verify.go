@@ -690,8 +690,8 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 	if req.GetMail() != nil {
 		return e.matchMailRoute(body, ck) // mail.go
 	}
-	if c := req.GetMcp(); c != nil && remoteMCP(ck, c) {
-		return e.matchTool(c, ck) // tier 2r (mcp.go)
+	if srv := remoteMCP(ck, req.GetMcp()); srv != nil {
+		return e.matchTool(req.GetMcp(), srv, ck) // tier 2r (mcp.go)
 	}
 	if hr == nil {
 		return noFileStep(ck.g) // files.go: an MCP call is never a file step
@@ -883,8 +883,8 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 		}
 		e.sign(ctx, frame, ck, t0, 0, nil, 0, acct)
 	case *brokerv1.ExecRequest_Mcp:
-		if remoteMCP(ck, a.Mcp) {
-			return e.executeRemoteMCP(ctx, a.Mcp, ck, frame, t0) // tier 2r (mcp.go)
+		if srv := remoteMCP(ck, a.Mcp); srv != nil {
+			return e.executeRemoteMCP(ctx, a.Mcp, srv, ck, frame, t0) // tier 2r (mcp.go)
 		}
 		var res *MCPResult
 		err := ErrUnavailable

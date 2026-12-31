@@ -497,20 +497,21 @@ test("a new client waits for a second admin, and its secret can't go with it", a
   await expect(card.getByTestId("held")).toContainText("Waiting for a second owner or admin");
 });
 
-test("the return page is a bare card in a signed-in browser: no shell, no session, no API call", async ({ signedIn: page, mockLog }) => {
-  const meCalls = async () => (await mockLog()).log.filter((e) => e.path === "/v1/me").length;
-  const before = await meCalls();
+test("the return page is a bare card in a signed-in browser: no shell, no session, no API call", async ({ signedIn: page }) => {
   // As the popup is: another window of the signed-in browser, its session key in the shared IndexedDB.
   const popup = await page.context().newPage();
+  // Only what this window asks: the signed-in page goes on with its own calls, at moments of its own.
+  const asked: string[] = [];
+  popup.on("request", (r) => {
+    if (["fetch", "xhr"].includes(r.resourceType())) asked.push(`${r.method()} ${new URL(r.url()).pathname}`);
+  });
   await popup.goto(`${origin()}/upstream/return?challenge=cch_aaaaaaaaaaaaaaaaaaaaaaaaaa`);
   await expect(popup.getByTestId("upstream-return")).toBeVisible();
   await expect(popup.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await expect(popup.getByRole("button", { name: /Sign out/ })).toHaveCount(0);
   await expect(popup.getByTestId("method-notice")).toHaveCount(0);
-  // A session would be restored with GET /v1/me; the signed-in page asked it once, before. (Its own loads may still
-  // run meanwhile, so only that call is counted.)
-  expect(await meCalls()).toBe(before);
   await axe(popup, "the return page");
+  expect(asked, "calls of the return page, which would restore a session with GET /v1/me").toEqual([]);
   await popup.close();
 });
 

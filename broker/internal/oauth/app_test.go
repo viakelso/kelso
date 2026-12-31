@@ -118,7 +118,7 @@ func TestWhoseAnAddedScopeIs(t *testing.T) {
 	// Where the connector's MCP server uses the shared app too, a sign-in there can have asked for what the manifest doesn't name.
 	for client, own := range map[string]bool{"": true, manifest.MCPClientApp: false} {
 		m := m
-		m.MCP = &manifest.MCP{Client: client}
+		m.MCP = manifest.MCPServers{{Client: client}}
 		if got := ownScopes(m, nil)(others); got != own {
 			t.Errorf("a scope the manifest doesn't name, MCP client %q: its own %v", client, got)
 		}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -714,6 +715,41 @@ func TestARevokedBrokerSaysSoAtItsNextSession(t *testing.T) {
 	gw.Revoke(b.joined.BrokerID)
 	gw.DropAll()
 	waitFor(t, func() bool { return strings.Contains(log.String(), "an admin revoked this broker") })
+}
+
+// A gateway may refuse a broker before its Hello is written, and the send that fails then has no reason. The log has it all
+// the same; without one, it doesn't make one up, and the broker goes on asking.
+func TestARefusalBeforeTheHelloIsLoggedWithItsReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		refuse func(gw *tunneltest.Gateway, brokerID string)
+		want   string
+	}{
+		"revoked":          {(*tunneltest.Gateway).Revoke, "an admin revoked this broker"},
+		"without a reason": {func(gw *tunneltest.Gateway, _ string) { gw.HangUp() }, "tunnel: connect: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := tunneltest.Start(t)
+			log := &lines{}
+			newBroker(t, gw, func(cfg *tunnel.Config) {
+				c.refuse(gw, cfg.BrokerID)
+				cfg.Gateway = gateway(gw)
+				cfg.Gateway.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					c, err := new(net.Dialer).DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return tunneltest.LateHello(c), nil
+				}
+				cfg.Log = slog.New(slog.NewTextHandler(log, nil))
+			})
+			waitFor(t, func() bool { return strings.Count(log.String(), "tunnel: disconnected") >= 3 })
+			for _, l := range strings.Split(strings.TrimSpace(log.String()), "\n") {
+				if !strings.Contains(l, c.want) || strings.Contains(l, "tunnel: send") {
+					t.Errorf("%s\nwant %q", l, c.want)
+				}
+			}
+		})
+	}
 }
 
 // The clock was ahead when the certificate was renewed, so it begins at that date. Once the clock is right the broker asks

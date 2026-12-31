@@ -553,14 +553,14 @@ func (p pendingAuth) agreed(app store.App, granted []string, mine func(string) b
 // of an MCP server's own sign-in, else nil.
 //   - Nobody else signed in with a client that was registered for this sign-in.
 //   - At an app that sign-ins share, nobody can have agreed through kelso to a scope that the manifest doesn't name, unless
-//     the connector's MCP server uses that app too: a sign-in there may ask for any scope that the server lists.
+//     an MCP server of the connector uses that app too: a sign-in there may ask for any scope that the server lists.
 //   - What others asked an MCP server for with the shared app isn't known.
 func ownScopes(m manifest.Manifest, cl *Client) func(scope string) bool {
 	return func(scope string) bool {
 		if cl != nil {
 			return !cl.App
 		}
-		return !m.KnowsScope(scope) && (m.MCP == nil || m.MCP.Client != manifest.MCPClientApp)
+		return !m.KnowsScope(scope) && !slices.ContainsFunc(m.MCP, func(s manifest.MCP) bool { return s.Client == manifest.MCPClientApp })
 	}
 }
 

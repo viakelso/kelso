@@ -54,6 +54,7 @@ type Fake struct {
 	serial int64
 	tokens map[string]*token
 	gone   map[string]bool // the revoked brokers and pools
+	hangUp bool
 	epoch  uint64
 	link   *link   // the pool's present connection
 	script *script // a case plays the gateway's part (pool_cases.go), nil otherwise
@@ -267,6 +268,13 @@ func (f *Fake) Approve(t testing.TB, tok, _ string) {
 	}
 }
 
+// HangUp makes the pool's Connect end every stream before its Hello, without a reason.
+func (f *Fake) HangUp() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hangUp = true
+}
+
 // Revoke ends a pool or a broker for good.
 func (f *Fake) Revoke(id string) {
 	f.mu.Lock()
@@ -478,8 +486,16 @@ func (f *Fake) renew(ca string, pub ed25519.PublicKey, req *connect.Request[brok
 func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.PoolFrame, brokerv1.PoolGatewayFrame]) error {
 	f := s.f
 	ca, id, _ := f.peer(ctx, false)
-	if ca != "pool" {
+	f.mu.Lock()
+	hangUp, gone := f.hangUp, f.gone[id]
+	f.mu.Unlock()
+	switch {
+	case hangUp:
+		panic(http.ErrAbortHandler) //nolint:forbidigo // net/http's abort sentinel, recovered by the server
+	case ca != "pool":
 		return denied("not a pool")
+	case gone:
+		return errRevoked
 	}
 	first, err := stream.Receive()
 	if err != nil {

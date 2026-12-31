@@ -10,7 +10,7 @@ import (
 )
 
 func vendorList(n int) pipeline.MCPToolList {
-	l := pipeline.MCPToolList{Connection: "con_x", Server: "https://mcp.example/mcp"}
+	l := pipeline.MCPToolList{Connection: "con_x", Servers: []pipeline.MCPServer{{URL: "https://mcp.example/mcp"}}}
 	for i := range n {
 		name := fmt.Sprintf("tool_%02d", i)
 		def := fmt.Sprintf(`{"name":%q,"title":"Tool %d","description":"%s","inputSchema":{"type":"object"},`+

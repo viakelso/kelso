@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func newMCPWorld(t *testing.T, edit func(*manifest.Manifest)) *mcpWorld {
 			return
 		}
 		m.Fence["default"] = append(m.Fence["default"], mcpURL)
-		m.MCP = &manifest.MCP{URL: mcpURL}
+		m.MCP = manifest.MCPServers{{URL: mcpURL}}
 		m.Patterns = append(m.Patterns,
 			manifest.Pattern{ID: "github.mcp.read", Match: manifest.PatternMatch{MCP: &manifest.MCPMatch{Tools: []string{"get_*"}}},
 				As: manifest.ParsePatternClass(manifest.CategoryRead)},
@@ -106,6 +107,11 @@ func (w *mcpWorld) toolHash(name string) []byte {
 // exec sends one mcp action: tool manifest.ToolsList lists the tools.
 func (w *mcpWorld) exec(con, tool, kind string, tdh []byte, args string) verify.Result {
 	w.t.Helper()
+	return w.execOn(fakes.ServiceGitHub, con, tool, kind, tdh, args)
+}
+
+func (w *mcpWorld) execOn(server, con, tool, kind string, tdh []byte, args string) verify.Result {
+	w.t.Helper()
 	if tdh == nil {
 		tdh = make([]byte, 32)
 	}
@@ -114,9 +120,9 @@ func (w *mcpWorld) exec(con, tool, kind string, tdh []byte, args string) verify.
 		w.t.Fatal(err)
 	}
 	g := w.baseGrant(con, "x", issueGet())
-	g.Act = grant.Action{K: grant.ActionMCP, Srv: fakes.ServiceGitHub, Tool: tool, Egress: kind, TDH: tdh, AH: ah}
+	g.Act = grant.Action{K: grant.ActionMCP, Srv: server, Tool: tool, Egress: kind, TDH: tdh, AH: ah}
 	g.Cls = grant.Class{Kind: kind, Eff: []grant.Effect{}}
-	c := &brokerv1.McpCall{Server: fakes.ServiceGitHub, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args)}
+	c := &brokerv1.McpCall{Server: server, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args)}
 	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "m-" + tool, Grant: w.sign(w.gk, g),
 		Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
 }
@@ -205,7 +211,7 @@ func TestRemoteMCP(t *testing.T) {
 // A server that takes only some of the connector's credentials (mcp.variants) gets no other: the outbound refuses
 // before sending (the real outbound; the spy here models its refusal by the call's Variants).
 func TestRemoteMCPVariants(t *testing.T) {
-	w := newMCPWorld(t, func(m *manifest.Manifest) { m.MCP.Variants = []string{"oauth_app"} })
+	w := newMCPWorld(t, func(m *manifest.Manifest) { m.MCP[0].Variants = []string{"oauth_app"} })
 	sent := 0
 	w.out.answer = func(c verify.Call, _ []byte) (*verify.Response, error) {
 		if len(c.Variants) != 1 || c.Variants[0] != "oauth_app" {
@@ -279,4 +285,48 @@ func TestPinnedReadsTheHashedName(t *testing.T) {
 	if verify.Pinned([]json.RawMessage{good, good}, "get_issue", tdh) {
 		t.Error("a tool listed twice passed")
 	}
+}
+
+// TestRemoteMCPServers: a connector with several servers. The grant names the server, the call goes to that one's address
+// with that one's way to authenticate, and the class is the one the manifest gives this tool on this server: a read of one
+// server is refused as a read on another.
+func TestRemoteMCPServers(t *testing.T) {
+	const other = "https://files.example.com/mcp"
+	w := newMCPWorld(t, func(m *manifest.Manifest) {
+		m.Fence["default"] = append(m.Fence["default"], other)
+		m.MCP = manifest.MCPServers{{ID: "code", URL: mcpURL}, {ID: "files", URL: other, Variants: []string{"oauth_app"}}}
+		for i := range m.Patterns {
+			if mm := m.Patterns[i].Match.MCP; mm != nil {
+				mm.Tools[0] = "code/" + mm.Tools[0]
+			}
+		}
+	})
+	var urls []string
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		urls = append(urls, c.URL)
+		if c.URL == other {
+			if len(c.Variants) != 1 {
+				t.Errorf("variants %v", c.Variants)
+			}
+			c.URL = mcpURL // the same fake answers for both
+		}
+		return next(c, secret)
+	}
+	args, tdh := `{"owner":"kelso","repo":"api","issue_number":7}`, w.toolHash(fakes.MCPToolRead)
+	for _, srv := range []string{"github", "files", "github/mail", "github/"} {
+		expectStatus(t, w.execOn(srv, w.cons["allow"], fakes.MCPToolRead, manifest.KindRead, tdh, args), brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError)
+	}
+	expectStatus(t, w.execOn("github/files", w.cons["allow"], fakes.MCPToolRead, manifest.KindRead, tdh, args), brokerv1.ExecResult_REFUSED, grant.RefusalRouteMismatch)
+	if len(urls) != 0 {
+		t.Fatalf("sent to %v", urls)
+	}
+	for srv, url := range map[string]string{"github/code": mcpURL, "github/files": other} {
+		urls = nil
+		expectStatus(t, w.execOn(srv, w.cons["read"], manifest.ToolsList, manifest.KindRead, nil, `{}`), brokerv1.ExecResult_OK, "")
+		if len(urls) == 0 || slices.ContainsFunc(urls, func(u string) bool { return u != url }) {
+			t.Errorf("%s: sent to %v", srv, urls)
+		}
+	}
+	expectStatus(t, w.execOn("github/code", w.cons["read"], fakes.MCPToolRead, manifest.KindRead, tdh, args), brokerv1.ExecResult_OK, "")
 }

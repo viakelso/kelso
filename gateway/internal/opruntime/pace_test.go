@@ -295,7 +295,7 @@ func TestNothingSentInAnMCPSession(t *testing.T) {
 					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
 					Op:         &core.OpRef{ID: "github.mcp.write", Version: 1, Kind: "write"},
 					MCP:        &core.MCPRef{Server: "github", Tool: "create_issue", Class: "write"}},
-				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: ah}})
+				MCP: &core.MCPCall{Server: "github", Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: ah}})
 			if kelso.CodeOf(err) != problem.BrokerRefused || res.NothingSent != want {
 				t.Fatalf("nothing sent %v, want %v (%v)", res.NothingSent, want, err)
 			}
