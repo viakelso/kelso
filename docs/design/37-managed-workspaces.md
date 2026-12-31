@@ -925,9 +925,13 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
   `backups_until`.
-- **At the service.** kelso doesn't revoke the token there in the first version, and says so in the answer
-  (`provider_revocation: not_attempted`). At Google, for example, revoking can end other grants of the same user and
-  project, so each connector needs its own analysis first.
+- **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
+  built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
+  `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
+  yet, so `destroyed_at` and `credentials_destroyed_at` stay absent. The pool keeps it under a key of its own, outside
+  the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
+  It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
+  tokens of the same user and project, so it isn't tried while another connection uses them.
 - Other connections and the shared OAuth app are untouched. Restoring a workspace restores no credentials.
 
 ### The account keeps its limit
@@ -1209,6 +1213,9 @@ For each connector a managing app offers, kelso uses the first that exists:
 2. the host's app, if the operator allows it for this managing app;
 3. none: the connector isn't offered, and `GET …/connectors` says why.
 
+Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
+services the host's app isn't available to outside products unless the operator permits it.
+
 The same list says, in words for people, what the service will ask the person for, and whether that includes writing, so
 that a product can explain it before. Choosing between reading and writing per session comes with the first offered
 connector whose service has a narrower form; GitHub's OAuth apps have none for private repositories.
@@ -1313,7 +1320,9 @@ what is possible later:
 A product can use both. To kelso, the same person in two workspaces is two unrelated users.
 
 **OAuth apps.** A connection made with the product's own OAuth app depends on that app. After a take-over the new
-sign-in therefore uses another app.
+sign-in therefore uses another app, unless the new owner allows the same product again
+([40](40-oauth-app-use.md#a-later-take-over)). With another app a Slack bot is another account, so it becomes a new
+connection.
 
 ## Lifecycle
 
@@ -1424,5 +1433,5 @@ open and aren't stored.
 
 ## Not in the first version
 
-Take-over; shared connections; services on a private host; pasted tokens; revocation at the service; OAuth apps
+Take-over; shared connections; services on a private host; pasted tokens; OAuth apps
 through the API; a broker run by someone else; counts of use; a stream of notices for the managing app; export.

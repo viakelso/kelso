@@ -160,6 +160,9 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), also planned:
   last, and shows that two take turns. But the copy has the credentials too and can use them at the services. Revoke
   the pool then, and have the accounts connected again.
 
+Also planned: after a restore, the [marks of ended authorizations](40-oauth-app-use.md#when-an-authorization-ends) are
+applied before anything runs.
+
 The design:
 
 | What | How | Notes |

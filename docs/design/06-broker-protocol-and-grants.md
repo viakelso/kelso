@@ -1391,6 +1391,16 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
   `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
 
+### Planned: the app and the consumer
+
+[40](40-oauth-app-use.md) (proposed) adds a check after step 8, once the slot and the route are known: whether the app
+that made this slot's credential may be used by the consumer the grant names, and whether the person consented to that
+consumer. Later the limit that a ceiling sets belongs to the account, so that [several connections to one
+account](40-oauth-app-use.md#several-authorizations-for-one-account-later) are possible and none gets round it. Until
+then the broker refuses a second one as today. It needs new fields in grants, source records and credentials, and the
+mode (standalone or hosted) in the handshake, all behind a protocol number. A standalone broker keeps the order above
+unchanged.
+
 ## Outbound
 
 Inside the broker:

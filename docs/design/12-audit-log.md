@@ -508,6 +508,10 @@ salt. The commitment remains, so the chain and tree still verify. The entry show
 erasing admin, recorded as a new `admin` entry. Without the salt, the commitment doesn't reveal the erased content,
 even for short or guessable summaries.
 
+Planned: after an authorization has ended, only operational data stays that may be kept, and the log stays verifiable
+([40](40-oauth-app-use.md#what-may-stay-afterwards)). How the log does that is a design of its own. Today an entry
+that approval evidence rests on can't be erased.
+
 ## Export
 
 - **Format:** JSON Lines of entries (with salts) plus checkpoints and cosignatures. Each export file ends with the

@@ -264,6 +264,10 @@ What the service's API can do, and what an app may be used for, are two question
 
 "Permitted" is a declaration by the one who answers for the app. kelso doesn't judge a service's terms.
 
+There are three kinds of app. A **product app** belongs to an outside product and serves its customers; it is neither
+of the two below. [40](40-oauth-app-use.md) has the rules for all three and for every other use, with the same check
+as here. History through a product app is off until the host permits it for that app.
+
 **Own app.** An app that an organisation made at the service for itself, and whose credentials are in this workspace
 only. An owner of the workspace states that it is internal to the organisation and may be used to read history. Until
 then it isn't permitted. It is **one short question**, when the connection is made or at the first use, on the page and
@@ -283,7 +287,8 @@ of the token, not from what somebody typed.
 | the credential is replaced, and the app of the new one can't be determined | ends |
 
 After it has ended, history is off until an owner states it again. For a credential whose app can't be determined, the
-statement holds for that credential alone, and any replacement ends it.
+statement holds for that credential alone, and any replacement ends it. On a hosted install the same statement also
+opens the [other bound uses](40-oauth-app-use.md#an-app-that-isnt-known) of such a credential.
 
 **Shared app.** An app that whoever runs kelso set up on the host, and that connections of several workspaces use.
 
@@ -311,7 +316,8 @@ most**:
 | a `cursor` or `resume` from before, for example from when the permission was there | checked like a new request: nothing older comes out |
 
 - **The 30 days are kelso's own first value,** not a rule of the service. They change if the service says something
-  else. The operator can make them shorter for an app, never longer.
+  else. The operator can make them shorter for an app, or longer with a reason, which is logged. It is a setting on the
+  broker host, like the switch.
 - **The broker enforces the limit on every request,** whatever operation it comes from. A request for messages must name
   a start that is within the limit, also when it carries a cursor of the service, and a message in the answer that is
   older is left out; the manifest says where both times stand. A request that can't be bounded like this is refused.
@@ -442,9 +448,9 @@ the test checks that:
 - the statement for an own app ends when the connection signs in with another app, when its `app` slot changes, when a
   pasted token is replaced, and when the app moves between workspace and host; it stays when a token of the same app is
   renewed;
-- without the permission of a shared app nothing older than the limit comes out: not by lists, threads, search or one
-  message, not with an old `cursor` or `resume`, and a raw request is refused, also with a rule and an approval that
-  allow it and a gateway that asks for more;
+- without the permission of a shared app nothing older than the limit in force comes out: not by lists, threads,
+  search or one message, not with an old `cursor` or `resume`, and a raw request is refused, also with a rule and an
+  approval that allow it and a gateway that asks for more;
 - each case under [When something may be missing](#when-something-may-be-missing) shows its sign, and a hidden place is
   an error.
 
@@ -454,7 +460,7 @@ the test checks that:
 |---|---|
 | An agent takes a whole channel or repository in one go | it could with today's reads, only slower. The operation has a rule of its own, half the budget, and an audit entry a page |
 | A shared app is used to collect many organisations' histories | off by default, turned on by the operator only, enforced by the broker |
-| Ordinary reads or raw requests are used to collect a history through a shared app | at most 30 days back, held by the broker on every way to the messages |
+| Ordinary reads or raw requests are used to collect a history through a shared app | at most 30 days back unless the operator sets another limit, held by the broker on every way to the messages |
 | An app gets a permission given to another | the statement and the switch are each bound to one verified app |
 | Somebody states an app to be internal that isn't | kelso can't see it. An owner makes the statement by name, and it is in the audit log |
 | Text written to steer agents, in years of messages | screened and tainted as in every read |

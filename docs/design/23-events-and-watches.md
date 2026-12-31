@@ -1317,6 +1317,8 @@ Not built: it needs a gateway the services can reach. The design keeps it small 
   the common schemes are HMAC(secret, body) or HMAC(secret, timestamp ‖ body), which a hash of the body can't check;
   a larger body is refused before verification. The gateway verifies nothing itself, and a poke carries no trusted
   content either way.
+- **One exception,** proposed in [40](40-oauth-app-use.md#events-over-http): a service's signed notice that an app was
+  removed or a token revoked. It can only end an authorization.
 - A tailnet-only gateway can later get webhooks through a small relay that forwards pokes inbound; because pokes
   carry no trusted content, the relay needs no trust beyond availability.
 
