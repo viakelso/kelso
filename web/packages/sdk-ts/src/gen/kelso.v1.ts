@@ -5004,6 +5004,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description When this credential was stored - put, signed in or renewed. */
             stored_at?: components["schemas"]["Time"];
+            /** @description For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again keeps. Absent when the broker doesn't know it. */
+            variant?: string;
         };
         /** @description The connection's broker reports a lock its host set on it (kelso-broker lock set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md): no change from the gateway takes the ceiling above `max`, and only the host lifts it (kelso-broker lock clear). A full lock also keeps the credential as set on the host: the gateway may then only narrow or disable the connection. Absent while the broker isn't connected or the connection isn't locked. */
         ConnectionLock: {
@@ -10829,7 +10831,7 @@ export interface operations {
             content: {
                 "application/json": {
                     scopes?: string[];
-                    /** @description The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the broker runs the first OAuth variant whose scopes hold every requested scope, or the first one. */
+                    /** @description The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that kind isn't known and the connector has several, the answer is invalid_input and names them. A first sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first one. */
                     variant?: string;
                     /** @description The credential slot to sign in to (default "default"). The slot of the connector's remote MCP server, when it has one of its own (Notion's "mcp"), runs that server's own sign-in: the broker discovers its authorization server, registers a client and signs in with PKCE (MCP authorization); its scopes are the ones the server lists, and it has no variants. */
                     slot?: string;
@@ -10847,6 +10849,10 @@ export interface operations {
                         authorize_url: string;
                         broker: string;
                         client_id?: string;
+                        /** @description The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker. */
+                        variant?: string;
+                        /** @description True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known. */
+                        asks_more?: boolean;
                         /** @description This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state. */
                         flow?: string;
                         /**

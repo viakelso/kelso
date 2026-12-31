@@ -28,6 +28,27 @@ export function isWizard(v: Variant): boolean {
   return v.kind === "oauth2" && v.steps.length > 0 && v.steps.every((s) => s.phase !== undefined) && v.steps.some((s) => s.phase === "app");
 }
 
+/**
+ * Kinds are the connector's kinds of sign-in (its OAuth variants), and the one the connection has now: undefined before
+ * a first sign-in, null when a sign-in is there and the broker can't tell which kind it is, or isn't connected to say so.
+ */
+export interface Kinds {
+  all: { id: string; title: string }[];
+  present: string | null | undefined;
+}
+
+export function kindsOf(c: Pick<Schemas["Connection"], "setup" | "credentials" | "account_id">): Kinds {
+  const all = (c.setup?.variants ?? []).filter((v) => v.kind === "oauth2").map((v) => ({ id: v.variant, title: v.title }));
+  if (!c.credentials) return { all, present: c.account_id ? null : undefined };
+  const s = c.credentials.find((x) => x.slot === "default" && x.kind === "oauth2");
+  return { all, present: s ? (s.variant ?? null) : undefined };
+}
+
+/** mustChoose: signing in again without naming a kind could change it unseen, so the person has to choose one. */
+export function mustChoose(k: Kinds): boolean {
+  return k.present === null && k.all.length > 1;
+}
+
 /** troubleTitles say in a few words what each outcome a troubleshooting entry is about looks like. */
 export const troubleTitles: Record<Trouble["when"], string> = wizardText.en.trouble;
 

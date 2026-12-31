@@ -39,7 +39,7 @@
         },
         {
           "show": "scopes",
-          "text": "Choose Test the sign-in below. GitHub asks you to authorize the app for these scopes; an OAuth app's scopes are requested at sign-in, not set on the app. The repo scope also reads your notifications, which the notification list and its watch use."
+          "text": "Choose Test the sign-in below. GitHub asks you to authorize the app for these scopes; an OAuth app's scopes are requested at sign-in, not set on the app. This sign-in can always write, because GitHub's OAuth apps have no scope that only reads private repositories. kelso still holds a read-only connection to reading; if GitHub itself should refuse every change, paste a fine-grained personal access token with read-only permissions instead. The repo scope also reads your notifications, which the notification list and its watch use."
         }
       ],
       "title": "Sign in with your own GitHub OAuth app",

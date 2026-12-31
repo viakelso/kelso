@@ -57,8 +57,11 @@ func TestLinearManifest(t *testing.T) {
 		if err := json.Unmarshal(b, &m); err != nil {
 			t.Fatal(err)
 		}
-		v := m["auth"].(map[string]any)["variants"].([]any)[0].(map[string]any)["oauth"].(map[string]any)
-		v["authorize_url"], v["token_url"] = "", ""
+		for _, v := range m["auth"].(map[string]any)["variants"].([]any) {
+			if o, ok := v.(map[string]any)["oauth"].(map[string]any); ok {
+				o["authorize_url"], o["token_url"] = "", ""
+			}
+		}
 		m["fence"].(map[string]any)["oauth"] = nil
 		return m
 	}
@@ -77,9 +80,18 @@ func TestLinearManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := m.Auth.Variants[0].OAuth
-	if o.AuthorizeURL != "https://"+fakes.HostOAuth+fakes.OAuthAuthorizePath || o.TokenURL != "https://"+fakes.HostOAuth+fakes.OAuthTokenPath {
-		t.Fatalf("oauth endpoints %s %s", o.AuthorizeURL, o.TokenURL)
+	n := 0
+	for _, v := range m.Auth.Variants {
+		if v.OAuth == nil {
+			continue
+		}
+		n++
+		if v.OAuth.AuthorizeURL != "https://"+fakes.HostOAuth+fakes.OAuthAuthorizePath || v.OAuth.TokenURL != "https://"+fakes.HostOAuth+fakes.OAuthTokenPath {
+			t.Fatalf("%s: oauth endpoints %s %s", v.ID, v.OAuth.AuthorizeURL, v.OAuth.TokenURL)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d OAuth sign-ins, want both kinds", n)
 	}
 }
 

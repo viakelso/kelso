@@ -3234,8 +3234,11 @@ paths:
                   maxLength: 64
                   pattern: "^[a-z][a-z0-9_]*$"
                   description: >-
-                    The manifest's OAuth auth variant to run (its id, as the setup guide names it). Without it the
-                    broker runs the first OAuth variant whose scopes hold every requested scope, or the first one.
+                    The kind of sign-in: the manifest's OAuth auth variant to run (its id, as the setup guide names it).
+                    Without it a connection that is signed in keeps the kind it has (credentials[].variant); when that
+                    kind isn't known and the connector has several, the answer is invalid_input and names them. A first
+                    sign-in without it runs the first OAuth variant whose scopes hold every requested scope, or the first
+                    one.
                 slot:
                   type: string
                   maxLength: 63
@@ -3257,6 +3260,16 @@ paths:
                   authorize_url: { type: string }
                   broker: { type: string }
                   client_id: { type: string }
+                  variant:
+                    type: string
+                    description: >-
+                      The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own
+                      sign-in and from an older broker.
+                  asks_more:
+                    type: boolean
+                    description: >-
+                      True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise,
+                      and when the present one's scopes aren't known.
                   flow:
                     type: string
                     pattern: "^oaf_[A-Za-z0-9_-]{22}$"
@@ -7545,6 +7558,11 @@ components:
         stored_at:
           $ref: "#/components/schemas/Time"
           description: When this credential was stored - put, signed in or renewed.
+        variant:
+          type: string
+          description: >-
+            For the connector's own sign-in (oauth2), its kind: the manifest's OAuth auth variant, which signing in again
+            keeps. Absent when the broker doesn't know it.
     ConnectionLock:
       type: object
       required: [full]

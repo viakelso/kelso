@@ -54,7 +54,8 @@ func TestCompatWithPrevious(t *testing.T) {
 	// linear.issue.uploads pin new documents again, on the same terms (the uploads route the one more compat_op_route).
 	// 1.19.0: the three issueUpdate writes no longer cover linear.issue.get (compat_op_covers), within major 1 (kelso is
 	// pre-release).
-	want := []string{"compat_fence_widened", "compat_files_limit", "compat_headers",
+	// 1.20.0 adds a sign-in that asks for less than the first (compat_auth_variant), on the same terms.
+	want := []string{"compat_auth_variant", "compat_fence_widened", "compat_files_limit", "compat_headers",
 		"compat_op_covers", "compat_op_route", "compat_op_covers", "compat_op_route", "compat_op_covers", "compat_op_route",
 		"compat_op_route", "compat_op_route", "compat_op_route"}
 	if !slices.Equal(codes, want) {

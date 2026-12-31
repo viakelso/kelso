@@ -63,7 +63,8 @@ in [24](24-agent-interface.md):
 - `kelso connections oauth <connection> [--variant V] [--scopes a,b] [--no-browser]` connects an account with OAuth
   (top level and a passkey step-up): it prints the service's address, opens it in the system browser on a terminal,
   and waits for the answer at the gateway, so the browser can be on another device; it explains a failure with the
-  result page's codes and warns when fewer scopes were granted
+  result page's codes and warns when fewer scopes were granted; signing in again keeps the kind of sign-in the connection
+  has, and it says which kind runs
   ([06](06-broker-protocol-and-grants.md#signing-in-from-the-cli)).
 - Agent-driven setup ([30](30-agent-permissions.md#agent-driven-setup)). The global `--propose` flag records the
   `/v1` changes an admin command would make into `proposal.json` in the profile's directory instead of sending them;
