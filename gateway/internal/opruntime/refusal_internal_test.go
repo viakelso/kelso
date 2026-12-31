@@ -8,6 +8,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
@@ -69,6 +70,14 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	if err := refusalOf(noRoom); !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.RetryAfter != 0 ||
 		ke.Refusal != grant.RefusalCeilingDenied || ke.Detail != "Nothing was sent: "+setting {
 		t.Errorf("no room: %#v", err)
+	}
+	// Kept out for long: the caller learns it beside the wait. Without it there is only the wait.
+	for _, said := range []string{"no background read of this connection has got through for 3 min", ""} {
+		busy := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 2000, RefusalDetail: said}
+		if err := marked(refusalOf(busy)); !errors.As(err, &ke) || ke.Code != problem.RateLimited || ke.RetryAfter != 2*time.Second ||
+			ke.Refusal != grant.RefusalRateLimited || ke.Detail != said || !errors.Is(err, kit.ErrRateBudget) {
+			t.Errorf("busy, %q: %#v", said, err)
+		}
 	}
 	other := &kelso.Error{Code: problem.Transient}
 	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {

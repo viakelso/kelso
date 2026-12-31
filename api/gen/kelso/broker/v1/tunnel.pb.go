@@ -3021,7 +3021,8 @@ type ExecResult struct {
 	// host's network". Made by the broker from the connection's config and its own dial, never from a service's
 	// answer. With refusal "credential_moved" (the slot goes to a server its pasted credential wasn't entered for): the
 	// servers it was entered for and the new ones, from the broker's own records. With refusal "ceiling_denied" of a
-	// background read that the connection's ceiling never leaves room for: the setting. Empty otherwise.
+	// background read that the connection's ceiling never leaves room for: the setting. With refusal "rate_limited" of a
+	// background read, once none of the connection's has got through for long: for how many minutes. Empty otherwise.
 	RefusalDetail  string          `protobuf:"bytes,11,opt,name=refusal_detail,json=refusalDetail,proto3" json:"refusal_detail,omitempty"`
 	ReceiptOpening *ReceiptOpening `protobuf:"bytes,12,opt,name=receipt_opening,json=receiptOpening,proto3" json:"receipt_opening,omitempty"` // beside a receipt v4
 	unknownFields  protoimpl.UnknownFields

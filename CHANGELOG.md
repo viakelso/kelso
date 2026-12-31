@@ -25,6 +25,8 @@ This will be the first public release. **There is no upgrade path from an instal
   for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
+- Background work, such as a long read, comes after a connection's other requests. When these keep it out for more than a
+  minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server

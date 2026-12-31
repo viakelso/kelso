@@ -100,7 +100,7 @@ func TestLockedConnectionHostFlow(t *testing.T) {
 }
 
 // The person who runs the broker finds in its log, once, why a sign-in couldn't reach the service. Other refusals of a
-// sign-in leave no line.
+// sign-in leave no line, and the gateway gets no internal reason of theirs.
 func TestUnreachableSignInIsLogged(t *testing.T) {
 	h := newHarness(t)
 	const detail = "https://auth.fakes.test: the host name doesn't resolve"
@@ -114,13 +114,16 @@ func TestUnreachableSignInIsLogged(t *testing.T) {
 	for _, tc := range []struct {
 		code, reason string
 		lines        int
-	}{{grant.RefusalOAuthCodeRejected, "code exchange", 0}, {grant.RefusalEndpointUnreachable, detail, 1}} {
+	}{{grant.RefusalOAuthCodeRejected, "code exchange", 0}, {grant.RefusalRateLimited, "internal", 0}, {grant.RefusalEndpointUnreachable, detail, 1}} {
 		flows.err = &grant.Error{Code: tc.code, Reason: tc.reason}
 		sh := sha256.Sum256([]byte("brk.con.x"))
 		g := h.credGrant(grant.Action{K: grant.ActionCredential, Op: "oauth.complete", Slot: brokerlocal.SlotDefault, SH: sh[:]})
 		r := exec.Exec(h.ctx, &brokerv1.ExecRequest{ExecId: "c1", Grant: h.sign(h.gk, g),
 			Action: &brokerv1.ExecRequest_Credential{Credential: &brokerv1.CredentialAction{Op: "oauth.complete",
 				Slot: brokerlocal.SlotDefault, OauthState: "brk.con.x", OauthCode: "the-code"}}}, nil).Frame
+		if d := r.GetRefusalDetail(); (d != "") != (tc.code == grant.RefusalEndpointUnreachable) {
+			t.Fatalf("%s: detail %q", tc.code, d)
+		}
 		if r.GetRefusal() != tc.code {
 			t.Fatalf("%v %s, want %s", r.GetStatus(), r.GetRefusal(), tc.code)
 		}
