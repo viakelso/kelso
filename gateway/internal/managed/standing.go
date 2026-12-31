@@ -96,6 +96,8 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 			Write: core.Outcome(r.LoosestWrite), Outward: core.Outcome(r.LoosestOutward), HighRisk: core.Outcome(r.LoosestHighRisk)}
 	}
 	switch {
+	case r.AppID == "" && r.Removing:
+		return core.Standing{Refusal: &kelso.Error{Code: problem.WorkspaceDeleting, Final: r.Final}, ComesBack: !r.Final, Deleting: true}
 	case r.AppID == "":
 		return core.Standing{}
 	case r.AppStatus != "active":
@@ -121,7 +123,7 @@ func (s *Standings) stateRefusal(r identitydb.GetManagedStandingRow) *kelso.Erro
 		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: r.DeletedBy, Final: s.forGood(r)}
 	case r.State == "deleted":
 		return &kelso.Error{Code: problem.WorkspaceDeleted, History: r.History}
-	case r.State != "active":
+	case r.State != "active" || r.Removing: // a deletion that has its record, and not yet its state
 		return core.CheckUnavailable(nil)
 	case r.SuspendedByOperator: // also when both did
 		return kelso.New(problem.WorkspaceSuspended, "by_operator")

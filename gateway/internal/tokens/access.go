@@ -479,7 +479,7 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 		AccessEnds:  l.accessEnd(),
 
 		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
-		Derived: st.App != "" && len(l.fams) > 1,
+		Derived: st.App != "" && len(l.fams) > 1, WithoutAgent: s.withoutAgent(l),
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
@@ -635,6 +635,31 @@ func (s *Service) Current(ctx context.Context, p core.Principal) (core.Principal
 		return core.Principal{}, st.Fault(asKelso(err), p.DPoP)
 	}
 	return now, nil
+}
+
+// Standing answers what a family may do now, for work that goes on without a request: a watch. A work session that ran out
+// doesn't end that, and neither does a family that nobody renews: it goes on for as long as its access. A session that
+// somebody closed does: that stops whoever works in it for good.
+func (s *Service) Standing(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID) (core.Principal, error) {
+	var p core.Principal
+	st := s.standing(ctx, wsp)
+	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		l, err := s.lineageOf(ctx, q, wsp, string(family), st, true)
+		if err != nil {
+			return err
+		}
+		p, err = s.standsNow(ctx, q, l, st, func(ws *store.WorkSession) error {
+			if ws != nil && ws.ClosedAt != nil {
+				return errRevoked
+			}
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return core.Principal{}, st.Fault(asKelso(err), true)
+	}
+	return p, nil
 }
 
 func asKelso(err error) error {

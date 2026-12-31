@@ -27,6 +27,17 @@ function encodings(secret: string): string[] {
   return [...out].filter((f) => f.length >= 16);
 }
 
+test("the new-connection form names the reach of a workspace with full access", async ({ signedIn: page }) => {
+  await go(page, "/settings/permissions");
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  await confirmStepUp(page, "Change what agents may do");
+  await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
+  await go(page, "/connections/new");
+  await page.getByLabel("Service").selectOption("github");
+  await expect(page.getByTestId("workspace-explainer")).toContainText(/How far Allowed reaches: Requests kelso doesn't recognise: .+; A service's own tools: Any version, reviewed or not\./);
+});
+
 test("list and the new-connection form", async ({ signedIn: page }) => {
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Connections" }).click();
   const list = page.getByRole("list", { name: "Connections" });
@@ -44,6 +55,7 @@ test("list and the new-connection form", async ({ signedIn: page }) => {
   // What the workspace's permissions do now is said in place, with the service's own ops.
   const inherited = page.getByTestId("workspace-explainer");
   await expect(inherited).toContainText("The workspace's permissions now: Balanced");
+  await expect(inherited).not.toContainText("How far Allowed reaches");
   await expect(inherited.getByTestId("preset-tier-write")).toContainText("Runs");
   await expect(inherited.getByTestId("preset-tier-outward")).toContainText("Comment on an issue or pull request");
   await expect(inherited.getByTestId("preset-tier-outward")).toContainText("Asks the owner");

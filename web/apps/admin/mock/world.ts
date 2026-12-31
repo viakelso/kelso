@@ -470,7 +470,7 @@ export class World {
     const s = this.sessions.get(sessionID)!;
     // The session's member (mock/team.ts); the owner unless a test made the session another member's.
     const u = this.team.users.get(s.user);
-    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? this.endingSoon() : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
+    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? this.endingSoon() : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
   async buildStatement(ids: string[]): Promise<S["ApprovalStatement"]> {
@@ -1530,6 +1530,21 @@ export function handlers(w: World) {
     x.access = chosen ? { ...x.access, until_ended: kept } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
     return x.access;
   };
+  // The statement that no AI agent is behind a device; an agent's login can't have it.
+  const device = (c: Ctx) => {
+    const d = w.signedIn.find((x) => x.id === c.params.principal);
+    if (!d) throw new MockError(404, "not_found");
+    if (d.kind === "agent") throw new MockError(400, "invalid_input");
+    return d;
+  };
+  route("PUT", "/v1/me/devices/{principal}/without_agent", { stepUp: true, status: 204 }, (c) => {
+    device(c).without_agent_at ??= iso(Date.now());
+    return new HttpResponse(null, { status: 204 });
+  });
+  route("DELETE", "/v1/me/devices/{principal}/without_agent", { status: 204 }, (c) => {
+    delete device(c).without_agent_at;
+    return new HttpResponse(null, { status: 204 });
+  });
   route("POST", "/v1/me/accesses/{holder}/keep", {}, keep((now) => now));
   route("PUT", "/v1/me/accesses/{holder}/until_ended", { stepUp: true }, keep(() => true));
   route("DELETE", "/v1/me/accesses/{holder}/until_ended", {}, keep(() => false));

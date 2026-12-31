@@ -1294,11 +1294,12 @@ func (c *runCtx) SealCursor(plaintext, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "cursor key")
 	}
-	sealed, err := aead.SealWithKey(key, plaintext, cursorAAD(v, aad))
+	head := readHead(c.call.Read)
+	sealed, err := aead.SealWithKey(key, plaintext, cursorAAD(v, head, aad))
 	if err != nil {
 		return nil, err
 	}
-	return append(binary.BigEndian.AppendUint32(nil, v), sealed...), nil
+	return append(binary.BigEndian.AppendUint32(head, v), sealed...), nil
 }
 
 // OpenCursor implements kit.CursorSealer: it opens a cursor under the version it names, while that version still
@@ -1307,6 +1308,7 @@ func (c *runCtx) OpenCursor(sealed, aad []byte) ([]byte, error) {
 	if c.rt.cfg.Cursors == nil {
 		return nil, kelso.New(problem.CursorInvalid, "no cursor key")
 	}
+	head, sealed := cutReadHead(sealed)
 	if len(sealed) < 4 {
 		return nil, kelso.New(problem.CursorInvalid, "")
 	}
@@ -1315,12 +1317,17 @@ func (c *runCtx) OpenCursor(sealed, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, kelso.Wrap(problem.CursorInvalid, err, "cursor key")
 	}
-	return aead.OpenWithKey(key, sealed[4:], cursorAAD(v, aad))
+	return aead.OpenWithKey(key, sealed[4:], cursorAAD(v, head, aad))
 }
 
-// cursorAAD binds the cursor key's version to the connector's associated data.
-func cursorAAD(v uint32, aad []byte) []byte {
-	return append(binary.BigEndian.AppendUint32([]byte("kelso-cursor-v2\x00"), v), aad...)
+// cursorAAD binds the cursor key's version, and the approval a long read's cursor names, to the connector's associated
+// data.
+func cursorAAD(v uint32, head, aad []byte) []byte {
+	b := []byte("kelso-cursor-v2\x00")
+	if len(head) > 0 {
+		b = append([]byte("kelso-cursor-read-v1\x00"), head...)
+	}
+	return append(binary.BigEndian.AppendUint32(b, v), aad...)
 }
 
 func protoHeaders(h http.Header) []*brokerv1.Header {

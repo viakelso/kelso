@@ -679,6 +679,13 @@ type ApprovalService interface {
 	// sending, or the broker refused it rate_limited or endpoint_unreachable (06 Held requests). The statement's n counts the grants a
 	// broker may have executed, so a run can send such a request again under a fresh grant.
 	ReturnGrant(ctx context.Context, wsp WorkspaceID, id ApprovalID) error
+	// CoversPage decides a page of a long read that the policy asks for (d, asked) under approval id, which its cursor
+	// names: the decision with the approval counted, and true, while the approval holds for the read and d is of the same
+	// requester. The recorded approvals must satisfy the approver rule asked names now. False: the page asks for itself.
+	// The caller must see to it that the cursor is one of that approval's read. keepTaint is DecisionContext.KeepTaint.
+	CoversPage(ctx context.Context, id ApprovalID, d Descriptor, asked Decision, keepTaint bool) (Decision, bool, error)
+	// EndRead ends in q what approval id covers beyond its own call: p's read gave its last page.
+	EndRead(ctx context.Context, q *store.Queries, id ApprovalID, p Principal) error
 	// Sweep expires the workspace's open approvals past their expiry and deletes their sealed inputs; it returns how
 	// many it ended. The gateway runs it periodically (every minute).
 	Sweep(ctx context.Context, wsp WorkspaceID) (int, error)
@@ -735,7 +742,12 @@ type HoldRequest struct {
 	Input      json.RawMessage
 	// Locks are the lock keys the call holds while it is approved or executing (manifest.LockKeys with hold).
 	Locks []string
+	// LongRead: the approval holds for the pages that follow too (ApprovalService.CoversPage).
+	LongRead bool
 }
+
+// LongReadLasts is how long after its decision the approval of a long read covers further pages (39).
+const LongReadLasts = 24 * time.Hour
 
 // ApprovalStatus values (08 State machine).
 type ApprovalStatus string
@@ -1236,6 +1248,8 @@ type RunRequest struct {
 	// is sent, so a call that would write now (the item changed since the plan) is never run unapproved.
 	NoWrite bool
 	Broker  BrokerID // set when an approval statement named the broker
+	// Read is the approval the pages of this call's long read are covered by: the cursor for the next one names it.
+	Read ApprovalID
 	// Raw is the request of a raw call (tiers http and graphql): the op runtime sends it as one request under a grant
 	// for Raw.GrantOp instead of running op code. Op is nil then.
 	Raw *RawRequest

@@ -3,6 +3,7 @@
 -- name: GetManagedStanding :one
 -- Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
 -- is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+-- removing and final are of the deletion's record, which an ordinary workspace has too.
 SELECT kelso_history()::text AS history,
        coalesce(w.app_id, '')::text AS app_id,
        coalesce(a.status, '')::text AS app_status,
@@ -13,6 +14,8 @@ SELECT kelso_history()::text AS history,
        w.restorable_until,
        (coalesce(a.stops, 0) + coalesce(w.stops, 0))::bigint AS epoch,
        coalesce(a.narrowings, 0)::bigint AS narrowings,
+       coalesce(d.state <> 'open', false)::boolean AS removing,
+       (d.final_at IS NOT NULL)::boolean AS final,
        coalesce(a.steering, 'ask')::text AS steering,
        coalesce(a.scopes, '{}')::text[] AS scopes,
        coalesce(a.connectors, '{}')::text[] AS connectors,
@@ -28,7 +31,8 @@ SELECT kelso_history()::text AS history,
              WHERE k.app_id = w.app_id AND k.key_set = 'act' AND k.retired_at IS NULL ORDER BY k.kid)::text[] AS act_kids
 FROM (SELECT @workspace_id::text AS id) asked
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id
-LEFT JOIN managing_apps a ON a.id = w.app_id;
+LEFT JOIN managing_apps a ON a.id = w.app_id
+LEFT JOIN workspace_removals d ON d.workspace_id = asked.id;
 
 -- name: GetIdentityHistory :one
 -- The database's history by this side.

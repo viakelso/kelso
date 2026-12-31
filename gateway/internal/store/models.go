@@ -68,6 +68,7 @@ type Agent struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	AppID           *string
 }
 
 type AgentActorJti struct {
@@ -709,6 +710,7 @@ type Device struct {
 	CreatedAt       time.Time
 	LastSeenAt      *time.Time
 	LastSeenAddress string
+	WithoutAgentAt  *time.Time
 }
 
 type DeviceAuthorization struct {
@@ -766,6 +768,7 @@ type EventQueue struct {
 	CreatedAt       time.Time
 	ExpiresAt       time.Time
 	VisibilityScope *string
+	Held            bool
 }
 
 type FileHandle struct {
@@ -940,6 +943,7 @@ type ManagedWorkspace struct {
 	Stops               int64
 	CreatedAt           time.Time
 	ChangedAt           time.Time
+	StateBefore         *string
 }
 
 type ManagingApp struct {
@@ -1043,6 +1047,8 @@ type OauthClient struct {
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          *int32
 	KeysLogged              *string
+	WithoutAgentAt          *time.Time
+	WithoutAgentBy          *string
 }
 
 type OauthClientJti struct {
@@ -1280,6 +1286,7 @@ type Subscription struct {
 	StreamEpoch      int64
 	CreatedAt        time.Time
 	App              string
+	ReadBy           *string
 }
 
 type TaintReaderSession struct {
@@ -1571,6 +1578,11 @@ type WorkspaceRemoval struct {
 	LogCheckpoint          *string
 	LogKeys                json.RawMessage
 	LogKeptAt              *time.Time
+	OperatorsIn            *int64
+	StoppedIn              *int64
+	SettledIn              *int64
+	DraftsIn               *int64
+	ReopenedIn             *int64
 }
 
 type WriteMark struct {

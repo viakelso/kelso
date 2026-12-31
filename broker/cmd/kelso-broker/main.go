@@ -18,6 +18,8 @@
 //	ceiling apply --connection <id> --allow-changes (opens it for changes; its other limits stay)
 //	settings show
 //	settings apply [--file FILE]                    (JSON on stdin by default)
+//	consent list [--connection <id>]
+//	consent withdraw --connection <id> [--slot S] (--product ID | --workspace) [--up-to N]
 //	host-list show
 //	host-list apply [--file FILE]                   (JSON on stdin by default)
 //	credential set --connection <id> [--slot S] [--kind token|app] [--client-id ID]   (secret on stdin)
@@ -139,6 +141,7 @@ commands:
   receipts         export
   trust            repin | revoke-key
   approvers        show | pin | clear   (owner passkeys that may confirm self-hosted connections)
+  consent          list | withdraw       (for whom people agreed to a credential's use; withdrawn only here)
   host-list        show | apply          (which apps belong to which product, on a host that serves several; set only here)
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
@@ -542,7 +545,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return poolCommand(ctx, dir, rest, e)
 	}
 	grouped := map[string]bool{"connection": true, "ceiling": true, "settings": true, "credential": true, "oauth": true,
-		"state": true, "trust": true, "receipts": true, "approvers": true, "host-list": true, "manage": true, "lock": true, "limit": true}
+		"state": true, "trust": true, "receipts": true, "approvers": true, "consent": true, "host-list": true, "manage": true, "lock": true, "limit": true}
 	if grouped[cmd] {
 		if len(rest) == 0 {
 			return usagef("%s: missing subcommand", cmd)
@@ -552,6 +555,8 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	name := strings.TrimSpace(cmd + " " + sub)
 	fs := newFlags(name, e)
 	call := func(c string, a any) error { return e.call(ctx, dir, c, a) }
+	// A new command also goes into hostGrammar in conformance/e2e/hosthints_test.go and, if a text of kelso names it, into the
+	// install suite's HOST_COMMANDS (web/apps/admin/e2e-install). Otherwise the end-to-end tests fail.
 	switch name {
 	case "join":
 		registerOnly := fs.Bool("register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
@@ -853,6 +858,30 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("approvers.pin", in)
+	case "consent list":
+		var in connectionArgs
+		fs.StringVar(&in.Connection, "connection", "", "connection id (default: all)")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return call("consent.list", in)
+	case "consent withdraw":
+		var in consentWithdrawArgs
+		fs.StringVar(&in.Connection, "connection", "", "connection id")
+		fs.StringVar(&in.Slot, "slot", brokerlocal.SlotDefault, "credential slot")
+		fs.StringVar(&in.Product, "product", "", "withdraw the consent for this product, by its id in the host's list")
+		fs.BoolVar(&in.Workspace, "workspace", false, "withdraw the consent for the workspace: kelso itself and people's programs")
+		fs.Uint64Var(&in.UpTo, "up-to", 0, "withdraw only consents up to this number, as an earlier withdrawal printed it (default: all so far)")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if givenFlags(fs)["up-to"] && in.UpTo == 0 {
+			return usagef("consent withdraw: --up-to is a consent's number, from 1 on")
+		}
+		if err := in.check(); err != nil {
+			return err
+		}
+		return call("consent.withdraw", in)
 	case "host-list show":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

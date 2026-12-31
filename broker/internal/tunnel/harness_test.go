@@ -121,8 +121,25 @@ func newBroker(t *testing.T, gw *tunneltest.Gateway, opts ...brokerOpt) *broker 
 // newBrokerStore lets a test change how the store is opened.
 func newBrokerStore(t *testing.T, gw *tunneltest.Gateway, edit func(*store.Options), opts ...brokerOpt) *broker {
 	t.Helper()
-	ctx := context.Background()
 	id, joined := join(t, gw)
+	return startBroker(t, gw, id, joined, edit, opts...)
+}
+
+// newExpiredBroker joins, and starts only when the certificate from the join has expired.
+func newExpiredBroker(t *testing.T, gw *tunneltest.Gateway, opts ...brokerOpt) *broker {
+	t.Helper()
+	id, joined := join(t, gw)
+	der, err := gw.Expired(joined.Certificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined.Certificate = der
+	return startBroker(t, gw, id, joined, nil, opts...)
+}
+
+func startBroker(t *testing.T, gw *tunneltest.Gateway, id *tunnel.Identity, joined *tunnel.Joined, edit func(*store.Options), opts ...brokerOpt) *broker {
+	t.Helper()
+	ctx := context.Background()
 	dir := t.TempDir()
 	kp := filepath.Join(dir, "keyring")
 	if err := localfile.Create(kp); err != nil {

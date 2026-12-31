@@ -4208,6 +4208,24 @@ func (e UpstreamBeginRequestPurpose) Valid() bool {
 	}
 }
 
+// Defines values for Use.
+const (
+	UseAgent        Use = "agent"
+	UseWithoutAgent Use = "without_agent"
+)
+
+// Valid indicates whether the value is a known member of the Use enum.
+func (e Use) Valid() bool {
+	switch e {
+	case UseAgent:
+		return true
+	case UseWithoutAgent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WatchPausedReason.
 const (
 	WatchPausedReasonConnection    WatchPausedReason = "connection"
@@ -4603,6 +4621,15 @@ type App struct {
 	Scopes                  []string  `json:"scopes"`
 	SignedApprovalDecisions *bool     `json:"signed_approval_decisions,omitempty"`
 	Status                  AppStatus `json:"status"`
+
+	// WithoutAgent An admin stated that no AI agent or model is behind the app.
+	WithoutAgent *bool `json:"without_agent,omitempty"`
+
+	// WithoutAgentAt When it was stated.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
+
+	// WithoutAgentBy Who stated it.
+	WithoutAgentBy *string `json:"without_agent_by,omitempty"`
 }
 
 // AppStatus defines model for App.Status.
@@ -4642,6 +4669,9 @@ type AppPatch struct {
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
 	Status                  *AppPatchStatus          `json:"status,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppPatchStatus defines model for AppPatch.Status.
@@ -4669,6 +4699,9 @@ type AppRegistration struct {
 
 	// SignedApprovalDecisions The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
 	SignedApprovalDecisions *SignedApprovalDecisions `json:"signed_approval_decisions,omitempty"`
+
+	// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+	WithoutAgent *WithoutAgent `json:"without_agent,omitempty"`
 }
 
 // AppReturn A return_to URL the add-account link may offer.
@@ -7818,8 +7851,11 @@ type Me struct {
 
 	// SessionIdleTimeout A web session's idle timeout in seconds: it ends that long after the last call that was not a background
 	// poll (22 Authentication to the API). Absent for tokens.
-	SessionIdleTimeout *int   `json:"session_idle_timeout,omitempty"`
-	Workspace          string `json:"workspace"`
+	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
+
+	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+	Use       Use    `json:"use"`
+	Workspace string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -8079,6 +8115,18 @@ type PermissionOverride struct {
 	Permission Permission `json:"permission"`
 }
 
+// PermissionReach How far an allowed category reaches (design 30 How far allow reaches).
+type PermissionReach struct {
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
+}
+
 // PermissionRule defines model for PermissionRule.
 type PermissionRule struct {
 	// Connections The labels it is scoped to; absent for every connection.
@@ -8264,6 +8312,9 @@ type PersonalPolicy struct {
 
 	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
 	Marked *MarkedActions `json:"marked,omitempty"`
+
+	// Reach What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps.
+	Reach *PermissionReach `json:"reach,omitempty"`
 
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
@@ -8901,8 +8952,11 @@ type SignedApprovalDecisions = bool
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
 	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
-	Access   *AccessEnd `json:"access,omitempty"`
-	ClientId *string    `json:"client_id,omitempty"`
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
+	AppName  *string `json:"app_name,omitempty"`
+	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -8935,6 +8989,9 @@ type SignedInDevice struct {
 
 	// Stopped True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list.
 	Stopped *bool `json:"stopped,omitempty"`
+
+	// WithoutAgentAt When the user stated that no AI agent or model is behind this device; absent while they haven't.
+	WithoutAgentAt *Time `json:"without_agent_at,omitempty"`
 }
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
@@ -9352,6 +9409,9 @@ type UpstreamBeginResponse struct {
 	Url string `json:"url"`
 }
 
+// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+type Use string
+
 // Watch defines model for Watch.
 type Watch struct {
 	// App The registered app (app_…) whose chain owns the watch; absent for kelso's own clients.
@@ -9544,6 +9604,9 @@ type WellKnown struct {
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 }
 
+// WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+type WithoutAgent = bool
+
 // WorkSession defines model for WorkSession.
 type WorkSession struct {
 	ClosedAt  *Time     `json:"closed_at,omitempty"`
@@ -9610,6 +9673,12 @@ type WorkspacePermissions struct {
 
 	// Shortcut The shortcut they match, or "custom".
 	Shortcut string `json:"shortcut"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write Permission `json:"write"`
@@ -10490,6 +10559,12 @@ type CheckAppReturnParams struct {
 
 // AddMyAppRuleParams defines parameters for AddMyAppRule.
 type AddMyAppRuleParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// StateDeviceWithoutAgentParams defines parameters for StateDeviceWithoutAgent.
+type StateDeviceWithoutAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }

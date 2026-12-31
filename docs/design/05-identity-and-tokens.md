@@ -23,6 +23,41 @@ OIDC provider. Everything after sign-in is kelso tokens.
 Every principal has an opaque id (`usr_…`, `dev_…`, `agt_…`, `app_…`, `svc_…`, `brk_…`; 128-bit random, base32)
 and a `workspace_id`.
 
+### The use of a caller
+
+Some services let AI agents in by another way than other programs. So kelso has to know what a call is **for**, which isn't
+the same as who calls. It can't see whether a model stands behind a program that holds a token, so it goes by what is
+certain or what somebody stated, and **what it doesn't know counts as an agent's**.
+
+| Caller | Use |
+|---|---|
+| an agent, or any token with an agent in its chain | an agent's, always |
+| any token for `/mcp` | an agent's, always |
+| the CLI and other programs of a person, signed in as a device | an agent's, until its person states otherwise |
+| a registered app | an agent's, until an admin states otherwise |
+| a person in kelso's own pages (web session) | without an agent |
+
+- **The statement** is "no AI agent or model is behind it". An admin makes it for an app (`without_agent`), and a person for
+  a device of their own, for example one that only runs a nightly script. Each takes a step-up. A device or an app can't
+  state it of itself, and nobody can state it of an agent.
+- **It holds for what the app or device does itself.** Agents that an app mints, or that work under a device, stay agents.
+- **It is shown with the time and who made it,** on the app's page and on Devices, and the audit log records it
+  (`app.registered`, `app.changed`, `device.use_stated`). Taking it back needs no step-up and holds from the next request.
+- **How long it lasts.** At a device it belongs to that one sign-in: whoever signs in again, on the same machine too, states it
+  again. A machine that goes to somebody else is signed out first. At an app it belongs to the registration: it stays when
+  people connect the app again, when somebody else does, and when the admin who made it leaves or loses the role.
+- **It doesn't stand beside `automation: automated`,** which says that a model may read under the app's token
+  ([23](23-events-and-watches.md#taint-who-read-what)). `interactive` alone isn't the statement: such an app may still pass
+  what it reads to a model of its own. The database refuses the two together, and an app counts as without an agent only while
+  its automation is `interactive`.
+- **An approval doesn't change the use.** What an agent wrote stays an agent's after a person's yes.
+- **kelso can't check it.** If an app says "no agent" and gives what it reads to a model, or if an agent runs commands with a
+  device that its person stated to be without one, kelso doesn't notice. The pages say so where the statement is made.
+
+`GET /v1/me` says the use of the caller. **Not built yet:** nothing is decided by the use so far. What a service demands for
+which use, and the refusal of a call without a permitted way, come next, and so does the use in the log entry of each call. An app
+that manages workspaces ([37](37-managed-workspaces.md)) can't carry the statement yet, so its calls count as an agent's.
+
 ## Human authentication
 
 - **Passkeys are the default and the only built-in factor.** Confirmations can instead use a fresh upstream sign-in,
@@ -431,7 +466,8 @@ last sign-in or refresh (written at most once a minute per principal). `POST /v1
 every family the device or agent holds with their subtrees; a device's agents are removed with it. Both answer a web
 session or the user's top level (`kelso login --admin`), never an ordinary device or agent token: the list shows
 where the user's tokens are, and signing other devices out is account management. Revoking is narrowing, so no
-step-up. A device signs itself out through `/oauth2/revoke`: revoking its own sign-in family (the root family whose
+step-up. An app acts as its user, and yet `GET` and `DELETE /v1/agents` give it only the agents that it registered itself for
+that user; the list of the user names the app that registered an agent. A device signs itself out through `/oauth2/revoke`: revoking its own sign-in family (the root family whose
 principal is the device: `kelso logout`, `kelso profile remove`) does what this endpoint does for that device, its
 agents included, and audits `device.signed_out`; revoking a child family (a child profile's, an agent's, a `/mcp`
 one) or a top-level session's (whose principal is the user) leaves the device signed in. An agent signs itself out
@@ -863,8 +899,9 @@ but not reset them: whoever redeems the code acts for that person, also on their
 **Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll of events and
 for an approval when it runs; watches, file links, approvals and streams know the access they came from; streams and long
 polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
-each time; a file link needs its access; the check before each signed order, and of an approved call's kept result.
-**Not built yet:** live rights for watches and sources, and the reset's number.
+each time; a file link needs its access; the check before each signed order, and of an approved call's kept result; a watch
+has the rights of its access of now, follows [the policy's version](#the-policys-version), and goes to another access when
+its own ends. **Not built yet:** the reset's number.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
@@ -936,7 +973,7 @@ answer says that the rest wasn't sent, and why. A rule that now asks stops the c
 | the result of an approved call | each answer that has it: the reader still sees the connection, the access that reads covers the call by its own roles, scopes and limits of now, and the policy allows it with the approval it had, on the connection as it is now. That holds as well for a person who reads on their own device what their agent's call brought: it is their content, so the agent's access isn't asked, and its end hides nothing from them. The separate reads that filled a write's answer have to be allowed outright, as when it ran: nobody approved them. Else a read is refused, and a write says how it ended, and for a raw request how the service answered (its HTTP status, or that it reported errors), without the content. What the session has read since doesn't count. A check without an answer hands nothing out, and the error says to wait again. An ended access gets nothing |
 | an event stream, a long poll of events | 15 seconds, counted for prepared events from before they were read from the queue: what is older by the time it would go out is prepared again. An event whose sending has begun is finished. The policy's version comes from the database and not from a cache. When the access ends or the person is disabled: at once with the message about it, after at most 15 seconds if that is lost |
 | an MCP stream | the same for the access. It says only that the list of tools changed, and every call is decided anew. The list follows narrowed rights after at most 15 seconds, and another change whose message was lost after at most 30, plus the time to build it |
-| a watch | its next round, about every 15 seconds; later under load. Until rights are live for watches, that holds for an access that was revoked or is past its fixed end, for a lost `events:watch` and for a changed policy document. What it still finds isn't delivered, because delivery has its own check |
+| a watch | its next round, about every 15 seconds; later under load. What it still finds isn't delivered, because delivery has its own check |
 | a source shared by several watches | the ended watch leaves it in that round. Others of the same person go on |
 | a source at a broker that is offline | the broker may go on asking the service until the source runs out, 24 hours at most. Nothing of it is delivered |
 | a file link | the next fetch. A transfer that runs may go on for 10 minutes |

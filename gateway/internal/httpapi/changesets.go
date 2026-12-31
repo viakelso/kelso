@@ -66,7 +66,7 @@ func isAdmin(p core.Principal) bool {
 // and never open or extend setup mode (30 Never in setup).
 func ownSession(p core.Principal) bool {
 	root := p.Root()
-	if root.Kind() != ids.KindUser {
+	if root.Kind() != ids.KindUser || p.App != "" { // an app acts with the person's own principal
 		return false
 	}
 	switch {

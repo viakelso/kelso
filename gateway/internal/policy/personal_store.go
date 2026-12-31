@@ -29,6 +29,9 @@ type PersonalPolicyView struct {
 	Version    int
 	ETag       string
 	Kept       *KeptView // nil: it follows the workspace
+	// Reach is how far the connection's permissions reach now: the entry's values, the workspace's where it has none, an
+	// admin's own for the connection and what it keeps. Empty without a policy.
+	Reach core.PermissionReach
 }
 
 // KeptView is what a loosening by somebody else left with a personal connection (kept.go): since when, what it keeps, and
@@ -114,16 +117,43 @@ func confirmUpstream(ctx context.Context, q *store.Queries, wsp core.WorkspaceID
 	return up, nil
 }
 
+// decidingBeside is a digest of what decides beside the document: the owners' entries, and whether the workspace confirms through
+// its sign-in provider, which it returns too.
+func decidingBeside(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, entries personalEntries) (digest [32]byte, upstream bool, err error) {
+	if upstream, err = confirmUpstream(ctx, q, wsp); err != nil {
+		return digest, false, err
+	}
+	digest = entries.digest
+	if upstream {
+		digest[0] ^= 1 // a different key for the same entries in the other method
+	}
+	return digest, upstream, nil
+}
+
+// DecidingVersion is a hash of all that decides now: the document with hash document, the owners' entries and the way of
+// confirming. The document's own hash stays the same when an owner changes theirs.
+func (s *Store) DecidingVersion(ctx context.Context, wsp core.WorkspaceID, document []byte) ([]byte, error) {
+	var digest [32]byte
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		entries, err := s.personalEntries(ctx, q, wsp)
+		if err != nil {
+			return err
+		}
+		digest, _, err = decidingBeside(ctx, q, wsp, entries)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	v := sha256.Sum256(slices.Concat(digest[:], document))
+	return v[:], nil
+}
+
 // effective is base with what the workspace adds to it at decision time: the owners' entries of its personal
 // connections (WithPersonal), and top_direct made inert in the upstream confirmation method. It keeps base's hash.
 func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, base *Policy, entries personalEntries) (*Policy, error) {
-	upstream, err := confirmUpstream(ctx, q, wsp)
+	digest, upstream, err := decidingBeside(ctx, q, wsp, entries)
 	if err != nil {
 		return nil, err
-	}
-	digest := entries.digest
-	if upstream {
-		digest[0] ^= 1 // a different key for the same entries in the other method
 	}
 	key := effKey{wsp, base.Hash()}
 	s.mu.Lock()
@@ -552,10 +582,31 @@ func (s *Store) PersonalPolicy(ctx context.Context, p core.Principal, con core.C
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		v, err = entryView(con, rows)
+		if v, err = entryView(con, rows); err != nil {
+			return err
+		}
+		act, found, err := activeRow(ctx, q, p.Workspace)
+		if err != nil || !found {
+			return err
+		}
+		base, err := s.compiled(act)
+		if err != nil {
+			return err
+		}
+		cons, err := s.personalConnections(ctx, q, p.Workspace)
+		v.Reach = reachOnPersonal(base.doc, cons, con)
 		return err
 	})
 	return v, err
+}
+
+// reachOnPersonal is how far the permissions reach on personal connection con of cons.
+func reachOnPersonal(doc *Document, cons []PersonalConnection, con core.ConnectionID) core.PermissionReach {
+	i := slices.IndexFunc(cons, func(c PersonalConnection) bool { return c.ID == con })
+	if i < 0 {
+		return core.PermissionReach{}
+	}
+	return documentPermissions(mergePersonal(doc, cons[i:i+1])).reach(cons[i].Label)
 }
 
 // errPersonalStepUp is SetPersonalPolicy's signal that the entry widens and the step-up wasn't verified yet.
@@ -815,6 +866,7 @@ func (s *Store) setPersonal(ctx context.Context, p core.Principal, con core.Conn
 		if v, err = entryView(con, []store.ConnectionPolicy{row}); err != nil {
 			return err
 		}
+		v.Reach = reachOnPersonal(base.doc, []PersonalConnection{after}, con)
 		event := audit.EventConnectionPolicyChanged
 		if edit.follow {
 			event = audit.EventConnectionFollowsWorkspace

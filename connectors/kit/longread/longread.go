@@ -88,6 +88,8 @@ type Reader[S any] struct {
 	Place Place
 	// Option is an input of the op that a later read from resume keeps, "" for none.
 	Option string
+	// OptionName is that input's name, for the approver.
+	OptionName string
 	// Always returns the gaps every page names, also an empty one.
 	Always func(Window) []Gap
 	// Begin returns the position a read starts at.
@@ -165,6 +167,23 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 }
 
 func resumeOf(op string, p Place) []string { return []string{"long read", op, p.Type, p.ID} }
+
+// Preview tells the approver what a read gives out: everything in the place since a time. It sends nothing.
+func Preview[S any](ctx kit.Ctx, in Input, r Reader[S]) (kit.Preview, error) {
+	in.Cursor = "" // a later page: since and resume are the read's own
+	pos, err := start(ctx, in, r)
+	if err != nil {
+		return kit.Preview{}, err
+	}
+	since := pos.Since.UTC().Format(time.RFC3339)
+	names := map[string]string{"place": r.Place.Type + " " + r.Place.ID, "since": since}
+	text := "Reads everything written in " + names["place"] + " since " + since
+	if r.OptionName != "" && pos.Option != "" {
+		names[r.OptionName] = pos.Option
+		text += ", with " + r.OptionName + " " + pos.Option
+	}
+	return kit.Preview{Text: text + ". kelso doesn't know how much that is.", Names: names}, nil
+}
 
 // start returns the position a page begins at: the cursor's, or the first of a new read.
 func start[S any](ctx kit.Ctx, in Input, r Reader[S]) (position, error) {

@@ -315,7 +315,7 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
 /** workspacePermissions is what the connector list says of the settings: the workspace's own, no connection's. */
 export function workspacePermissions(pw: PermWorld): Schemas["WorkspacePermissions"] {
   const s = pw.settings;
-  return { ...fourOf(s), marked: s.marked ?? "own_choice", shortcut: shortcutOf(fourOf(s), s.confirm_by, reachOf(s)), ...(s.confirm_by ? { confirm_by: s.confirm_by } : {}) };
+  return { ...fourOf(s), ...reachOf(s), shortcut: shortcutOf(fourOf(s), s.confirm_by, reachOf(s)), ...(s.confirm_by ? { confirm_by: s.confirm_by } : {}) };
 }
 
 /** permissionRoutes registers the settings' routes. cons lists the connections with their ops; rules the active

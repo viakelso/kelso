@@ -273,7 +273,11 @@ func poolRun(ctx context.Context, dir string, opts options) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go serveControl(ctx, ln, func(req controlRequest) controlResponse { return h.dispatch(ctx, req) })
+	controlDone := make(chan struct{})
+	go func() {
+		defer close(controlDone)
+		serveControl(ctx, ln, func(req controlRequest) controlResponse { return h.dispatch(ctx, req) })
+	}()
 	if opts.poolStarted != nil {
 		opts.poolStarted(h)
 	}
@@ -281,6 +285,8 @@ func poolRun(ctx context.Context, dir string, opts options) error {
 	err = h.pool.Run(ctx)
 	_ = ln.Close() // before the lock is free: whoever takes it next must not find a pool that answers
 	if !errors.Is(err, pool.ErrStuck) {
+		cancel()
+		<-controlDone // a command may write the config
 		h.close()
 	}
 	return err

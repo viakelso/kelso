@@ -1667,6 +1667,10 @@
             "type": "boolean",
             "description": "on a read: its calls are background work. At the broker they take at most half of their rate group and of the connection's own rate, and never the part reserved for calls. Beside them, polls may run later, up to their cap."
           },
+          "long_read": {
+            "type": "boolean",
+            "description": "on a background read: it reads everything written in a place since a time, page by page. Where it needs an approval, one holds for all its pages."
+          },
           "bind": {
             "type": "array",
             "items": {

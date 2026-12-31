@@ -146,10 +146,26 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   is a new consent too. No consent is a token that an app's request entered, one that was being checked when the
   withdrawal came, or an [old entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the
   gateway sends again. *Built.*
+- **Whoever runs the host can end a withdrawal by entering a token there.** Somebody who may enter a token may manage
+  the connection, so the broker takes it for a consent. In a managed workspace no token comes through the gateway:
+  there it is always the operator of the host, not the person who withdrew. The change log on the host shows it. A
+  token that is nobody's consent, because the list names no product, is stored, and the command says that a withdrawal
+  goes on.
+- **In a managed workspace a withdrawal doesn't depend on the product's name.** There is one consumer. So where a
+  credential doesn't say whose it is, as a pasted token doesn't, any product's withdrawal refuses its use, also when
+  the host's list names another product since. A new token ends all of them. The workspace has no consent there that
+  could be withdrawn, and the command refuses it.
 - **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
   have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
   refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
-  comes with [step 5](#order-of-work). **Until then, restoring an old copy brings an old consent back.**
+  comes with [step 5](#order-of-work). **Until then, restoring an old copy brings an old consent back,** unless the
+  operator repeats the withdrawal: the command that made it prints the one to run again.
+- **The operator lists and withdraws entries on the broker's host.** *Built:* `kelso-broker consent list` shows each
+  credential's entries with their state, and `consent withdraw --connection <id> (--product <id> | --workspace)`
+  withdraws one consumer's, up to the newest number given so far or the one in `--up-to`. That includes sign-ins and
+  tokens under way. It works for a credential that doesn't open too, stands in the change log, and isn't open to the
+  gateway. What the last active entry's withdrawal ends, and erasing what came with it, are step 5: until then the
+  credential stays, and the check refuses its use. In a broker pool both commands work on one workspace's store.
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
@@ -225,7 +241,8 @@ whether the broker is [hosted](#standalone-or-hosted). An app stands in it once.
 
 **A product's id stays for good; its name may change.** Consents name the id: under another one the product is another
 consumer, and its own people can't sign in again on their connections. `host-list apply` warns of that, and says how
-many sign-ins it concerns. The list belongs to one broker, so a host with several applies it on each.
+many sign-ins it concerns. A withdrawal names the id too, so it stops holding for an app that leaves the product: the
+command counts those as well. The list belongs to one broker, so a host with several applies it on each.
 
 An app that the list doesn't name is recorded without a consent. It is another consumer than anybody who has one, so its
 sign-in on their credential is refused like a listed app's. Only a gateway that doesn't say who begins, because it is
@@ -681,18 +698,18 @@ For the first version:
 2. The decision and the mode (*both built*), and the consumer in every grant and source
    (*built*).
 3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
-   on one without any, and the check at every way out with its refusal. It treats no service's uses as bound to an app
-   yet. That isn't turned on for any service before a withdrawal is remembered outside the broker's store (step 5):
-   otherwise a restore would permit again what was withdrawn. Nor before an operator can see the entries on the
-   broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded. Nor before a
-   [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker,
-   so that one the gateway held back is no consent after a withdrawal. Kept items from before the consumer was
-   recorded name nobody and are not carried over: an unknown consumer may be refused, and then such an item is no
-   longer renewed. Two more things are needed before that: a token that an app's request entered must not count as the
-   workspace's consent, which today only its record leaves out and not the decision; and old rows of sealed entries
-   need an end that lets none of them be used again, because a gateway can add rows without limit. Before products get
-   MCP connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools of a
-   connection that a product signed in to.
+   on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
+   entries, in a pool for each store. It treats no service's uses as bound to an app yet. That isn't turned on for any
+   service before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
+   again what was withdrawn. Nor before a [sealed
+   entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
+   one the gateway held back is no consent after a withdrawal. Kept items from before the consumer was recorded name
+   nobody and are not carried over: an unknown consumer may be refused, and then such an item is no longer renewed.
+   Two more things are needed before that: a token that an app's request entered must not count as the workspace's
+   consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
+   that lets none of them be used again, because a gateway can add rows without limit. Before products get MCP
+   connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools of a connection
+   that a product signed in to.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

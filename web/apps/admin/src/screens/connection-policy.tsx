@@ -183,7 +183,12 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
   const name = (s: Shortcut | undefined) => (s ? t.shortcut[s] : "Follow the workspace");
   // The stored entry keeps the shortcut's word, which sets the four permissions alone; how far they reach goes beside it. An
   // entry from before that names the word only: it stays so until its owner opens the rest.
-  const held = next === "full-access" && base.entry.shortcut === next ? reachFields.filter((f) => base.entry[f] !== fullReach[f]) : [];
+  // What counts is what holds for the connection: the workspace's value where the entry names none, and an admin's cap.
+  const now = next && base.entry.shortcut === next ? base.entry.reach : undefined;
+  const shut = now && next === "full-access" ? reachFields.filter((f) => now[f] !== fullReach[f]) : [];
+  const held = shut.filter((f) => base.entry[f] !== fullReach[f]);
+  const capped = shut.filter((f) => base.entry[f] === fullReach[f]);
+  const further = now && next !== "full-access" ? reachFields.filter((f) => now[f] !== strictReach[f]) : [];
   const save = useAction(async (rest: boolean) => {
     setDone(false);
     const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions };
@@ -241,6 +246,8 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
               </Button>
             </div>
           ) : null}
+          {capped.length ? <p className="text-sm text-muted-foreground" data-testid="held-back-here">{t.heldBackHere(capped)}</p> : null}
+          {next && further.length ? <p className="text-sm text-muted-foreground" data-testid="reaches-further">{t.reachesFurther(t.shortcut[next], further)}</p> : null}
           <div className="flex flex-col gap-1.5">
             <h3 className="text-sm font-medium">Your rules for this connection</h3>
             {rules.length ? (

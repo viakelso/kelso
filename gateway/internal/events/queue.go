@@ -106,12 +106,22 @@ type QueueKeys interface {
 	Current(ctx context.Context, wsp core.WorkspaceID, p keywrap.Purpose) (keys.Key, error)
 }
 
-// DeliveryPolicy answers, at delivery time, whether a principal may receive events of a source: whether it may
-// run the source's read op on the source's connection with its target (23 Who sees what). It is provided with the
-// watches, which build the read op's descriptor; it may cache per policy version. An error fails the read (nothing is
-// delivered and nothing is dropped).
+// Verdict is what becomes of an event at delivery.
+type Verdict int
+
+// Verdicts. The zero value gives nothing out and loses nothing.
+const (
+	Hold   Verdict = iota // the policy says no for now: it stays queued, and goes to a reader that may have it later
+	Allow                 // it goes to the reader
+	Refuse                // no watch of the subscription is left on its source, or the consent for it is gone: it is dropped
+)
+
+// DeliveryPolicy answers, at delivery time, whether a principal may receive a subscription's events of a source: whether the
+// subscription's watches on it may run, and the principal may run the source's read op on the source's connection with its
+// target (23 Who sees what). It is provided with the watches, which build the read op's descriptor; it may cache per policy
+// version. An error fails the read (nothing is delivered and nothing is dropped).
 type DeliveryPolicy interface {
-	Deliverable(ctx context.Context, p core.Principal, src core.SourceID) (bool, error)
+	Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error)
 }
 
 // QueueLimits overrides the defaults above; zero fields keep them. SubscriptionsPerOwner and SubscriptionsPerWorkspace
@@ -151,6 +161,9 @@ type QueueConfig struct {
 	// Queued, optional: told the workspace of events once they are queued. The workspace may hold too many now, which only
 	// Sweep looks after. It must not block.
 	Queued func(core.WorkspaceID)
+	// Reader, optional: told the workspace when another access than before read a subscription. A watch may wait for it
+	// (Watches.Round). It must not block.
+	Reader func(core.WorkspaceID)
 	// Access answers a reader as its credentials stand now, or refuses it once they ended: an open stream and a waiting
 	// long-poll ask it again (reader.go), and so does whoever uses WatchAccess. Without it no stream opens and no poll waits.
 	Access func(ctx context.Context, p core.Principal) (core.Principal, error)

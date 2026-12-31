@@ -74,6 +74,14 @@ func lostText(lost []state.LostApps, unread int, err error) string {
 	}
 	var b strings.Builder
 	for _, p := range lost {
+		if p.Withdrawn > 0 {
+			fmt.Fprintf(&b, "\nWARNING: %s belonged to product %s, whose consent is withdrawn for %d credential(s). The withdrawal "+
+				"names the product, so it doesn't stand against them under another one. If they belong to another product now, withdraw that one's consent "+
+				"too: kelso-broker consent list shows where.", strings.Join(p.Apps, ", "), p.Product, p.Withdrawn)
+		}
+		if p.SignIns == 0 {
+			continue
+		}
 		fmt.Fprintf(&b, "\nWARNING: %s belonged to product %s, which %d stored sign-in(s) were made for. On those connections "+
 			"nobody can sign in again through it. If you meant to rename the product, keep its id and change its name.",
 			strings.Join(p.Apps, ", "), p.Product, p.SignIns)

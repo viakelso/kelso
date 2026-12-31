@@ -19,7 +19,8 @@ type ManagedStandings interface {
 	Standing(ctx context.Context, wsp WorkspaceID) Standing
 }
 
-// Standing is the identity side's part of the live check, all of one moment. The zero value is a workspace no app runs.
+// Standing is the identity side's part of the live check, all of one moment. The zero value is a workspace no app runs. While
+// such a one is being deleted it has Refusal, ComesBack and Deleting, and nothing else.
 type Standing struct {
 	App AppID // the managing app; "" for none
 	// Refusal is why nothing may be used now, by the app's stop or the workspace's state, or check_unavailable.
@@ -60,8 +61,12 @@ type ManagedSide struct {
 	NoToken bool   // kelso's own work: there is no key and no user to ask about
 }
 
-// agrees reports that both sides name the same app and are of the same history.
+// agrees reports that both sides name the same app and are of the same history, or that neither names one in a workspace that
+// is being deleted.
 func (s Standing) agrees(w ManagedSide) bool {
+	if s.App == "" && s.Deleting {
+		return w.App == ""
+	}
 	return s.App != "" && s.App == w.App && s.History != "" && s.History == w.History
 }
 
@@ -110,7 +115,7 @@ func (s Standing) Check(w ManagedSide) (revoked bool, refusal *kelso.Error) {
 		return false, s.Refusal
 	case !agree:
 		return false, CheckUnavailable(nil)
-	case !w.NoToken && !slices.Contains(s.ActKids, w.Kid):
+	case s.App != "" && !w.NoToken && !slices.Contains(s.ActKids, w.Kid):
 		return true, nil
 	case s.Refusal != nil:
 		return false, s.Refusal

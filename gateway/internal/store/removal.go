@@ -136,6 +136,16 @@ func (s *Store) WorkspaceTablesLeft(ctx context.Context, wsp ids.WorkspaceID) (l
 // RemovalStep is a step of a deletion that its record keeps the time of.
 type RemovalStep string
 
+// The steps before a deletion's end begins (StepRemoval), in their order, and that of a restore.
+const (
+	StepStopped  RemovalStep = "stopped"  // tokens, sign-ins and approvals have ended
+	StepSettled  RemovalStep = "settled"  // no call runs any more, or the open ones were named; the connections are stopped
+	StepDrafts   RemovalStep = "drafts"   // what kelso kept at services is ended, or given up and named
+	StepReopened RemovalStep = "reopened" // the workspace side is open again too
+
+	stepOperators RemovalStep = "operators" // the operator ordered it too, after the app
+)
+
 // The steps, in their order. The database refuses one whose predecessor isn't recorded; only StepCredentials may be missing.
 const (
 	StepCredentials RemovalStep = "credentials_destroyed" // every broker confirmed it
@@ -153,19 +163,147 @@ type RemovalNote struct {
 	// Of StepLogKept: the last checkpoint, a signed note, and the public keys it is checked with, a JSON list.
 	Checkpoint *string         `json:"checkpoint,omitempty"`
 	Keys       json.RawMessage `json:"keys,omitempty"`
-	// Entry is for the audit log of the workspace Home, and is written once, together with the step.
-	Home  ids.WorkspaceID `json:"-"`
-	Entry json.RawMessage `json:"-"`
+	// HomeEntry is written once, together with the step.
+	HomeEntry `json:"-"`
 }
 
-// BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good.
-func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_begin($1, $2, $3, $4, $5)`, gen, grace, logStays, askedBy)
+// HomeEntry is an entry for the audit log of the workspace Home, which is written together with a change. The zero value is none.
+type HomeEntry struct {
+	Home  ids.WorkspaceID
+	Entry json.RawMessage
 }
 
-// UndoRemoval lifts BeginRemoval, under a higher gen.
-func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_undo($1, $2)`, gen)
+func (e HomeEntry) write(ctx context.Context, tx pgx.Tx) error {
+	if e.Entry == nil {
+		return nil
+	}
+	_, err := identitydb.New(tx).EnqueueAuditEntry(ctx, string(e.Home), e.Entry, nil, time.Now().UTC())
+	return err
+}
+
+// BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good. Called
+// again for the same gen it can only end the grace period sooner, and for the app that runs the workspace only while the
+// deletion is its own.
+func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string, e HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT kelso_removal_begin($1, $2, $3, $4, $5)`, string(wsp), gen, grace, logStays, askedBy); err != nil {
+			return err
+		}
+		// Read under the lock, which every change of the record needs.
+		if r, err := identitydb.New(tx).RemovalStanding(ctx, string(wsp)); err != nil {
+			return err
+		} else if askedBy == r.AppID && r.ByOperator {
+			return ErrOperatorsDeletion
+		}
+		return e.write(ctx, tx) // a new row, so nobody waits for it while this has the lock alone
+	})
+}
+
+// MarkDeleting sets a managed workspace to "deleting", as its record says. With byOperator an app's deletion becomes the
+// operator's, and takenOver is written when this call made it so.
+func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen int64, byOperator bool, takenOver HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		now, err := q.RemovalStanding(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if now.State != "closed" || now.Generation != gen {
+			return errors.New("the deletion was taken back meanwhile")
+		}
+		if now.AppID == "" {
+			return nil
+		}
+		if byOperator && !now.ByOperator {
+			var first bool // two operators can order it at once
+			if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(stepOperators)).Scan(&first); err != nil {
+				return err
+			}
+			if first {
+				if err := takenOver.write(ctx, tx); err != nil {
+					return err
+				}
+			}
+		}
+		// A store of the workspace at a broker pool is marked here, in this transaction: from "deleting" on it takes no
+		// credential any more (37 Destroying a credential). No pool can be used yet.
+		_, err = q.ManagedDeleting(ctx, string(wsp), gen)
+		return err
+	})
+}
+
+// EndSignIns ends every sign-in to the workspace, only while that is closed for the deletion gen: a restored one keeps its own.
+func (i *Identity) EndSignIns(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		if is, err := q.RemovalClosedAt(ctx, string(wsp), gen); err != nil {
+			return err
+		} else if !is {
+			return errors.New("the workspace isn't closed for this deletion")
+		}
+		_, err := q.EndWorkspaceGrants(ctx, time.Now(), string(wsp))
+		return err
+	})
+}
+
+// MarkRestored gives a managed workspace the state back that it had before its deletion, only while it is restored under gen.
+func (i *Identity) MarkRestored(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		_, err := q.ManagedRestored(ctx, string(wsp), gen)
+		return err
+	})
+}
+
+// ErrOperatorsDeletion is that an app may neither restore what the operator deleted nor end its grace period.
+var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
+
+// UndoRemoval lifts BeginRemoval, under the next gen. With asApp it doesn't when the operator ordered the deletion too, up to
+// this moment.
+func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, asApp bool, e HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT kelso_removal_undo($1, $2)`, string(wsp), gen); err != nil {
+			return err
+		}
+		if asApp {
+			// Read under the lock, which every change of the record needs. A part of the deletion that rules a restore out has its
+			// check here too, such as a store at a broker pool that was handed over for its removal.
+			operators, err := identitydb.New(tx).RestoredFromOperator(ctx, &gen, string(wsp))
+			if err != nil {
+				return err
+			}
+			if operators {
+				return ErrOperatorsDeletion
+			}
+		}
+		return e.write(ctx, tx)
+	})
+}
+
+// RemovalStanding is what beginning a deletion or restoring a workspace starts from.
+type RemovalStanding = identitydb.RemovalStandingRow
+
+// Removing returns how the workspace stands now.
+func (i *Identity) Removing(ctx context.Context, wsp ids.WorkspaceID) (r RemovalStanding, err error) {
+	err = i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		r, err = q.RemovalStanding(ctx, string(wsp))
+		return err
+	})
+	return r, err
+}
+
+// StepRemoval records, once, that one of the steps before StepFinal is done.
+func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep) error {
+	return i.removal(ctx, wsp, `SELECT kelso_removal_step($1, $2, $3)`, gen, string(step))
 }
 
 // SealRemoval ends all writing for the workspace on the identity side for good.
@@ -173,7 +311,7 @@ func (i *Identity) SealRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 	return i.removal(ctx, wsp, `SELECT kelso_removal_seal($1, $2)`, gen)
 }
 
-// Removals returns the deletions that aren't finished, oldest first.
+// Removals returns the deletions, and the restores, that aren't finished, oldest first.
 func (i *Identity) Removals(ctx context.Context) (out []Removal, err error) {
 	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
 		out, err = q.ListWorkspaceRemovals(ctx)
@@ -182,7 +320,7 @@ func (i *Identity) Removals(ctx context.Context) (out []Removal, err error) {
 	return out, err
 }
 
-// Removal is a deletion that has begun. Now is the database's time, by which the others count.
+// Removal is a deletion that has begun, or a restore when its State is "open". Now is the database's time, by which the others count.
 type Removal = identitydb.ListWorkspaceRemovalsRow
 
 // Keyless returns those of wsps whose keys a deletion destroyed.
@@ -212,11 +350,10 @@ func (i *Identity) NoteRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 		if err := tx.QueryRow(ctx, `SELECT kelso_removal_note($1, $2, $3, $4)`, string(wsp), gen, string(n.Step), detail).Scan(&now); err != nil {
 			return err
 		}
-		if !now || n.Entry == nil {
+		if !now {
 			return nil
 		}
-		_, err := identitydb.New(tx).EnqueueAuditEntry(ctx, string(n.Home), n.Entry, nil, time.Now().UTC())
-		return err
+		return n.write(ctx, tx)
 	})
 }
 

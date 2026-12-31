@@ -91,6 +91,8 @@ export class TeamWorld {
   inviteTtl: number | undefined;
   /** Joining needs a link to the workspace's provider (its confirmation method is upstream). */
   idpRequired = false;
+  /** An admin set tool_definitions: pinned for the member's connection. */
+  pinned = false;
   /** Registrations and provider round trips begun from an invite, by challenge id or state. */
   registering = new Map<string, { token: string; name: string }>();
   linking = new Map<string, { token: string; name: string; jkt: string; returnTo: string }>();
@@ -359,7 +361,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
   };
   const meOf = (id: string, sid: string): S["Me"] => {
     const u = tw.users.get(id)!;
-    return { workspace: mockWorkspace, principal: id, kind: "user", display_name: u.display_name, level: "top", scopes: tw.scopes(id), roles: u.roles, session: "wss_" + sid.slice(0, 26), session_expires_at: iso(Date.now() + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3) };
+    return { workspace: mockWorkspace, principal: id, kind: "user", display_name: u.display_name, level: "top", scopes: tw.scopes(id), roles: u.roles, use: "without_agent", session: "wss_" + sid.slice(0, 26), session_expires_at: iso(Date.now() + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3) };
   };
   const signedIn = (id: string, sid: string) =>
     new Response(JSON.stringify(meOf(id, sid)), { status: 200, headers: { "Content-Type": "application/json", "Set-Cookie": `__Host-kelso_session=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` } });
@@ -463,7 +465,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return p;
   };
   const policyView = (p: { entry: S["PersonalPolicy"]; version: number }, x?: S["Connection"]) =>
-    new Response(JSON.stringify({ ...p.entry, ...(x && (x.keeps_settings_since || tw.loosened.has(x.id)) ? { kept: { since: x.keeps_settings_since ?? iso(Date.now()), kept: x.keeps_settings_since ? keptNotice.kept : [], loosened: tw.loosened.has(x.id) ? keptNotice.loosened : [] } } : {}), etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
+    new Response(JSON.stringify({ ...p.entry, reach: { marked: p.entry.marked ?? "own_choice", unknown: p.entry.unknown ?? "deny", tool_definitions: tw.pinned ? "pinned" : (p.entry.tool_definitions ?? "pinned") }, ...(x && (x.keeps_settings_since || tw.loosened.has(x.id)) ? { kept: { since: x.keeps_settings_since ?? iso(Date.now()), kept: x.keeps_settings_since ? keptNotice.kept : [], loosened: tw.loosened.has(x.id) ? keptNotice.loosened : [] } } : {}), etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
   route("GET", "/v1/connections/{connection}/policy", {}, (c) => policyView(personal(c), conn(c)));
   route("POST", "/v1/connections/{connection}/policy/follow", {}, async (c) => {
     const p = personal(c);
@@ -512,7 +514,7 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -520,6 +522,7 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; al
   if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
   if (b.loosened) tw.loosened.add(bobMailID);
+  tw.pinned = !!b.pinned;
   if (b.fullBefore) tw.policies.set(bobMailID, { entry: { shortcut: "full-access", rules: [] }, version: 1 });
   if (b.personal) {
     const gmail = [...d.connections.values()].find((c) => c.connector === "google");

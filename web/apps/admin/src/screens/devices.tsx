@@ -16,6 +16,7 @@ import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { normaliseCode } from "./device";
+import { WithoutAgent } from "./without-agent";
 
 type Item = Schemas["SignedInDevice"];
 
@@ -150,7 +151,7 @@ export function Devices() {
           <ul className="flex flex-col gap-2">
             {agents.map((d) => (
               <li key={d.id}>
-                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} origin={agentOrigin(d.parent, devices)} />
+                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} origin={agentOrigin(d, devices)} />
               </li>
             ))}
           </ul>
@@ -198,7 +199,7 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
             <CardDescription className="flex flex-wrap gap-x-2">
               <Code className="text-xs">{d.id}</Code>
               {d.client_name ? <PlainText escaped={d.client_name} max={64} /> : null}
-              {d.kind === "agent" && origin ? <span>{origin}</span> : null}
+              {d.kind === "agent" && origin ? <PlainText escaped={origin} max={96} /> : null}
             </CardDescription>
           </div>
           <Button size="sm" variant="outline" onClick={onRevoke} aria-label={`${d.kind === "agent" ? "Remove" : "Sign out"} ${d.name}`}>
@@ -234,6 +235,14 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
               "with the sign-in that lent it its access"
             )}
           </dd>
+          {d.kind === "device" ? (
+            <>
+              <dt className="text-muted-foreground">Who is behind it</dt>
+              <dd>
+                <WithoutAgent device={d.id} name={d.name || d.id} statedAt={d.without_agent_at} onDone={onKept} />
+              </dd>
+            </>
+          ) : null}
           {agents ? (
             <>
               <dt className="text-muted-foreground">Agents</dt>

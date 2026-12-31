@@ -453,7 +453,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's passkeys. */
+        /** The caller's passkeys. Only for the person themselves, never for an app or an agent. */
         get: operations["listPasskeys"];
         put?: never;
         /** Register another passkey for the caller (step-up). */
@@ -544,6 +544,34 @@ export interface paths {
          */
         post: operations["revokeSignedInDevice"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/devices/{principal}/without_agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * State that no AI agent or model is behind a signed-in device.
+         * @description For a device that only runs a plain script, for example. Some services let agents in by another way than other
+         *     programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+         *     may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+         *     (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+         *     signs in again is a new one.
+         */
+        put: operations["stateDeviceWithoutAgent"];
+        post?: never;
+        /**
+         * Take back that no AI agent is behind a signed-in device.
+         * @description Takes back stateDeviceWithoutAgent. It holds at once.
+         */
+        delete: operations["withdrawDeviceWithoutAgent"];
         options?: never;
         head?: never;
         patch?: never;
@@ -813,7 +841,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agents registered under the caller's chain. */
+        /** Agents registered under the caller's chain; for an app, those it registered itself. */
         get: operations["listAgents"];
         put?: never;
         /** Register an agent principal and its DPoP key under the calling device (05 Act chains). */
@@ -860,7 +888,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an agent and every family it holds. */
+        /** Revoke an agent and every family it holds. An app may revoke only those it registered itself. */
         delete: operations["deleteAgent"];
         options?: never;
         head?: never;
@@ -3032,7 +3060,7 @@ export interface paths {
          * Change a registration. A widening needs step-up (automated to interactive, a lower floor, more scopes).
          * @description Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
          *     mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-         *     evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+         *     evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
          *     and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
          */
         patch: operations["updateApp"];
@@ -4547,6 +4575,11 @@ export interface components {
             /** @enum {string} */
             via: "web" | "cli";
         };
+        /**
+         * @description What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+         * @enum {string}
+         */
+        Use: "agent" | "without_agent";
         Me: {
             workspace: string;
             principal: string;
@@ -4558,6 +4591,7 @@ export interface components {
             scopes: string[];
             roles: string[];
             chain?: string[];
+            use: components["schemas"]["Use"];
             session?: string;
             account?: components["schemas"]["Account"];
             /** @description A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen at its consent; absent for other tokens. */
@@ -4691,6 +4725,8 @@ export interface components {
             name: string;
             /** @description Agents: the device or user that registered it. */
             parent?: string;
+            /** @description Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped. */
+            app_name?: string;
             client_id?: string;
             /** @description The registered client's display name. Display-escaped. */
             client_name?: string;
@@ -4706,6 +4742,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
+            /** @description When the user stated that no AI agent or model is behind this device; absent while they haven't. */
+            without_agent_at?: components["schemas"]["Time"];
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
             /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
@@ -6041,7 +6079,15 @@ export interface components {
             outward: components["schemas"]["Permission"];
             high_risk: components["schemas"]["Permission"];
             marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             confirm_by?: components["schemas"]["ConfirmBy"];
+        };
+        /** @description How far an allowed category reaches (design 30 How far allow reaches). */
+        PermissionReach: {
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
@@ -6943,6 +6989,11 @@ export interface components {
          * @enum {string}
          */
         AppGrant: "authorization_code" | "refresh_token" | "urn:ietf:params:oauth:grant-type:token-exchange" | "urn:ietf:params:oauth:grant-type:device_code";
+        /**
+         * @description The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+         * @default false
+         */
+        WithoutAgent: boolean;
         AppRegistration: {
             name: string;
             redirect_uris: string[];
@@ -6957,6 +7008,7 @@ export interface components {
             mint_taint_floor?: components["schemas"]["Taint"];
             signed_approval_decisions?: components["schemas"]["SignedApprovalDecisions"];
             approval_max_age?: components["schemas"]["ApprovalMaxAge"];
+            without_agent?: components["schemas"]["WithoutAgent"];
         };
         /**
          * @description The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -6979,6 +7031,7 @@ export interface components {
             status?: "active" | "disabled";
             signed_approval_decisions?: components["schemas"]["SignedApprovalDecisions"];
             approval_max_age?: components["schemas"]["ApprovalMaxAge"];
+            without_agent?: components["schemas"]["WithoutAgent"];
         };
         App: {
             id: string;
@@ -7000,6 +7053,12 @@ export interface components {
             created_at: components["schemas"]["Time"];
             /** @description Who set automation and mint_taint_floor last. */
             changed_by?: string;
+            /** @description An admin stated that no AI agent or model is behind the app. */
+            without_agent?: boolean;
+            /** @description When it was stated. */
+            without_agent_at?: components["schemas"]["Time"];
+            /** @description Who stated it. */
+            without_agent_by?: string;
         };
         ClientApprovalStatement: {
             approval: string;
@@ -7472,6 +7531,8 @@ export interface components {
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
+            /** @description What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps. */
+            reach?: components["schemas"]["PermissionReach"];
             kept?: components["schemas"]["KeptSettings"];
         };
         /** @description What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none. */
@@ -8562,6 +8623,51 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    stateDeviceWithoutAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawDeviceWithoutAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back. */
             204: {
                 headers: {
                     [name: string]: unknown;

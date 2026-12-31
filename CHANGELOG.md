@@ -69,6 +69,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
   A credential that somebody made for one product is then refused to everybody else. If you run kelso for yourself, you
   set nothing.
+- `kelso-broker consent list` shows for whom people agreed to the use of each credential, and `consent withdraw` ends
+  that for one product or for the workspace. The service isn't told and the credential stays. After a restore from an
+  older copy, withdraw again: the command prints how.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
@@ -113,6 +116,11 @@ This will be the first public release. **There is no upgrade path from an instal
   client. Before, the login could be lost.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
   behind gets a new token too. A 401 for another reason doesn't say it.
+- You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
+  --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
+  without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
+  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
+  that let agents in by another way than other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
@@ -165,6 +173,9 @@ This will be the first public release. **There is no upgrade path from an instal
   held back and opens it with one button. Every other shortcut sets the three back to their defaults.
   Settings with the categories of another shortcut and a further reach show as *Custom*, with a line on what goes beyond.
   Page and CLI name the connections that keep their own values when the workspace's change.
+  **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
+  confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
+  `--unknown` too.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -265,6 +276,11 @@ This will be the first public release. **There is no upgrade path from an instal
   in one step.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
+- **Changed:** of its user's agents, an app sees and removes only those it made itself (`GET` and `DELETE /v1/agents`). An
+  agent from before this version counts as made by no app: its person removes it on the Devices page. That page and
+  `GET /v1/me/devices` (`app_name`) say which app made an agent, and the audit log names the app where it made or removed
+  one, or closed its own access or session. `GET /v1/me/passkeys` answers only the person, on the web or from a device, and
+  refuses an app or an agent with `insufficient_scope`.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
   child session (`kelso_session=child`, or none given) with at least the app's taint.
 - A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:
@@ -277,6 +293,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
   release again ([16](docs/design/16-operations.md)).
 - Entries of calls in the audit log say for whom the call was: `consumer`.
+- A watch follows what its sign-in may do now: narrowed rights, an owner who sets their connection to "never", and a changed
+  way of confirming pause it within about 15 seconds, not only a changed policy. When its sign-in ends, another one of the
+  same person and client that reads the subscription takes the watch over instead of leaving it paused.
+  Closing the work session of an agent stops its watches too. Events that wait while the policy pauses a watch are kept, and
+  come when it goes on.
 - Entries of calls, refusals and approvals in the audit log name the access they were made with (`access`), and the entry of a
   new agent says whose it is (`owner`) and who made it (`by`).
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user

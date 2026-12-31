@@ -37,7 +37,7 @@ test("registering an app needs automation, asks for the floor with agents:mint, 
   await expect(page.getByTestId("app-automation-value")).toContainText("Interactive");
   await expect(page.getByTestId("app-floor-value")).toHaveText("base");
   const got = await mockLog();
-  expect(got.stepUps.at(-1)?.summary).toContain("Automation: interactive; Agent taint floor: base");
+  expect(got.stepUps.at(-1)?.summary).toContain("Automation: interactive; Who is behind it: may be an AI agent; Agent taint floor: base");
   log = got.log;
   const reg = JSON.parse(log.find((x) => x.method === "POST" && x.path === "/v1/admin/apps")!.requestBody) as Record<string, unknown>;
   expect(reg).toMatchObject({ name: "Triage bot", automation: "interactive", mint_taint_floor: "base", jwks_url: "https://triage.example/jwks.json" });

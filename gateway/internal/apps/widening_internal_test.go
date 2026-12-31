@@ -28,6 +28,7 @@ type wideningVectors struct {
 			JWKSURL      string   `json:"jwks_url"`
 			Signed       bool     `json:"signed_approval_decisions"`
 			MaxAge       int64    `json:"approval_max_age"` // seconds
+			WithoutAgent bool     `json:"without_agent"`
 		} `json:"old"`
 		Patch struct {
 			Name         *string         `json:"name"`
@@ -42,6 +43,7 @@ type wideningVectors struct {
 			Status       *string         `json:"status"`
 			Signed       *bool           `json:"signed_approval_decisions"`
 			MaxAge       *int64          `json:"approval_max_age"` // seconds; 0 is the default
+			WithoutAgent *bool           `json:"without_agent"`
 		} `json:"patch"`
 		Reasons []string `json:"reasons"`
 		Error   string   `json:"error"`
@@ -66,13 +68,14 @@ func TestWideningVectors(t *testing.T) {
 			old := spec{name: o.Name, redirects: o.RedirectURIs, jwksURL: o.JWKSURL, grants: o.Grants, scopes: o.Scopes,
 				level: core.Level(o.Level), automation: core.AppAutomation(o.Automation), floor: core.Taint(o.Floor),
 				status: o.Status, signed: o.Signed, maxAge: time.Duration(o.MaxAge) * time.Second}
+			old.state(o.WithoutAgent, "usr_a", time.Now())
 			if err := old.check(); err != nil {
 				t.Fatalf("old app: %v", err)
 			}
 			p := c.Patch
 			patch := core.AppPatch{Name: p.Name, RedirectURIs: p.RedirectURIs, JWKS: p.JWKS, JWKSURL: p.JWKSURL,
 				Grants: p.Grants, Scopes: p.Scopes, Level: p.Level, MintTaintFloor: p.Floor, Status: p.Status}
-			patch.SignedApprovalDecisions = p.Signed
+			patch.SignedApprovalDecisions, patch.WithoutAgent = p.Signed, p.WithoutAgent
 			if p.MaxAge != nil {
 				d := time.Duration(*p.MaxAge) * time.Second
 				patch.ApprovalMaxAge = &d
@@ -81,7 +84,7 @@ func TestWideningVectors(t *testing.T) {
 				a := core.AppAutomation(*p.Automation)
 				patch.Automation = &a
 			}
-			s, err := apply(old, patch)
+			s, err := apply(old, patch, "usr_a", time.Now())
 			if c.Error != "" {
 				if err == nil || !strings.Contains(err.Error(), c.Error) {
 					t.Fatalf("apply: %v; want %q", err, c.Error)
@@ -107,7 +110,7 @@ func TestWideningLines(t *testing.T) {
 		automation: core.AutomationInteractive, floor: core.TaintBase, status: StatusActive, jwksURL: "https://board.example/k"}
 	on := true
 	mixed, err := apply(old, core.AppPatch{SignedApprovalDecisions: &on,
-		Scopes: []string{core.ScopeOpsRead, core.ScopeApprovalsDecide, core.ScopeApprovalsReadAll}})
+		Scopes: []string{core.ScopeOpsRead, core.ScopeApprovalsDecide, core.ScopeApprovalsReadAll}}, "usr_a", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +121,7 @@ func TestWideningLines(t *testing.T) {
 		t.Fatalf("lines %q reasons %q", w.Lines, w.Reasons)
 	}
 	off := false
-	narrow, err := apply(mixed, core.AppPatch{SignedApprovalDecisions: &off, Scopes: []string{core.ScopeOpsRead}})
+	narrow, err := apply(mixed, core.AppPatch{SignedApprovalDecisions: &off, Scopes: []string{core.ScopeOpsRead}}, "usr_a", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +129,7 @@ func TestWideningLines(t *testing.T) {
 		t.Fatalf("a narrowing: %+v", w)
 	}
 	floor, age := core.TaintNone, 900*time.Second
-	more, err := apply(old, core.AppPatch{MintTaintFloor: &floor, ApprovalMaxAge: &age})
+	more, err := apply(old, core.AppPatch{MintTaintFloor: &floor, ApprovalMaxAge: &age}, "usr_a", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

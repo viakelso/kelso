@@ -159,6 +159,8 @@ type Principal struct {
 	// Derived says that the token wasn't given out for the user's own calls but exchanged from another one. It is read from
 	// the token's family, whatever the caller says.
 	Derived bool `json:"derived,omitempty"`
+	// WithoutAgent is the statement that no AI agent or model is behind the app or device of the token. Use reads it.
+	WithoutAgent bool `json:"-"`
 	// WebSessionExpiresAt, WebSessionIdle and WebSessionIdleExpiresAt are a web session's absolute expiry, idle timeout
 	// and current idle expiry (GET /v1/me shows them, so a reloaded page or a second tab knows when the session ends).
 	WebSessionExpiresAt     time.Time     `json:"-"`
@@ -184,6 +186,23 @@ func (p Principal) Consumer() string {
 		return grant.ConsumerPrograms
 	}
 	return ""
+}
+
+// Use is what a call is for, as far as kelso knows (05 The use of a caller). It isn't who calls: see Consumer.
+type Use string
+
+// Uses. What kelso doesn't know is an agent's.
+const (
+	UseAgent        Use = "agent"
+	UseWithoutAgent Use = "without_agent"
+)
+
+// Use is the use of p's calls. A person's approval doesn't change it.
+func (p Principal) Use() Use {
+	if p.WebSession != "" || p.WithoutAgent {
+		return UseWithoutAgent
+	}
+	return UseAgent
 }
 
 // HasScope reports whether the principal holds scope s.
@@ -318,6 +337,10 @@ type ConnectionRef struct {
 	// account.kind) and the account isn't a bot, so an unknown kind counts as a person. The permission settings'
 	// "Send as you" applies to them (30 Send as you). In-process only, like AccountKind.
 	AsPerson bool `json:"-"`
+	// AccountKey stands for the account the connection is signed in to and the service's address: it changes with either
+	// of them, and not with a new credential of the same account. "" while the account isn't known, and then it says
+	// nothing: two connections without one need not be of the same account. In-process only, like AccountKind.
+	AccountKey string `json:"-"`
 	// Ceiling is what the broker reported of the connection's ceiling, nil when the stored ceiling predates the files
 	// field. The pipeline checks uploads against it before any decision. In-process only, like AccountKind.
 	Ceiling *CeilingFacts `json:"-"`
@@ -568,6 +591,8 @@ type OpDef struct {
 	// files it carries, as a mail upload sends every staged file within each of its append and submit verbs
 	// (32 Attachments). Not part of the op's API form.
 	PerVerb bool `json:"-"`
+	// LongRead marks a long read (manifest long_read): one approval holds for all its pages. Not part of the op's API form.
+	LongRead bool `json:"-"`
 	// Keep and Unkeep (pkg/manifest keep.go; gateway/internal/keeper): after a successful call the pipeline records the
 	// item Keep names in the call's output, for the keeper to renew; Unkeep is the renew op whose item the call ends,
 	// named by the input field UnkeepField; UnkeepMatch are the input fields whose values must equal the item's

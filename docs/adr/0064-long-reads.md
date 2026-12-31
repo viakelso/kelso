@@ -1,6 +1,6 @@
 # ADR-0064: Read everything written in a place since a time with one operation per service
 
-- Status: proposed; only the shared shape is built
+- Status: proposed; the shared shape, the budget share and the approval for a whole read are built
 - Date: 2026-12-30
 - Deciders: owner, maintainers
 - Related: [39 Long reads](../design/39-long-reads.md) (the design), [09 Connectors](../design/09-connectors.md),
