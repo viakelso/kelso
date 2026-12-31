@@ -15,7 +15,36 @@ import (
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/brokerlog"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 )
+
+// What the gateway says in its welcome reaches the receipt log: to one that reads version 4 the broker sends the receipt with
+// its opening, to an older one neither.
+func TestReceiptVersionReachesTheLog(t *testing.T) {
+	for reads, want := range map[uint32]uint{0: grant.ReceiptV2, grant.ReceiptV4: grant.ReceiptV4} {
+		h := newHost(t)
+		h.gw.ReceiptVersion = reads
+		h.join()
+		var rec recordJSON
+		if err := json.Unmarshal([]byte(h.ok(wideCeiling, "connection", "add", "--connector", "github", "--ceiling", "-")), &rec); err != nil {
+			t.Fatal(err)
+		}
+		h.ok(fakes.GitHubToken+"\n", "credential", "set", "--connection", rec.ID)
+		a, s := h.run()
+		waitFor(t, "the gateway's Welcome", a.client.Connected)
+		r, _ := s.Exec(t, h.httpExec(a, "v1", rec.ID, "github.issue.get@1", http.MethodGet, issueURL, nil, "read"), nil)
+		m, err := cose.Parse(r.GetReceipt(), grant.ReceiptContentType)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got grant.Receipt
+		if err := dcbor.Unmarshal(m.Payload, &got); err != nil || got.V != want || (r.GetReceiptOpening() != nil) != (want == grant.ReceiptV4) {
+			t.Errorf("a gateway that reads %d: receipt v%d, opening %v, %v", reads, got.V, r.GetReceiptOpening() != nil, err)
+		}
+	}
+}
 
 // TestReceiptsExport exports the receipt log of a running broker and verifies it offline with the broker id alone:
 // every executed call has its receipt, the receipt bytes are the ones the gateway got, and any edit fails.

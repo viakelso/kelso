@@ -29,8 +29,9 @@ const (
 	// FindingConMismatch: a receipt v2 names another connection than the entry that lists its grant, or the entry
 	// names none.
 	FindingConMismatch = "con_mismatch"
-	// FindingConsumerMismatch: a receipt v4 names another consumer than the entry that lists its grant. One that names none is
-	// not compared: an older broker or gateway doesn't know it.
+	// FindingConsumerMismatch: a receipt v4 names another consumer than the entry that lists its grant, or the entry names the
+	// receipt and no consumer. A receipt without one is not compared: the grant named none. Nor is an entry that names neither
+	// receipt nor consumer: a gateway that recovers a call after a restart doesn't know them.
 	FindingConsumerMismatch = "consumer_mismatch"
 	// The gateway redacts the entry of an execution or poll on a connection whose entries the reader may see (a shared
 	// one, or their own): it withholds what it has no reason to.
@@ -194,7 +195,7 @@ func Reconcile(calls []GatewayCall, receipts []BrokerReceipt) ([]Finding, []Lear
 			if c.Con == "" || c.Con != r.Con {
 				out = append(out, Finding{Kind: FindingConMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
 			}
-		case c.Consumer != "" && r.Consumer != "" && c.Consumer != r.Consumer:
+		case r.Consumer != "" && c.Consumer != r.Consumer && (c.Consumer != "" || c.Receipt != nil):
 			out = append(out, Finding{Kind: FindingConsumerMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
 		case c.Outcome != "unknown" && (c.Outcome != r.Outcome || c.HTTP != 0 && uint(c.HTTP) != r.St):
 			out = append(out, Finding{Kind: FindingOutcomeMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})

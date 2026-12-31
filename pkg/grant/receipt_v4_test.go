@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/pkg/grant/cose"
@@ -136,6 +137,25 @@ func TestReceiptOpening(t *testing.T) {
 		if o.Opens(r) == nil {
 			t.Errorf("%s: opened", name)
 		}
+	}
+	for name, acct := range map[string]string{"too long": strings.Repeat("a", MaxAccountID+1), "a line break": "a\nb", "a C1 control": "a\u0085b",
+		"not UTF-8": "a\xff"} {
+		o := sampleOpening()
+		o.Acct = acct
+		if _, err := o.Commitment(); err == nil {
+			t.Errorf("committed to an account id: %s", name)
+		}
+		// Such an account must not cost a request its receipt.
+		r := sampleReceipt()
+		r.V, r.Op, r.Con, r.Acct = ReceiptV2, "github.issue.get@1", "con_01", acct
+		if got, o, err := r.Seal(sampleOpening().Salt); err != nil || o.Acct != "" || o.Opens(got) != nil {
+			t.Errorf("sealed with an account id: %s: %+v %v", name, o, err)
+		}
+	}
+	longest := sampleOpening()
+	longest.Acct = strings.Repeat("a", MaxAccountID)
+	if _, err := longest.Commitment(); err != nil {
+		t.Error("the longest account id is refused")
 	}
 	bad := sampleFileOpening()
 	bad.Hosts = []string{"media.example/path"}

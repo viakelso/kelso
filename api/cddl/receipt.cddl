@@ -54,6 +54,7 @@ receipt-v3 = {
 ;   c = SHA-256("kelso-receipt-content-v1" || salt || dCBOR(receipt-content))      salt: 16 random bytes
 ;   - a call: c, and file: true for a file step, whose opening then has hosts;
 ;   - a poll (call "poll", with src): no c, and empty: true when it returned no pages.
+; Version 4 can't get another member later: a reader refuses one it doesn't know. That needs version 5.
 receipt-v4 = {
   v: 4,
   brk: tstr, gid: bstr, call: tstr,
@@ -75,7 +76,7 @@ receipt-v4 = {
 receipt-content = {
   rh: bstr .size 32,
   respd: bstr .size 32,
-  ? acct: tstr,
+  ? acct: tstr .size (1..512),     ; no control characters
   ? hosts: [+ tstr]                ; a file step's only, as in version 3
 }
 

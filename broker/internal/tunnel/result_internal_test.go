@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -73,12 +74,15 @@ func TestTooLargeAnswerKeepsTheOpening(t *testing.T) {
 	}
 	inline := answer(9)
 	inline.Mcp = &brokerv1.McpResult{Result: make([]byte, MaxFrame+1)}
+	header := answer(9)
+	header.Http = &brokerv1.HttpResponse{Status: 200, Headers: []*brokerv1.Header{{Name: "x-long", Value: strings.Repeat("h", MaxFrame)}}}
 	for name, tc := range map[string]struct {
 		res  verify.Result
 		kept bool
 	}{
 		"a body over the gateway's size": {verify.Result{Frame: answer(9), Body: make([]byte, 11)}, true},
 		"a result over the frame's size": {verify.Result{Frame: inline}, true},
+		"a header over the frame's size": {verify.Result{Frame: header}, true},
 		"a receipt over the frame's":     {verify.Result{Frame: answer(MaxFrame)}, false},
 	} {
 		fs := resultFrames("e", tc.res, false, 10)

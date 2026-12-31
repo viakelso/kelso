@@ -566,7 +566,7 @@ type runCtx struct {
 	sent       int
 	grants     [][]byte
 	openings   []tlog.Opening
-	consumer   string            // for whom the last grant was signed
+	consumer   string            // for whom the grants were signed
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -1120,9 +1120,12 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		mod(&g.Act)
 	}
 	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
-	c.mu.Lock()
-	c.consumer = g.Act.Consumer
-	c.mu.Unlock()
+	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
+	if g.Act.Consumer != "" {
+		c.mu.Lock()
+		c.consumer = g.Act.Consumer
+		c.mu.Unlock()
+	}
 	signed, err := grant.Sign(c, c.signer, g)
 	if err != nil {
 		ke := notSigned(err)

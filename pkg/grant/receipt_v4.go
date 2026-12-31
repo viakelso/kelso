@@ -9,6 +9,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/grant/dcbor"
@@ -22,6 +25,15 @@ const ReceiptContentTag = "kelso-receipt-content-v1"
 
 // ReceiptSaltSize is the size of an opening's salt. Another length is refused: a short one could be guessed.
 const ReceiptSaltSize = 16
+
+// MaxAccountID is the most bytes an account id has.
+const MaxAccountID = 512
+
+// AccountIDOK reports whether id can be the id of a service's account. The broker pins no other (its identity probe) and an
+// opening names no other: were the format stricter than the probe, the receipts of an accepted account would be lost.
+func AccountIDOK(id string) bool {
+	return id != "" && len(id) <= MaxAccountID && utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
+}
 
 // ReceiptOpening is what a v4 receipt's commitment opens to.
 type ReceiptOpening struct {
@@ -45,7 +57,8 @@ var ErrReceiptOpening = errors.New("grant: the opening is not the receipt's")
 
 // Commitment returns SHA-256(ReceiptContentTag ‖ salt ‖ dCBOR({rh, respd, ? acct, ? hosts})).
 func (o ReceiptOpening) Commitment() ([]byte, error) {
-	if len(o.Salt) != ReceiptSaltSize || len(o.RH) != 32 || len(o.RespD) != 32 || len(o.Hosts) > MaxReceiptHosts {
+	if len(o.Salt) != ReceiptSaltSize || len(o.RH) != 32 || len(o.RespD) != 32 || len(o.Hosts) > MaxReceiptHosts ||
+		o.Acct != "" && !AccountIDOK(o.Acct) {
 		return nil, ErrReceiptOpening
 	}
 	for _, h := range o.Hosts {
@@ -93,9 +106,13 @@ func (o ReceiptOpening) OpensSigned(signed []byte) error {
 }
 
 // Seal returns a receipt of version 2 or 3 as version 4, and the opening of its commitment under salt. A poll's has
-// neither commitment nor opening.
+// neither commitment nor opening. An account id that an opening can't name is left out: a broker may have pinned one before
+// AccountIDOK was the rule, and what happened needs its receipt all the same.
 func (r Receipt) Seal(salt []byte) (Receipt, *ReceiptOpening, error) {
 	o := &ReceiptOpening{Salt: salt, RH: r.RH, RespD: r.RespD, Acct: r.Acct, Hosts: r.Hosts}
+	if !AccountIDOK(o.Acct) {
+		o.Acct = ""
+	}
 	r.V, r.RH, r.RespD, r.Acct, r.Hosts = ReceiptV4, nil, nil, "", nil
 	if r.Call == ReceiptCallPoll {
 		r.Consumer = ""

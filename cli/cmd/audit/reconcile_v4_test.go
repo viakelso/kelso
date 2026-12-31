@@ -65,7 +65,8 @@ func (w *fileWorld) callV4(o grant.ReceiptOpening, mod func(fields, content map[
 	signed := w.b.receiptV4(gid, call, "ok", o, at+1)
 	h := sha256.Sum256(signed)
 	f := map[string]any{"event": "call.completed", "call": call, "broker": w.b.id, "grant": hex.EncodeToString(gid),
-		"receipt": hex.EncodeToString(h[:]), "result": map[string]any{"status": "ok"}, "op": "chat.file.download@1", "connection": "con_chat"}
+		"receipt": hex.EncodeToString(h[:]), "result": map[string]any{"status": "ok"}, "op": "chat.file.download@1", "connection": "con_chat",
+		"consumer": grant.ConsumerKelso}
 	content := map[string]any{"summary": "a file", "openings": openings(signed, o)}
 	if len(o.Hosts) > 0 {
 		f["file"] = map[string]any{"direction": "download", "binding": "metadata"}
@@ -94,10 +95,10 @@ func TestReconcileReceiptV4(t *testing.T) {
 	}{
 		"a file step": {opening(hosts...), same, nil},
 		"a call":      {opening(), same, nil},
-		"the same consumer": {opening(), func(f, c map[string]any) map[string]any {
-			f["consumer"] = grant.ConsumerKelso
+		"no consumer": {opening(), func(f, c map[string]any) map[string]any {
+			delete(f, "consumer")
 			return c
-		}, nil},
+		}, []string{tlog.FindingConsumerMismatch}},
 		"another consumer": {opening(), func(f, c map[string]any) map[string]any {
 			f["consumer"] = grant.ConsumerPrograms
 			return c
@@ -150,6 +151,7 @@ func TestReconcileReceiptV4(t *testing.T) {
 func TestReconcileFileStepWithoutItsReceipt(t *testing.T) {
 	lost := func(f, c map[string]any) map[string]any {
 		delete(f, "receipt")
+		delete(f, "consumer")
 		delete(c, "openings")
 		f["result"] = map[string]any{"status": "unknown"}
 		return c

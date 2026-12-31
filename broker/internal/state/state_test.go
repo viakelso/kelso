@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -289,6 +290,14 @@ func TestAccountPinAndProbe(t *testing.T) {
 	// The probe fails: account_probe_failed, old credential stays.
 	if _, err := e.putOverTunnel(conA, bad); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
 		t.Fatalf("probe failure: %v", err)
+	}
+	// An account id that no receipt can name is no answer to who it is: pinned, it would cost each call its account.
+	for i, id := range []string{strings.Repeat("9", grant.MaxAccountID+1), "10\n01"} {
+		tok := canary.GitHubPAT(fmt.Sprintf("pin-odd-%d", i))
+		e.prober.set(tok, id)
+		if _, err := e.putOverTunnel(conA, tok); grant.RefusalCode(err) != grant.RefusalAccountProbeFailed {
+			t.Fatalf("account id %.8q: %v", id, err)
+		}
 	}
 	// The probe couldn't reach the server: endpoint_unreachable, its reason naming the endpoint, both over
 	// the tunnel (the grant error's reason becomes the result's refusal_detail) and on the host; the old credential

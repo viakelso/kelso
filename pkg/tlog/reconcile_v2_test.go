@@ -33,7 +33,8 @@ func TestReconcileComparesOpAndConnection(t *testing.T) {
 			tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "app_1"}, []string{tlog.FindingConsumerMismatch}},
 		{"the same consumer", tlog.GatewayCall{Op: op, Con: con, Consumer: "kelso"}, tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "kelso"}, nil},
 		{"a receipt without a consumer", tlog.GatewayCall{Op: op, Con: con, Consumer: "kelso"}, tlog.BrokerReceipt{V: 2, Op: op, Con: con}, nil},
-		{"an entry without a consumer", tlog.GatewayCall{Op: op, Con: con}, tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "kelso"}, nil},
+		{"an entry without a consumer", tlog.GatewayCall{Op: op, Con: con}, tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "kelso"},
+			[]string{tlog.FindingConsumerMismatch}},
 		{"v1 receipts carry neither", tlog.GatewayCall{Op: "github.issue.get@1", Con: "con_b"}, tlog.BrokerReceipt{V: 1}, nil},
 		{"v1 receipt, entry names nothing", tlog.GatewayCall{}, tlog.BrokerReceipt{V: 1}, nil},
 	}
@@ -54,6 +55,24 @@ func TestReconcileComparesOpAndConnection(t *testing.T) {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
+	}
+
+	// An entry that names no receipt needs no consumer (a recovered call), but one that it names is compared. An earlier
+	// request's receipt in the entry's receipts counts as named.
+	for name, tc := range map[string]struct {
+		consumer string
+		listed   [][]byte
+		want     int
+	}{
+		"neither named":      {"", nil, 0},
+		"another named":      {"app_1", nil, 1},
+		"the receipt listed": {"", [][]byte{{1}}, 1},
+	} {
+		f, l := tlog.Reconcile([]tlog.GatewayCall{{Seq: 5, Call: "call_2", Grant: []byte{2}, Outcome: "unknown", Op: op, Con: con, Consumer: tc.consumer, Listed: tc.listed}},
+			[]tlog.BrokerReceipt{{V: 4, Grant: []byte{2}, Call: "call_2", Hash: []byte{1}, Outcome: "ok", Op: op, Con: con, Consumer: "kelso"}})
+		if len(f) != tc.want || len(l) != 1-tc.want || tc.want == 1 && f[0].Kind != tlog.FindingConsumerMismatch {
+			t.Errorf("%s: %+v %+v", name, f, l)
+		}
 	}
 
 	// A retried call: the earlier attempt's receipt (outcome unknown in the entry) is compared too, and an

@@ -418,7 +418,7 @@ execution it wants hidden by listing its grant on another entry, such as an earl
 | `entry_unreadable` | a call entry whose body was pruned or erased in the window, or a watch entry that doesn't parse |
 | `op_mismatch` | a receipt `v: 2` names another op than the entry that lists its grant, or the entry names none: an execution described as another op, such as a write logged as a read |
 | `con_mismatch` | a receipt `v: 2` (or a poll receipt) names another connection than the entry |
-| `consumer_mismatch` | a receipt `v: 4` names another [consumer](40-oauth-app-use.md#the-consumer) than the entry: an execution for one app described as another's. Not compared where either names none |
+| `consumer_mismatch` | a receipt `v: 4` names another [consumer](40-oauth-app-use.md#the-consumer) than the entry: an execution for one app described as another's. An entry that names the receipt and no consumer is one too. Not compared where the receipt names none, or the entry names neither, as that of a call recovered after a restart |
 | `content_missing` | an entry names a receipt `v: 4` and has no [opening](#the-receipt) for it |
 | `content_mismatch` | the opening an entry has for a receipt `v: 4` isn't the receipt's |
 | `poll_unlogged` | a poll receipt that no `watch.batch` entry names and no `watch.polls` range of its source covers: a poll the gateway doesn't account for |
@@ -680,6 +680,8 @@ has one commitment instead:
   the values beside the receipt (the *opening*). It keeps neither.
 - **The gateway checks the opening** against `c`, and `rh` against the grant as today, and stores it in the content of
   the call's entry. The hash of the signed receipt covers `c`, so it is the same after a deletion.
+- **An account's id has at most 512 bytes and no control characters** in an opening. The broker pins no other either, so no
+  accepted account costs a call its receipt.
 - **An opening that doesn't open its receipt isn't stored,** and the gateway reports it. Reconciliation then finds
   `content_missing`.
 - **The receipt names the consumer** in the open, as the grant does (`csm`): kelso itself, the workspace's programs or
