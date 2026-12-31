@@ -158,7 +158,7 @@ func newEnvWith(t *testing.T, with func(*opruntime.Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.cat = catalog.New(reg, cs, nil)
+	e.cat = catalog.New(cfg.Registry, cs, nil)
 	return e
 }
 

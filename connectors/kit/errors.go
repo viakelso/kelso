@@ -48,6 +48,25 @@ var (
 		strconv.Itoa(MaxRequests) + " requests in one op run; ask for a smaller limit"}
 )
 
+// Marks a runtime puts into the chain of an error of Do or DoRaw, beside the error's own code, for op code that can go on
+// with less (errors.Is).
+var (
+	// ErrResponseTooLarge: the service's answer was over the connection's response limit; a smaller page may fit.
+	ErrResponseTooLarge = errors.New("the service's answer is over the response limit")
+	// ErrRateBudget: the connection's own budget had no room for the request, which was not sent.
+	ErrRateBudget = errors.New("the connection's rate budget is empty")
+)
+
+// IsRateLimited reports whether err is a rate limit: the connection's own budget (ErrRateBudget), or the service's.
+func IsRateLimited(err error) bool {
+	var e *Error
+	return errors.Is(err, ErrRateBudget) || errors.As(err, &e) && e.Class == ErrRateLimited
+}
+
+// StartLimiter is a Ctx that waits before it sends a request, for the pace of the connection's budget. After StartBy it
+// starts no request later than t: one that would have to wait longer is refused with ErrRateBudget at once.
+type StartLimiter interface{ StartBy(t time.Time) }
+
 // notDone marks an error with NotDone.
 type notDone struct{ err error }
 

@@ -1,6 +1,7 @@
 # 39. Long reads: everything written in a place since a time
 
-> **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). Nothing here is built.
+> **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
+> conformance test. No operation uses it yet, and the rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -42,9 +43,10 @@ The promises rest on what the services document. [To check first](#to-check-firs
 | `slack.channel.activity.list` | `channel` | messages and thread replies |
 | `github.repo.activity.list` | `owner`, `name` | issues, pull requests, their comments, review comments on code, reviews |
 
-They are new operations. `slack.message.list`, `github.issue.list` and the others keep their order and contents.
-[Watches](23-events-and-watches.md) stay as they are too: a subscription's queue expires and holds at most 10 000
-events, so it is no place for history.
+They are new operations. `slack.message.list`, `github.issue.list` and the others keep their order and contents, with
+one exception: through a shared app without the permission they [go back a limited
+time](#without-the-permission-of-a-shared-app). [Watches](23-events-and-watches.md) stay as they are too: a
+subscription's queue expires and holds at most 10 000 events, so it is no place for history.
 
 **Input:** the place, and one of `since` (a time) and `resume` (from an earlier read). `limit` is the most items a page
 may hold (default 50, at most 100; [200 later](#rules-filters-taint-and-approvals)), `cursor` the `next` of the page
@@ -122,7 +124,7 @@ service says how late it may show an item. A client that needs more certainty re
 
 A sign found early in a read is carried in the position and repeated on every later page, so that the last page, with
 `covered_until`, has them all. Each word comes once: `same_second` with the earliest time, `reviews` with at most 20
-pull requests, and without the list when there are more.
+pull requests (`ids`), and without the list when there are more.
 
 ## Replies and reviews
 
@@ -218,6 +220,7 @@ doesn't make a read incomplete.
 | What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files | `not_covered: other_content`, with the `kinds` |
 | GitHub: changes to earlier reviews | `not_covered: review_changes` |
 | GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request |
+| GitHub: any answer with reviews, if their list has no lasting order or a review doesn't change the pull request's time ([to be checked](#to-check-first)) | `not_covered: reviews`, without a pull request |
 | GitHub: more changes around one second than one answer holds | `not_covered: same_second`, with the time |
 | An item too large to read | `incomplete: withheld` and `not_covered: too_large`, with the time of the item before it |
 | Slack: a retention rule | `not_covered: retention`, with the days where Slack names the channel's own rule. Slack doesn't say that messages have expired |
@@ -236,7 +239,7 @@ is never an empty page. GitHub answers the same for a repository that is gone an
   targets as they do, so a rule for one channel or repository holds too.
 - **This is a condition of the first operation that can be called.** Its tests set each covered read to `deny` and to
   `ask` while the long read itself is allowed, over the API and MCP, and check that no request is sent and nothing of
-  the content comes out.
+  the content comes out, under `ask` until a person has approved.
 - **Every page is a call** with its own decision, grant, receipt and audit entry. A rule changed during a read holds
   from the next page on.
 - **Filters** run for each item, as for any read. An item looks the same here and in an event for the same reader.
@@ -244,10 +247,11 @@ is never an empty page. GitHub answers the same for a repository that is gone an
   that hands items to an agent names [at most 100](23-events-and-watches.md#taint-who-read-what). So a page holds at
   most 100 items until each page has one reference that stands for all its items and carries the highest of their
   taints. With it, the limit becomes 200.
-- **When reading asks,** a year of a channel would ask for each of its many pages. So under `ask` a long read is
-  **refused** (`policy_denied`, with this reason) until one approval can hold for a whole read. That approval names the
-  connection, the place, `since`, `threads_from` and the requester, and ends with the read or after 24 hours. It covers
-  only pages that follow from its first one. The person sees how far back the read goes, and that its size isn't known.
+- **When reading asks, one approval holds for the whole read.** Otherwise a year of a channel would ask for each of its
+  many pages. The approval names the connection, the place, `since`, `threads_from` and the requester, and ends with the
+  read or after 24 hours. It covers only pages that follow from its first one. The person sees how far back the read
+  goes, and that its size isn't known. It is built before the first operation, so no long read is refused for lack of
+  it.
 
 ## Possible and permitted
 
@@ -305,8 +309,8 @@ came in.
 
 ### Without the permission of a shared app
 
-The long read is refused. The ordinary reads stay, for a look at what is recent, but **they reach back 30 days at
-most**:
+The long read is refused. The ordinary reads stay, for a look at what is recent, but **they reach back a limited time:
+30 days, unless the operator has set another**:
 
 | Way to the messages | What it gives |
 |---|---|
@@ -318,6 +322,8 @@ most**:
 - **The 30 days are kelso's own first value,** not a rule of the service. They change if the service says something
   else. The operator can make them shorter for an app, or longer with a reason, which is logged. It is a setting on the
   broker host, like the switch.
+- **What the service itself requires is held apart from this setting.** A limit of the service on how far back, how much
+  or how often an app may read holds whatever the setting says; a longer time here never lifts it.
 - **The broker enforces the limit on every request,** whatever operation it comes from. A request for messages must name
   a start that is within the limit, also when it carries a cursor of the service, and a message in the answer that is
   older is left out; the manifest says where both times stand. A request that can't be bounded like this is refused.
@@ -431,17 +437,23 @@ A connector brings its lists, how its items map to the shape, its order, its wor
 manifest what a history needs, whether its use is tied to the app, and what shares a limit. The rest is shared: the
 position, the bounds of a page, the budget, and the check of [what is possible and permitted](#possible-and-permitted).
 
-One **conformance test** holds for all. A fake service adds, changes and deletes items between any two requests, and
-the test checks that:
+The package `connectors/kit/longread` holds the shared shape, the position and the bounds of a page. The connector gives
+it one step at a time: a step sends its requests through the page, gives items out, and says with each of them where the
+read goes on after it. A step that doesn't move the position is an error, so a `next` never leads to the same place.
+
+One **conformance test** holds for all (`conformance.RunLongRead`). A fake service adds, changes and deletes items
+between any two requests, and the test checks that:
 
 - every item that existed throughout the read is in it, or the sign for that case is there; a repeat is recognisable;
+- items of the same time are all read, at the top and in a thread, also when a page ends between them;
 - a page keeps its bounds with thousands of small threads or reviews, and a cut thread goes on without a hole;
 - every page moves on, also through 2 000 reviews older than `since`, and through an item too large to read; the same
   `cursor` can be used again after an error;
 - reviews that appear or disappear before and after the last one looked at, once and again and again, skip nothing
   without a sign;
 - signs from an early page are on the last one, and `not_covered` is on an empty page and on one from `resume`;
-- the rules hold for every kind of item: a covered read set to `deny` or `ask` lets nothing out;
+- the rules hold for every kind of item: a covered read set to `deny` lets nothing out, and one set to `ask` nothing
+  before a person has approved; then one approval holds for every page of that read, and for no other;
 - long reads over two connections that share a limit stay within one half together, and other calls still get through;
 - a connection where a history isn't possible or permitted says so, a call is refused with that reason, and nothing is
   sent, also when the switch is turned off between two pages;
@@ -483,10 +495,11 @@ connector is written:
 
 1. The shared shape, the position, the bounds of a page and the conformance test.
 2. The budget share, with the key that all users of a limit share.
-3. GitHub. Conditions: 1, 2, and [rules on the covered reads hold](#rules-filters-taint-and-approvals), with their
+3. One approval for a whole read.
+4. GitHub. Conditions: 1 to 3, and [rules on the covered reads hold](#rules-filters-taint-and-approvals), with their
    tests.
-4. Links, `--all` and `covering_since`.
-5. [Possible and permitted](#possible-and-permitted), with the limit for ordinary reads and raw requests. Then Slack.
-6. One approval for a whole read.
+5. Links, `--all` and `covering_since`.
+6. [Possible and permitted](#possible-and-permitted), with the limit for ordinary reads and raw requests, and the
+   operator's setting for it. Then Slack.
 
 One reference for a whole page comes before pages of more than 100 items.

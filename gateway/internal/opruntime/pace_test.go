@@ -3,18 +3,24 @@ package opruntime_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // An op run of many requests (google.message.search reads every listed message) can outrun the connection's ceiling
@@ -298,5 +304,87 @@ func TestNothingSentInAnMCPSession(t *testing.T) {
 				t.Errorf("%v", err)
 			}
 		})
+	}
+}
+
+// oneOp makes op the only one of the runtime's github connector.
+func oneOp(t *testing.T, op kit.AnyOp) func(*opruntime.Config) {
+	t.Helper()
+	mf, err := manifests.Get("github", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := op.Definition().ID
+	m.Ops, m.Watches = slices.DeleteFunc(m.Ops, func(o manifest.Op) bool { return o.ID != id }), nil
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: kit.Connector{ID: "github", Major: 1, Ops: []kit.AnyOp{op}}, Manifest: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(c *opruntime.Config) { c.Registry = reg }
+}
+
+// A long read starts no request after its window (kit.StartLimiter). A refused request whose wait would end after it is
+// given back at once, marked so that op code can end its page, and the caller still sees rate_limited with the wait.
+func TestRunStartsNothingLate(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		var n atomic.Int32
+		var got error
+		op := kit.Op[struct{}, struct{}]{ID: "github.user.get", Version: 1, Title: "T", Summary: "S",
+			Run: func(ctx kit.Ctx, _ struct{}) (struct{}, error) {
+				by := time.Now().Add(time.Minute)
+				if late {
+					by = time.Now().Add(500 * time.Millisecond)
+				}
+				ctx.(kit.StartLimiter).StartBy(by)
+				_, got = ctx.DoRaw(ctx.Request("GET", "/user"))
+				return struct{}{}, got
+			}}
+		e := newEnvWith(t, oneOp(t, op))
+		ok := e.receiptFor(nil)
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			if n.Add(1) == 1 {
+				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+					Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 1000}}, nil
+			}
+			return ok(req)
+		}
+		_, err := e.run(t, "github.user.get", `{}`)
+		if !late {
+			if err != nil || n.Load() != 2 {
+				t.Fatalf("within the window: %v, sent %d", err, n.Load())
+			}
+			continue
+		}
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.RateLimited || ke.RetryAfter != time.Second || n.Load() != 1 ||
+			!errors.Is(got, kit.ErrRateBudget) || !kit.IsRateLimited(got) {
+			t.Fatalf("past the window: %v (op code: %v), sent %d", err, got, n.Load())
+		}
+	}
+}
+
+// Op code can tell an answer over the response limit from any other unknown outcome, and ask for less.
+func TestRunMarksATooLargeAnswer(t *testing.T) {
+	var got error
+	op := kit.Op[struct{}, struct{}]{ID: "github.user.get", Version: 1, Title: "T", Summary: "S",
+		Run: func(ctx kit.Ctx, _ struct{}) (struct{}, error) {
+			_, got = ctx.DoRaw(ctx.Request("GET", "/user"))
+			return struct{}{}, got
+		}}
+	for refusal, want := range map[string]bool{grant.RefusalResponseTooLarge: true, "tunnel_dropped": false} {
+		e := newEnvWith(t, oneOp(t, op))
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(),
+				Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: refusal}}, nil
+		}
+		_, err := e.run(t, "github.user.get", `{}`)
+		var ke *kelso.Error
+		if errors.Is(got, kit.ErrResponseTooLarge) != want || !errors.As(err, &ke) || ke.Code != problem.UnknownOutcome || ke.Refusal != refusal {
+			t.Errorf("%s: op code got %v, the caller %v", refusal, got, err)
+		}
 	}
 }
