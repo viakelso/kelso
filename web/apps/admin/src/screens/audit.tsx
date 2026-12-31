@@ -12,7 +12,7 @@ import { auditText, type AuditText } from "../lib/audit-i18n";
 import { decided } from "../lib/decided";
 import { type AuditFilter, auditFilterOf, auditKinds, auditListQuery, auditQueryOf, auditRangeError, noAuditFilter } from "../lib/audit-filter";
 import { pageLang } from "../lib/connstate";
-import { wholeEntry } from "../lib/home";
+import { mayRead, wholeEntry } from "../lib/home";
 import type { Lang } from "../lib/permissions";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -196,15 +196,18 @@ export function entryFields(entry: Record<string, unknown>): [string, string][] 
     });
 }
 
-/** decidedOf explains a refused call's entry by the place it names (12, refusal.layer). */
-export function decidedOf(entry: Record<string, unknown>, me: string | undefined, lang: Lang) {
-  const { refusal: r, chain } = entry;
-  const own = typeof chain === "object" && chain !== null && "root" in chain && !!me && chain.root === me;
-  return typeof r === "object" && r !== null && "layer" in r ? decided({ layer: r.layer, connection: entry.connection, app: entry.app, own }, lang) : undefined;
+/** decidedOf explains a refused call's entry by the place it names (12, refusal.layer). A personal connection's refusals
+ * are shown to its owner only, so a limit of the connection on the reader's own call is the reader's. */
+export function decidedOf(entry: Record<string, unknown>, me: { principal: string; scopes: readonly string[] } | null | undefined, lang: Lang) {
+  const { refusal: r, chain, connection, consumer } = entry;
+  if (typeof r !== "object" || r === null || !("layer" in r)) return undefined;
+  const own = typeof chain === "object" && chain !== null && "root" in chain && !!me && chain.root === me.principal;
+  const app = typeof consumer === "string" && consumer.startsWith("app_") ? consumer : undefined;
+  return decided({ layer: r.layer, rule: "rule" in r ? r.rule : undefined, connection, app, own, caller: own, policy: mayRead(me?.scopes, "policy") }, lang);
 }
 
 function EntryBody({ entry, t, lang }: { entry: Record<string, unknown>; t: AuditText; lang: Lang }) {
-  const by = decidedOf(entry, useSession().me?.principal, lang);
+  const by = decidedOf(entry, useSession().me, lang);
   const event = typeof entry.event === "string" ? entry.event : undefined;
   return (
     <div className="flex flex-col gap-1">

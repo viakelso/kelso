@@ -174,7 +174,7 @@ test("a refused call says whose limit it was and where it can be changed", async
   const entries = page.getByTestId("audit-entries").locator("li");
   await expect(entries).toHaveCount(8);
   await expect(entries.nth(0).getByTestId("decided-by")).toHaveCount(0);
-  await expect(entries.nth(1).getByTestId("decided-by")).toContainText("Whoever gave it the access can give it more.");
+  await expect(entries.nth(1).getByTestId("decided-by")).toContainText("Whoever gave it the access can give it a new login with more.");
   await expect(entries.nth(1).getByRole("link")).toHaveCount(0);
   await expect(entries.nth(2).getByTestId("decided-by")).toContainText("The workspace's permissions refused this. An owner or admin can change them.");
   await axe(page, "audit refusals");

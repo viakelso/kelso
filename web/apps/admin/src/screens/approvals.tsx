@@ -16,6 +16,7 @@ import { opTitle, serviceName, serviceOf, titlesOf } from "../lib/actions";
 import { batchHref, excludedText, filterOf, groupable, groupsOf, type HistoryFilter, labels, listQuery, maxBatch, merge, noFilter, opName, principalKind, queryOf, riskWhy, singleReasonText, targets } from "../lib/approvals";
 import { decided } from "../lib/decided";
 import { describe } from "../lib/errors";
+import { mayRead } from "../lib/home";
 import { Link, p, useRouter } from "../lib/router";
 import { useConfirmWords, wordsFor } from "../lib/confirm-words";
 import { useSession } from "../lib/session";
@@ -1223,7 +1224,8 @@ function ReturnLink({ check, decided }: { check: { data: Schemas["ApprovalReturn
 }
 
 function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
-  const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: w.approval.connection });
+  const { me } = useSession();
+  const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: w.approval.connection, policy: mayRead(me?.scopes, "policy") });
   const s = w.approval.status;
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3" role="status" data-testid="wait-result">

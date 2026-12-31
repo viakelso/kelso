@@ -81,14 +81,15 @@ export function describe(e: unknown): string {
       const check = d.startsWith("The broker could not reach ") ? " The credential wasn't checked." : "";
       return `${base.replace(/\.$/, "")} (${refusal}): ${d.charAt(0).toLowerCase()}${d.slice(1).replace(/\.$/, "")}.${check}`;
     }
-    const explained = refusal && refusals[refusal] ? `${base.replace(/\.$/, "")}: ${refusals[refusal]} (${refusal}).` : undefined;
+    const by = e.problem?.decided_by && decided(e.problem.decided_by);
+    // The sentence about the broker's limit explains the refusal already.
+    const explained = refusal && by && e.problem?.decided_by?.layer === "broker" ? `${base.replace(/\.$/, "")} (${refusal}).` : refusal && refusals[refusal] ? `${base.replace(/\.$/, "")}: ${refusals[refusal]} (${refusal}).` : undefined;
     const extra = refusal && !explained ? ` (${refusal})` : "";
     // An invalid input's detail names the field; a broker refusal's may say what to do (account_pinned_elsewhere: which
     // connection holds the account and how to free it).
     const detail = e.problem?.detail && !e.problem?.errors?.length && (e.code === "invalid_input" || e.code === "broker_refused") && e.problem.detail !== refusal ? ` ${e.problem.detail}` : "";
     if (e.code === "use_not_permitted" && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
     const fields = e.problem?.errors?.length ? ` ${e.problem.errors.map((x) => `${x.path}: ${x.message}`).join("; ")}` : "";
-    const by = e.problem?.decided_by && decided(e.problem.decided_by);
     const whole = `${explained ?? base}${extra}${detail}${fields}`;
     return by ? `${whole.replace(/([^.)])$/, "$1.")} ${by.text}` : whole;
   }
