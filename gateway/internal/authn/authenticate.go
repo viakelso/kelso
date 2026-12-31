@@ -249,7 +249,7 @@ func (s *Service) userPrincipal(ctx context.Context, q *store.Queries, user, ses
 }
 
 // permissionScopes maps the fixed permissions of the open build (store.BuiltinRoles, 14 Roles) to the scopes a
-// user's web session carries (05 Scopes). admin:* scopes exist only for user sessions, never for agents, except
+// user's web session carries (05 Scopes). admin:* scopes exist only for user sessions, today not for agents, except
 // admin:propose (30 Agent-driven setup), which every admin holds and may give an agent: it changes nothing.
 var permissionScopes = map[store.Permission][]string{
 	store.PermOwnersManage:      {core.ScopeAdminUsers, core.ScopeAdminAudit},

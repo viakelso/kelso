@@ -285,12 +285,12 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
 
 These are **kelso changes**. They are not approvals of an agent's call: no op of any connection performs them, no
 category, override or shortcut names them, and no setting, policy version, plugin, `ApprovalRouter` or client app
-can hand them to an agent. Each needs the person's own touch, is never in a group with service actions, and an
-agent's token can't make one (its scopes hold no `admin:*`). An agent may **prepare** them for that touch, and the
-owner may let one named agent make them for a short time ([Agent-driven setup](#agent-driven-setup)); both start
-with the owner's touch. A web admin window covers none of them except new connections, credential replacement and
-agent logins, which the window of [27](27-platforms-and-tenancy.md#admin-step-up-lifetime) (planned) would cover; on
-a CLI with a software key no admin window covers any of them.
+includes them. Today no agent holds these rights. Each needs the person's own touch, is never in a group with service
+actions, and an agent's token can't make one (its scopes hold no `admin:*`). An agent may **prepare** them for that
+touch, and the owner may let one named agent make them for a short time ([Agent-driven setup](#agent-driven-setup));
+both start with the owner's touch. A web admin window covers none of them except new connections, credential
+replacement and agent logins, which the window of [27](27-platforms-and-tenancy.md#admin-step-up-lifetime) (planned)
+would cover; on a CLI with a software key no admin window covers any of them.
 
 1. **Credentials and access**: connecting, replacing or rotating a credential; agent logins, PATs and app consents
    and their grant rules; members and roles; passkeys and approvers; the confirmation method.
@@ -304,7 +304,16 @@ a CLI with a software key no admin window covers any of them.
    approver deciding a colleague's agent) is one touch per request (`not_own`), never in a group.
 
 The list is code, not data, and a router may only add to it. The rule behind it: **an agent must never be able to
-widen its own rights**. Everything else, every op an agent runs in a service, is the person's to delegate.
+widen its own rights**. It has three parts:
+
+1. An agent never raises its own rights without somebody else's yes.
+2. An agent never passes on more than it was explicitly given to administer.
+3. An agent that another agent made, or whose key that one set, counts as that agent itself. So do all agents of one
+   maker, and the maker. Otherwise an agent could make a second one, keep its key and let it do what it may not do itself.
+
+For people the first part holds only where the [two-person rule](14-team-mode.md#approvals-in-a-team) is on, and as far
+as that rule reaches; otherwise every admin changes their own rights, also where there are several. And people approve
+what their own agents ask. Everything else, every op an agent runs in a service, is the person's to delegate.
 
 ### kelso changes from the CLI
 
@@ -442,7 +451,7 @@ admin API, without proposing:
   `…/draft-rule`), the permission settings and their preview, the workspace settings and the broker groups. **The
   replay of recent decisions against a draft (`POST /v1/policy/test`) is not among them**: it answers from every
   principal's audited decisions in the workspace, so with a deny-all or crafted draft it would read the workspace
-  log, or answer one bit about it per call, and no agent reads the workspace log ([12](12-audit-log.md#api)), setup
+  log, or answer one bit about it per call, and today no agent reads the workspace log ([12](12-audit-log.md#api)), setup
   mode included. `kelso policy apply` in the mode checks the draft and runs its fixtures (the check needs no
   recorded decision), skips the replay with a note saying so and why, then stores and activates the version as
   `policy push` and `policy activate` do; the person runs `kelso policy test` to see which decisions would change.
@@ -459,8 +468,8 @@ Neither a change set nor setup mode covers:
 - passkeys, approvers and the confirmation method; owner transfer, members and roles; app registration;
 - in setup mode only, trust changes, `unknown: allow`, `tool_definitions: any` and turning the protection against steering
   off: they stay in change sets, where the owner sees each one;
-- **any approval decision**, the agent's own requests and other members' alike: setup mode is admin changes only, and
-  the approval inbox refuses a setup-mode token as it refuses any agent's;
+- **any approval decision**, the agent's own requests and other members' alike: setup mode doesn't include this right, and
+  the approval inbox refuses a setup-mode token;
 - confirming or denying a change set, and opening, extending or ending setup mode for another agent.
 
 These need the owner's own touch on their own page. Everything else on the

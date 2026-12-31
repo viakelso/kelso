@@ -297,7 +297,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 Reading only: without “{scopeInfo["ops:write"]?.title}”, raw calls that change something are refused, whatever the policy allows.
               </p>
             ) : null}
-            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. An agent can never decide approvals or change settings.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. By itself, this login can't decide approvals or change settings.</p>
           </fieldset>
           <fieldset className="flex flex-col gap-2" data-testid="agent-end">
             <legend className="mb-1 text-sm font-medium">When the login ends</legend>

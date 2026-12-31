@@ -371,7 +371,7 @@ var DefaultScopes = []string{
 // (kelso login --admin asks for them). Deciding approvals needs the reviewer level or a user session.
 func sessionOnly(s string) bool { return oauthscope.SessionOnly(s) }
 
-// agentForbidden lists the scopes an agent never holds.
+// agentForbidden lists the scopes no agent holds today.
 func agentForbidden(s string) bool { return sessionOnly(s) }
 
 // withoutSessionOnly drops the session-only scopes.

@@ -159,8 +159,9 @@ What agents may do                                              Shortcuts: [Read
 
  ▸ Advanced: per service, who confirms                                          2 services differ
 
- Always yours  Agents can never change kelso itself: credentials, keys, these settings, new connections,
-               trust, or other members' approvals. An agent may propose such changes for you to confirm.
+ Always yours  Credentials, keys, these settings, new connections, trust and other people's approvals.
+               An agent can change some of them, but only after your passkey: when you confirm what it
+               proposes, or for a short time in setup mode.
 ```
 
 - **Rows.** Four rows, one per category, each with a three-way segmented control (`radiogroup`, arrow keys move,

@@ -78,7 +78,7 @@ var allowlist = []Entry{
 // preview, the workspace settings and the broker groups), so the mode's agent runs the admin commands it would run
 // without the mode. None of them changes anything: none is logged in the mode's set, and a change set never carries
 // one (an item is a change, on the allowlist). The replay of recent decisions against a draft (POST /v1/policy/test)
-// is not one of them: it answers from every principal's audited decisions in the workspace, and an agent never reads
+// is not one of them: it answers from every principal's audited decisions in the workspace, and today no agent reads
 // the workspace log (12 API), whatever draft it sends; `kelso policy apply` skips it in the mode.
 var reads = []string{
 	"GET /v1/admin/policies", "GET /v1/admin/policies/active", "GET /v1/admin/policies/{version}",

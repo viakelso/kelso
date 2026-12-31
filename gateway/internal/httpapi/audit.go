@@ -276,7 +276,7 @@ func (s *Server) GetApprovalEvidence(ctx context.Context, req gen.GetApprovalEvi
 }
 
 // workspaceAuditReader reports a principal that reads the whole workspace log: a person (a user's session or device)
-// with audit:read, or admin:audit (05 Scopes, 12 API). Agents never do, whatever their scopes.
+// with audit:read, or admin:audit (05 Scopes, 12 API). Today no agent does, whatever its scopes.
 func workspaceAuditReader(p core.Principal) bool {
 	switch p.Kind {
 	case ids.KindUser, ids.KindDevice:

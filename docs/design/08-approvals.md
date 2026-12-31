@@ -105,10 +105,13 @@ Rules:
 | A **reviewer-level agent** | approvals whose spec has `reviewers: true` | floor ops; approvals requested by its own chain (defined below); approvals already decided |
 | The **judge** | only `ask_judge` outcomes, before they become approvals | anything that became `ask` |
 
+Today no agent decides: the reviewer level isn't built. What is said here about reviewers is the design for it.
+
 "Own chain" means: the requester's chain shares any principal with the decider's chain, other than the workspace
 root user, and the decider is not that root user deciding with a passkey. A user can approve their agents' requests
 with their passkey. Their agents can't approve each other unless a rule enables reviewers, and a reviewer can never
-approve something in its own lineage.
+approve something in its own lineage: among agents, one that it made or whose key it set counts as itself, and so do the
+agent that made it and that one's other agents ([the rule](30-agent-permissions.md#what-never-relaxes-changes-to-kelso)).
 
 **An app's request** ([ADR-0031](../adr/0031-registered-app-clients.md)): a registered app's own token names the
 user as its subject and the app beside it, so its calls have the user as the chain's leaf. Such a request is the
@@ -294,7 +297,7 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   approver's own profile. On approval, the value is returned to that session once. The session stays tainted. Only
   the decision to withhold is lifted: the value is screened as any read is (secrets, codes and sign-in links stay
   removed, a lock still drops), the approver sees what the agent will get, and the agent gets it inside untrusted
-  delimiters. Only a person decides a release, alone (never a reviewer agent, never in a batch), and the gateway
+  delimiters. Today only a person decides a release, alone (no reviewer agent, never in a batch), and the gateway
   runs it, so the statement names no broker. The value is screened again in its reading context: what of the output
   screening it depends on (the path to it, its item, the scope and author fields), under the original op, path,
   scope and authors, so a rule scoped to any of them still applies; lifting removes the withhold rules and adds no
