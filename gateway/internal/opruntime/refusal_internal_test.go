@@ -9,6 +9,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -75,6 +76,31 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// A use the broker doesn't permit has its own code, the reason and who can change it, in every kind of call. What a broker
+// says beyond the known reasons isn't passed on.
+func TestUseNotPermitted(t *testing.T) {
+	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
+		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
+		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
+		says, known := whoChanges[why]
+		for kind, err := range map[string]error{"http": refusalOf(r), "mail": mailRefusal(r), "mcp": mcpRefusal(r)} {
+			var ke *kelso.Error
+			if !errors.As(err, &ke) || ke.Code != problem.UseNotPermitted || ke.Status() != 403 || ke.Refusal != grant.RefusalUseNotPermitted {
+				t.Fatalf("%s, %q: %#v", kind, why, err)
+			}
+			if known && (ke.Reason != string(why) || ke.Detail != says) || !known && (ke.Reason != "" || strings.Contains(ke.Detail, "planner")) {
+				t.Errorf("%s, %q: %q, %q", kind, why, ke.Reason, ke.Detail)
+			}
+		}
+		if strings.HasPrefix(string(why), "product") || why == "" {
+			continue
+		}
+		if !known {
+			t.Errorf("nothing says who can change %s", why)
+		}
+	}
+}
+
 // Which refusals say that nothing was sent, in a plain request and in a call of an MCP server. A code that isn't listed
 // says nothing, and neither does a listed one with another status than refused.
 func TestSentNothing(t *testing.T) {
@@ -89,7 +115,7 @@ func TestSentNothing(t *testing.T) {
 
 		grant.RefusalFenceViolation: notMCP, grant.RefusalSSRFBlocked: notMCP, grant.RefusalCredentialMissing: notMCP,
 		grant.RefusalCredentialMoved: notMCP, grant.RefusalOAuthRefreshRejected: notMCP,
-		grant.RefusalOAuthClientRejected: notMCP, grant.RefusalConflict: notMCP,
+		grant.RefusalOAuthClientRejected: notMCP, grant.RefusalConflict: notMCP, grant.RefusalUseNotPermitted: notMCP,
 
 		grant.RefusalGrantReplayed: never, grant.RefusalRouteMismatch: never, grant.RefusalUpstreamError: never,
 		grant.RefusalResponseTooLarge: never, grant.RefusalAccountMismatch: never, grant.RefusalDefinitionChanged: never,

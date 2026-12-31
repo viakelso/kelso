@@ -26,6 +26,7 @@ type Error struct {
 	Layer      Layer         // the place whose limit refused, "" when it isn't one or Detail doesn't name it; read it with DecidedBy
 	Caller     bool          // with LayerConnection: the caller is the owner whose limit it is
 	Refusal    string        // the broker refusal code for broker_refused
+	Reason     string        // for use_not_permitted: why, an appuse.Reason
 	RetryAfter time.Duration // for rate_limited, broker_unavailable, transient
 	FitCapS    int           // for limit_exceeded poll_budget and poll_budget_shared: the tightest cap that fits, 0 none
 	Setting    string        // for limit_exceeded: the workspace setting that holds the limit (core.Setting*), "" none

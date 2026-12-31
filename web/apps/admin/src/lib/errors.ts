@@ -10,6 +10,7 @@ const messages: Record<string, string> = {
   conflict: "Someone changed this in the meantime. Reload and try again.",
   broker_unavailable: "The broker is not connected right now.",
   broker_refused: "The broker refused the change.",
+  use_not_permitted: "This use of the connection isn't permitted.",
   broker_upgrade_needed: "The broker needs an upgrade for this connector version.",
   approval_expired: "The approval has expired.",
   approval_closed: "The approval is already decided.",
@@ -67,7 +68,7 @@ export function describe(e: unknown): string {
     // transient failure with one says what to wait for (a new passkey the audit log hasn't recorded yet).
     const said = (e.code === "conflict" || e.code === "transient") && e.problem?.detail ? `${e.problem.detail.charAt(0).toUpperCase()}${e.problem.detail.slice(1).replace(/\.?$/, ".")}` : undefined;
     const base = said ?? messages[e.code] ?? e.problem?.title ?? `The gateway answered ${e.status}.`;
-    const refusal = e.problem?.refusal;
+    const refusal = e.problem?.refusal === e.code ? undefined : e.problem?.refusal;
     // A server the broker couldn't reach, or one the credential wasn't entered for: the broker's detail already says which and how, so it is the explanation,
     // and the code is named once. A credential action's detail starts "The broker could not reach"; a mail op's says
     // nothing was sent.
@@ -81,6 +82,7 @@ export function describe(e: unknown): string {
     // An invalid input's detail names the field; a broker refusal's may say what to do (account_pinned_elsewhere: which
     // connection holds the account and how to free it).
     const detail = e.problem?.detail && !e.problem?.errors?.length && (e.code === "invalid_input" || e.code === "broker_refused") && e.problem.detail !== refusal ? ` ${e.problem.detail}` : "";
+    if (e.code === "use_not_permitted" && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
     const fields = e.problem?.errors?.length ? ` ${e.problem.errors.map((x) => `${x.path}: ${x.message}`).join("; ")}` : "";
     return `${explained ?? base}${extra}${detail}${fields}`;
   }

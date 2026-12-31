@@ -21,6 +21,7 @@ const (
 	PolicyDenied           Code = "policy_denied"
 	FloorDenied            Code = "floor_denied"
 	TaintDenied            Code = "taint_denied"
+	UseNotPermitted        Code = "use_not_permitted" // 403: the connection's credential may not be used for this, or not by this caller; reason says why (40)
 	SourceForbidden        Code = "source_forbidden"
 	NotFound               Code = "not_found"
 	DefinitionChanged      Code = "definition_changed"
@@ -203,6 +204,7 @@ var registry = map[Code]Info{
 	PolicyDenied:           {http.StatusForbidden, "Denied by policy", 4},
 	FloorDenied:            {http.StatusForbidden, "Denied by the floor", 4},
 	TaintDenied:            {http.StatusForbidden, "Denied in a tainted session", 4},
+	UseNotPermitted:        {http.StatusForbidden, "Use not permitted", 4},
 	SourceForbidden:        {http.StatusForbidden, "The service refused", 4},
 	NotFound:               {http.StatusNotFound, "Not found", 3},
 	DefinitionChanged:      {http.StatusConflict, "Tool definition changed", 4},

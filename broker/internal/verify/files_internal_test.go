@@ -73,6 +73,7 @@ func TestFileFailure(t *testing.T) {
 		{grant.RefusalFenceViolation, false, refused, grant.RefusalFenceViolation},
 		{grant.RefusalSSRFBlocked, false, refused, grant.RefusalSSRFBlocked},
 		{grant.RefusalRouteMismatch, false, refused, grant.RefusalRouteMismatch},
+		{grant.RefusalUseNotPermitted, false, refused, grant.RefusalUseNotPermitted},
 		{grant.RefusalResponseTooLarge, true, refused, grant.RefusalResponseTooLarge},
 		{grant.RefusalUpstreamError, false, failed, grant.RefusalUpstreamError}, // no credential, a failed lookup
 		{grant.RefusalUpstreamError, true, failed, grant.RefusalUpstreamError},

@@ -56,13 +56,16 @@ This will be the first public release. **There is no upgrade path from an instal
   their connection has then. A broker from before that can't read credentials stored by this version: after going back to
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
-- The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
-  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
+- The broker records which OAuth app made a credential, and for whom the person agreed to it. If the
+  caller may not use the credential, nothing is sent: the new error `use_not_permitted` (403) says why in `reason` and
+  in its text who can change it, and a watch's source says it too. If you run kelso for yourself, this refuses
+  nothing. After going back to a broker from before that, the credentials that signed in or renewed since can't be
+  read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
-  Nothing depends on it yet. If you run kelso for yourself, you set nothing.
+  A credential that somebody made for one product is then refused to everybody else. If you run kelso for yourself, you
+  set nothing.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of

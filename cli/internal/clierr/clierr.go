@@ -44,6 +44,7 @@ type Error struct {
 	Detail   string `json:"detail,omitempty"`
 	Approval string `json:"approval,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	Reason   string `json:"reason,omitempty"` // the problem's reason
 	// DecidedBy is the problem's decided_by.
 	DecidedBy *kelso.DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService is the problem's reached_service: "no", "unknown", or "" when the gateway didn't say.
@@ -208,7 +209,7 @@ func FromProblem(p *kelso.Problem) *Error {
 	}
 	return &Error{
 		Code: p.Code, Exit: exit, Message: msg, Hint: hint, Status: p.Status, Detail: p.Detail,
-		Approval: p.Approval, Refusal: p.Refusal, DecidedBy: p.DecidedBy, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
+		Approval: p.Approval, Refusal: p.Refusal, Reason: p.Reason, DecidedBy: p.DecidedBy, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
 		Choices: p.Choices, Next: p.Next,
 	}
 }

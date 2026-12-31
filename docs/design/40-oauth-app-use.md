@@ -320,21 +320,28 @@ the same statement and the same question as for a history, not a second one.
 ## Where it is decided
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
-consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores
-nothing. *Built* as `pkg/appuse`; nothing asks it yet. Broker and gateway use the same code, at two kinds of place:
+consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores nothing.
+*Built* as `pkg/appuse`; so far the broker asks it, the gateway not yet. Broker and gateway use the same code, at two
+kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
 | broker, a call: after the slot and the route are known, with that slot's credential; again after a renewal that changed it | answers of calls, also waited, repeated and recovered ones |
-| broker, a watch: a new source, each poll and its extra requests, each streamed event | previews of approvals and releases, released values |
+| broker, a watch: every request of a poll, the first of a new source included, and each streamed event | previews of approvals and releases, released values |
 | broker: uploads, downloads, mail, listing MCP tools | images, file handles, staged files |
 | broker, a sign-in: when it begins, so that nobody agrees to something that is refused afterwards | event queues: list, wait, stream, dead letters; MCP resources |
 | gateway: before an approval is made, before signing, when a held call runs | withheld and kept items; views and exports of the log with content |
 
 - **The places are a table in the code.** Every operation and every internal reader has a row, and a test fails for one
-  without. So a new way out is thought about when it is made.
-- **Exceptions with rows of their own:** renewing, revoking and destroying a credential, and ending
-  [kept drafts](09-connectors.md). They give nothing to a caller.
+  without. So a new way out is thought about when it is made. *Built* for the broker: each function that opens a stored
+  credential, builds a request, dials or hands events on either asks or has a reason why it doesn't.
+- **A source is never refused as such.** It says that it fails with `use_not_permitted`, and goes on by itself once
+  somebody agrees again. An event for a consumer that may not have it is dropped, and the source's next batch reports a
+  gap. The others on the same stream go on. A batch is decided when it is made: one that waits for the gateway's
+  confirmation is sent again without another question.
+- **Exceptions with rows of their own:** renewing, revoking and destroying a credential, and ending [kept
+  drafts](09-connectors.md). They give nothing to a caller. For a kept draft this isn't built: its grant looks like
+  any other call to the broker, which refuses it after a withdrawal. The gateway then gives the draft up and says so.
 - **Older versions.** The new fields come with a protocol number in both directions. A gateway sends no bound use to a
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
 
@@ -642,19 +649,19 @@ For the first version:
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
    stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
    with the step that reads them.
-2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant and source
+2. The decision and the mode (*both built*), and the consumer in every grant and source
    (*built*).
-3. The check at the broker. *Built* so far is what it asks with: the consents of a credential, the workspace's for a
-   pasted token, and who may sign in on one without any. It isn't turned on for any service before a withdrawal is
-   remembered outside the broker's store (step 5): otherwise a restore would permit again what was withdrawn. Nor
-   before an operator can see the entries on the broker's host and withdraw them: a gateway that was compromised may
-   have had wrong ones recorded. Nor before a [sealed
-   entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
-   one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a plan by
-   then, because an unknown consumer is refused. The simplest: the renewal of an item that was already accepted goes
-   on. Two more things are needed before that: a token that an app's request entered must not count as the workspace's
-   consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
-   that lets none of them be used again, because a gateway can add rows without limit.
+3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
+   on one without any, and the check at every way out with its refusal. It treats no service's uses as bound to an app
+   yet. That isn't turned on for any service before a withdrawal is remembered outside the broker's store (step 5):
+   otherwise a restore would permit again what was withdrawn. Nor before an operator can see the entries on the
+   broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded. Nor before a
+   [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker,
+   so that one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a
+   plan by then, because an unknown consumer is refused. The simplest: the renewal of an item that was already
+   accepted goes on. Two more things are needed before that: a token that an app's request entered must not count as
+   the workspace's consent, which today only its record leaves out and not the decision; and old rows of sealed
+   entries need an end that lets none of them be used again, because a gateway can add rows without limit.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

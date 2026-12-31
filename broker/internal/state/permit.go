@@ -1,0 +1,61 @@
+package state
+
+import (
+	"context"
+
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// Permit refuses the use of a slot's credential that none of those it is for may make of it (docs/design/40 Where it is
+// decided). Whom names them as the gateway signed them (grant.Action.Consumer): several only where one request serves several
+// sources, nobody when it isn't known. Scopes are the operation's, as for MayUse. The refusal's reason is an appuse.Reason.
+func (s *State) Permit(c store.Credential, whom, scopes []string) error {
+	if len(whom) == 0 {
+		whom = []string{""}
+	}
+	var why appuse.Reason
+	for _, signed := range whom {
+		r, err := s.MayUse(c, signed, scopes)
+		if err != nil || r == appuse.Permitted {
+			return err
+		}
+		why = r
+	}
+	return refuse(grant.RefusalUseNotPermitted, string(why))
+}
+
+// PermitSlot is Permit where the credential itself isn't needed: for a request that carries none, and for content that came
+// before. What it needs of the credential is kept until that is replaced, because it is asked for every streamed event. An
+// empty slot refuses nobody.
+func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error {
+	var fp [32]byte
+	var ok bool
+	if err := s.st.View(func(tx *store.Tx) error {
+		m, there, err := tx.CredentialMeta(con, slot)
+		fp, ok = m.Fingerprint, there
+		return err
+	}); err != nil {
+		return refuse(grant.RefusalStoreUnavailable, "")
+	}
+	if !ok {
+		return nil
+	}
+	key := con + "\x00" + slot
+	s.useMu.Lock()
+	c, kept := s.uses[key]
+	s.useMu.Unlock()
+	if !kept || c.Fingerprint != fp {
+		var err error
+		if c, err = s.st.Credential(ctx, con, slot); err != nil {
+			return refuse(grant.RefusalStoreUnavailable, "")
+		}
+		c.Secret.Clear()
+		c.Secret = store.Secret{}
+		s.useMu.Lock()
+		s.uses[key] = c
+		s.useMu.Unlock()
+	}
+	return s.Permit(c, whom, scopes)
+}

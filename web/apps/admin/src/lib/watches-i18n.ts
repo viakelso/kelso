@@ -79,6 +79,7 @@ const en = {
     store_unavailable: "the broker's store is unavailable",
     connection_unknown: "the broker doesn't know the connection",
     ceiling_denied: "the connection's ceiling refuses the poll",
+    use_not_permitted: "the connection's account may not be used for this watch: nobody agreed to it, or they withdrew it",
     route_mismatch: "the poll doesn't match the connector's routes",
     fence_violation: "the poll left the connection's allowed hosts",
     expired: "the source lapsed without renewal",

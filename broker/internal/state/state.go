@@ -223,6 +223,9 @@ type State struct {
 
 	renewer atomic.Pointer[Renewer] // renews OAuth credentials before a check probes them (SetRenewer)
 
+	useMu sync.Mutex
+	uses  map[string]store.Credential // PermitSlot, without their secrets
+
 	refMu      sync.Mutex // guards the refusal log budget
 	refSeen    map[string]time.Time
 	refBucket  bucket
@@ -278,6 +281,7 @@ func New(_ context.Context, c Config) (*State, error) {
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
 		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, run: rand.Text(), pending: map[string]pendingCredential{},
+		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
 	s.mu.Lock()
 	defer s.mu.Unlock()

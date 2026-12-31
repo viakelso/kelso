@@ -88,6 +88,7 @@ func TestStep10RefusesBeforeSending(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		bad.SetPermits(anybody{})
 		rec, _, _ := w.state.Record(con)
 		m, _ := w.state.Manifests().Get("github", 1)
 		_, err = bad.Do(w.ctx, callFor(rec, m, issueGet()))

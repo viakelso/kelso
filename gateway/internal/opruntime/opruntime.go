@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tlog"
@@ -820,6 +821,7 @@ func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
 		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
 		return true
 	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalCredentialMissing, grant.RefusalCredentialMoved,
+		grant.RefusalUseNotPermitted,
 		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalConflict:
 		return !mcp
 	}
@@ -1099,6 +1101,8 @@ func refusal(code string) error {
 	case grant.RefusalCredentialMoved:
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code, Detail: "the connection now goes to a server its " +
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
+	case grant.RefusalUseNotPermitted:
+		return notPermitted("")
 	case grant.RefusalRateLimited:
 		// An older broker sends no wait with some of its rate refusals: rate_limited always carries one.
 		return &kelso.Error{Code: problem.RateLimited, Refusal: code, RetryAfter: DefaultRateRetry}
@@ -1125,7 +1129,32 @@ func refusalOf(r *brokerv1.ExecResult) error {
 			return &kelso.Error{Code: problem.BrokerRefused, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
 		}
 	}
+	if r.GetRefusal() == grant.RefusalUseNotPermitted {
+		return notPermitted(appuse.Reason(r.GetRefusalDetail()))
+	}
 	return refusal(r.GetRefusal())
+}
+
+// whoChanges says for each reason who can change it (40 Where it is decided). No sentence names another product or its app.
+var whoChanges = map[appuse.Reason]string{
+	appuse.NotAuthorizedForConsumer: "nobody agreed to this use of the connection's account, or they withdrew it; " +
+		"whoever may reconnect the account can agree again by signing in, or by entering its token again",
+	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
+	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
+		"or the account is connected through another app",
+	appuse.AppNotVerified:   "the app that this connection was signed in with isn't known; whoever may reconnect the account signs in again",
+	appuse.OwnAppNotStated:  "an owner has to state that the app behind this connection is their own",
+	appuse.AppNotAuthorized: "this isn't enabled for the app behind this connection; whoever runs kelso can enable it",
+}
+
+// notPermitted is the broker's refusal to use a connection's credential. A reason that this gateway doesn't know isn't passed
+// on: it is the broker's text.
+func notPermitted(why appuse.Reason) error {
+	d, ok := whoChanges[why]
+	if !ok {
+		d, why = "the broker doesn't permit this use of the connection's account", ""
+	}
+	return &kelso.Error{Code: problem.UseNotPermitted, Refusal: grant.RefusalUseNotPermitted, Reason: string(why), Detail: d}
 }
 
 func (c *runCtx) sign(slot string, rh []byte) ([]byte, []byte, error) {
