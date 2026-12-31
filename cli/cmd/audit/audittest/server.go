@@ -73,6 +73,12 @@ func Wire(r tlog.Record, proof []tlog.Hash, size uint64) map[string]any {
 	if r.Salt != nil {
 		m["salt"] = b64(r.Salt)
 	}
+	if r.Content != nil {
+		m["content"] = json.RawMessage(r.Content)
+	}
+	if r.ContentSalt != nil {
+		m["content_salt"] = b64(r.ContentSalt)
+	}
 	if r.Redacted {
 		m["redacted"] = true
 	}

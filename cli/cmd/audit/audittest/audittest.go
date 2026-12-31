@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -168,6 +169,28 @@ func (l *Log) reader() tlog.HashReader {
 
 // Append adds an entry with the given members over the defaults (v, kind "call", workspace, time).
 func (l *Log) Append(fields map[string]any) tlog.Record {
+	return l.append(fields, nil, nil)
+}
+
+// AppendV2 adds an entry of version 2: fields is its first part, content its second.
+func (l *Log) AppendV2(fields, content map[string]any) tlog.Record {
+	l.t.Helper()
+	c, err := json.Marshal(content)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	salt := make([]byte, tlog.SaltSize)
+	_, _ = rand.Read(salt)
+	h, err := tlog.ContentCommit(salt, c)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	fields = maps.Clone(fields)
+	fields["v"], fields[tlog.MemberContentCommit] = 2, hex.EncodeToString(h[:])
+	return l.append(fields, c, salt)
+}
+
+func (l *Log) append(fields map[string]any, content, contentSalt []byte) tlog.Record {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.clock = l.clock.Add(1500 * time.Millisecond)
@@ -183,7 +206,8 @@ func (l *Log) Append(fields map[string]any) tlog.Record {
 	}
 	salt := make([]byte, tlog.SaltSize)
 	_, _ = rand.Read(salt)
-	return l.appendLocked(tlog.Record{Kind: body["kind"].(string), Time: l.clock, Entry: entry, Salt: salt, State: tlog.StatePresent})
+	return l.appendLocked(tlog.Record{Kind: body["kind"].(string), Time: l.clock, Entry: entry, Salt: salt, State: tlog.StatePresent,
+		Content: content, ContentSalt: contentSalt})
 }
 
 func (l *Log) appendLocked(r tlog.Record) tlog.Record {
@@ -218,7 +242,7 @@ func (l *Log) AppendN(n int) {
 func (l *Log) Erase(seq uint64) {
 	l.mu.Lock()
 	r := &l.recs[seq-1]
-	r.Entry, r.Salt, r.State = nil, nil, tlog.StateErased
+	r.Entry, r.Salt, r.State, r.Content, r.ContentSalt = nil, nil, tlog.StateErased, nil, nil
 	l.mu.Unlock()
 	l.Append(map[string]any{"kind": tlog.KindAdmin, "event": tlog.EventErased, tlog.MemberErasedSeq: seq})
 }

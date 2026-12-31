@@ -197,6 +197,11 @@ func appKeyLogged(keysSeen []entryRecord, app, jkt string) (anchored bool, repla
 	return anchored, replacedBy
 }
 
+// noStatementNote says what a client's reject without a statement proves.
+func noStatementNote(seq uint64) string {
+	return fmt.Sprintf("entry %d: this reject names no statement: it proves who rejected the approval and through which app, not what the request was", seq)
+}
+
 // rotatedNote flags a client decision made with a key its app's latest logged set no longer held.
 func rotatedNote(seq, replacedBy uint64) string {
 	return fmt.Sprintf("entry %d: the app's key set logged at entry %d no longer held the decision's key (rotated out before the decision): it verified with a set kelso still had cached, which it uses for up to an hour; check the app's key change", seq, replacedBy)
@@ -293,17 +298,23 @@ func (c *collector) flush() {
 
 func (c *collector) line(b []byte) {
 	var l struct {
-		Type  string          `json:"type"`
-		Seq   uint64          `json:"seq"`
-		Entry json.RawMessage `json:"entry"`
-		State tlog.State      `json:"state"`
+		Type    string          `json:"type"`
+		Seq     uint64          `json:"seq"`
+		Entry   json.RawMessage `json:"entry"`
+		State   tlog.State      `json:"state"`
+		Content json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(b, &l) != nil || l.Type != tlog.LineEntry || len(l.Entry) == 0 ||
 		(l.State != tlog.StatePresent && l.State != "") {
 		return
 	}
+	// Two parts that contradict each other fail the export's verification.
+	body, err := tlog.Record{Entry: l.Entry, Content: l.Content}.Body()
+	if err != nil {
+		return
+	}
 	var f entryFields
-	if json.Unmarshal(l.Entry, &f) != nil || !slices.Contains(collected, f.Event) {
+	if json.Unmarshal(body, &f) != nil || !slices.Contains(collected, f.Event) {
 		return
 	}
 	if f.Event == tlog.EventApprovalDecided {
@@ -318,7 +329,7 @@ func (c *collector) line(b []byte) {
 			return
 		}
 	}
-	c.recs = append(c.recs, entryRecord{seq: l.Seq, body: slices.Clone(l.Entry), f: f})
+	c.recs = append(c.recs, entryRecord{seq: l.Seq, body: slices.Clone(body), f: f})
 }
 
 // VerifyApprovalExport verifies an approval offline from an audit export (kelso audit verify --export's format):
@@ -379,6 +390,9 @@ func VerifyApprovalExport(ctx context.Context, r io.Reader, log Log, st *config.
 			}
 		}
 		client = client || dec.Method == MethodClient
+		if dec.Method == MethodClient && dec.IssuedAt.IsZero() {
+			res.Notes = append(res.Notes, noStatementNote(d.seq))
+		}
 		if dec.KeyReplacedBy != 0 {
 			res.Notes = append(res.Notes, rotatedNote(d.seq, dec.KeyReplacedBy))
 		}

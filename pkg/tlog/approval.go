@@ -115,7 +115,7 @@ func VerifyApprovalBundle(b ApprovalBundle, keys *KeyPins) ([]VerifiedDecision, 
 			RPID         string `json:"rp_id"`
 			Origin       string `json:"origin"`
 		}
-		if err := json.Unmarshal(r.Entry, &f); err != nil {
+		if err := r.decode(&f); err != nil {
 			return nil, evidenceErr(r.Seq, "passkey entry members", err)
 		}
 		cred, err := base64.RawURLEncoding.DecodeString(f.CredentialID)
@@ -144,13 +144,13 @@ func VerifyApprovalBundle(b ApprovalBundle, keys *KeyPins) ([]VerifiedDecision, 
 			Evidence     []byte `json:"evidence"`
 			CredentialID string `json:"credential_id"`
 		}
-		if err := json.Unmarshal(r.Entry, &f); err != nil {
+		if err := r.decode(&f); err != nil {
 			return nil, evidenceErr(r.Seq, "decision entry members", err)
 		}
 		if f.Approval != b.Approval {
 			return nil, evidenceErr(r.Seq, "the entry names another approval", nil)
 		}
-		if EntryField(r.Entry, "via") == "client" {
+		if r.field("via") == "client" {
 			v, err := verifyClientEntry(r, f.Decider, f.Decision, f.Statement, b, appKeys)
 			if err != nil {
 				return nil, err
@@ -225,7 +225,7 @@ func loggedAppKeys(b ApprovalBundle, c Checkpoint) ([]loggedSet, error) {
 				JWK json.RawMessage `json:"jwk"`
 			} `json:"keys"`
 		}
-		if err := json.Unmarshal(r.Entry, &f); err != nil || f.App == "" {
+		if err := r.decode(&f); err != nil || f.App == "" {
 			return nil, evidenceErr(r.Seq, "app.keys_seen members", err)
 		}
 		set := loggedSet{seq: r.Seq, app: f.App}
@@ -278,7 +278,7 @@ func verifyClientEntry(r Record, decider, decision string, statement []byte, b A
 			JWK json.RawMessage `json:"jwk"`
 		} `json:"client_key"`
 	}
-	if err := json.Unmarshal(r.Entry, &f); err != nil || len(f.ClientKey.JWK) == 0 {
+	if err := r.decode(&f); err != nil || len(f.ClientKey.JWK) == 0 {
 		return VerifiedDecision{}, evidenceErr(r.Seq, "client decision members", err)
 	}
 	d, err := evidence.VerifyClientDecisionFor(f.ClientDecision, f.ClientKey.JWK, evidence.ClientDecisionWant{
@@ -302,6 +302,24 @@ func verifyClientEntry(r Record, decider, decision string, statement []byte, b A
 	}
 	return VerifiedDecision{Seq: r.Seq, Decider: decider, Decision: decision, Verified: evidence.Verified{Statement: st, Who: decider},
 		Client: &d, App: f.App, AppKeys: anchor, KeyReplacedBy: replaced}, nil
+}
+
+// decode reads members of both parts of a checked record into v.
+func (r Record) decode(v any) error {
+	b, err := r.Body()
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// field is EntryField over both parts of a checked record.
+func (r Record) field(name string) string {
+	b, err := r.Body()
+	if err != nil {
+		return ""
+	}
+	return EntryField(b, name)
 }
 
 // included checks one bundle entry: present, of the expected kind, event and workspace, and included in c.

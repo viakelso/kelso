@@ -25,7 +25,7 @@ const MaxReceiptHosts = 1 + MaxFileHops
 var ErrUnknownReceiptVersion = errors.New("grant: unknown receipt version")
 
 // KnownReceiptVersion reports whether v is a receipt version this package verifies.
-func KnownReceiptVersion(v uint64) bool { return v == ReceiptV1 || v == ReceiptV2 || v == ReceiptV3 }
+func KnownReceiptVersion(v uint64) bool { return v >= ReceiptV1 && v <= ReceiptV4 }
 
 // validateReceiptV3 checks a v3 receipt: op and con, no src (a file step is never a poll), and 1 to
 // MaxReceiptHosts hosts, each a lower-case host name or address with an optional port and nothing else.

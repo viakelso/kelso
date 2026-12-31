@@ -28,7 +28,7 @@ const (
 )
 
 // MaxLineBytes caps one export line.
-const MaxLineBytes = 4*MaxEntryBytes + MaxNoteBytes
+const MaxLineBytes = 4*(MaxEntryBytes+MaxContentBytes) + MaxNoteBytes
 
 // Start is the first line of an export that doesn't begin at the first entry.
 type Start struct {
@@ -114,7 +114,8 @@ func decodeLine(raw []byte) (any, error) {
 	case LineStart:
 		v, allowed = &startLine{}, []string{"type", "seq", "chain", "frontier"}
 	case LineEntry:
-		v, allowed = &entryLine{}, []string{"type", "seq", "kind", "time", "entry", "salt", "commit", "leaf", "prev", "state", "redacted"}
+		v, allowed = &entryLine{}, []string{"type", "seq", "kind", "time", "entry", "salt", "commit", "leaf", "prev", "state", "redacted",
+			"content", "content_salt"}
 	case LineCheckpoint:
 		v, allowed = &checkpointLine{}, []string{"type", "signed_note", "cosignatures"}
 	default:

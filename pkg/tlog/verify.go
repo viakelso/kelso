@@ -31,6 +31,9 @@ type Record struct {
 	Leaf   []byte          `json:"leaf"`
 	Prev   []byte          `json:"prev"` // chain(seq), the chain value including this entry
 	State  State           `json:"state"`
+	// Content and ContentSalt are the second part of an entry of version 2 (content.go); absent for any other.
+	Content     json.RawMessage `json:"content,omitempty"`
+	ContentSalt []byte          `json:"content_salt,omitempty"`
 	// Redacted: Entry isn't the committed body but what this reader may see of it (possibly nothing), and Salt is
 	// withheld. Only a reader's view has such records (VerifierOptions.View); the log and its exports never do.
 	Redacted bool `json:"redacted,omitempty"`
@@ -44,6 +47,8 @@ const (
 	ProblemLeafMismatch        = "leaf_mismatch"         // leaf ≠ SHA-256(0x00 ‖ commit)
 	ProblemChainBroken         = "chain_broken"          // chain(seq) ≠ H(tag ‖ chain(seq-1) ‖ commit)
 	ProblemBodyMissing         = "body_missing"          // no body, and not marked pruned or erased
+	ProblemContentMismatch     = "content_mismatch"      // the content or its salt isn't the one the entry commits to
+	ProblemContentUnrecorded   = "content_unrecorded"    // the content is missing, and nothing says that it was deleted
 	ProblemEntryMismatch       = "entry_mismatch"        // the kind or workspace of the body differs from the record
 	ProblemCheckpointInvalid   = "checkpoint_invalid"    // malformed, wrong origin or bad signature
 	ProblemCheckpointRoot      = "checkpoint_root"       // the recomputed root at the checkpoint's size differs
@@ -422,6 +427,12 @@ func (v *Verifier) Entry(r Record) {
 			v.report.Add(Problem{Code: ProblemEntryEdited, Seq: r.Seq})
 			break
 		}
+		switch err := CheckContent(r); {
+		case errors.Is(err, ErrContentMissing):
+			v.report.Add(Problem{Code: ProblemContentUnrecorded, Seq: r.Seq})
+		case err != nil:
+			v.report.Add(Problem{Code: ProblemContentMismatch, Seq: r.Seq})
+		}
 		if k := EntryField(r.Entry, "kind"); k != r.Kind {
 			v.report.Add(Problem{Code: ProblemEntryMismatch, Seq: r.Seq, Detail: "kind differs from the body"})
 		}
@@ -433,7 +444,7 @@ func (v *Verifier) Entry(r Record) {
 		}
 		v.removals.Note(r)
 	case StatePruned, StateErased:
-		if r.Entry != nil || r.Salt != nil {
+		if r.Entry != nil || r.Salt != nil || r.Content != nil || r.ContentSalt != nil {
 			v.report.Add(Problem{Code: ProblemBodyMissing, Seq: r.Seq, Detail: "a " + string(r.State) + " entry still has a body"})
 		}
 		if r.State == StatePruned {
@@ -556,8 +567,8 @@ func entryUint(entry []byte, name string) (uint64, bool) {
 	return n, true
 }
 
-// CheckRecord checks a present record on its own: the body and salt hash to the commitment and the leaf is the
-// commitment's leaf. It says nothing about the record's place in the log (see VerifyIncluded).
+// CheckRecord checks a present record on its own: the body and salt hash to the commitment, the leaf is the
+// commitment's leaf and the content is the one the entry commits to. It says nothing about the record's place in the log (see VerifyIncluded).
 func CheckRecord(r Record) error {
 	if r.Entry == nil || r.Salt == nil {
 		return errors.New("tlog: the record has no body")
@@ -576,6 +587,9 @@ func CheckRecord(r Record) error {
 	leaf, err := HashFrom(r.Leaf)
 	if err != nil || !Equal(leaf, Leaf(commit)) {
 		return errors.New("tlog: the leaf isn't the commitment's")
+	}
+	if err := CheckContent(r); err != nil {
+		return err
 	}
 	if k := EntryField(r.Entry, "kind"); k != r.Kind {
 		return errors.New("tlog: the kind differs from the body")

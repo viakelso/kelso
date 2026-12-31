@@ -68,6 +68,9 @@ func SentBatch(out string, respd []byte) bool {
 	return out == "ok" && subtle.ConstantTimeCompare(respd, noPages) != 1
 }
 
+// SentBatchV4 is SentBatch for a v4 receipt, which says itself whether the poll returned no pages.
+func SentBatchV4(out string, empty bool) bool { return out == "ok" && !empty }
+
 // PollReceipt is one poll receipt from the broker's receipt log, already verified against the broker's key.
 type PollReceipt struct {
 	Pos    uint64 // its receipt log position (a PollSummary's first_receipt and last_receipt are positions)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -174,4 +175,31 @@ func FuzzParseApprovalEvidence(f *testing.F) {
 			t.Fatal("a bundle verified without any pinned key")
 		}
 	})
+}
+
+// The second part of an entry reaches the verifier as it was sent: with it the record checks, and one the gateway leaves
+// out is missed.
+func TestParseAuditRecordContent(t *testing.T) {
+	salt, contentSalt := bytes.Repeat([]byte{1}, tlog.SaltSize), bytes.Repeat([]byte{2}, tlog.SaltSize)
+	content := `{"summary":"a <b>", "n": 1.0}`
+	cc, err := tlog.ContentCommit(contentSalt, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := `{"kind":"call","content_commit":"` + hex.EncodeToString(cc[:]) + `"}`
+	commit, err := tlog.Commit(salt, []byte(entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := tlog.Leaf(commit)
+	enc := base64.RawURLEncoding.EncodeToString
+	first := `{"seq":1,"kind":"call","time":"2026-12-05T10:00:00Z","entry":` + entry + `,"salt":"` + enc(salt) + `","commit":"` + enc(commit[:]) +
+		`","leaf":"` + enc(leaf[:]) + `","state":"present"`
+	r, err := ParseAuditRecord([]byte(first + `,"content":` + content + `,"content_salt":"` + enc(contentSalt) + `"}`))
+	if err != nil || string(r.Content) != content || tlog.CheckRecord(r.Record) != nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r, err = ParseAuditRecord([]byte(first + `}`)); err != nil || !errors.Is(tlog.CheckRecord(r.Record), tlog.ErrContentMissing) {
+		t.Fatalf("without its content: %+v %v", r, err)
+	}
 }

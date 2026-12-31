@@ -363,7 +363,9 @@ func TestClientStatementTooLargeForTheLog(t *testing.T) {
 	}
 	p := c.token(w.ownerID, "owner")
 	_, err = w.svc.ClientStatement(w.ctx, p, a.ID)
-	wantCode(t, err, problem.InvalidInput)
+	if wantCode(t, err, problem.InvalidInput); detailOf(err) != approvals.DetailTooLarge {
+		t.Fatalf("detail %q doesn't tell the app that it can only reject", detailOf(err))
+	}
 	noStatement := func(m map[string]any) { delete(m, "st_hash") }
 	st := core.ClientStatement{Approval: a.ID}
 	_, err = w.svc.ClientDecide(w.ctx, p, a.ID, c.sign(w.ownerID, st, "approve", noStatement))
