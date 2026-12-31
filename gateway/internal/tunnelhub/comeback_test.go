@@ -210,6 +210,35 @@ func TestABrokerThatKeepsAskingIsAuditedOnce(t *testing.T) {
 	}
 }
 
+// Somebody starts an old copy of a broker's folder beside the broker, which renews in time. That is what the entry is for: nothing
+// else shows the admin that two hosts have one identity.
+func TestAnOldCopyOfABrokerIsAudited(t *testing.T) {
+	w, clock, log := newPauseWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	first, second := *b, *b // of the broker's folder, on two days
+	for day := range 4 {
+		clock.Advance(12 * time.Hour)
+		der, err := w.renew(b.tlsCert(), b.csr(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.cert = der; day == 0 {
+			second.cert = der
+		}
+	}
+	w.session(b)
+	for i, old := range []*fakeBroker{&first, &second} {
+		if _, err := w.renew(old.tlsCert(), old.csr(t)); err != nil {
+			t.Fatal(err)
+		}
+		got := events(log, tunnelhub.EventBrokerRenewedLate)
+		if want := old.tlsCert().Leaf.NotAfter.UTC().Format(time.RFC3339); len(got) != i+1 || got[i]["expired_at"] != want {
+			t.Errorf("copy %d: audited %v, want one more, expired at %s", i+1, got, want)
+		}
+	}
+}
+
 // A revoked broker whose certificate is in date hears it at its next session, not only at its next renewal.
 func TestARevokedBrokerIsToldAtItsNextSession(t *testing.T) {
 	w := newWorld(t)

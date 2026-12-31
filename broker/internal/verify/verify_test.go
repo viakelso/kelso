@@ -534,6 +534,30 @@ func TestBootFloorFollowsTheGatewayClock(t *testing.T) {
 	expectStatus(t, h.execHTTP(at(-25*time.Second), r), brokerv1.ExecResult_OK, "")
 }
 
+// The host's clock was 40 days ahead when the broker started, and was put right while it ran. The broker takes calls at once, and
+// still none from before it started: its replay cache is in memory.
+func TestTheStartFollowsAClockThatIsPutRight(t *testing.T) {
+	h := newHarness(t)
+	exec, err := verify.New(verify.Config{BrokerID: h.brokerID, Workspace: workspace, Boot: h.clock.Now().Add(40 * 24 * time.Hour),
+		Uptime: func() time.Duration { return time.Minute }, Now: h.clock.Now, Keys: h.keys, State: h.state, Limiter: h.limiter,
+		Outbound: h.out, Scanner: testScanner{}, Credentials: h.state, Receipts: h.receipts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := issueGet()
+	for _, c := range []struct {
+		ago     time.Duration
+		status  brokerv1.ExecResult_Status
+		refusal string
+	}{{50 * time.Second, brokerv1.ExecResult_OK, ""}, {70 * time.Second, brokerv1.ExecResult_REFUSED, grant.RefusalGrantExpired}} {
+		g := h.baseGrant(h.con, "github.issue.get@1", r)
+		g.Iat = uint64(h.clock.Now().Add(-c.ago).Unix())
+		g.Exp = g.Iat + 60
+		res := exec.Exec(h.ctx, &brokerv1.ExecRequest{Grant: h.sign(h.gk, g), Action: &brokerv1.ExecRequest_Http{Http: r.proto()}}, nil)
+		expectStatus(t, res, c.status, c.refusal)
+	}
+}
+
 // The request sizes of an execution are the ones the gateway announced (SetRequestLimits).
 func TestRequestSizesAreTheGateways(t *testing.T) {
 	h := newHarness(t)

@@ -739,8 +739,9 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("broker not active"))
 	}
 	var note func(q *store.Queries) error
-	// The broker's record says whether it is back already: one that can't store the new certificate asks every minute.
-	if p.late && (row.CertNotAfter == nil || h.cfg.Clock.Now().After(*row.CertNotAfter)) {
+	// The broker's record says nothing here: with an old copy of the broker's folder, somebody renews an expired certificate while the
+	// broker itself is in date.
+	if p.late && !h.askedLately(p) {
 		note = h.note(ctx, wsp, EventBrokerRenewedLate, map[string]any{"broker": string(brk),
 			"expired_at": p.cert.NotAfter.UTC().Format(time.RFC3339)})
 	}
@@ -751,7 +752,37 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("csr"))
 	}
+	h.asked(p)
 	return connect.NewResponse(&brokerv1.RenewCertificateResult{Certificate: der}), nil
+}
+
+// lateAsk is the newest renewal of a broker with an expired certificate. Each active broker has at most one.
+type lateAsk struct {
+	serial string
+	at     time.Time
+}
+
+// sameReturn is how soon the same expired certificate must be shown again to be the same return: a broker that can't store the new
+// one asks every minute.
+const sameReturn = time.Hour
+
+// asked remembers that p got a new certificate, if it showed an expired one.
+func (h *Hub) asked(p peer) {
+	if !p.late {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lateAsks[sessionKey{p.wsp, p.brk}] = lateAsk{serial: p.cert.SerialNumber.String(), at: h.cfg.Clock.Now()}
+}
+
+// askedLately reports whether this expired certificate got a new one a short time ago, so that its return is in the audit log.
+// Another gateway, or one that started since, doesn't know and writes it again.
+func (h *Hub) askedLately(p peer) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a, ok := h.lateAsks[sessionKey{p.wsp, p.brk}]
+	return ok && a.serial == p.cert.SerialNumber.String() && h.cfg.Clock.Now().Sub(a.at) < sameReturn
 }
 
 // note returns what appends an entry to the workspace's audit log, for the transaction of what it is about.

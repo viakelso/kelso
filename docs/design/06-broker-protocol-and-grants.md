@@ -242,7 +242,8 @@ sequenceDiagram
   it, the broker proves that it has the key, and its record is active. The TLS handshake lets such a certificate through,
   because the procedure isn't known yet; every other procedure refuses it. The audit log has each such return as
   `broker.renewed_after_expiry`, with when the certificate had expired; a broker that can't store the answer and asks again
-  adds none. So the end of a certificate doesn't end a broker:
+  within the hour adds none. The certificate that was shown decides, not the broker's record: a copy of the broker's folder
+  that comes back beside the broker has an entry of its own. So the end of a certificate doesn't end a broker:
   [revoking it](04-threat-model.md#tb2--tb3-gateway-to-broker) does. A revoked broker is told so, at its next renewal or
   session, and what to do.
 - **A certificate that begins later renews itself as well.** The host was started with a clock that was ahead, and the clock
@@ -1368,7 +1369,7 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 1 | COSE structure; `alg` is Ed25519 (`-19`, or `-8` from older gateways); `kid` in the pinned keyset; signature valid | `grant_invalid`, `unknown_kid` |
 | 2 | `aud` = this broker; `ten` = this broker's workspace | `wrong_audience` |
 | 3 | `iat ≤ now + 30 s`, `exp ≥ now - 30 s`, `exp - iat ≤ 60`, `iat ≥ boot_time` | `grant_expired` |
-| 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
+| 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. The broker reckons its boot time back from now by how long it has run, so a clock that is put right meanwhile moves it too. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
 | 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting) | `ceiling_denied`, `rate_limited` |
 | 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |

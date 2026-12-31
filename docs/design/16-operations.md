@@ -515,8 +515,9 @@ expires meanwhile, and what brings it back:
 | A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
 
 A computer may start with a wrong clock after a long pause. Brokers find their way back by themselves once the clock is
-right, whether it was behind or ahead: a certificate that begins later is renewed as an expired one is, and the gateway
-signs with the grant key before until one that begins later has begun. A workspace made while the clock was ahead has no
+right, whether it was behind or ahead, and nothing has to be restarted: a certificate that begins later is renewed as an
+expired one is, the gateway signs with the grant key before until one that begins later has begun, and it signs its identity
+binding again. A workspace made while the clock was ahead has no
 key before; its brokers work from that date on.
 
 ### Fair parts of several workspaces
