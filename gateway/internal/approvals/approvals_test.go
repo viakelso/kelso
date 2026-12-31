@@ -1459,6 +1459,9 @@ func TestRoundCancelsWhatAStopLeft(t *testing.T) {
 			sweep("a round that read the numbers before the stop", 0)
 			numbers, broken = now, errors.New("away")
 			sweep("the numbers can't be read", 0)
+			if list, _, err := w.svc.List(w.ctx, w.owner, core.ApprovalFilter{}); err != nil || len(list) != 3 {
+				t.Fatalf("the list while the numbers can't be read: %d, %v; want all 3", len(list), err)
+			}
 			broken = nil
 			sweep("after", 2)
 			sweep("again", 0)
@@ -1484,6 +1487,30 @@ func TestRoundCancelsWhatAStopLeft(t *testing.T) {
 			_, err = w.svc.Claim(w.ctx, w.wsp, approved.ID)
 			wantCode(t, err, problem.ApprovalClosed)
 		})
+	}
+}
+
+// Approvals from before a stop that fall due while the round is on are left to the next one: read again and again, a full
+// batch of them would keep the round going until its time is over.
+func TestRoundEndsWhenWhatAStopLeftFallsDue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.svc = w.service(approvals.Config{InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
+		w.clock.Advance(48 * time.Hour)
+		return core.Begun{Stops: 1}, false, nil
+	}})
+	const batch = 100
+	w.exec(fmt.Sprintf(`UPDATE workspaces SET pending_approvals_per_principal = %d WHERE workspace_id = '%s'`, batch, w.wsp))
+	for i := range batch {
+		w.hold(w.comment(fmt.Sprint("waiting ", i)))
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	if n, err := w.svc.Sweep(ctx, w.wsp); n != 0 || err != nil {
+		t.Fatalf("the round in which they fall due: %d ended, %v", n, err)
+	}
+	if n, err := w.svc.Sweep(w.ctx, w.wsp); n != batch || err != nil {
+		t.Fatalf("the next round: %d ended, %v; want %d", n, err, batch)
 	}
 }
 

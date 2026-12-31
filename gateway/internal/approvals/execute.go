@@ -105,7 +105,7 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 }
 
 // Sweep expires every open approval past its expiry, cancels those from before a stop, and drops spent approval challenges.
-// A gateway runs it every minute; readers also expire what they touch. It returns how many approvals ended.
+// A gateway runs it every minute; readers also expire what they touch, and leave the cancelling to it. It returns how many approvals ended.
 func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	expired, err := s.sweepExpired(ctx, wsp)
 	cancelled, cerr := s.cancelOutdated(ctx, wsp)
@@ -127,7 +127,8 @@ func (s *Service) cancelOutdated(ctx context.Context, wsp core.WorkspaceID) (int
 	for {
 		var rows []store.ApprovalsFromBeforeRow
 		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
-			rows, err = q.ApprovalsFromBefore(ctx, now.Stops, string(wsp), now.Narrowings, sweepBatch)
+			rows, err = q.ApprovalsFromBefore(ctx, store.ApprovalsFromBeforeParams{Stops: now.Stops, Narrowings: now.Narrowings,
+				WorkspaceID: string(wsp), Now: s.now(), Lim: sweepBatch})
 			return err
 		}); err != nil {
 			return total, internal("outdated", err)

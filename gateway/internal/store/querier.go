@@ -166,8 +166,8 @@ type Querier interface {
 	// act through connection membership, not approver specs (as in a web session's principal).
 	ApprovalUserState(ctx context.Context, workspaceID string, userID string) ([]ApprovalUserStateRow, error)
 	// Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
-	// app's ceiling (37 The ceiling and the stop).
-	ApprovalsFromBefore(ctx context.Context, stops int64, workspaceID string, narrowings int64, lim int32) ([]ApprovalsFromBeforeRow, error)
+	// app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+	ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBeforeParams) ([]ApprovalsFromBeforeRow, error)
 	// The readiness checks of /readyz (16 Observability). Reads only.
 	// How long the oldest audit entry of the workspace has waited for the sequencer, in seconds by the database's clock
 	// (the clock created_at was taken from), or 0 when none waits. The partial index audit_entries_unsequenced answers

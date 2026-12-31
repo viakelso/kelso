@@ -104,9 +104,9 @@ LIMIT @lim;
 
 -- name: ApprovalsFromBefore :many
 -- Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
--- app's ceiling (37 The ceiling and the stop).
+-- app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
 SELECT id, managed_epoch < @stops::bigint AS stopped FROM approvals
-WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved')
+WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at > @now
   AND (managed_epoch < @stops OR managed_narrowings < @narrowings::bigint)
 ORDER BY expires_at
 LIMIT @lim;

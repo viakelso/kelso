@@ -1256,11 +1256,19 @@ func (q *Queries) ApprovalUserState(ctx context.Context, workspaceID string, use
 
 const approvalsFromBefore = `-- name: ApprovalsFromBefore :many
 SELECT id, managed_epoch < $1::bigint AS stopped FROM approvals
-WHERE workspace_id = $2 AND status IN ('pending', 'approved')
-  AND (managed_epoch < $1 OR managed_narrowings < $3::bigint)
+WHERE workspace_id = $2 AND status IN ('pending', 'approved') AND expires_at > $3
+  AND (managed_epoch < $1 OR managed_narrowings < $4::bigint)
 ORDER BY expires_at
-LIMIT $4
+LIMIT $5
 `
+
+type ApprovalsFromBeforeParams struct {
+	Stops       int64
+	WorkspaceID string
+	Now         time.Time
+	Narrowings  int64
+	Lim         int32
+}
 
 type ApprovalsFromBeforeRow struct {
 	ID      string
@@ -1268,13 +1276,14 @@ type ApprovalsFromBeforeRow struct {
 }
 
 // Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
-// app's ceiling (37 The ceiling and the stop).
-func (q *Queries) ApprovalsFromBefore(ctx context.Context, stops int64, workspaceID string, narrowings int64, lim int32) ([]ApprovalsFromBeforeRow, error) {
+// app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+func (q *Queries) ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBeforeParams) ([]ApprovalsFromBeforeRow, error) {
 	rows, err := q.db.Query(ctx, approvalsFromBefore,
-		stops,
-		workspaceID,
-		narrowings,
-		lim,
+		arg.Stops,
+		arg.WorkspaceID,
+		arg.Now,
+		arg.Narrowings,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

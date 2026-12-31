@@ -147,7 +147,8 @@ A late clean-up touches only what is older than the number it was written for.
 An approval from before the latest stop or the latest narrowing of the ceiling can't run any more, given or not. Within
 about a minute, also while the app is still stopped, kelso cancels it: its state is `cancelled`, the app gets
 `approval.cancelled` as for any other, and the audit log says why. If somebody tries to run an approved one first, it
-ends as `failed` with the code `stopped_since` or `ceiling_narrowed_since`. Nothing was sent in either case.
+ends as `failed` with the code `stopped_since` or `ceiling_narrowed_since`. Nothing was sent in either case. With tens of
+thousands of workspaces of one app the tidying up can take several minutes; what is refused doesn't wait for it.
 
 ### Background work while suspended
 
