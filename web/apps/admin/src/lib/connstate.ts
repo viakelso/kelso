@@ -106,6 +106,8 @@ const en = {
     removed: "Removed.",
   } satisfies Record<ConnState, string>,
   personal: "Personal",
+  noAccess: "Not yours to use",
+  noAccessHint: "You see this connection because of your role. You and your agents can't use it: it belongs to somebody else, or is shared with members who don't include you.",
   access: { read: "Read only", read_write: "Read and write" } satisfies Record<Access, string>,
   accessHint: { read: "Agents can read; every write is blocked at the broker.", read_write: "Agents can read and write, as the permissions allow." } satisfies Record<Access, string>,
 };

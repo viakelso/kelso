@@ -193,7 +193,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
   const [issued, setIssued] = useState<Issued | null>(null);
-  const usable = (conns.data?.items ?? []).filter((c) => c.status === "active" || c.status === "pending");
+  const usable = (conns.data?.items ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending"));
   const reach = all ? "all you can use" : usable.filter((c) => picked.includes(c.id)).map((c) => c.label).join(", ");
   const create = useAction(async () => {
     const n = name.trim();

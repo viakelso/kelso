@@ -154,7 +154,7 @@ func nameConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID
 	if len(all) == 0 {
 		return nil
 	}
-	rows, err := q.ListUsableConnections(ctx, string(wsp), all, user)
+	rows, err := q.ListUsableConnections(ctx, string(wsp), false, all, user)
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}

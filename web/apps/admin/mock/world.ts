@@ -1101,9 +1101,19 @@ export function handlers(w: World) {
     return x;
   };
   const etag = (x: S["Connection"]) => `"${JSON.stringify(x.stored_ceiling ?? null).length}-${x.stored_ceiling?.ops.length ?? 0}-${x.stored_ceiling?.access ?? ""}"`;
-  route("GET", "/v1/connections", {}, () => ({ items: [...w.connections.values()].filter((x) => x.status !== "removed").map((x) => ({ ...x, state: stateOf(w, x) })), complete: true }));
+  // 14 Shared and personal connections: a connection as the viewer sees it, marked when only their role shows it, or
+  // undefined when they may not know of it.
+  const seenBy = (c: Ctx, x: S["Connection"]): S["Connection"] | undefined => {
+    const by = w.sessions.get(c.session!)!.user;
+    const roles = w.team.users.get(by)?.roles ?? [];
+    const members = w.team.members.get(x.id);
+    if (x.scope === "personal" ? x.owner === by : !members || members.everyone || members.users.includes(by)) return x;
+    return roles.includes("owner") || roles.includes("admin") || (roles.includes("auditor") && x.scope === "shared") ? { ...x, no_access: true } : undefined;
+  };
+  route("GET", "/v1/connections", {}, (c) => ({ items: [...w.connections.values()].filter((x) => x.status !== "removed").flatMap((x) => seenBy(c, x) ?? []).map((x) => ({ ...x, state: stateOf(w, x) })), complete: true }));
   route("GET", "/v1/connections/{connection}", {}, (c) => {
-    const x = conn(c, true);
+    const x = seenBy(c, conn(c, true));
+    if (!x) throw new MockError(404, "not_found");
     return json({ ...x, state: stateOf(w, x) }, 200, { ETag: etag(x) });
   });
   // Configured hosts (26 Owner-confirmed connections): a well-known host is created with the step-up; any other host

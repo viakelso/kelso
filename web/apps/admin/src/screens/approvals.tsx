@@ -742,6 +742,10 @@ function History({ filter }: { filter: HistoryFilter }) {
     setCursor(page.complete ? undefined : (page.next ?? undefined));
   });
   const items = pages.flat();
+  // Somebody who decides also sees requests on connections they can't use themselves, which the list leaves out.
+  const connOptions = new Map((conns.data?.items ?? []).map((c) => [c.id, c.label]));
+  for (const a of items) if (a.connection && !connOptions.has(a.connection)) connOptions.set(a.connection, a.connection_label ?? a.connection);
+  if (draft.connection && !connOptions.has(draft.connection)) connOptions.set(draft.connection, draft.connection);
   const active = JSON.stringify(filter) !== JSON.stringify(noFilter);
   const set = (k: keyof HistoryFilter) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
   return (
@@ -767,9 +771,9 @@ function History({ filter }: { filter: HistoryFilter }) {
         <Field label="Connection" htmlFor="h-connection">
           <Select id="h-connection" value={draft.connection} onChange={set("connection")}>
             <option value="">Any connection</option>
-            {(conns.data?.items ?? []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label} ({c.id})
+            {[...connOptions].map(([id, label]) => (
+              <option key={id} value={id}>
+                {label === id ? id : `${label} (${id})`}
               </option>
             ))}
           </Select>

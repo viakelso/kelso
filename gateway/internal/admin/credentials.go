@@ -726,7 +726,11 @@ func (a *Admin) heldElsewhere(ctx context.Context, p core.Principal, c store.Con
 
 func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connection) string {
 	var rows []store.Connection
+	var v viewer
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
+		if v, err = a.viewerOf(ctx, q, p, nil); err != nil {
+			return err
+		}
 		rows, err = q.ConnectionAccountHolders(ctx, string(a.cfg.Workspace), *c.BrokerID, c.Connector)
 		return err
 	}); err != nil {
@@ -738,7 +742,7 @@ func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connec
 		if o.ID == c.ID || o.Connector != c.Connector || o.BrokerID == nil || *o.BrokerID != *c.BrokerID || o.AccountID == nil {
 			continue
 		}
-		if !visible(p, o) {
+		if !v.sees(o) {
 			hidden++
 			continue
 		}

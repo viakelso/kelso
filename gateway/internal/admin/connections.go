@@ -384,43 +384,39 @@ func (a *Admin) connectionByID(ctx context.Context, q *store.Queries, id string)
 	return rows[0], nil
 }
 
-// visible applies connection visibility to a caller: a personal connection is its owner's (and an admin's), and
-// the token's connection constraints (an app's consent, a narrowed token) apply as in the catalog
-// (tokens.ConnectionAllowed). Callers of an app chain also check the live consent (consented).
-func visible(p core.Principal, c store.Connection) bool {
-	if !tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(c.ID)) {
-		return false
-	}
-	if c.Scope != "personal" || slices.Contains(p.Roles, "admin") || slices.Contains(p.Roles, "owner") {
-		return true
-	}
-	return c.OwnerUserID != nil && *c.OwnerUserID == string(p.Root())
+// viewer is what a caller sees of the connections: tokens.Seen and, for an app chain (ADR-0031), only what its root user
+// left ticked on the app's consent page (none without a consent, or for a disabled app, whose consents are gone).
+type viewer struct {
+	seen    tokens.Seen
+	app     bool
+	consent []string
 }
 
-// consentSet is, for an app chain (ADR-0031), the connections its root user left ticked on the app's consent page
-// (none without a consent, or for a disabled app, whose consents are gone); nil for any other caller, which consent
-// doesn't narrow.
-type consentSet []string
-
-func (a *Admin) consented(ctx context.Context, q *store.Queries, p core.Principal) (consentSet, error) {
-	if p.App == "" {
-		return nil, nil
+// viewerOf reads what p sees of ids, or of every connection with nil.
+func (a *Admin) viewerOf(ctx context.Context, q *store.Queries, p core.Principal, ids []string) (v viewer, err error) {
+	if v.seen, err = tokens.SeenBy(ctx, q, p, ids); err != nil || p.App == "" {
+		return v, err
 	}
+	v.app = true
 	c, err := q.AppGetConsent(ctx, string(a.cfg.Workspace), string(p.Root()), p.App)
-	switch {
-	case store.IsNotFound(err):
-		return consentSet{}, nil
-	case err != nil:
-		return nil, internal(err)
+	if store.IsNotFound(err) {
+		return v, nil
 	}
-	if c.Connections == nil {
-		return consentSet{}, nil
-	}
-	return consentSet(c.Connections), nil
+	v.consent = c.Connections
+	return v, internal(err)
 }
 
-// allows reports whether the consent lets the caller see connection id.
-func (cs consentSet) allows(id string) bool { return cs == nil || slices.Contains(cs, id) }
+// sees reports whether the caller may know of c. One they may not know of is answered as one that isn't there.
+func (v viewer) sees(c store.Connection) bool {
+	return v.seen.Has(c.ID, c.Scope) && (!v.app || slices.Contains(v.consent, c.ID))
+}
+
+// mark says on a connection the caller sees by their role that they can't use it.
+func (v viewer) mark(c *gen.Connection) {
+	if !v.seen.Usable(c.Id) {
+		c.NoAccess = ptr(true)
+	}
+}
 
 func (a *Admin) visibleConnection(ctx context.Context, ref string) (core.Principal, store.Connection, error) {
 	return a.visibleIn(ctx, func(q *store.Queries) (store.Connection, error) { return a.connection(ctx, q, ref, false) })
@@ -433,15 +429,15 @@ func (a *Admin) visibleIn(ctx context.Context, read func(q *store.Queries) (stor
 		return p, store.Connection{}, err
 	}
 	var c store.Connection
-	var cs consentSet
+	var v viewer
 	err = a.tx(ctx, func(q *store.Queries) (err error) {
-		if cs, err = a.consented(ctx, q, p); err != nil {
+		if c, err = read(q); err != nil {
 			return err
 		}
-		c, err = read(q)
+		v, err = a.viewerOf(ctx, q, p, []string{c.ID})
 		return err
 	})
-	if err == nil && (!visible(p, c) || !cs.allows(c.ID)) {
+	if err == nil && !v.sees(c) {
 		err = kelso.New(problem.NotFound, "connection")
 	}
 	return p, c, err
@@ -524,7 +520,7 @@ func mayChange(p core.Principal, scope string, owner *string) error {
 		"connections; a member creates and changes only their own personal connections (scope personal)")
 }
 
-// ListConnections lists connections the caller can see: for an app chain, only those its user left ticked.
+// ListConnections lists the connections the caller sees (viewer).
 func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequestObject) (gen.ListConnectionsResponseObject, error) {
 	p, err := a.caller(ctx)
 	if err != nil {
@@ -542,9 +538,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 		after = *req.Params.Cursor
 	}
 	var rows []store.Connection
-	var cs consentSet
+	var v viewer
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		if cs, err = a.consented(ctx, q, p); err != nil {
+		if v, err = a.viewerOf(ctx, q, p, nil); err != nil {
 			return err
 		}
 		// Removed connections only when asked for (include_removed, status=removed): a client app tells a removed
@@ -562,7 +558,7 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	slices.SortFunc(rows, func(x, y store.Connection) int { return compare(x.ID, y.ID) })
 	out := gen.ListConnections200JSONResponse{Items: []gen.Connection{}, Complete: true}
 	for _, c := range rows {
-		if c.ID <= after || !visible(p, c) || !cs.allows(c.ID) || (req.Params.Status != nil && string(*req.Params.Status) != c.Status) {
+		if c.ID <= after || !v.sees(c) || (req.Params.Status != nil && string(*req.Params.Status) != c.Status) {
 			continue
 		}
 		if len(out.Items) == limit {
@@ -570,7 +566,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 			out.Next = ptr(out.Items[len(out.Items)-1].Id)
 			break
 		}
-		out.Items = append(out.Items, a.connectionView(c))
+		item := a.connectionView(c)
+		v.mark(&item)
+		out.Items = append(out.Items, item)
 	}
 	if err := a.withStates(ctx, rows, out.Items); err != nil {
 		return nil, err
@@ -666,9 +664,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, err
 	}
 	var rows []store.Connection
-	var cs consentSet
+	var v viewer
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		if cs, err = a.consented(ctx, q, p); err != nil {
+		if v, err = a.viewerOf(ctx, q, p, []string{req.Connection}); err != nil {
 			return err
 		}
 		rows, err = q.ConnectionGet(ctx, string(a.cfg.Workspace), req.Connection)
@@ -676,7 +674,7 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	}); err != nil {
 		return nil, err
 	}
-	if len(rows) != 1 || !visible(p, rows[0]) || !cs.allows(rows[0].ID) {
+	if len(rows) != 1 || !v.sees(rows[0]) {
 		return nil, kelso.New(problem.NotFound, "connection")
 	}
 	c := rows[0]
@@ -690,6 +688,7 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	view := a.connectionView(c)
 	st := connectionState(c, report(hs.input(a, c, a.now())))
 	view.State = &st
+	v.mark(&view)
 	views := []gen.Connection{view}
 	if err := a.withPersonShared(ctx, rows, views); err != nil {
 		return nil, err
@@ -1215,7 +1214,9 @@ func (a *Admin) AdoptConnection(ctx context.Context, req gen.AdoptConnectionRequ
 		}
 		// The broker's record may name the connection another user's personal one: a member doesn't see it, so
 		// can't adopt it as their own (it would hand them that person's token).
-		if !visible(p, c) {
+		if v, err := a.viewerOf(ctx, q, p, []string{c.ID}); err != nil {
+			return err
+		} else if !v.sees(c) {
 			return kelso.New(problem.NotFound, "connection")
 		}
 		// The scope the broker recorded counts as much as the one asked for: a connection its host created as shared

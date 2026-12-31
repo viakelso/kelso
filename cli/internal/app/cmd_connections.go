@@ -189,6 +189,9 @@ func runConnectionsList(ctx context.Context, inv *invocation) error {
 // reads and can change everything on the server; a warning only).
 func (inv *invocation) noteConnections(conns ...api.Connection) {
 	for _, c := range conns {
+		if c.NoAccess != nil && *c.NoAccess {
+			inv.note("%s: you see this connection by your role, but can't use it: it is another person's, or shared with members who don't include you.", c.Label)
+		}
 		if c.PersonTokenShared != nil && *c.PersonTokenShared {
 			inv.note("refused: %s: this shared connection holds a person's token, which the workspace doesn't allow; its calls and events are refused (person_token_shared). Connect the account as the person's own (scope personal), use a bot's token, or allow it: kelso workspace set --shared-person-accounts true",
 				c.Label)

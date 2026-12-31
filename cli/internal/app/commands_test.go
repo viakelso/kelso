@@ -418,6 +418,27 @@ func TestConnectionsAndWorkspaceSettingsForASharedPersonToken(t *testing.T) {
 	}
 }
 
+// A connection the user sees by their role but can't use (no_access) is listed and named as such, and is no account a
+// call could go to.
+func TestConnectionsSeenByRoleOnly(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	yes := true
+	con := func(id, label string, noAccess *bool) gen.Connection {
+		return gen.Connection{Id: id, Label: label, Connector: "slack", Status: gen.ConnectionStatusActive, Origin: gen.ConnectionOriginTunnel,
+			Scope: gen.ConnectionScopeShared, Health: gen.ConnectionHealthOk, BrokerGroup: "default", NoAccess: noAccess}
+	}
+	h.g.Connections = []gen.Connection{con(conID, "open", nil), con("con_zzzzzzzzzzzzzzzzzzzzzzzzzz", "payroll", &yes)}
+	r := h.run("connections", "list")
+	if r.code != 0 || !strings.Contains(r.out, "payroll") || !strings.Contains(r.err, "payroll: you see this connection by your role, but can't use it") ||
+		strings.Contains(r.err, "open:") {
+		t.Fatalf("list: %d\n%s\n%s", r.code, r.out, r.err)
+	}
+	if r := h.run("account", "list"); r.code != 0 || !strings.Contains(r.out, "open") || strings.Contains(r.out, "payroll") {
+		t.Fatalf("accounts: %d\n%s\n%s", r.code, r.out, r.err)
+	}
+}
+
 // Brokers and groups: list them, name a broker, move it with its connections, and change a group, each with a
 // step-up bound to the exact request.
 func TestBrokersRenameMoveAndGroupSet(t *testing.T) {

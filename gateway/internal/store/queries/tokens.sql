@@ -601,9 +601,9 @@ FOR UPDATE SKIP LOCKED;
 -- name: ListUsableConnections :many
 -- The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 -- MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
--- role held workspace-wide. A disabled one too, since it may be enabled again.
+-- role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
 SELECT c.id, c.label, c.connector, c.status FROM connections c
-WHERE c.workspace_id = @workspace_id AND c.status <> 'removed'
+WHERE c.workspace_id = @workspace_id AND (c.status <> 'removed' OR @removed::bool)
   AND (sqlc.narg('refs')::text[] IS NULL OR c.id = ANY(sqlc.narg('refs')::text[]) OR c.label = ANY(sqlc.narg('refs')::text[]))
   AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
                                              WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)

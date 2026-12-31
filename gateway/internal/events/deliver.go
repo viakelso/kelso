@@ -26,14 +26,11 @@ const connectionGrantedType = "connection.granted"
 
 // connectionEventAllowed reports whether reader p may receive an event about one connection
 // (connection.state.changed, connection.granted): it holds a scope that
-// lists connections (GET /v1/connections: catalog:read or ops:read) and its token's connection limits, if any, name
-// the event's connection. A body that doesn't parse is refused.
-func connectionEventAllowed(p core.Principal, body []byte) bool {
+// lists connections (GET /v1/connections: catalog:read or ops:read) and sees the event's connection there
+// (tokens.Seen). A body that doesn't parse is refused.
+func connectionEventAllowed(ctx context.Context, q *store.Queries, p core.Principal, body []byte) (bool, error) {
 	if !p.HasScope(core.ScopeCatalogRead) && !p.HasScope(core.ScopeOpsRead) {
-		return false
-	}
-	if len(p.Constraints.Connections) == 0 {
-		return true
+		return false, nil
 	}
 	var ev struct {
 		Data struct {
@@ -41,9 +38,10 @@ func connectionEventAllowed(p core.Principal, body []byte) bool {
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &ev) != nil || ev.Data.Connection == "" {
-		return false
+		return false, nil
 	}
-	return tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(ev.Data.Connection))
+	seen, err := tokens.SeenBy(ctx, q, p, []string{ev.Data.Connection})
+	return seen.Has(ev.Data.Connection, ""), err
 }
 
 // item is one delivered event with its position and cursor.
@@ -102,9 +100,10 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 //   - an approval event that reached an app's approval inbox (visibility scope approvals:read_all) goes only to a
 //     reader that sees the approval now (QueueConfig.Approvals: GET's rule, the app's setting included), and is
 //     dropped otherwise;
-//   - connection.state.changed and connection.granted not addressed to admins go only to a reader that may list the
-//     connection (catalog:read or ops:read, within its token's connection limits: a narrowed token shares its
-//     client's subscriptions), and are dropped otherwise;
+//   - connection.state.changed and connection.granted not addressed to admins go only to a reader that finds the
+//     connection in its list (catalog:read or ops:read, a connection its person may use or an owner's or admin's
+//     reader, within its token's connection limits: a narrowed token shares its client's subscriptions), and are
+//     dropped otherwise;
 //   - the rest is decrypted, and its ids' taints recorded for the owner (TaintTracker.Record).
 //
 // After the commit the reading principal's session (sess, from deliverySession) is raised to the highest taint
@@ -340,9 +339,15 @@ scanLoop:
 				dead = append(dead, e)
 				continue
 			}
-			if (e.Type == connectionStateType || e.Type == connectionGrantedType) && e.VisibilityScope == nil && !connectionEventAllowed(p, body) {
-				dropped = append(dropped, e.Position) // never this reader's: it may not see the connection
-				continue
+			if (e.Type == connectionStateType || e.Type == connectionGrantedType) && e.VisibilityScope == nil {
+				ok, err := connectionEventAllowed(ctx, q, p, body)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					dropped = append(dropped, e.Position) // never this reader's: it may not see the connection
+					continue
+				}
 			}
 			if e.VisibilityScope != nil && *e.VisibilityScope == core.ScopeApprovalsReadAll {
 				ok, err := s.inboxVisible(ctx, q, p, body)

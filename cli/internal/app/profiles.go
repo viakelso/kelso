@@ -173,7 +173,7 @@ func (l listedConnections) Connections(ctx context.Context) ([]resolve.Connectio
 	return conns, nil
 }
 
-// listConnections lists the connections the caller can see, with the removed ones when removed is set.
+// listConnections lists the connections the caller can use or, with removed, all they can see, removed ones included.
 func (s *session) listConnections(ctx context.Context, removed bool) ([]resolve.Connection, error) {
 	params := &api.ListConnectionsParams{}
 	if removed {
@@ -186,6 +186,9 @@ func (s *session) listConnections(ctx context.Context, removed bool) ([]resolve.
 			return nil, err
 		}
 		for _, c := range r.JSON200.Items {
+			if !removed && c.NoAccess != nil && *c.NoAccess {
+				continue // seen by an owner's, admin's or auditor's role only: no call or agent can choose it
+			}
 			conn := resolve.Connection{ID: c.Id, Service: c.Connector, Label: c.Label, Scope: string(c.Scope), Status: string(c.Status)}
 			conn.Identity = output.Clean(identityOf(c.AccountLabel, c.AccountContext))
 			if c.Owner != nil {

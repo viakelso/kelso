@@ -138,6 +138,11 @@ export function Connections() {
                           {t.personal}
                         </Badge>
                       ) : null}
+                      {c.no_access ? (
+                        <Badge variant="outline" title={t.noAccessHint} data-testid="no-access-badge">
+                          {t.noAccess}
+                        </Badge>
+                      ) : null}
                       {access ? (
                         <Badge variant="outline" title={t.accessHint[access]} data-testid="connection-access">
                           {t.access[access]}
@@ -575,6 +580,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
       <ErrorAlert error={conn.error} />
+      {c.no_access ? <Alert data-testid="no-access">{connText[lang].noAccessHint}</Alert> : null}
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />
       {c.scope === "personal" ? <KeptNotice c={c} lang={lang} onFollowed={conn.reload} /> : null}
