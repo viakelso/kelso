@@ -439,7 +439,8 @@ kept. What came from the service goes.**
 - For its own app the organisation answers itself, so an owner may choose to keep the log's entries whole. On a
   standalone install that is the default, as today.
 
-This is the requirement only. How storage, the log's hash chain, backups and retention meet it is a design of its own.
+This is the requirement only. How storage, the log's hash chain, backups and retention meet it is [proposed in design
+12](12-audit-log.md#deleting-content-while-the-evidence-stays).
 
 ### Events over HTTP
 

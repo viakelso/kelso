@@ -547,8 +547,239 @@ erasing admin, recorded as a new `admin` entry. Without the salt, the commitment
 even for short or guessable summaries.
 
 Planned: after an authorization has ended, only operational data stays that may be kept, and the log stays verifiable
-([40](40-oauth-app-use.md#what-may-stay-afterwards)). How the log does that is a design of its own. Today an entry
-that approval evidence rests on can't be erased.
+([40](40-oauth-app-use.md#what-may-stay-afterwards)). [How the log does
+that](#deleting-content-while-the-evidence-stays) is proposed below. Today an entry that approval evidence rests on can't
+be erased.
+
+## Deleting content while the evidence stays
+
+**Proposed, not built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)). The rest of this
+document says what kelso does today; besides pruning, [Erasure](#erasure) is the only deletion it has.
+
+### Two ways
+
+When an authorization ends, [what came from the service goes and operational data may
+stay](40-oauth-app-use.md#what-may-stay-afterwards). The log can do that in two ways:
+
+| | The small way: the whole entry goes | The split: the content goes, the rest stays |
+|---|---|---|
+| What the log still says | that there was an entry, and who deleted it | when, who, which operation, on which connection, who approved, how it ended |
+| The chain and exports | hold | hold |
+| Reconciliation | lost for these calls | everything but the bytes of files |
+| A gateway that hides a call behind a deletion | can't be told from an honest one | is still found |
+| Entries from before | work the same | can't be split afterwards |
+| The broker's receipts | keep hashes of the request and the answer, and the account's id | new ones hold nothing that can be guessed |
+| Work | a deletion by connection, and a mark that explains the missing entries | a second part for entries, receipt `v: 4`, sorting the members of every kind of entry |
+
+This was tried with reconciliation's present tests, by taking the members away before they are read:
+
+- **Only the operational part left:** one test fails, the one in which the gateway names other bytes of a file than the
+  broker streamed. Every other finding is still made, also the ones about hidden calls, wrong operations and polls.
+  For polls the trial still read `respd` to see that one was empty; [a member of the new receipt](#the-receipt) replaces
+  that.
+- **The whole entries gone:** 27 tests fail. An honest log of three calls shows six findings, one `entry_unreadable` and
+  one `receipt_without_entry` for each call, and a hidden call looks the same as a deleted one.
+
+**Recommendation: the split.** The small way loses exactly what may stay. It would also let whoever can end an
+authorization remove the traces of what they did with it; for a managed workspace that is the product, which for this
+reason [can't shorten the retention](37-managed-workspaces.md) either.
+
+**The small way is enough** where nobody has to delete by connection, so for a standalone install with its own OAuth
+apps: erasing one entry and the retention cover that today, and nothing needs to be built. It is also the only way for
+entries from before the split.
+
+**Only the format is urgent.** Each entry and receipt written before it can never be split, and stays until its
+retention or the broker's rotation ends it. What deletes, and the pages for it, can follow when the first service needs
+them.
+
+### The entry
+
+An entry gets a second part, `content`, stored beside the first and committed to by it:
+
+```json
+{ "v": 2, "kind": "call", "event": "call.completed", "call": "call_4d…", "op": "github.issue.comment.create@1", "…": "…",
+  "content": "<hex of the content's commitment>" }
+```
+
+- **Commitment:** `SHA-256("kelso-entry-content-v1" ‖ content_salt ‖ JCS(content))`, with a random 16-byte
+  `content_salt` of its own. It is a member of the entry, so `commit`, the chain, the tree and the checkpoints are
+  computed as today.
+- **Deleting** removes the content **and its salt**, in one statement. Nothing else of the row changes. What is left is
+  a random-looking number: without the salt nobody can test a guess, not even a short one.
+- **An entry without content has no such member.** Each part may have 16 KiB.
+- **What isn't on the list of what stays goes.** A new member that nobody sorted lands in the content. A test holds the
+  list against every kind of entry.
+- **The copy for the filters** (`entry`, as `jsonb`) holds only the first part, so filters by connection, person and
+  kind work after a deletion.
+
+A deletion writes an entry of its own, `audit.content_deleted`: the connection, up to which number, how many entries,
+who or what caused it and when. For single entries it lists their numbers. An entry whose content is missing without
+such a record after it is a verification problem (`content_unrecorded`), as for [erased](#erasure) ones today.
+
+### The receipt
+
+Today a receipt has three members that depend on content: `rh` and `respd`, plain hashes of the request and of the
+answer, and `acct`, the account's id at the service. They sit in a signed, chained log on another host, which may be a
+laptop that is offline for weeks. Deleting there would need orders, answers and repeats.
+
+**So the broker never gets anything to delete.** Receipt `v: 4` has one commitment instead of the three:
+
+`c = SHA-256("kelso-receipt-content-v1" ‖ salt ‖ dCBOR({rh, respd, ? acct}))`
+
+- **The broker makes the salt,** sends it with the three values beside the receipt (the *opening*), and keeps neither.
+- **The gateway checks the opening** against `c`, and `rh` against the grant, as it checks `rh` today. It stores the
+  opening in the content of the call's entry.
+- **When the entry's content goes, the opening goes.** What is left at the broker says nothing about the content.
+- **`v: 4` is for all receipts:** calls, polls (`src`) and file steps (`hosts`). It also has `empty: true` for a poll
+  that returned no pages, which reconciliation reads from `respd` today. The opening of a poll is not kept; nothing
+  reads it.
+- The gateway names the hash of the signed receipt, as today. That hash covers `c`, so it stays the same after a
+  deletion.
+
+The price is paid at once, not only after a deletion: whoever has only the broker's log can no longer read the account's
+id there, or compare a known request or document with a receipt. For that they need the gateway's log too. And if the
+answer to a request is lost, its opening is lost. The outcome stays; `files_unfinished` then has no digest of the
+service's answer.
+
+### What stays and what goes
+
+| Part of the log | Stays | Goes with the content |
+|---|---|---|
+| Every entry | version, kind, event, time, workspace, connection, connector | |
+| Who | ids of the person, app, agent and chain; session; client | |
+| Call, refusal, declared read | call id, op, tier, decision with its rules and policy version, approval id, broker, grants, receipt hashes; status, HTTP status, `answered`, `last`, time taken; refusal codes and the step; what a read was for; counts of the screening | `summary`, `args_hash`, size of the answer, keyed hashes of query text, the openings |
+| Raw request | method, class | path, GraphQL roots and operation name |
+| MCP tool | server, tool, class | hash of the arguments, hash of the definition |
+| File | direction, way of delivery, hosts, what bound its link, `unfinished`, taint, handle and stage ids | name's length and hash, extension, types, class, size, `sha256`, `sha256_source`, findings |
+| Watch and poll | source, kind, epoch and number, count of items, receipt hash; range, count and hash of the receipts of a summary | hash of the batch |
+| Approval | id, call, op, connection, who asked, who decided what and when, with which credential, floor, quorum, expiry, result code | `summary`, the statement, the evidence, the app's signed decision, hashes of the input, the service's part of the result |
+| Withheld content | count, reasons, ids of kelso | paths in the answer |
+| Connection (admin) | event, ids, ceilings, outcome, order of the changes | label, account's id and name, configuration, the service's ids of drafts, digests of the record |
+| Left call ([record](#before-a-call)) | all of `call_starts`: it has no content | |
+| Members, policies, keys, the log itself | everything: they belong to no connection | |
+
+Four of these need a word:
+
+- **Hosts stay,** because they say where bytes went, and reconciliation compares them. For a service at one address they
+  are the service's own. For a site or a server of the customer's they can carry its name. If an obligation covers that,
+  `hosts` belongs into the commitment too, and then that comparison is lost as well. No service that needs a bound use
+  is known to be of this kind.
+- **The evidence of a decision goes as a whole.** The statement names the targets, and the passkey signs a hash of it.
+  After that the log says who decided what, and nobody can prove it from the log any more.
+- **A batch has one signature over several approvals,** and each decision's entry holds the whole batch. If one of them
+  belongs to the connection, the evidence goes from all entries of the batch. The page says so before.
+- **Names in rules** are the workspace's own words and stay. A rule should not carry a customer's name.
+
+### What verification and reconciliation say
+
+- **`kelso audit verify`** counts and lists entries with deleted content (`n_content_deleted`), beside pruned, erased
+  and redacted ones. The first part is still proved, with its salt.
+- **`verify-approval`** answers `content_deleted`: not valid, and not `audit_invalid`.
+- **`kelso audit reconcile`** compares everything of the first part as today. For a file step whose content is gone it
+  still compares the hosts, and lists the step under `files_content_deleted` with the hosts and the outcome from the
+  receipt. If that is all there is, the status is `content_deleted`: not `ok`, and no finding. The exit code is 0,
+  because running it again can't change it.
+- **Content that is there must match.** An opening that doesn't fit `c`, or a digest of a file that isn't the opening's,
+  is a finding (`content_mismatch`). A missing opening beside content that is there is one too, so a gateway can't leave
+  it out quietly.
+- **What a gateway that lies can gain:** it can delete content to avoid the comparison of a file, and say so in the log.
+  It can't hide the call, its operation, its connection or its outcome.
+- **An export** has the second part with its salt as long as it exists, and nothing in its place afterwards.
+
+### Where else content lies
+
+Deletion by connection covers this list. A test plants a word in each place and looks for it afterwards.
+
+| Place | What happens |
+|---|---|
+| Events waiting for delivery, withheld items, kept items | deleted, after [drafts were ended](40-oauth-app-use.md#the-steps) |
+| Approvals: preview, summary, context, input, statements, evidence, comments, result | deleted; id, status, times and people stay as long as the approval's row does |
+| Open confirmations of such an approval | ended |
+| Files that wait: stages with their pieces, handles with their targets | deleted; an open transfer ends first |
+| `idempotency_keys` | the answer holds the decision or the problem's code, not the service's output. The row stays until its time is over, because it stops a second write; its hash of the request goes with it |
+| `call_starts` | no content. It stays until the call has its end |
+| Watches and sources: arguments, cursors | ended and deleted; the broker forgets a removed source's cursor and the ids it has seen |
+| Marks of kelso's own writes, and the last error of a connection | deleted |
+| The connection: label, account, configuration, its rules | deleted with it; its id is never used again |
+| Change sets that name it | their bodies and differences are deleted |
+| The workspace's policy | stays. It may name targets, but the workspace wrote it; the page lists the rules that name this connection |
+| The broker: credential, record | [as design 40 says](40-oauth-app-use.md#revoking-at-the-service) |
+| The broker's change log | keeps the ids of the objects and digests of the records. A digest covers the account's id, so it could confirm a guess of the whole record. Left as it is in the first version |
+| Memory of running gateways and brokers | ends with the calls that the fence ends |
+
+**Order.** Deleting is step 4 of [ending an authorization](40-oauth-app-use.md#the-steps): after the fence and after
+open calls have ended or were [recovered](#before-a-call), so nothing writes content behind it. An entry that is written
+later all the same is written without content. The deletion runs in batches, goes on after a restart, and each batch
+writes its record in its own transaction.
+
+**In the database** a deleted value leaves the files when PostgreSQL has cleaned the table and reused its write-ahead
+log, not at the moment of the deletion.
+
+### Old entries, and different versions together
+
+- **Entries `v: 1` can't be split.** Deleting by connection removes them whole, body and salt. The record says how many,
+  and the page says before: *"For these calls kelso can no longer compare its log with the broker's receipts."*
+  Reconciliation counts receipts of that connection from before the deletion that have no entry as `entries_deleted`,
+  and is then `incomplete`: it can't tell a deleted call from a hidden one.
+- **Receipts `v: 1` to `3` keep their hashes** until the broker's log rotates them out, which on a quiet broker can take
+  years. The deletion's record counts the calls that have such a receipt. Removing them earlier means giving up a whole
+  section of the broker's log, with other connections in it; the first version doesn't offer that.
+- **A broker writes `v: 4` only for a gateway that says it reads it,** as for [file steps](25-files.md#receipt-v3). A
+  gateway says so only while every running gateway of the install reads it. With an older broker nothing breaks, and the
+  hashes stay in its receipts.
+- **An older gateway beside a new one** writes entries `v: 1`. It prunes and erases without knowing the second part, so
+  the database does it: the trigger that guards the entries removes `content` and its salt whenever the body goes. Until
+  it is updated it shows no summaries of new entries, and can't show the evidence of new decisions.
+- **An older `kelso` CLI** still verifies the log it fetches, but shows no summaries of new entries. It refuses a new
+  export as unreadable, skips receipts `v: 4` with an alert, and then reports batches of polls without their receipts
+  and downloads without their digest. So the CLI is updated first; brokers and gateways follow in the [usual
+  order](16-operations.md#upgrades).
+
+Nothing stable has been released, so there is no conversion of old logs and no switch for the old format.
+
+### What is lost
+
+- **The bytes of a file** can't be compared with the receipt after the deletion.
+- **What was approved** can't be proved from the log any more, only that it was, by whom and when.
+- **What a call said or touched** is gone for the workspace too: an owner who asks later which issue it was gets no
+  answer.
+- **Copies are not reached:** earlier exports, what a sink or a webhook received, and what an app or agent stored. An
+  earlier export with its salts still proves all it contains, also the deleted content.
+- **Backups** hold the content until they run out. The operator states how long that is, as
+  [`backup_days`](37-managed-workspaces.md). A restore brings the content back and forgets the deletion. If the mark of
+  the ended authorization survived elsewhere, kelso deletes again; a deletion that a person asked for has to be
+  repeated, and the steps after a restore say so.
+- **What stays is still about people:** who used which operation of which service, and when. It isn't anonymous, and the
+  retention ends it.
+
+### Settings
+
+Somebody who doesn't care sets nothing: the log is kept as today, and content that must go goes by itself.
+
+| What | Default | Who changes it |
+|---|---|---|
+| How long entries are kept | 400 days, at least 35 (as today) | the operator |
+| How long their content is kept | as long as the entry; a shorter time is at least 35 days | the operator; for each workspace later |
+| Content when an authorization of a [shared app or a product's app](40-oauth-app-use.md#the-app-on-a-credential) ends | deleted | nobody: it is an obligation |
+| Content when a connection with the workspace's own app is removed | kept | whoever removes it ticks "also delete the content in the log" (`admin:audit` and a step-up) |
+| Content of a connection that stays | kept | an owner or admin with `admin:audit` and a step-up |
+
+An agent never deletes from the log. A product may end what it authorized, and the content goes with that, but it can't
+shorten a retention. After an app was removed only the left column of the [table](#what-stays-and-what-goes) remains.
+
+### The first version
+
+1. **The entry's second part:** the sorted members, the commitment, the trigger, the export, `verify` and `reconcile`.
+2. **Receipt `v: 4`** and its opening.
+3. **Deletion by connection:** the list of places, the record, the order with an ending authorization. Needed before the
+   first service with [bound uses](40-oauth-app-use.md#permitted-use) is turned on for a hosted install.
+
+The first two change formats and should come before the first stable release. If a service is needed before they are
+done, the small way may stand in for it, with the sentence quoted above.
+
+**Left out:** a retention for each workspace, a shorter time for content than for entries, removing a section of the
+broker's log, a commitment for `hosts`, deleting content by person or by target, showing the first part of entries that
+are [redacted](#verification) today, and telling sinks about a deletion.
 
 ## Export
 
