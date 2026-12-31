@@ -46,6 +46,18 @@ type spec struct {
 	status     string
 	signed     bool          // signed_approval_decisions
 	maxAge     time.Duration // approval_max_age; 0 is the default
+	withoutAt  *time.Time    // when without_agent was stated; nil: it isn't
+	withoutBy  string        // by whom
+}
+
+// state sets without_agent. Stated again, it keeps who stated it first and when.
+func (s *spec) state(on bool, by core.PrincipalID, now time.Time) {
+	switch {
+	case !on:
+		s.withoutAt, s.withoutBy = nil, ""
+	case s.withoutAt == nil:
+		s.withoutAt, s.withoutBy = &now, string(by)
+	}
 }
 
 func invalid(detail string) error { return kelso.New(problem.InvalidInput, detail) }
@@ -108,6 +120,8 @@ func (s *spec) check() error {
 		return invalid("scopes: at least one")
 	case s.automation != core.AutomationInteractive && s.automation != core.AutomationAutomated:
 		return invalid("automation is required: interactive or automated")
+	case s.withoutAt != nil && s.automation != core.AutomationInteractive:
+		return invalid("without_agent needs automation interactive: automated says that a model may read under the app's token")
 	case s.level != core.LevelStandard:
 		return invalid("level: an app's ceiling is standard")
 	case !validTaint(s.floor):
@@ -162,7 +176,10 @@ func fromRow(r row) spec {
 	s := spec{name: r.App.Name, redirects: slices.Clone(r.App.RedirectUris), grants: slices.Clone(r.Client.Grants),
 		scopes: slices.Clone(r.Client.Scopes), level: core.Level(r.Client.MaxLevel), automation: automationOf(r.Client),
 		floor: core.Taint(r.Client.MintTaintFloor), status: r.App.Status, signed: r.Client.SignedApprovalDecisions,
-		maxAge: maxAgeOf(r.Client)}
+		maxAge: maxAgeOf(r.Client), withoutAt: r.Client.WithoutAgentAt}
+	if r.Client.WithoutAgentBy != nil {
+		s.withoutBy = *r.Client.WithoutAgentBy
+	}
 	if r.Client.JwksUrl != nil {
 		s.jwksURL = *r.Client.JwksUrl
 	} else {
@@ -233,6 +250,7 @@ func (r *Registry) Register(ctx context.Context, p core.Principal, reg core.AppR
 	if s.floor == "" {
 		s.floor = core.TaintNone
 	}
+	s.state(reg.WithoutAgent, p.ID, r.now())
 	if err := s.check(); err != nil {
 		return core.App{}, err
 	}
@@ -260,7 +278,8 @@ func (r *Registry) Register(ctx context.Context, p core.Principal, reg core.AppR
 		if err := q.AppInsertClient(ctx, store.AppInsertClientParams{WorkspaceID: string(p.Workspace), AppID: string(id),
 			Jwks: s.jwks, JwksUrl: strOrNil(s.jwksURL), Grants: s.grants, Scopes: s.scopes, MaxLevel: string(s.level),
 			Automation: &auto, MintTaintFloor: string(s.floor), ChangedBy: string(p.ID), CreatedAt: now,
-			SignedApprovalDecisions: s.signed, ApprovalMaxAge: maxAgeColumn(s.maxAge)}); err != nil {
+			SignedApprovalDecisions: s.signed, ApprovalMaxAge: maxAgeColumn(s.maxAge), WithoutAgentAt: s.withoutAt,
+			WithoutAgentBy: strOrNil(s.withoutBy)}); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		a, err := get(ctx, q, p.Workspace, id, lockNone)
@@ -271,7 +290,7 @@ func (r *Registry) Register(ctx context.Context, p core.Principal, reg core.AppR
 		if err := r.audit(ctx, q, p.Workspace, core.AuditAdmin, core.EventAppRegistered, actorFields(ctx, p, stepUp, map[string]any{
 			"app": string(id), "name": s.name, "automation": string(s.automation), "mint_taint_floor": string(s.floor),
 			"scopes": s.scopes, "grants": s.grants, "redirect_uris": s.redirects, "jwks_url": s.jwksURL,
-			"signed_approval_decisions": s.signed, "approval_max_age": maxAgeSeconds(s.maxAge),
+			"signed_approval_decisions": s.signed, "approval_max_age": maxAgeSeconds(s.maxAge), "without_agent": s.withoutAt != nil,
 		})); err != nil {
 			return err
 		}
@@ -309,8 +328,8 @@ func strOrNil(s string) *string {
 }
 
 // apply returns the spec after patch. Granting agents:mint without mint_taint_floor in the same patch is refused:
-// the admin must look at the floor when the scope arrives.
-func apply(old spec, patch core.AppPatch) (spec, error) {
+// the admin must look at the floor when the scope arrives. by and now are recorded with a new without_agent.
+func apply(old spec, patch core.AppPatch, by core.PrincipalID, now time.Time) (spec, error) {
 	s := old
 	s.redirects, s.grants, s.scopes = slices.Clone(old.redirects), slices.Clone(old.grants), slices.Clone(old.scopes)
 	if patch.Name != nil {
@@ -351,6 +370,9 @@ func apply(old spec, patch core.AppPatch) (spec, error) {
 	}
 	if patch.ApprovalMaxAge != nil {
 		s.maxAge = *patch.ApprovalMaxAge
+	}
+	if patch.WithoutAgent != nil {
+		s.state(*patch.WithoutAgent, by, now)
 	}
 	if patch.Status != nil {
 		if *patch.Status != StatusActive && *patch.Status != StatusDisabled {
@@ -410,6 +432,9 @@ func widening(old, s spec) core.Widening {
 	if a, b := maxAgeSeconds(old.maxAge), maxAgeSeconds(s.maxAge); b > a {
 		add("approval_max_age raised", fmt.Sprintf("approval_max_age raised: %ds → %ds", a, b))
 	}
+	if s.withoutAt != nil && old.withoutAt == nil {
+		add("without_agent turned on", "without_agent turned on: no AI agent or model is behind the app")
+	}
 	return w
 }
 
@@ -434,7 +459,7 @@ func (r *Registry) Changed(ctx context.Context, p core.Principal, id core.AppID,
 			return err
 		}
 		old := fromRow(a)
-		s, err := apply(old, patch)
+		s, err := apply(old, patch, p.ID, r.now())
 		if err != nil {
 			return err
 		}
@@ -496,7 +521,7 @@ func (r *Registry) Change(ctx context.Context, p core.Principal, id core.AppID, 
 			return kelso.New(problem.Conflict, "the app changed; fetch it again")
 		}
 		old := fromRow(a)
-		s, err := apply(old, patch)
+		s, err := apply(old, patch, p.ID, r.now())
 		if err != nil {
 			return err
 		}
@@ -537,7 +562,8 @@ func (r *Registry) Change(ctx context.Context, p core.Principal, id core.AppID, 
 		out = a.view()
 		f := map[string]any{"app": string(id), "automation": string(s.automation), "mint_taint_floor": string(s.floor),
 			"status": s.status, "scopes": s.scopes, "grants": s.grants, "redirect_uris": s.redirects, "jwks_url": s.jwksURL,
-			"signed_approval_decisions": s.signed, "approval_max_age": maxAgeSeconds(s.maxAge), "changes": changes(old, s)}
+			"signed_approval_decisions": s.signed, "approval_max_age": maxAgeSeconds(s.maxAge),
+			"without_agent": s.withoutAt != nil, "changes": changes(old, s)}
 		if w.Widening {
 			f["widening"] = w.Reasons
 		}
@@ -586,6 +612,7 @@ func changes(old, s spec) []string {
 	add(old.status != s.status, "status")
 	add(old.signed != s.signed, "signed_approval_decisions")
 	add(maxAgeSeconds(old.maxAge) != maxAgeSeconds(s.maxAge), "approval_max_age")
+	add((old.withoutAt != nil) != (s.withoutAt != nil), "without_agent")
 	return out
 }
 
@@ -599,7 +626,8 @@ func (r *Registry) write(ctx context.Context, q *store.Queries, p core.Principal
 	if err := q.AppUpdateClient(ctx, store.AppUpdateClientParams{WorkspaceID: string(p.Workspace), AppID: string(id),
 		Jwks: s.jwks, JwksUrl: strOrNil(s.jwksURL), Grants: s.grants, Scopes: s.scopes, MaxLevel: string(s.level),
 		Automation: &auto, MintTaintFloor: string(s.floor), ChangedBy: string(p.ID), UpdatedAt: r.now(),
-		SignedApprovalDecisions: s.signed, ApprovalMaxAge: maxAgeColumn(s.maxAge)}); err != nil {
+		SignedApprovalDecisions: s.signed, ApprovalMaxAge: maxAgeColumn(s.maxAge), WithoutAgentAt: s.withoutAt,
+		WithoutAgentBy: strOrNil(s.withoutBy)}); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
 	return nil

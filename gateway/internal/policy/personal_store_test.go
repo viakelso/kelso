@@ -663,6 +663,22 @@ func TestPersonalEntryEffective(t *testing.T) {
 	if got := write("mine", e.mine, "personal"); got != core.OutcomeAllow {
 		t.Fatalf("after B's entry: %s", got)
 	}
+	// The word alone says nothing of the reach: what holds is the workspace's, then the entry's, then an admin's cap.
+	reach := func(want core.PermissionReach) {
+		t.Helper()
+		if v, err := e.s.PersonalPolicy(ctx, e.bobP(), e.mine); err != nil || v.Reach != want {
+			t.Fatalf("reach %+v, %v; want %+v", v.Reach, err, want)
+		}
+	}
+	strict, full := shortcutReach(""), shortcutReach(ShortcutFullAccess)
+	reach(strict)
+	v, _, err := e.s.SetPersonalPolicy(ctx, e.bobP(), e.mine, []byte(`{"shortcut": "full-access", "marked": "follow", "unknown": "allow", "tool_definitions": "any"}`), "", stepped(&n))
+	if err != nil || v.Reach != full {
+		t.Fatalf("the answer to the change says %+v, %v", v.Reach, err)
+	}
+	reach(full)
+	e.activate(t, strings.Replace(personalBase, "shortcut: approve-writes", "shortcut: approve-writes, services: { mine: { tool_definitions: pinned } }", 1), false)
+	reach(core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsPinned})
 	if got := write("team", e.team, "shared"); got != core.OutcomeAsk {
 		t.Fatalf("B's entry reaches no other connection: %s", got)
 	}
@@ -758,6 +774,18 @@ func TestLatestPolicyNeedsNoMessage(t *testing.T) {
 			if was.Outcome != core.OutcomeAllow {
 				t.Fatalf("before: %+v", was)
 			}
+			// What watches compare (DecidingVersion) changes with each of the three, and only then.
+			deciding := func(document [32]byte) string {
+				v, err := e.s.DecidingVersion(ctx, e.ta, document[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(v)
+			}
+			before := deciding(was.PolicyVersion)
+			if deciding(was.PolicyVersion) != before {
+				t.Fatal("the deciding version changed by itself")
+			}
 			if err := c.change(e, NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock, Audit: e.audit})); err != nil {
 				t.Fatal(err)
 			}
@@ -767,6 +795,9 @@ func TestLatestPolicyNeedsNoMessage(t *testing.T) {
 			now := eng.Decide(ctx, d, core.DecisionContext{Latest: true})
 			if now.Outcome != c.want || (now.PolicyVersion == was.PolicyVersion) != c.sameHash {
 				t.Fatalf("the latest: %+v, want %s", now, c.want)
+			}
+			if deciding(now.PolicyVersion) == before {
+				t.Fatal("the deciding version is still the old one")
 			}
 			if got := eng.Decide(ctx, d, core.DecisionContext{}).Outcome; got != c.want {
 				t.Fatalf("an ordinary decision after it: %s", got)

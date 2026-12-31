@@ -81,6 +81,12 @@ SET status = @status::text, input_enc = NULL, input_wdek = NULL, input_kref = NU
 WHERE workspace_id = @workspace_id AND id = @id AND status = ANY(@from_status::text[])
 RETURNING *;
 
+-- name: ApprovalEndRead :exec
+-- The long read this approval holds for gave its requester the last page: it covers no page any more.
+UPDATE approvals SET context = context || '{"read_ended": true}'::jsonb
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'executed' AND chain = @chain::text[]
+  AND context @> '{"long_read": true}'::jsonb;
+
 -- name: ApprovalClaim :execrows
 -- approved → executing, exactly once (08 rule 1). The sealed input is deleted in the same statement: whoever wins
 -- the compare-and-set has already read it under the row lock, and nobody can run it again. @executor is the gateway

@@ -5,6 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
+	connectrpc.com/connect v1.21.1
 	github.com/coder/websocket v1.8.15
 	go.etcd.io/bbolt v1.4.3
 	golang.org/x/sys v0.50.0
@@ -13,8 +14,6 @@ require (
 	viakelso.com/kelso/conformance v0.0.0
 	viakelso.com/kelso/pkg v0.0.0
 )
-
-require connectrpc.com/connect v1.21.1 // indirect
 
 replace viakelso.com/kelso/pkg => ../pkg
 

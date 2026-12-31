@@ -1,11 +1,15 @@
 package storetest
 
 import (
+	"context"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
 // ManagingApp adds an active managing app.
@@ -49,16 +53,16 @@ func SetManaged(t testing.TB, db *testkit.DB, wsp, set string) {
 // LoseManager removes what one side knows of who runs the workspace, and returns the statement's undoing.
 func LoseManager(t testing.TB, db *testkit.DB, wsp string, identity bool) (undo func()) {
 	t.Helper()
-	table := "workspace_manager"
+	table, lost := "workspace_manager", "lost_manager"
 	if identity {
-		table = identityTable(db, "managed_workspaces")
+		table, lost = identityTable(db, "managed_workspaces"), "lost_managed"
 	}
-	execAdmin(t, db, `CREATE TEMP TABLE lost_manager AS SELECT * FROM `+table+` WHERE workspace_id = '`+wsp+`'`)
+	execAdmin(t, db, `CREATE TEMP TABLE `+lost+` AS SELECT * FROM `+table+` WHERE workspace_id = '`+wsp+`'`)
 	execAdmin(t, db, `DELETE FROM `+table+` WHERE workspace_id = $1`, wsp)
 	return func() {
 		t.Helper()
-		execAdmin(t, db, `INSERT INTO `+table+` SELECT * FROM lost_manager`)
-		execAdmin(t, db, `DROP TABLE lost_manager`)
+		execAdmin(t, db, `INSERT INTO `+table+` SELECT * FROM `+lost)
+		execAdmin(t, db, `DROP TABLE `+lost)
 	}
 }
 
@@ -105,4 +109,14 @@ func execAdmin(t testing.TB, db *testkit.DB, sql string, args ...any) {
 	if _, err := db.Admin.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// HoldRemoval runs fn while the record of the workspace's deletion is locked, as a change of it does.
+func HoldRemoval(ctx context.Context, idn *store.Identity, wsp core.WorkspaceID, fn func() error) error {
+	return idn.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		return fn()
+	})
 }

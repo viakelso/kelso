@@ -57,7 +57,8 @@ stateDiagram-v2
 
 Rules:
 
-1. **Exactly once.** `approved → executing` is a compare-and-set in one transaction. Two concurrent approvals, a
+1. **Exactly once.** (The approval of a [long read](39-long-reads.md#one-approval-for-a-whole-read) also covers the pages
+   that follow, as calls of their own.) `approved → executing` is a compare-and-set in one transaction. Two concurrent approvals, a
    double tap or a replayed link can't execute twice. An approval left in `executing` by a gateway that ended
    becomes `unknown` ([16](16-operations.md#background-work)). It is never re-run. While a gateway records the end of a
    call, it says `executing` to who asks for the approval, until it knows whether a result comes with that end.

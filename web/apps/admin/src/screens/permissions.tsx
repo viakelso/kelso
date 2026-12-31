@@ -5,7 +5,7 @@
 // exact settings and the version they replace, one that only tightens saves at once.
 
 import type { ApiError, Schemas } from "@kelso/sdk-ts";
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, PlainText, SegmentedControl, Spinner, StepUpCancelled, Switch, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, Field, PlainText, SegmentedControl, Spinner, Select, StepUpCancelled, Switch, useStepUp } from "@kelso/ui";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import {
@@ -19,15 +19,23 @@ import {
   chipShortcuts,
   defaultShortcut,
   fourOf,
+  fullReach,
+  heldBack,
   langOf,
   normalise,
+  ownCategories,
+  ownReach,
   type Perm,
   perms,
   type Preview,
+  reachFields,
+  reachOf,
+  reachValues,
   resetService,
   same,
   setCategory,
   setOverride,
+  setReach,
   setReviewer,
   sendAsYouOf,
   setSendAsYou,
@@ -36,6 +44,7 @@ import {
   setTouch,
   type Settings,
   type Shortcut,
+  beyond,
   shortcutOf,
   steeringOf,
   stepUpLines,
@@ -162,7 +171,7 @@ export function Permissions() {
   };
 
   const four = fourOf(draft);
-  const current = shortcutOf(four, draft.confirm_by, sendAsYouOf(draft));
+  const current = shortcutOf(four, draft.confirm_by, sendAsYouOf(draft), reachOf(draft));
   const ownServices = (after.data ?? before.data)?.services.filter((s) => s.own).length ?? view.services.filter((s) => s.own).length;
   const steeringDiffers = view.services.some((s) => steeringOf(draft, s.connection) !== steeringOf(draft));
   const focus = loc.query.get("connection") ?? undefined;
@@ -194,9 +203,10 @@ export function Permissions() {
         {current === "full-access" ? (
           <Alert variant="warning" data-testid="full-access-warning">
             <p>{t.fullAccess}</p>
-            <p className="mt-2">{t.fullAccessStill} {t.fullAccessHeld}</p>
+            <p className="mt-2">{t.fullAccessStill}</p>
           </Alert>
         ) : null}
+        <HeldBack t={t} draft={draft} edit={edit} disabled={!canEdit} />
       </section>
 
       <Card>
@@ -221,6 +231,7 @@ export function Permissions() {
             onChange={(p) => edit((s) => setSendAsYou(s, p))}
             disabled={!canEdit}
           />
+          <NotReached t={t} labels={ownCategories(draft)} />
           {view.rules.length ? (
             <p className="pt-3 text-sm text-muted-foreground">
               {t.rulesNote(view.rules.length)}{" "}
@@ -264,6 +275,7 @@ export function Permissions() {
         </summary>
         <div className="flex flex-col gap-6 border-t px-4 py-4">
           <Services t={t} draft={draft} preview={prev} focus={focus} edit={edit} disabled={!canEdit} />
+          <ReachSettings t={t} draft={draft} edit={edit} disabled={!canEdit} />
           <Confirmers t={t} draft={draft} edit={edit} disabled={!canEdit} />
         </div>
       </details>
@@ -483,8 +495,9 @@ function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; se
   const ws = fourOf(draft);
   const differs = categories.filter((c) => own?.[c] !== undefined && own[c] !== ws[c]);
   const count = service.categories.reduce((n, c) => n + (c.actions?.length ?? 0), 0);
-  const sc: Shortcut | "custom" | "inherit" = !own || categories.every((c) => own[c] === undefined) ? "inherit" : shortcutOf(four, own.confirm_by ?? draft.confirm_by, sendAsYouOf(draft, label));
-  const explicit = service.categories.flatMap((c) => (c.actions ?? []).filter((a) => a.explicit));
+  const sc: Shortcut | "custom" | "inherit" = !own || categories.every((c) => own[c] === undefined) ? "inherit" : shortcutOf(four, own.confirm_by ?? draft.confirm_by, sendAsYouOf(draft, label), reachOf(draft, label));
+  const follow = reachOf(draft, label).marked === "follow";
+  const explicit = follow ? [] : service.categories.flatMap((c) => (c.actions ?? []).filter((a) => a.explicit));
   return (
     <details className="group/svc rounded-lg border" open={open || undefined} data-service={label}>
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -507,8 +520,9 @@ function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; se
           </span>
           <ShortcutPicker t={t} value={sc} onChange={(x) => edit((s) => applyShortcut(s, x, label))} inherit={() => edit((s) => resetService(s, label))} disabled={disabled} labelledBy={`${id}-sc`} withReviewer />
         </div>
+        {own ? <HeldBack t={t} draft={draft} label={label} edit={edit} disabled={disabled} /> : null}
         {service.categories.map((c) => (
-          <ServiceCategory key={c.category} t={t} label={label} entry={c} own={own?.[c.category as Category]} wsValue={ws[c.category as Category]} edit={edit} disabled={disabled} />
+          <ServiceCategory key={c.category} t={t} label={label} entry={follow ? { ...c, actions: c.actions?.map((a) => ({ ...a, explicit: false })) } : c} own={own?.[c.category as Category]} wsValue={ws[c.category as Category]} edit={edit} disabled={disabled} />
         ))}
         {explicit.length ? (
           <div className="flex flex-col gap-1">
@@ -552,6 +566,7 @@ function ServiceBlock({ t, service, draft, open, edit, disabled }: { t: Text; se
             disabled={disabled}
           />
         </div>
+        <ReachSettings t={t} draft={draft} label={label} edit={edit} disabled={disabled} />
       </div>
     </details>
   );
@@ -644,6 +659,64 @@ function ActionRow({ t, label, action, catName, edit, disabled }: { t: Text; lab
       </div>
     </li>
   );
+}
+
+type Edit = { t: Text; draft: Settings; label?: string; edit: (f: (s: Settings) => Settings) => void; disabled: boolean };
+
+/** HeldBack names what settings that allow all four categories still keep shut, with one button that opens it, or what
+ * settings with the categories of another shortcut let through beyond it. */
+function HeldBack({ t, draft, label, edit, disabled }: Edit) {
+  const further = beyond(draft, label);
+  if (further) return <p className="text-sm text-muted-foreground" data-testid="reaches-further">{t.reachesFurther(t.shortcut[further.shortcut], further.fields)}</p>;
+  const held = heldBack(draft, label);
+  if (!held.length) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="held-back">
+      <span className="text-muted-foreground">{t.heldBack(held)}</span>
+      <Button size="sm" variant="outline" onClick={() => edit((s) => setReach(s, fullReach, label))} disabled={disabled}>
+        {t.openRest}
+      </Button>
+    </div>
+  );
+}
+
+/** ReachSettings are the three settings for how far an allowed category reaches, for the workspace or one service. */
+function ReachSettings({ t, draft, label, edit, disabled }: Edit) {
+  const id = useId();
+  const ws = reachOf(draft);
+  const own = label ? draft.services?.[label] : undefined;
+  return (
+    <section aria-labelledby={`${id}-reach`} className="flex flex-col gap-3" data-testid="reach">
+      <div className="flex flex-col gap-0.5">
+        <h3 id={`${id}-reach`} className={label ? "text-sm font-medium" : "font-medium"}>
+          {t.reachTitle}
+        </h3>
+        {label ? null : <p className="text-sm text-muted-foreground">{t.reachHint}</p>}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {reachFields.map((f) => (
+          <Field key={f} label={t.reach[f].name} htmlFor={`${id}-${f}`} hint={label ? undefined : t.reach[f].hint}>
+            <Select id={`${id}-${f}`} value={label ? (own?.[f] ?? "") : ws[f]} onChange={(e) => edit((s) => setReach(s, { [f]: e.target.value || undefined }, label))} disabled={disabled}>
+              {label ? <option value="">{t.steeringAsWorkspace(t.reachValue[ws[f]])}</option> : null}
+              {reachValues[f].map((v) => (
+                <option key={v} value={v}>
+                  {t.reachValue[v]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ))}
+      </div>
+      {label ? null : <NotReached t={t} labels={ownReach(draft)} />}
+    </section>
+  );
+}
+
+/** NotReached names the services that keep their own values when the workspace's above it change: a tightening doesn't
+ * close them either. */
+function NotReached({ t, labels }: { t: Text; labels: string[] }) {
+  if (!labels.length) return null;
+  return <p className="pt-3 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="not-reached">{t.notReached(labels)}</p>;
 }
 
 function Confirmers({ t, draft, edit, disabled }: { t: Text; draft: Settings; edit: (f: (s: Settings) => Settings) => void; disabled: boolean }) {

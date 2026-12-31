@@ -60,3 +60,32 @@ func TestForCeiling(t *testing.T) {
 		t.Error("a manifest without a ceiling group was copied")
 	}
 }
+
+// A raw request on a route that several ops share may be the dearest of them, or dearer than any (RawRateCost), and one that
+// no op names counts as the dearest of those. Counted as the first op's, raw requests would get past the service's limit.
+func TestRawRequestsCostTheMostTheyCanBe(t *testing.T) {
+	route := Route{Method: "GET", Path: "/messages/{id}"}
+	cheap, whole := route, route
+	cheap.RateCost, whole.RawRateCost = 10, 60
+	list, get := Op{ID: "x.list", RateGroup: "mail", RateCost: 3}, Op{ID: "x.get", RateGroup: "mail", RateCost: 30}
+	m := &Manifest{RateGroups: map[string]RateGroup{"mail": {RPS: 25}, "calendar": {RPS: 5}}, Raw: &Raw{
+		RateGroup: "mail", RateCost: 25, PrefixRateGroups: map[string]string{"/calendar/": "calendar"}}}
+	for name, c := range map[string]struct {
+		matches []RouteMatch
+		want    int
+	}{
+		"the dearest op":     {[]RouteMatch{{Op: list, Route: cheap}, {Op: get, Route: route}}, 30},
+		"dearer than the op": {[]RouteMatch{{Op: get, Route: whole}}, 60},
+		"no cost stated":     {[]RouteMatch{{Op: Op{RateGroup: "mail"}, Route: route}}, 1},
+	} {
+		if group, cost := m.RawMatchRate(c.matches); group != "mail" || cost != c.want {
+			t.Errorf("%s: %q %d, want mail %d", name, group, cost, c.want)
+		}
+	}
+	if c := CallRateCost(list, cheap); c != 10 {
+		t.Errorf("the route's cost: %d, want 10", c)
+	}
+	if a, b := m.RawRateCost("/threads"), m.RawRateCost("/calendar/events"); a != 25 || b != 1 {
+		t.Errorf("no op route: %d and %d, want 25 and 1", a, b)
+	}
+}

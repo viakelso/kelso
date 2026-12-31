@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { categories, defaultShortcut, sendAsYouImplied, shortcutFour, text } from "./permissions";
+import { categories, defaultShortcut, fullReach, sendAsYouImplied, shortcutFour, strictReach, text } from "./permissions";
 import { defaultPreset, presetOutcomes, presets, sendAsYouOutcome, workspaceOutcomes } from "./presets";
 
 describe("the default shortcut", () => {
@@ -22,7 +22,7 @@ describe("what a connection that follows the workspace does", () => {
   it("is what each shortcut says when the workspace is set to it", () => {
     for (const p of presets) {
       const confirm_by = p === "reviewer-assisted" ? { write: ["person", "reviewer"], outward: ["person", "reviewer"] } : undefined;
-      expect([p, workspaceOutcomes({ shortcut: p, ...shortcutFour[p], confirm_by })]).toEqual([p, presetOutcomes[p]]);
+      expect([p, workspaceOutcomes({ shortcut: p, ...shortcutFour[p], ...(p === "full-access" ? fullReach : strictReach), confirm_by })]).toEqual([p, presetOutcomes[p]]);
     }
   });
 });

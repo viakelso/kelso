@@ -1294,17 +1294,13 @@ func TestHostRemovesADamagedCredential(t *testing.T) {
 // A pool that was off for longer than its certificate lives renews it before it connects. Nobody has to join it again.
 func TestPoolComesBackAfterItsCertificateExpired(t *testing.T) {
 	r := newRig(t)
-	r.f.CertLife = time.Second
-	g := r.f.PoolGateway(t)
-	res, err := (&tunnel.Join{Gateway: &tunnel.Gateway{URL: g.URL, GID: g.Identity, RootCAs: g.RootCAs}, ID: r.id, Token: g.Token,
-		TrustBundleHash: g.TrustBundleHash, Version: "0.0.0-test", Pool: true}).Run(context.Background())
+	der, err := r.f.Expired(r.join.Certificate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.join, r.f.CertLife = res, time.Hour
+	r.join.Certificate = der
 	c := r.start()
 	certs := c.p.c.Certificates
-	time.Sleep(time.Until(certs.NotAfter()) + 10*time.Millisecond)
 	if !certs.Expired() {
 		t.Fatal("the certificate is still good")
 	}
@@ -1543,6 +1539,7 @@ func TestStuckKeysEndThePool(t *testing.T) {
 		t.Fatal("the pool goes on")
 	}
 	close(hang)
+	<-c.p.ended // the write comes now, and the folder goes next
 }
 
 // A write to the register that doesn't end is noticed also while the keys of other stores are used.

@@ -159,8 +159,8 @@ type ClientInterface interface {
 	// than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
 	// access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 	// the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-	// oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+	// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 	// rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 	// maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 	//
@@ -287,7 +287,7 @@ type ClientInterface interface {
 	//
 	// Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 	// mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-	// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+	// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 	// and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 	//
 	// Takes any type of body and a specified content type.
@@ -299,7 +299,7 @@ type ClientInterface interface {
 	//
 	// Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 	// mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-	// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+	// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 	// and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 	//
 	// Takes a body of the `application/json` content type.
@@ -916,7 +916,7 @@ type ClientInterface interface {
 
 	// GetConnectionOAuthFlow The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 	//
-	// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+	// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
 	//
 	// Corresponds with GET /v1/admin/connections/{connection}/oauth/{flow} (the `GetConnectionOAuthFlow` operationId).
 	GetConnectionOAuthFlow(ctx context.Context, connection ConnectionPath, flow string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1089,14 +1089,14 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/invites (the `ListInvites` operationId).
 	ListInvites(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateInviteWithBody Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithBody Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/invites (the `CreateInvite` operationId).
 	CreateInviteWithBody(ctx context.Context, params *CreateInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateInvite Invite someone with a role (step-up); the token is shown once.
+	// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1470,7 +1470,7 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
 	RevokeUserRole(ctx context.Context, user UserPath, role string, params *RevokeUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	//
 	// Corresponds with PUT /v1/admin/users/{user}/roles/{role} (the `GrantUserRole` operationId).
 	GrantUserRole(ctx context.Context, user UserPath, role string, params *GrantUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1494,7 +1494,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
 	UpdateWorkspaceSettings(ctx context.Context, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListAgents Agents registered under the caller's chain.
+	// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 	//
 	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
 	ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1513,7 +1513,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/agents (the `CreateAgent` operationId).
 	CreateAgent(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteAgent Revoke an agent and every family it holds.
+	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	//
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2559,6 +2559,24 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/me/devices/{principal}/revoke (the `RevokeSignedInDevice` operationId).
 	RevokeSignedInDevice(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+	//
+	// Takes back stateDeviceWithoutAgent. It holds at once.
+	//
+	// Corresponds with DELETE /v1/me/devices/{principal}/without_agent (the `WithdrawDeviceWithoutAgent` operationId).
+	WithdrawDeviceWithoutAgent(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+	//
+	// For a device that only runs a plain script, for example. Some services let agents in by another way than other
+	// programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+	// may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+	// (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+	// signs in again is a new one.
+	//
+	// Corresponds with PUT /v1/me/devices/{principal}/without_agent (the `StateDeviceWithoutAgent` operationId).
+	StateDeviceWithoutAgent(ctx context.Context, principal string, params *StateDeviceWithoutAgentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListIdentities The caller's links to the workspace's upstream provider.
 	//
 	// Corresponds with GET /v1/me/identities (the `ListIdentities` operationId).
@@ -2651,7 +2669,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/me/notifications/test (the `TestNotification` operationId).
 	TestNotification(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListPasskeys The caller's passkeys.
+	// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	//
 	// Corresponds with GET /v1/me/passkeys (the `ListPasskeys` operationId).
 	ListPasskeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2914,8 +2932,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -2933,8 +2951,8 @@ type ClientInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -3112,8 +3130,8 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 // than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
 // access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 // the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-// oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 // rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 // maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 //
@@ -3390,7 +3408,7 @@ func (c *Client) GetApp(ctx context.Context, app AppPath, reqEditors ...RequestE
 //
 // Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 // mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 // and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 //
 // Takes any type of body and a specified content type.
@@ -3412,7 +3430,7 @@ func (c *Client) UpdateAppWithBody(ctx context.Context, app AppPath, params *Upd
 //
 // Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 // mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 // and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 //
 // Takes a body of the `application/json` content type.
@@ -4639,7 +4657,7 @@ func (c *Client) BeginConnectionOAuth(ctx context.Context, connection Connection
 
 // GetConnectionOAuthFlow The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 //
-// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
 //
 // Corresponds with GET /v1/admin/connections/{connection}/oauth/{flow} (the `GetConnectionOAuthFlow` operationId).
 func (c *Client) GetConnectionOAuthFlow(ctx context.Context, connection ConnectionPath, flow string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4982,7 +5000,7 @@ func (c *Client) ListInvites(ctx context.Context, reqEditors ...RequestEditorFn)
 	return c.Client.Do(req)
 }
 
-// CreateInviteWithBody Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithBody Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4999,7 +5017,7 @@ func (c *Client) CreateInviteWithBody(ctx context.Context, params *CreateInviteP
 	return c.Client.Do(req)
 }
 
-// CreateInvite Invite someone with a role (step-up); the token is shown once.
+// CreateInvite Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5793,7 +5811,7 @@ func (c *Client) RevokeUserRole(ctx context.Context, user UserPath, role string,
 	return c.Client.Do(req)
 }
 
-// GrantUserRole Give a user a role (step-up; a widening, held when two_person is on).
+// GrantUserRole Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 //
 // Corresponds with PUT /v1/admin/users/{user}/roles/{role} (the `GrantUserRole` operationId).
 func (c *Client) GrantUserRole(ctx context.Context, user UserPath, role string, params *GrantUserRoleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5857,7 +5875,7 @@ func (c *Client) UpdateWorkspaceSettings(ctx context.Context, params *UpdateWork
 	return c.Client.Do(req)
 }
 
-// ListAgents Agents registered under the caller's chain.
+// ListAgents Agents registered under the caller's chain; for an app, those it registered itself.
 //
 // Corresponds with GET /v1/agents (the `ListAgents` operationId).
 func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5906,7 +5924,7 @@ func (c *Client) CreateAgent(ctx context.Context, params *CreateAgentParams, bod
 	return c.Client.Do(req)
 }
 
-// DeleteAgent Revoke an agent and every family it holds.
+// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 //
 // Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7982,6 +8000,44 @@ func (c *Client) RevokeSignedInDevice(ctx context.Context, principal string, req
 	return c.Client.Do(req)
 }
 
+// WithdrawDeviceWithoutAgent Take back that no AI agent is behind a signed-in device.
+//
+// Takes back stateDeviceWithoutAgent. It holds at once.
+//
+// Corresponds with DELETE /v1/me/devices/{principal}/without_agent (the `WithdrawDeviceWithoutAgent` operationId).
+func (c *Client) WithdrawDeviceWithoutAgent(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWithdrawDeviceWithoutAgentRequest(c.Server, principal)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StateDeviceWithoutAgent State that no AI agent or model is behind a signed-in device.
+//
+// For a device that only runs a plain script, for example. Some services let agents in by another way than other
+// programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+// may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+// (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+// signs in again is a new one.
+//
+// Corresponds with PUT /v1/me/devices/{principal}/without_agent (the `StateDeviceWithoutAgent` operationId).
+func (c *Client) StateDeviceWithoutAgent(ctx context.Context, principal string, params *StateDeviceWithoutAgentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStateDeviceWithoutAgentRequest(c.Server, principal, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListIdentities The caller's links to the workspace's upstream provider.
 //
 // Corresponds with GET /v1/me/identities (the `ListIdentities` operationId).
@@ -8174,7 +8230,7 @@ func (c *Client) TestNotification(ctx context.Context, reqEditors ...RequestEdit
 	return c.Client.Do(req)
 }
 
-// ListPasskeys The caller's passkeys.
+// ListPasskeys The caller's passkeys. Only for the person themselves, never for an app or an agent.
 //
 // Corresponds with GET /v1/me/passkeys (the `ListPasskeys` operationId).
 func (c *Client) ListPasskeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8747,8 +8803,8 @@ func (c *Client) ListWatches(ctx context.Context, params *ListWatchesParams, req
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -8776,8 +8832,8 @@ func (c *Client) CreateWatchWithBody(ctx context.Context, params *CreateWatchPar
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -17498,6 +17554,89 @@ func NewRevokeSignedInDeviceRequest(server string, principal string) (*http.Requ
 	return req, nil
 }
 
+// NewWithdrawDeviceWithoutAgentRequest constructs an http.Request for the WithdrawDeviceWithoutAgent method
+func NewWithdrawDeviceWithoutAgentRequest(server string, principal string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "principal", principal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/devices/" + pathParam0 + "/without_agent"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStateDeviceWithoutAgentRequest constructs an http.Request for the StateDeviceWithoutAgent method
+func NewStateDeviceWithoutAgentRequest(server string, principal string, params *StateDeviceWithoutAgentParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "principal", principal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/devices/" + pathParam0 + "/without_agent"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListIdentitiesRequest constructs an http.Request for the ListIdentities method
 func NewListIdentitiesRequest(server string) (*http.Request, error) {
 	var err error
@@ -19332,8 +19471,8 @@ type ClientWithResponsesInterface interface {
 	// than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
 	// access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 	// the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-	// oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+	// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 	// rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 	// maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 	//
@@ -19474,7 +19613,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 	// mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-	// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+	// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 	// and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -19486,7 +19625,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 	// mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-	// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+	// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 	// and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -20127,7 +20266,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetConnectionOAuthFlowWithResponse The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 	//
-	// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+	// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20318,14 +20457,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/invites (the `ListInvites` operationId).
 	ListInvitesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListInvitesResponse, error)
 
-	// CreateInviteWithBodyWithResponse Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithBodyWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/invites (the `CreateInvite` operationId).
 	CreateInviteWithBodyWithResponse(ctx context.Context, params *CreateInviteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInviteResponse, error)
 
-	// CreateInviteWithResponse Invite someone with a role (step-up); the token is shown once.
+	// CreateInviteWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20729,7 +20868,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
 	RevokeUserRoleWithResponse(ctx context.Context, user UserPath, role string, params *RevokeUserRoleParams, reqEditors ...RequestEditorFn) (*RevokeUserRoleResponse, error)
 
-	// GrantUserRoleWithResponse Give a user a role (step-up; a widening, held when two_person is on).
+	// GrantUserRoleWithResponse Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20757,7 +20896,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
 	UpdateWorkspaceSettingsWithResponse(ctx context.Context, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWorkspaceSettingsResponse, error)
 
-	// ListAgentsWithResponse Agents registered under the caller's chain.
+	// ListAgentsWithResponse Agents registered under the caller's chain; for an app, those it registered itself.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20778,7 +20917,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/agents (the `CreateAgent` operationId).
 	CreateAgentWithResponse(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentResponse, error)
 
-	// DeleteAgentWithResponse Revoke an agent and every family it holds.
+	// DeleteAgentWithResponse Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21910,6 +22049,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/me/devices/{principal}/revoke (the `RevokeSignedInDevice` operationId).
 	RevokeSignedInDeviceWithResponse(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*RevokeSignedInDeviceResponse, error)
 
+	// WithdrawDeviceWithoutAgentWithResponse Take back that no AI agent is behind a signed-in device.
+	//
+	// Takes back stateDeviceWithoutAgent. It holds at once.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/devices/{principal}/without_agent (the `WithdrawDeviceWithoutAgent` operationId).
+	WithdrawDeviceWithoutAgentWithResponse(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*WithdrawDeviceWithoutAgentResponse, error)
+
+	// StateDeviceWithoutAgentWithResponse State that no AI agent or model is behind a signed-in device.
+	//
+	// For a device that only runs a plain script, for example. Some services let agents in by another way than other
+	// programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+	// may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+	// (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+	// signs in again is a new one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/devices/{principal}/without_agent (the `StateDeviceWithoutAgent` operationId).
+	StateDeviceWithoutAgentWithResponse(ctx context.Context, principal string, params *StateDeviceWithoutAgentParams, reqEditors ...RequestEditorFn) (*StateDeviceWithoutAgentResponse, error)
+
 	// ListIdentitiesWithResponse The caller's links to the workspace's upstream provider.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -22014,7 +22175,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/me/notifications/test (the `TestNotification` operationId).
 	TestNotificationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*TestNotificationResponse, error)
 
-	// ListPasskeysWithResponse The caller's passkeys.
+	// ListPasskeysWithResponse The caller's passkeys. Only for the person themselves, never for an app or an agent.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -22305,8 +22466,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -22324,8 +22485,8 @@ type ClientWithResponsesInterface interface {
 	// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 	// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 	// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-	// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-	// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+	// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+	// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 	// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 	// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 	//
@@ -30899,6 +31060,88 @@ func (r RevokeSignedInDeviceResponse) ContentType() string {
 	return ""
 }
 
+type WithdrawDeviceWithoutAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r WithdrawDeviceWithoutAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r WithdrawDeviceWithoutAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r WithdrawDeviceWithoutAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r WithdrawDeviceWithoutAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r WithdrawDeviceWithoutAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StateDeviceWithoutAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r StateDeviceWithoutAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StateDeviceWithoutAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StateDeviceWithoutAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StateDeviceWithoutAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StateDeviceWithoutAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListIdentitiesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -32735,8 +32978,8 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 // than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
 // access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 // the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-// oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 // rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 // maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 //
@@ -32967,7 +33210,7 @@ func (c *ClientWithResponses) GetAppWithResponse(ctx context.Context, app AppPat
 //
 // Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 // mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 // and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -32985,7 +33228,7 @@ func (c *ClientWithResponses) UpdateAppWithBodyWithResponse(ctx context.Context,
 //
 // Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
 // mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-// evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+// evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
 // and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -33992,7 +34235,7 @@ func (c *ClientWithResponses) BeginConnectionOAuthWithResponse(ctx context.Conte
 
 // GetConnectionOAuthFlowWithResponse The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 //
-// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -34285,7 +34528,7 @@ func (c *ClientWithResponses) ListInvitesWithResponse(ctx context.Context, reqEd
 	return ParseListInvitesResponse(rsp)
 }
 
-// CreateInviteWithBodyWithResponse Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithBodyWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34298,7 +34541,7 @@ func (c *ClientWithResponses) CreateInviteWithBodyWithResponse(ctx context.Conte
 	return ParseCreateInviteResponse(rsp)
 }
 
-// CreateInviteWithResponse Invite someone with a role (step-up); the token is shown once.
+// CreateInviteWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34954,7 +35197,7 @@ func (c *ClientWithResponses) RevokeUserRoleWithResponse(ctx context.Context, us
 	return ParseRevokeUserRoleResponse(rsp)
 }
 
-// GrantUserRoleWithResponse Give a user a role (step-up; a widening, held when two_person is on).
+// GrantUserRoleWithResponse Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35006,7 +35249,7 @@ func (c *ClientWithResponses) UpdateWorkspaceSettingsWithResponse(ctx context.Co
 	return ParseUpdateWorkspaceSettingsResponse(rsp)
 }
 
-// ListAgentsWithResponse Agents registered under the caller's chain.
+// ListAgentsWithResponse Agents registered under the caller's chain; for an app, those it registered itself.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35045,7 +35288,7 @@ func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, param
 	return ParseCreateAgentResponse(rsp)
 }
 
-// DeleteAgentWithResponse Revoke an agent and every family it holds.
+// DeleteAgentWithResponse Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36795,6 +37038,40 @@ func (c *ClientWithResponses) RevokeSignedInDeviceWithResponse(ctx context.Conte
 	return ParseRevokeSignedInDeviceResponse(rsp)
 }
 
+// WithdrawDeviceWithoutAgentWithResponse Take back that no AI agent is behind a signed-in device.
+//
+// Takes back stateDeviceWithoutAgent. It holds at once.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/devices/{principal}/without_agent (the `WithdrawDeviceWithoutAgent` operationId).
+func (c *ClientWithResponses) WithdrawDeviceWithoutAgentWithResponse(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*WithdrawDeviceWithoutAgentResponse, error) {
+	rsp, err := c.WithdrawDeviceWithoutAgent(ctx, principal, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWithdrawDeviceWithoutAgentResponse(rsp)
+}
+
+// StateDeviceWithoutAgentWithResponse State that no AI agent or model is behind a signed-in device.
+//
+// For a device that only runs a plain script, for example. Some services let agents in by another way than other
+// programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+// may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+// (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+// signs in again is a new one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/devices/{principal}/without_agent (the `StateDeviceWithoutAgent` operationId).
+func (c *ClientWithResponses) StateDeviceWithoutAgentWithResponse(ctx context.Context, principal string, params *StateDeviceWithoutAgentParams, reqEditors ...RequestEditorFn) (*StateDeviceWithoutAgentResponse, error) {
+	rsp, err := c.StateDeviceWithoutAgent(ctx, principal, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStateDeviceWithoutAgentResponse(rsp)
+}
+
 // ListIdentitiesWithResponse The caller's links to the workspace's upstream provider.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -36959,7 +37236,7 @@ func (c *ClientWithResponses) TestNotificationWithResponse(ctx context.Context, 
 	return ParseTestNotificationResponse(rsp)
 }
 
-// ListPasskeysWithResponse The caller's passkeys.
+// ListPasskeysWithResponse The caller's passkeys. Only for the person themselves, never for an app or an agent.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -37436,8 +37713,8 @@ func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, param
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -37461,8 +37738,8 @@ func (c *ClientWithResponses) CreateWatchWithBodyWithResponse(ctx context.Contex
 // The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
 // source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
 // (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-// connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
 // max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
 // workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
 //
@@ -43625,6 +43902,64 @@ func ParseRevokeSignedInDeviceResponse(rsp *http.Response) (*RevokeSignedInDevic
 	}
 
 	response := &RevokeSignedInDeviceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseWithdrawDeviceWithoutAgentResponse parses an HTTP response from a WithdrawDeviceWithoutAgentWithResponse call
+func ParseWithdrawDeviceWithoutAgentResponse(rsp *http.Response) (*WithdrawDeviceWithoutAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &WithdrawDeviceWithoutAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStateDeviceWithoutAgentResponse parses an HTTP response from a StateDeviceWithoutAgentWithResponse call
+func ParseStateDeviceWithoutAgentResponse(rsp *http.Response) (*StateDeviceWithoutAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StateDeviceWithoutAgentResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

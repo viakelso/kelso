@@ -3,6 +3,8 @@ package verify_test
 import (
 	"context"
 	"crypto/sha256"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,10 +57,14 @@ func TestLockedConnectionCredentialActions(t *testing.T) {
 type hostFlows struct {
 	hostState string
 	ran       []string
+	err       error // what every action ends with
 }
 
 func (f *hostFlows) ExecCredential(_ context.Context, _ grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error) {
 	f.ran = append(f.ran, a.GetOp())
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &brokerv1.CredentialResult{}, nil
 }
 
@@ -90,6 +96,41 @@ func TestLockedConnectionHostFlow(t *testing.T) {
 	}
 	if r := complete("brk.con.host"); r.GetStatus() == brokerv1.ExecResult_REFUSED || len(flows.ran) != 1 {
 		t.Fatalf("a host-begun flow on a locked connection: %v %s, ran %v", r.GetStatus(), r.GetRefusal(), flows.ran)
+	}
+}
+
+// The person who runs the broker finds in its log, once, why a sign-in couldn't reach the service. Other refusals of a
+// sign-in leave no line.
+func TestUnreachableSignInIsLogged(t *testing.T) {
+	h := newHarness(t)
+	const detail = "https://auth.fakes.test: the host name doesn't resolve"
+	flows := &hostFlows{}
+	exec, err := verify.New(verify.Config{BrokerID: h.brokerID, Workspace: workspace, Boot: h.clock.Now().Add(-time.Minute),
+		Now: h.clock.Now, Keys: h.keys, State: h.state, Limiter: h.limiter, Outbound: h.out,
+		Scanner: testScanner{}, Credentials: flows, Receipts: h.receipts, Log: slog.New(slog.NewTextHandler(h.logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code, reason string
+		lines        int
+	}{{grant.RefusalOAuthCodeRejected, "code exchange", 0}, {grant.RefusalEndpointUnreachable, detail, 1}} {
+		flows.err = &grant.Error{Code: tc.code, Reason: tc.reason}
+		sh := sha256.Sum256([]byte("brk.con.x"))
+		g := h.credGrant(grant.Action{K: grant.ActionCredential, Op: "oauth.complete", Slot: brokerlocal.SlotDefault, SH: sh[:]})
+		r := exec.Exec(h.ctx, &brokerv1.ExecRequest{ExecId: "c1", Grant: h.sign(h.gk, g),
+			Action: &brokerv1.ExecRequest_Credential{Credential: &brokerv1.CredentialAction{Op: "oauth.complete",
+				Slot: brokerlocal.SlotDefault, OauthState: "brk.con.x", OauthCode: "the-code"}}}, nil).Frame
+		if r.GetRefusal() != tc.code {
+			t.Fatalf("%v %s, want %s", r.GetStatus(), r.GetRefusal(), tc.code)
+		}
+		logs := h.logs.String()
+		if n := strings.Count(logs, "could not reach the service"); n != tc.lines || tc.lines > 0 && !strings.Contains(logs, detail) {
+			t.Errorf("%s: %d lines: %s", tc.code, n, logs)
+		}
+		if strings.Contains(logs, "the-code") || strings.Contains(logs, "brk.con.x") {
+			t.Error("the log has the code or the state")
+		}
 	}
 }
 

@@ -936,7 +936,7 @@ func (f *Fake) routeAdminApps(w http.ResponseWriter, r *http.Request, rest []str
 		}
 		a := &api.App{Id: NewID("app"), ClientId: NewID("app"), Name: in.Name, Automation: in.Automation,
 			MintTaintFloor: in.MintTaintFloor, Scopes: in.Scopes, Grants: in.Grants, RedirectUris: in.RedirectUris,
-			JwksUrl: in.JwksUrl, Level: in.Level, Status: "active", CreatedAt: f.now().UTC()}
+			JwksUrl: in.JwksUrl, Level: in.Level, Status: "active", CreatedAt: f.now().UTC(), WithoutAgent: in.WithoutAgent}
 		f.apps[a.Id] = a
 		f.aorder = append(f.aorder, a.Id)
 		writeJSON(w, http.StatusCreated, a)
@@ -1051,6 +1051,9 @@ func widens(a *api.App, in api.AppPatch) []string {
 	if in.ApprovalMaxAge != nil && age(in.ApprovalMaxAge) > age(a.ApprovalMaxAge) {
 		out = append(out, "approval_max_age raised")
 	}
+	if in.WithoutAgent != nil && *in.WithoutAgent && (a.WithoutAgent == nil || !*a.WithoutAgent) {
+		out = append(out, "without_agent turned on")
+	}
 	return out
 }
 
@@ -1087,6 +1090,9 @@ func applyPatch(a *api.App, in api.AppPatch) {
 	}
 	if in.ApprovalMaxAge != nil {
 		a.ApprovalMaxAge = in.ApprovalMaxAge
+	}
+	if in.WithoutAgent != nil {
+		a.WithoutAgent = in.WithoutAgent
 	}
 }
 

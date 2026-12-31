@@ -177,8 +177,8 @@ export interface paths {
          *     than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
          *     access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
          *     the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-         *     refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-         *     oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+         *     refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+         *     oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
          *     rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
          *     maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
          */
@@ -453,7 +453,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's passkeys. */
+        /** The caller's passkeys. Only for the person themselves, never for an app or an agent. */
         get: operations["listPasskeys"];
         put?: never;
         /** Register another passkey for the caller (step-up). */
@@ -544,6 +544,34 @@ export interface paths {
          */
         post: operations["revokeSignedInDevice"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/devices/{principal}/without_agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * State that no AI agent or model is behind a signed-in device.
+         * @description For a device that only runs a plain script, for example. Some services let agents in by another way than other
+         *     programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
+         *     may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
+         *     (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
+         *     signs in again is a new one.
+         */
+        put: operations["stateDeviceWithoutAgent"];
+        post?: never;
+        /**
+         * Take back that no AI agent is behind a signed-in device.
+         * @description Takes back stateDeviceWithoutAgent. It holds at once.
+         */
+        delete: operations["withdrawDeviceWithoutAgent"];
         options?: never;
         head?: never;
         patch?: never;
@@ -813,7 +841,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Agents registered under the caller's chain. */
+        /** Agents registered under the caller's chain; for an app, those it registered itself. */
         get: operations["listAgents"];
         put?: never;
         /** Register an agent principal and its DPoP key under the calling device (05 Act chains). */
@@ -860,7 +888,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an agent and every family it holds. */
+        /** Revoke an agent and every family it holds. An app may revoke only those it registered itself. */
         delete: operations["deleteAgent"];
         options?: never;
         head?: never;
@@ -2387,7 +2415,7 @@ export interface paths {
         };
         /**
          * The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
-         * @description Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+         * @description Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
          */
         get: operations["getConnectionOAuthFlow"];
         put?: never;
@@ -2758,8 +2786,8 @@ export interface paths {
          * @description The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
          *     source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
          *     (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-         *     poll_budget or poll_budget_shared (the source's connection shares a service app's poll budget with other
-         *     connections, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
+         *     poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
+         *     same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
          *     max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
          *     workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
          *
@@ -3033,7 +3061,7 @@ export interface paths {
          * Change a registration. A widening needs step-up (automated to interactive, a lower floor, more scopes).
          * @description Granting agents:mint requires mint_taint_floor in the same request. app.changed records automation,
          *     mint_taint_floor, signed_approval_decisions, approval_max_age, the actor and, for a widening, the step-up
-         *     evidence. Turning signed_approval_decisions on and raising approval_max_age are widenings; approvals:decide
+         *     evidence. Turning signed_approval_decisions or without_agent on and raising approval_max_age are widenings; approvals:decide
          *     and approvals:read_all stay in the scopes only while signed_approval_decisions is on.
          */
         patch: operations["updateApp"];
@@ -3541,7 +3569,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Give a user a role (step-up; a widening, held when two_person is on). */
+        /** Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself). */
         put: operations["grantUserRole"];
         post?: never;
         /** Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds). */
@@ -3561,7 +3589,7 @@ export interface paths {
         /** Open and recent invitations. */
         get: operations["listInvites"];
         put?: never;
-        /** Invite someone with a role (step-up); the token is shown once. */
+        /** Invite someone with a role (step-up; only as member while two_person holds); the token is shown once. */
         post: operations["createInvite"];
         delete?: never;
         options?: never;
@@ -4548,6 +4576,11 @@ export interface components {
             /** @enum {string} */
             via: "web" | "cli";
         };
+        /**
+         * @description What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+         * @enum {string}
+         */
+        Use: "agent" | "without_agent";
         Me: {
             workspace: string;
             principal: string;
@@ -4559,6 +4592,7 @@ export interface components {
             scopes: string[];
             roles: string[];
             chain?: string[];
+            use: components["schemas"]["Use"];
             session?: string;
             account?: components["schemas"]["Account"];
             /** @description A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen at its consent; absent for other tokens. */
@@ -4683,6 +4717,8 @@ export interface components {
             name: string;
             /** @description Agents: the device or user that registered it. */
             parent?: string;
+            /** @description Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped. */
+            app_name?: string;
             client_id?: string;
             /** @description The registered client's display name. Display-escaped. */
             client_name?: string;
@@ -4698,6 +4734,8 @@ export interface components {
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
+            /** @description When the user stated that no AI agent or model is behind this device; absent while they haven't. */
+            without_agent_at?: components["schemas"]["Time"];
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
             /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
@@ -5930,7 +5968,7 @@ export interface components {
          */
         Permission: "allow" | "ask" | "deny";
         /**
-         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server).
+         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
          * @enum {string}
          */
         Shortcut: "read-only" | "approve-writes" | "trusted-writes" | "reviewer-assisted" | "full-access";
@@ -6032,7 +6070,16 @@ export interface components {
             write: components["schemas"]["Permission"];
             outward: components["schemas"]["Permission"];
             high_risk: components["schemas"]["Permission"];
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             confirm_by?: components["schemas"]["ConfirmBy"];
+        };
+        /** @description How far an allowed category reaches (design 30 How far allow reaches). */
+        PermissionReach: {
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
@@ -6634,6 +6681,8 @@ export interface components {
             result?: string;
             /** @description As the callback's reason, when done; for result error, the problem code. */
             reason?: string;
+            /** @description For reason endpoint_unreachable, the host the broker could not reach and how the connection failed. Only here: the callback's address carries codes alone. */
+            detail?: string;
             /** Format: date-time */
             expires_at: string;
             /** Format: date-time */
@@ -6935,6 +6984,11 @@ export interface components {
          * @enum {string}
          */
         AppGrant: "authorization_code" | "refresh_token" | "urn:ietf:params:oauth:grant-type:token-exchange" | "urn:ietf:params:oauth:grant-type:device_code";
+        /**
+         * @description The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
+         * @default false
+         */
+        WithoutAgent: boolean;
         AppRegistration: {
             name: string;
             redirect_uris: string[];
@@ -6949,6 +7003,7 @@ export interface components {
             mint_taint_floor?: components["schemas"]["Taint"];
             signed_approval_decisions?: components["schemas"]["SignedApprovalDecisions"];
             approval_max_age?: components["schemas"]["ApprovalMaxAge"];
+            without_agent?: components["schemas"]["WithoutAgent"];
         };
         /**
          * @description The app may approve and reject held calls of the person it acts for with a decision signed by its registered key (35 Client approvals; POST /v1/approvals/{approval}/client-decision). Off by default; turning it on is a widening (step-up). The app's scopes may hold approvals:decide and approvals:read_all (every approval the person may decide, not only the app's own requests) only while it is on.
@@ -6971,6 +7026,7 @@ export interface components {
             status?: "active" | "disabled";
             signed_approval_decisions?: components["schemas"]["SignedApprovalDecisions"];
             approval_max_age?: components["schemas"]["ApprovalMaxAge"];
+            without_agent?: components["schemas"]["WithoutAgent"];
         };
         App: {
             id: string;
@@ -6992,6 +7048,12 @@ export interface components {
             created_at: components["schemas"]["Time"];
             /** @description Who set automation and mint_taint_floor last. */
             changed_by?: string;
+            /** @description An admin stated that no AI agent or model is behind the app. */
+            without_agent?: boolean;
+            /** @description When it was stated. */
+            without_agent_at?: components["schemas"]["Time"];
+            /** @description Who stated it. */
+            without_agent_by?: string;
         };
         ClientApprovalStatement: {
             approval: string;
@@ -7456,10 +7518,16 @@ export interface components {
             users: string[];
         };
         PersonalPolicy: {
+            /** @description Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any. */
             shortcut?: components["schemas"]["Shortcut"];
+            marked?: components["schemas"]["MarkedActions"];
+            unknown?: components["schemas"]["UnknownRequests"];
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
+            /** @description What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps. */
+            reach?: components["schemas"]["PermissionReach"];
             kept?: components["schemas"]["KeptSettings"];
         };
         /** @description What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none. */
@@ -8550,6 +8618,51 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    stateDeviceWithoutAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawDeviceWithoutAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back. */
             204: {
                 headers: {
                     [name: string]: unknown;

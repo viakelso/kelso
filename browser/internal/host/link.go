@@ -116,9 +116,9 @@ func (h *Host) attach(end context.CancelFunc) *conn {
 	}
 	h.drop(h.conn)
 	h.conn = &conn{out: make(chan *v1.HostFrame, backlog), end: end}
-	hello := &v1.Hello{Version: h.cfg.Version, FreeSlots: uint32(max(h.cfg.Slots-h.running(), 0))} //nolint:gosec // a small number
+	hello := &v1.Hello{Version: h.cfg.Version, FreeSlots: uint32(max(h.cfg.Slots-h.running(), 0)), Limits: h.cfg.Limits} //nolint:gosec // a small number
 	for id, p := range h.profiles {
-		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber()}
+		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber(), Presence: presence(p)}
 		// Also one that starts, or that isn't gone yet: without it the gateway would take the session for ended while its
 		// browser can still come.
 		for _, r := range []*run{p.next, p.run} {
@@ -135,6 +135,21 @@ func (h *Host) attach(end context.CancelFunc) *conn {
 		h.ask(p)
 	}
 	return h.conn
+}
+
+// presence is what the gateway may conclude about a profile's browser. NONE only when no run is left: a run is dropped
+// after the backend has said that its browser is gone, and the backend has ended those of an earlier process. One that
+// has to end is UNSURE until then, or the gateway would free the profile while the old browser still writes to it. The
+// caller holds h.mu.
+func presence(p *profile) v1.Presence {
+	switch {
+	case p.run != nil && p.run.over:
+		return v1.Presence_PRESENCE_UNSURE
+	case p.run != nil || p.next != nil:
+		return v1.Presence_PRESENCE_RUNNING
+	default:
+		return v1.Presence_PRESENCE_NONE
+	}
 }
 
 // drop ends a connection. The caller holds h.mu.

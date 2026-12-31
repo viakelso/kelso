@@ -321,6 +321,12 @@ func TestCheckConnector(t *testing.T) {
 		m.Ops[2].CoversWhen = []manifest.CoversWhen{{Op: "demo.thing.get", Input: input, Not: not}}
 		return m
 	}
+	long := func(i int) manifest.Manifest {
+		m := demoManifest
+		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
+		m.Ops[i].LongRead = true
+		return m
+	}
 	for _, m := range []manifest.Manifest{when("labels"), when("body", "x")} {
 		if got := kit.CheckConnector(demoConnector, m); len(got) != 0 {
 			t.Fatalf("covers_when on an input field: %v", got)
@@ -335,6 +341,8 @@ func TestCheckConnector(t *testing.T) {
 	}{
 		{"write without preview", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingList, noPreview}}, demoManifest, "a write needs a preview"},
 		{"read with preview", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{readPreview, thingList, commentCreate}}, demoManifest, "a read has no preview"},
+		{"long read without preview", demoConnector, long(1), "a long read needs a preview"},
+		{"long read without pages", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{readPreview, thingList, commentCreate}}, long(0), "a long read has pages"},
 		{"missing Go op", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingList}}, demoManifest, "has no Go op"},
 		{"missing manifest op", demoConnector, manifest.Manifest{ID: "demo", Version: "1.0.0", Ops: []manifest.Op{mThingGet, mThingList}}, "not in the manifest"},
 		{"bind not target", demoConnector, m, "bind field body"},

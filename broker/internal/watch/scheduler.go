@@ -115,7 +115,7 @@ type Config struct {
 // RateKeys are the rate limits connections share (ratekey.Keys).
 type RateKeys interface {
 	Of(ctx context.Context, con string) ratekey.Key
-	StreamApp(con, app string)
+	StreamApp(con string, by ratekey.Token, app string)
 }
 
 // PollGroups is the rate group budget as polls use it (ceiling.Groups).
@@ -1539,12 +1539,13 @@ func (s *PollScheduler) StreamStatus(id, state, reason string, expected time.Dur
 	}
 }
 
-// StreamApp notes the app a connection's stream named, and lets the connection share that app's budget from now on.
-func (s *PollScheduler) StreamApp(ctx context.Context, con, app string) {
+// StreamApp notes the app a connection's stream named when it connected with the token by, and lets the connection share that
+// app's budget from now on.
+func (s *PollScheduler) StreamApp(ctx context.Context, con string, by ratekey.Token, app string) {
 	if s.c.Keys == nil {
 		return
 	}
-	s.c.Keys.StreamApp(con, app)
+	s.c.Keys.StreamApp(con, by, app)
 	s.ShareKey(ctx, con)
 }
 

@@ -102,7 +102,7 @@ func run(t *testing.T, args ...string) string {
 // images builds the image and the one with the tools of the trial, once per run of the tests.
 var images = sync.OnceValue(func() error {
 	for _, c := range [][]string{
-		{"../../../scripts/browser-image.sh", shipped},
+		{"../../../scripts/browser-image.sh", shipped, shipped + "-worker"},
 		{"docker", "build", "-q", "--build-arg", "IMAGE=" + shipped, "-t", tools, "testdata"},
 	} {
 		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {

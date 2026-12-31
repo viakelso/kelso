@@ -77,6 +77,7 @@ type execution struct {
 	consumer string // for whom the grant was signed
 	status   string // ok | refused | failed | unknown
 	refusal  string // the broker's refusal code
+	detail   string // its refusal_detail (refusalDetail)
 	run      int64  // core.ExecResult.Run of the answer
 	// The account's id before and after, when the action moved the pin to the connector's stable id: the same account.
 	accountWas, accountNow string
@@ -165,6 +166,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 		ex.status, ex.refusal = "refused", code
 		detail := code
 		if d := refusalDetail(r); d != "" {
+			ex.detail = d
 			detail = "The broker could not reach " + d
 			if code == grant.RefusalCredentialMoved {
 				detail = "Nothing was sent: " + d
@@ -1053,7 +1055,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	// done records how the flow ended in its row, for getConnectionOAuthFlow (the CLI's sign-in, the admin's record):
 	// found by the state's hash, so it is the flow's whichever instance began it, and only a holder of the state can
 	// finish it.
-	done := func(result, reason string) { a.finishFlow(ctx, sh[:], con, result, reason, false) }
+	done := func(result, reason string) { a.finishFlow(ctx, sh[:], con, result, reason, "", false) }
 	f, began := a.oauth.take(state, a.cfg.Clock.Now())
 	if !began {
 		if req.Params.Error != nil {
@@ -1063,7 +1065,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			// error), so a checked outcome that arrives later (the real answer, at the instance that began the
 			// flow or through the broker) replaces it.
 			reason := httpapi.ProviderErrorReason(*req.Params.Error)
-			a.finishFlow(ctx, sh[:], con, httpapi.OAuthDenied, reason, true)
+			a.finishFlow(ctx, sh[:], con, httpapi.OAuthDenied, reason, "", true)
 			return httpapi.OAuthDone("", httpapi.OAuthDenied, reason), nil
 		}
 		if code == "" || len(code) > maxOAuthCodeLen {
@@ -1118,7 +1120,12 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	if err != nil {
 		if accepted != "" {
 			// The page explains the refusal from its code; account_pinned_elsewhere also names the host command.
-			done(httpapi.OAuthRefused, accepted)
+			// Which host the broker couldn't reach is for who began the sign-in, so it is in the row and not in the address.
+			unreached := ""
+			if accepted == grant.RefusalEndpointUnreachable {
+				unreached = ex.detail
+			}
+			a.finishFlow(ctx, sh[:], con, httpapi.OAuthRefused, accepted, unreached, false)
 			return httpapi.OAuthDone(con, httpapi.OAuthRefused, accepted), nil
 		}
 		if !began {
@@ -1150,6 +1157,7 @@ var refusedAfterStateCodes = map[string]bool{
 	grant.RefusalAccountMismatch:        true,
 	grant.RefusalAccountProbeFailed:     true,
 	grant.RefusalUpstreamError:          true,
+	grant.RefusalEndpointUnreachable:    true,
 	grant.RefusalFenceViolation:         true,
 	grant.RefusalOAuthClientRejected:    true,
 	grant.RefusalOAuthRedirectMismatch:  true,
@@ -1286,16 +1294,19 @@ func (s *oauthStates) put(state string, f oauthFlow, now time.Time) error {
 // finishFlow records how the flow whose state hashes to sh ended, once, in its row; a provisional outcome (an
 // unchecked denial) until a checked one replaces it. A state no instance of this gateway began has no row and
 // records nothing. A failure is logged: the browser's answer doesn't depend on it.
-func (a *Admin) finishFlow(ctx context.Context, sh []byte, con, result, reason string, provisional bool) {
-	var r *string
+func (a *Admin) finishFlow(ctx context.Context, sh []byte, con, result, reason, detail string, provisional bool) {
+	var r, d *string
 	if reason != "" {
 		r = &reason
+	}
+	if detail != "" {
+		d = &detail
 	}
 	ctx, cancel := audit.Outlive(ctx) // the CLI may wait for it when the browser has gone
 	defer cancel()
 	if err := a.tx(ctx, func(q *store.Queries) error {
 		_, err := q.OAuthFlowFinish(ctx, store.OAuthFlowFinishParams{WorkspaceID: string(a.cfg.Workspace), StateHash: sh, ConnectionID: con,
-			Result: result, Reason: r, Now: a.cfg.Clock.Now(), Provisional: provisional})
+			Result: result, Reason: r, Detail: d, Now: a.cfg.Clock.Now(), Provisional: provisional})
 		return err
 	}); err != nil {
 		a.cfg.Log.Error("record the OAuth flow's outcome", "connection", con, "code", string(kelso.CodeOf(err)))
@@ -1347,7 +1358,7 @@ func (a *Admin) GetConnectionOAuthFlow(ctx context.Context, req gen.GetConnectio
 	out := gen.GetConnectionOAuthFlow200JSONResponse{Flow: f.FlowID, Connection: c.ID, ExpiresAt: f.ExpiresAt, Status: "pending"}
 	switch {
 	case f.Result != nil:
-		out.Status, out.Result, out.Reason, out.DoneAt = "done", f.Result, f.Reason, f.DoneAt
+		out.Status, out.Result, out.Reason, out.Detail, out.DoneAt = "done", f.Result, f.Reason, f.Detail, f.DoneAt
 	case !a.cfg.Clock.Now().Before(f.ExpiresAt):
 		out.Status = "expired"
 	}

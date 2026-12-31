@@ -284,6 +284,12 @@ func TestChangeSetUndoOfTheFirstPolicyWithoutDefaultsIsRefused(t *testing.T) {
 	}
 }
 
+// settingsInMode are a shortcut's four categories, which a setup mode may choose. It may not choose how far full access reaches
+// for unknown requests and tools.
+func settingsInMode(shortcut string) map[string]any {
+	return map[string]any{"shortcut": shortcut, "unknown": "deny", "tool_definitions": "pinned"}
+}
+
 // Undo all of a setup mode goes back to the policy from before the mode's first change. What somebody else chose meanwhile
 // isn't undone without a word: the undo stops and names it, and goes on when the person asks for that too. A choice from
 // before the mode's first change stays in any case, and one made after the mode's end is never undone.
@@ -325,7 +331,9 @@ func TestSetupModeUndoNamesWhatOthersChanged(t *testing.T) {
 			for _, s := range tc.steps {
 				if s == theirs {
 					choose("read-only")
-				} else if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": s}, "If-Match", now().ETag); r.code != http.StatusOK {
+					continue
+				}
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", settingsInMode(s), "If-Match", now().ETag); r.code != http.StatusOK {
 					t.Fatalf("%s in the mode: %d %s", s, r.code, r.body)
 				}
 			}
@@ -439,7 +447,7 @@ func undoStopsAtAGap(t *testing.T, first string) {
 		}
 		choose("read-only")
 	}
-	c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": "full-access"}, "If-Match", now().ETag)
+	c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", settingsInMode("full-access"), "If-Match", now().ETag)
 	left := now()
 	if left.Shortcut != "full-access" {
 		t.Fatalf("the late change left %s", left.Shortcut)
@@ -556,7 +564,7 @@ func TestSetupModeHeldChangeIsNotApplied(t *testing.T) {
 				choose("read-only")
 				m := c.openMode()
 				ps.approved = false
-				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": "full-access"}, "If-Match", now().ETag); r.code != http.StatusAccepted {
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", settingsInMode("full-access"), "If-Match", now().ETag); r.code != http.StatusAccepted {
 					t.Fatalf("in the mode: %d %s", r.code, r.body)
 				}
 				if other {
@@ -628,7 +636,7 @@ func TestSetupModeUndoGoesBackToNoPolicy(t *testing.T) {
 			defaults := now()
 			m := c.openMode()
 			set := func(shortcut string) {
-				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": shortcut}, "If-Match", now().ETag); r.code != http.StatusOK {
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", settingsInMode(shortcut), "If-Match", now().ETag); r.code != http.StatusOK {
 					t.Fatalf("%s in the mode: %d %s", shortcut, r.code, r.body)
 				}
 			}

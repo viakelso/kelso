@@ -43,7 +43,8 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/oauth.Manager.registerClient":    "registers kelso there, without a credential",
 
 		"internal/outbound.Outbound.slotSecrets": "removes the secrets from an answer",
-		"internal/state.State.LostApps":          "reads consents",
+		"internal/state.State.slotConsents":      "reads consents",
+		"internal/state.State.WithdrawConsent":   "reads consents",
 		"internal/state.State.heldConsents":      "reads consents",
 		"internal/state.State.PermitSlot":        "decides",
 		"internal/ratekey.Keys.app":              "reads which app a credential was made with, to count its limit",

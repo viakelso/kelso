@@ -2,6 +2,7 @@ package browserhost
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,9 +25,11 @@ type FakeGateway struct {
 	clock  *clock.Fake
 	url    string
 	client *http.Client
+	ca     *x509.Certificate
 
 	mu   sync.Mutex
-	conn *hostConn // the newest; nil: none
+	conn *hostConn          // the newest; nil: none
+	said []*v1.ProfileState // in the last Hello
 
 	// In the database.
 	profiles map[string]*gatewayProfile
@@ -74,8 +77,19 @@ func NewFakeGateway(t *testing.T, c *clock.Fake) *FakeGateway {
 	for _, id := range []string{"p", "q"} {
 		g.profiles[id] = &gatewayProfile{want: &v1.Want{ProfileId: id, Number: 1, State: &v1.Want_Stopped{Stopped: &v1.Stopped{}}}}
 	}
-	g.url, g.client = serve(t, g)
+	g.url, g.client, g.ca = serve(t, g)
 	return g
+}
+
+// CA is the certificate that a host has to trust, for a host that isn't a test of this process: its HTTP client then can't
+// be Address's.
+func (g *FakeGateway) CA() *x509.Certificate { return g.ca }
+
+// Said is what the host said of its profiles in the last Hello, for tests of a real worker.
+func (g *FakeGateway) Said() []*v1.ProfileState {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.said)
 }
 
 // Profiles implements Gateway.
@@ -85,6 +99,11 @@ func (g *FakeGateway) Profiles() (p, q string) { return "p", "q" }
 func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client }
 
 // Connect is one connection of the host.
+// Carry refuses every stream: the fake sends no Open yet.
+func (*FakeGateway) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
+}
+
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
 	f, err := s.Receive()
 	if err != nil {
@@ -145,6 +164,7 @@ func (g *FakeGateway) say(f *v1.GatewayFrame) {
 }
 
 func (g *FakeGateway) hello(h *v1.Hello) {
+	g.said = h.GetProfiles()
 	on := map[string]*v1.ProfileState{}
 	for _, p := range h.GetProfiles() {
 		on[p.GetProfileId()] = p

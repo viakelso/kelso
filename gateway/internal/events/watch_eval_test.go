@@ -317,7 +317,13 @@ func TestWatchCallsDontWaitForBrokers(t *testing.T) {
 	p := w.user(w.owner, "")
 	sub := w.subscription(p, "full")
 	done := make(chan core.Watch, 1)
-	go func() { done <- w.mustCreate(p, sub, project42, "issue.updated") }()
+	go func() { // not mustCreate: that waits for the sync, which waits for the broker
+		wt, err := w.create(p, sub, project42, "issue.updated")
+		if err != nil {
+			t.Error(err)
+		}
+		done <- wt
+	}()
 	var wt core.Watch
 	select {
 	case wt = <-done:

@@ -89,6 +89,8 @@ const HOST_COMMANDS = [
   "kelso-broker settings apply",
   "kelso-broker credential set",
   "kelso-broker credential delete", // the refusal of a new host for a connection that is signed in names it
+  "kelso-broker consent list",
+  "kelso-broker consent withdraw", // and the command it prints for a broker restored from an older copy
   "kelso-broker oauth start",
   "kelso-broker state log",
   "kelso-broker receipts export",
@@ -626,6 +628,12 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(appCommand).toBe(`kelso-broker credential set --connection ${con} --slot app --kind app --client-id CLIENT_ID`);
       await asRoot(appCommand.replace("CLIENT_ID", "e2e-client"), canary("app-secret"));
       expect(await asRoot(`kelso-broker oauth start --connection ${con}`)).toContain("authorize_url");
+      // A consent withdrawn, then once more with the command that this prints for after a restore.
+      const withdrawn = await asRoot(`kelso-broker consent withdraw --connection ${local} --workspace`);
+      const repeat = withdrawn.match(/kelso-broker consent withdraw --connection \S+ --slot \S+ --workspace --up-to \d+/)?.[0];
+      expect(repeat, withdrawn).toBeTruthy();
+      expect(await asRoot(repeat!)).toContain("withdrawn: the consent for the workspace");
+      expect(await asRoot(`kelso-broker consent list --connection ${local}`)).toContain('"withdrawn"');
       // A slot's secret deleted: the second time there is none left.
       await asRoot(`kelso-broker credential set --connection ${local} --slot app --kind app --client-id e2e-client`, canary("deleted-secret"));
       const deletion = `kelso-broker credential delete --connection ${local} --slot app`;

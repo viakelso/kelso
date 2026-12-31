@@ -514,7 +514,15 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.audit = alog
 	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
-		Log: log}); err != nil {
+		// g.approve and g.keeper are set below, before the first round.
+		Withdraw: func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
+			return g.approve.WithdrawAll(ctx, wsp, ids, "system", "the workspace is being deleted")
+		},
+		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
+			return g.keeper.EndAll(ctx, wsp, last)
+		},
+		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
+		Log:  log}); err != nil {
 		return err
 	}
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
@@ -534,7 +542,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	if g.events, err = events.NewQueue(events.QueueConfig{Store: st, Keys: km, Wrapper: kr, Audit: alog,
 		Taints: g.taint, Apps: appsRef, Clock: clock, Log: log,
-		Queued: func(wsp core.WorkspaceID) { g.jobs.Wake(eventsJob, wsp) }}); err != nil {
+		Queued: func(wsp core.WorkspaceID) { g.jobs.Wake(eventsJob, wsp) },
+		Reader: func(wsp core.WorkspaceID) { g.jobs.Wake(watchJob, wsp) }}); err != nil {
 		return err
 	}
 	reg, targets, srcs, err := registry()
@@ -851,7 +860,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
-		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
+		Describer: rt, Policy: engine, Standing: tok.Standing, PolicyVersion: pstore.DecidingVersion,
+		Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
 		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}

@@ -94,6 +94,9 @@ UPDATE subscriptions SET next_position = next_position + @n::bigint
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING (next_position - @n::bigint)::bigint AS first;
 
+-- name: SubSetReadBy :exec
+UPDATE subscriptions SET read_by = @family::text WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: SubSetAcked :exec
 -- The caller checked @pos <= delivered_through under the row lock.
 UPDATE subscriptions SET acked_through = GREATEST(acked_through, @pos::bigint)
@@ -154,14 +157,14 @@ LIMIT 1;
 -- Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 -- reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 -- policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
--- the reader lacks (@scopes) are skipped and stay queued for a reader that holds it.
+-- the reader lacks (@scopes) are skipped and stay queued for a reader that holds it, and so are those that the policy holds back.
 SELECT e.position, e.event_id, e.type, e.source_id, e.taint, e.body_enc, e.body_bytes, e.deliveries, e.visibility_scope
 FROM (
   SELECT q.position, q.event_id, q.type, q.source_id, q.taint, q.body_enc, q.body_bytes, q.deliveries, q.visibility_scope,
          sum(q.body_bytes) OVER (ORDER BY q.position) - q.body_bytes AS bytes_before
   FROM event_queue q
   WHERE q.workspace_id = @workspace_id AND q.subscription_id = @subscription_id AND q.position > @after::bigint
-    AND q.expires_at > @now AND (NOT @system_only::boolean OR q.source_id IS NULL)
+    AND q.expires_at > @now AND NOT q.held AND (NOT @system_only::boolean OR q.source_id IS NULL)
     AND (q.visibility_scope IS NULL OR q.visibility_scope = ANY(@scopes::text[]))
   ORDER BY q.position
   LIMIT @lim
@@ -172,7 +175,7 @@ ORDER BY e.position;
 -- name: EventCountAfter :one
 SELECT count(*)::integer AS n FROM event_queue
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position > @after::bigint
-  AND expires_at > @now AND (NOT @system_only::boolean OR source_id IS NULL)
+  AND expires_at > @now AND NOT held AND (NOT @system_only::boolean OR source_id IS NULL)
   AND (visibility_scope IS NULL OR visibility_scope = ANY(@scopes::text[]));
 
 -- name: EventHandOut :many
@@ -194,11 +197,49 @@ RETURNING q.position;
 DELETE FROM event_queue
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[]);
 
+-- name: EventHeldSources :many
+-- The sources of a subscription's events that are held back.
+SELECT source_id::text AS source_id, count(*)::integer AS n FROM event_queue
+WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND held AND source_id IS NOT NULL
+GROUP BY source_id ORDER BY source_id;
+
+-- name: EventHold :exec
+UPDATE event_queue SET held = true
+WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position = ANY(@positions::bigint[]);
+
+-- name: EventRelease :exec
+-- The events of these sources that were held back go to the end of the queue, in their order, from the given position on
+-- (SubReserve), where every reader comes to them.
+UPDATE event_queue e SET held = false, position = sqlc.arg(first)::bigint + h.n
+FROM (
+  SELECT q.position AS at, row_number() OVER (ORDER BY q.position) - 1 AS n FROM event_queue q
+  WHERE q.workspace_id = @workspace_id AND q.subscription_id = @subscription_id AND q.held AND q.source_id = ANY(@sources::text[])
+) h
+WHERE e.workspace_id = @workspace_id AND e.subscription_id = @subscription_id AND e.position = h.at;
+
+-- name: EventDropHeld :exec
+DELETE FROM event_queue
+WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND held AND source_id = ANY(@sources::text[]);
+
+-- name: EventsToNewSource :exec
+-- The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
+-- another watch of the subscription has the old one.
+UPDATE event_queue e SET source_id = @source_id::text
+WHERE e.workspace_id = @workspace_id AND e.subscription_id = @subscription_id AND e.source_id = @was::text
+  AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = e.workspace_id AND w.subscription_id = e.subscription_id
+                  AND w.source_id = @was::text);
+
+-- name: SubWake :exec
+-- Wakes whoever waits on a subscription, with the commit, as a new event does.
+SELECT pg_notify('kelso_events', workspace_id || ':' || id) FROM subscriptions
+WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: EventAck :execrows
 -- Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
--- they stay queued for a reader that holds it.
+-- they stay queued for a reader that holds it. So does one that is held back, unless a reader had it before.
 DELETE FROM event_queue
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND position <= @pos::bigint
+  AND (NOT held OR deliveries > 0)
   AND (visibility_scope IS NULL OR visibility_scope = ANY(@scopes::text[]));
 
 -- name: EventExpiredSubs :many

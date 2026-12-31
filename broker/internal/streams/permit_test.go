@@ -84,6 +84,8 @@ func TestStreamForThoseWhoMay(t *testing.T) {
 	}
 	h.advanceUntil(s, 5*time.Second, "ok after that", func() bool { st, _ := h.status(own); return st == watch.StateOK })
 
+	// The request is held already, so its answer comes after the withdrawal and is dropped.
+	h.waitFor("the next held request", 10*time.Second, h.env.Telegram.Holding)
 	h.withdraw(con, store.Workspace)
 	say("for nobody")
 	h.waitFor("the reason", 10*time.Second, func() bool { return h.notPermitted(own) })
@@ -129,15 +131,34 @@ func TestWithdrawalBetweenTwoRequests(t *testing.T) {
 	h.waitFor("degraded", 10*time.Second, func() bool { st, _ := h.status(src); return st == watch.StateDegraded })
 	h.armed(s, 5*time.Second, "the wait after the 429")
 	h.withdraw(con, store.Workspace)
-	n := len(h.getUpdates())
+	n, batches := len(h.getUpdates()), len(h.batchesOf(src))
+	s.At(fakes.Change{At: s.Clock().Now(), Kind: fakes.ChangeMessage, Target: strconv.Itoa(fakes.TelegramSupergroup), Data: map[string]any{"text": "unread"}})
+	s.Tick()
 	s.Advance(5 * time.Second) // far from the host's next look at its sources
 	h.waitFor("the reason", 10*time.Second, func() bool { return h.notPermitted(src) })
 	h.waitFor("the end of the stream", 10*time.Second, h.host.Ended)
 	if !h.notPermitted(src) {
 		t.Error("the end of the stream took the reason away")
 	}
+	h.advance(s, 2*time.Minute, 5*time.Second)
 	if m := len(h.getUpdates()); m != n {
 		t.Errorf("%d requests after the withdrawal", m-n)
+	}
+	if m := len(h.batchesOf(src)); m != batches {
+		t.Errorf("%d batches after the withdrawal", m-batches)
+	}
+
+	// Nobody read what came meanwhile, so it is still at the service. Whoever agrees again lets it be read, as a poll reads on from
+	// its cursor: it is neither lost nor a gap.
+	if _, err := h.state.LocalSetCredential(context.Background(), state.Commit{Connection: con, Slot: "default", Kind: store.KindToken,
+		Secret: []byte(fakes.TelegramBotToken)}); err != nil {
+		t.Fatal(err)
+	}
+	h.advanceUntil(s, 5*time.Second, "what came meanwhile", func() bool { return h.pagesHave(src, "unread") })
+	for _, b := range h.batchesOf(src)[batches:] {
+		if b.GetGap() {
+			t.Error("a gap, though nothing was missed")
+		}
 	}
 }
 

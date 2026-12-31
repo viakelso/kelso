@@ -286,6 +286,48 @@ func (g *Gateway) keep(ctx context.Context, holder string, untilEnded *bool) (ge
 	return gen.AccessEnd{}, &p, 404
 }
 
+// stateWithoutAgent records the statement on a device the fake lists: for the top level only, as the gateway.
+func (g *Gateway) stateWithoutAgent(ctx context.Context, device string, stated bool) (gen.Problem, int) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return Prob("insufficient_scope", 403, ""), 403
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i, d := range g.SignedIn {
+		if d.Id != device || d.Kind != gen.SignedInDeviceKindDevice {
+			continue
+		}
+		g.SignedIn[i].WithoutAgentAt = nil
+		if stated {
+			at := g.now()
+			g.SignedIn[i].WithoutAgentAt = &at
+		}
+		return gen.Problem{}, 0
+	}
+	return Prob("not_found", 404, ""), 404
+}
+
+// StateDeviceWithoutAgent states that no AI agent is behind a device.
+func (g *Gateway) StateDeviceWithoutAgent(ctx context.Context, req gen.StateDeviceWithoutAgentRequestObject) (gen.StateDeviceWithoutAgentResponseObject, error) {
+	p, status := Prob("step_up_required", 401, ""), 401
+	if g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "PUT", Route: "/v1/me/devices/{principal}/without_agent",
+		Params: map[string]string{"principal": req.Principal}}) {
+		p, status = g.stateWithoutAgent(ctx, req.Principal, true)
+	}
+	if status != 0 {
+		return gen.StateDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse{Body: p, StatusCode: status}, nil
+	}
+	return gen.StateDeviceWithoutAgent204Response{}, nil
+}
+
+// WithdrawDeviceWithoutAgent takes the statement back.
+func (g *Gateway) WithdrawDeviceWithoutAgent(ctx context.Context, req gen.WithdrawDeviceWithoutAgentRequestObject) (gen.WithdrawDeviceWithoutAgentResponseObject, error) {
+	if p, status := g.stateWithoutAgent(ctx, req.Principal, false); status != 0 {
+		return gen.WithdrawDeviceWithoutAgentdefaultApplicationProblemPlusJSONResponse{Body: p, StatusCode: status}, nil
+	}
+	return gen.WithdrawDeviceWithoutAgent204Response{}, nil
+}
+
 // KeepAccess counts as a use of an access now.
 func (g *Gateway) KeepAccess(ctx context.Context, req gen.KeepAccessRequestObject) (gen.KeepAccessResponseObject, error) {
 	end, p, status := g.keep(ctx, req.Holder, nil)

@@ -160,6 +160,7 @@ type harness struct {
 	host  *streams.Host
 	out   *outbound.Outbound
 	guard *streams.Guard
+	keys  *ratekey.Keys
 	rl    *receipts.Log
 	idPub ed25519.PublicKey
 	// consumer is whom the next sources are for.
@@ -219,8 +220,9 @@ func newHarness(t testing.TB) *harness {
 	if h.rl, err = receipts.New(h.st, signer, receipts.Options{Now: env.Clock.Now}); err != nil {
 		t.Fatal(err)
 	}
+	h.keys = ratekey.New(h.state)
 	if h.sch, err = watch.NewScheduler(watch.Config{State: h.state, Sources: h.srcs, Outbound: h.out,
-		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Keys: ratekey.New(h.state), Rand: func() float64 { return 0.5 }}); err != nil {
+		Scanner: leakscan.Scanner{}, Receipts: h.rl, Clock: env.Clock, Keys: h.keys, Rand: func() float64 { return 0.5 }}); err != nil {
 		t.Fatal(err)
 	}
 	h.guard = streams.NewGuard(h.out)

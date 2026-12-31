@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -229,6 +230,7 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 	w.conns, w.cat = conns, catalog.New(reg, conns, nil)
 	w.rt, err = opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: w.repos,
 		Signer: signerSource{w.signer}, Approvals: w.approvals, Cursors: cursorKey{make([]byte, 32)},
+		Values: cursorKey{bytes.Repeat([]byte{1}, 32)},
 		Issuer: "https://gw.test",
 		Files:  &opruntime.Files{Policy: worldFiles{w}},
 		Audit:  func(ctx context.Context, e core.AuditEntry) error { return w.audit.Append(ctx, nil, e) },

@@ -163,6 +163,10 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		NoBatch: h.Decision.NoBatch, Locks: h.Locks, Categories: slices.Clone(h.Decision.Categories),
 		DecidedAs: slices.Clone(h.Decision.DecidedAs),
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
+		LongRead: h.LongRead,
+	}
+	if h.LongRead {
+		rc.ReadAccount = d.Connection.AccountKey
 	}
 	if d.Tier == core.TierMCP && d.MCP != nil {
 		rc.Service = d.MCP.Server

@@ -46,7 +46,9 @@ shortcut that R4 would have to break.
    its own held requests, the only approvals an app sees), `events:read` (read and ack its subscriptions),
    `events:watch` (create watches), and `agents:mint` (token exchange for agents with `act` app → agent). An agent
    gets a **child session** of the app's session, tainted by the events the app names (`kelso_session=child`,
-   `kelso_taint_from`), as [ADR-0030](0030-event-ingestion.md) §3 decides. Never `http:raw` or `graphql:raw` in R2.
+   `kelso_taint_from`), as [ADR-0030](0030-event-ingestion.md) §3 decides. An app acts as its user, and yet of the
+   user's agents it sees and removes only those it registered itself, and it isn't told of the user's passkeys. The audit
+   log names the app as the one who registered or removed an agent. Never `http:raw` or `graphql:raw` in R2.
 5. **Approvals stay on kelso's page.** The app receives `approval.requested` events of its own requests (never its
    user's own nor another app's) and opens kelso's approval page (popup or redirect with `return_to` on its
    registered origin). Apps can't decide approvals in R2: the `reviewer` level for apps comes with R4. *Amended by

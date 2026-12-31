@@ -16,7 +16,7 @@ import (
 func background(t *testing.T, g *ceiling.Groups, con string, m *manifest.Manifest, now time.Time) (int, time.Duration) {
 	t.Helper()
 	for n := range 1000 {
-		if err := g.Background(con, m, "core", now); err != nil {
+		if err := g.Background(con, m, "core", 1, now); err != nil {
 			if grant.RefusalCode(err) != grant.RefusalRateLimited || ceiling.RetryAfter(err) <= 0 {
 				t.Fatalf("background call %d: %v, wait %v", n, err, ceiling.RetryAfter(err))
 			}
@@ -121,7 +121,7 @@ func TestBackgroundIsSharedToo(t *testing.T) {
 
 // Without a declared group a background call is charged nothing, as any call is (the manifest lint refuses such an op).
 func TestBackgroundWithoutAGroup(t *testing.T) {
-	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", t0); err != nil {
+	if err := ceiling.NewGroups().Background("con_a", groupManifest(), "other", 1, t0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -184,7 +184,7 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 			l, g := ceiling.NewLimiter(clock.Now, 32), ceiling.NewGroups()
 			call := func(name string) (err error) {
 				if limit == "group" {
-					_, err = g.CallWithin("a", m, "core", name, clock.Now(), 0)
+					_, err = g.CallWithin("a", m, "core", 1, name, clock.Now(), 0)
 					return err
 				}
 				release, _, err := l.AcquireWithin("a", r, name, 0)
@@ -195,7 +195,7 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 			}
 			back := func() error {
 				if limit == "group" {
-					return g.Background("a", m, "core", clock.Now())
+					return g.Background("a", m, "core", 1, clock.Now())
 				}
 				release, _, err := l.AcquireBackground("a", r)
 				if err == nil {
@@ -336,7 +336,7 @@ func TestBackgroundOfAnUnknownApp(t *testing.T) {
 	}
 	g.Share("con_known", "app")
 	for range 2 {
-		if err := g.Background("con_known", m, "core", t0); err != nil {
+		if err := g.Background("con_known", m, "core", 1, t0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -358,4 +358,59 @@ func TestBackgroundOfAnUnknownApp(t *testing.T) {
 	if n, _ := background(t, g, "con_b", m, t0.Add(10*time.Second)); n != 5 {
 		t.Fatalf("con_b got %d in a place of its own", n)
 	}
+}
+
+// A request that costs more than one counts with its cost in the budget that connections share, or they would together ask
+// the service for more than it allows: as a call, as a call taken back, and as background work, also of apps nobody knows.
+func TestSharedBudgetCountsTheCost(t *testing.T) {
+	shared := func() (*ceiling.Groups, *manifest.Manifest) {
+		g := ceiling.NewGroups()
+		g.Share("con_a", "app")
+		g.Share("con_b", "app")
+		return g, groupManifest()
+	}
+	// wants checks how long background work of con that costs 3 has to wait: it leaves 5 of 10, and has 5 of its own.
+	wants := func(t *testing.T, g *ceiling.Groups, m *manifest.Manifest, con string, now time.Time, want time.Duration) {
+		t.Helper()
+		if err := g.Background(con, m, "core", 3, now); ceiling.RetryAfter(err) != want {
+			t.Errorf("waits %v (%v), want %v", ceiling.RetryAfter(err), err, want)
+		}
+	}
+	t.Run("call", func(t *testing.T) {
+		g, m := shared()
+		if _, err := g.CallWithin("con_a", m, "core", 3, "call", t0, 0); err != nil {
+			t.Fatal(err)
+		}
+		wants(t, g, m, "con_b", t0, time.Second)
+	})
+	for name, back := range map[string]bool{"held call": false, "call taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			g, m := shared()
+			if _, err := g.CallWithin("con_a", m, "core", 8, "first", t0, 0); err != nil {
+				t.Fatal(err)
+			}
+			h, err := g.CallWithin("con_a", m, "core", 4, "second", t0, 10*time.Second)
+			if err != nil || h.Wait != 2*time.Second {
+				t.Fatalf("held %v, %v", h.Wait, err)
+			}
+			want := 2 * time.Second
+			if back {
+				h.Cancel()
+				want = 0
+			}
+			wants(t, g, m, "con_b", t0.Add(6*time.Second), want)
+		})
+	}
+	t.Run("background", func(t *testing.T) {
+		g, m := shared()
+		wants(t, g, m, "con_a", t0, 0)
+		wants(t, g, m, "con_b", t0, 2*time.Second)
+	})
+	t.Run("background of unknown apps", func(t *testing.T) {
+		g, m := ceiling.NewGroups(), groupManifest()
+		g.Place("con_a", "workspace")
+		g.Place("con_b", "workspace")
+		wants(t, g, m, "con_a", t0, 0)
+		wants(t, g, m, "con_b", t0, 2*time.Second)
+	})
 }

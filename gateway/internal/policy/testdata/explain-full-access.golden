@@ -98,24 +98,24 @@
       "categories": [
         "read"
       ],
-      "deny_code": "policy_denied",
+      "deny_code": "",
       "expires_in": 0,
       "floor": false,
-      "outcome": "deny",
+      "outcome": "allow",
       "reasons": [
-        "permission settings: requests kelso doesn't recognise are forbidden"
+        "permission settings: Read is Allowed"
       ],
       "relaxed": false,
       "rules": [
-        "permissions.unknown"
+        "permissions.services.github-org.read"
       ],
       "taint": "none"
     },
     "matched": [
       {
-        "id": "permissions.unknown",
-        "outcome": "deny",
-        "reason": "permission settings: requests kelso doesn't recognise are forbidden"
+        "id": "permissions.services.github-org.read",
+        "outcome": "allow",
+        "reason": "permission settings: Read is Allowed"
       }
     ]
   },

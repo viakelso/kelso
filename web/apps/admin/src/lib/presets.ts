@@ -4,8 +4,8 @@ import { defaultShortcut, type Lang } from "./permissions";
 
 // Permission shortcuts (30 Shortcuts): what each sets for the four action categories an op falls in (30
 // Categories). The gateway compiles them in gateway/internal/policy/permissions.go. A risky action that asks is
-// always a person's to decide, with a passkey. No shortcut allows an op the manifest marks explicit: that needs a rule
-// of the admin's.
+// always a person's to decide, with a passkey. Only full-access allows an op the manifest marks explicit: under the others
+// it needs a setting or a rule of its own.
 
 export const presets = ["read-only", "approve-writes", "trusted-writes", "reviewer-assisted", "full-access"] as const;
 export type Preset = (typeof presets)[number];
@@ -46,13 +46,14 @@ export const presetOutcomes: Record<Preset, Record<Tier, Outcome>> = {
   "approve-writes": { read: "allow", write: "ask", outward: "ask", high_risk: "ask_person", explicit: "needs_rule" },
   "trusted-writes": { read: "allow", write: "allow", outward: "ask", high_risk: "ask_person", explicit: "needs_rule" },
   "reviewer-assisted": { read: "allow", write: "ask_reviewer", outward: "ask_reviewer", high_risk: "ask_person", explicit: "needs_rule" },
-  "full-access": { read: "allow", write: "allow", outward: "allow", high_risk: "allow", explicit: "needs_rule" },
+  "full-access": { read: "allow", write: "allow", outward: "allow", high_risk: "allow", explicit: "allow" },
 };
 
-/** workspaceOutcomes is what the workspace's own permissions set for each tier, for a connection that follows them. */
+/** workspaceOutcomes is what the workspace's own permissions set for each tier, for a connection that follows them. Where
+ * far-reaching actions follow their category, they are shown as reads are: only searches are marked so today. */
 export function workspaceOutcomes(w: Schemas["WorkspacePermissions"]): Record<Tier, Outcome> {
   const of = (c: "write" | "outward"): Outcome => (w[c] === "ask" && w.confirm_by?.[c]?.includes("reviewer") ? "ask_reviewer" : w[c]);
-  return { read: w.read, write: of("write"), outward: of("outward"), high_risk: w.high_risk === "ask" ? "ask_person" : w.high_risk, explicit: "needs_rule" };
+  return { read: w.read, write: of("write"), outward: of("outward"), high_risk: w.high_risk === "ask" ? "ask_person" : w.high_risk, explicit: w.marked === "follow" ? w.read : "needs_rule" };
 }
 
 export const outcomeText: Record<Outcome, { label: string; detail: string; tone: "secondary" | "outline" | "warning" | "destructive" }> = {
@@ -61,7 +62,7 @@ export const outcomeText: Record<Outcome, { label: string; detail: string; tone:
   ask_reviewer: { label: "Asks a reviewer", detail: "an agent with a reviewer token, or the owner, approves", tone: "outline" },
   ask_person: { label: "Asks the owner, with a passkey", detail: "a person decides, never a reviewer agent", tone: "warning" },
   deny: { label: "Refused", detail: "the gateway refuses the call", tone: "destructive" },
-  needs_rule: { label: "Needs a rule", detail: "no permission setting allows it: refused until a rule on the Policy page does (the connection's page adds one); the settings' asks and refusals still apply", tone: "outline" },
+  needs_rule: { label: "Needs a rule", detail: "this shortcut doesn't allow it: refused until a setting for it or a rule on the Policy page does (the connection's page adds one); the settings' asks and refusals still apply", tone: "outline" },
 };
 
 /**
@@ -87,7 +88,7 @@ const presetTexts: Record<Lang, { summary: Record<Preset, string>; tiers: typeof
 const strictest: Tier[] = ["high_risk", "outward", "write", "read"];
 
 /**
- * tierOf places an op: explicit ops (no setting allows them) in their own tier, any other in the strictest of its
+ * tierOf places an op: explicit ops (no category allows them by itself) in their own tier, any other in the strictest of its
  * categories, which is the permission it gets. Without categories (an older gateway) it falls back on kind, risk and
  * critical.
  */

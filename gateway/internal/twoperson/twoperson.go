@@ -11,9 +11,11 @@
 //   - turning the rule off is itself a widening, held as kelso.settings.team@1 (SetTwoPerson). Turning it on goes
 //     ahead at once;
 //   - changing who else is an owner or admin is held as kelso.team.member@1 (team.Gate): giving another member
-//     admin (or offering owner), taking owner or admin from them, disabling or removing them. A new user, invited or
-//     managed, can't start as admin then; they are given admin once they joined. Without this one owner or admin
-//     could demote or remove the other, or make a second account of their own admin, and then widen alone.
+//     admin (or offering owner), taking owner or admin from them, disabling or removing them. Without this one owner or
+//     admin could demote or remove the other, or make a second account of their own admin, and then widen alone;
+//   - so is giving approver or auditor, to oneself or to anybody, and member to oneself: one admin alone can't become, or
+//     make a second account of their own, somebody who decides approvals or reads the audit log. A new user, invited or
+//     managed, can start as a member only; more is given once they joined.
 //
 // A sole owner or admin isn't blocked: with fewer than two the rule holds nothing. The requester's own user never
 // decides a held change, from any of their clients (approvals.Config.RuleOps). A workspace-wide change that widens a
@@ -563,13 +565,16 @@ func (s *Service) HoldMember(ctx context.Context, p core.Principal, c team.Membe
 	var summary, reason string
 	switch c.Change {
 	case team.MemberGrant:
-		summary, reason = "Give "+string(c.User)+" the role "+c.Role, "another person could approve the two-person rule's changes"
+		summary, reason = "Give "+string(c.User)+" the role "+c.Role, grantReason(c.Role)
+		if p.Root() == core.PrincipalID(c.User) {
+			summary = "Give themselves (" + string(c.User) + ") the role " + c.Role
+		}
 	case team.MemberRevoke:
 		summary, reason = "Take the role "+c.Role+" from "+string(c.User), "one owner or admin fewer to hold the two-person rule"
 	case team.MemberDisable:
 		summary, reason = "Disable "+string(c.User), "one owner or admin fewer to hold the two-person rule"
 	case team.MemberEnable:
-		summary, reason = "Re-enable "+string(c.User), "another person could approve the two-person rule's changes"
+		summary, reason = "Re-enable "+string(c.User), "their roles would count again"
 	case team.MemberRemove:
 		summary, reason = "Remove "+string(c.User), "one owner or admin fewer to hold the two-person rule"
 	default:
@@ -580,6 +585,17 @@ func (s *Service) HoldMember(ctx context.Context, p core.Principal, c team.Membe
 		bind["role"] = c.Role
 	}
 	return s.hold(ctx, p, core.OpTeamMember, bind, summary, []string{reason})
+}
+
+// grantReason says what giving role widens.
+func grantReason(role string) string {
+	switch role {
+	case store.RoleOwner, store.RoleAdmin:
+		return "another person could approve the two-person rule's changes"
+	case store.RoleAuditor:
+		return "another person could read the whole audit log"
+	}
+	return "another person could decide approvals"
 }
 
 // memberOp runs an approved kelso.team.member@1 through the team service, as its requester: the service checks

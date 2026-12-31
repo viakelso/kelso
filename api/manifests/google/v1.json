@@ -244,6 +244,7 @@
         "type": "google.mail.message"
       },
       "kind": "read",
+      "rate_cost": 3,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -253,7 +254,8 @@
         },
         {
           "method": "GET",
-          "path": "/users/me/messages/{id}"
+          "path": "/users/me/messages/{id}",
+          "rate_cost": 10
         }
       ],
       "scopes": [
@@ -329,6 +331,7 @@
         "type": "google.mail.message"
       },
       "kind": "read",
+      "rate_cost": 3,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -338,7 +341,8 @@
         },
         {
           "method": "GET",
-          "path": "/users/me/messages/{id}"
+          "path": "/users/me/messages/{id}",
+          "rate_cost": 10
         }
       ],
       "scopes": [
@@ -421,6 +425,7 @@
         "type": "google.mail.message"
       },
       "kind": "read",
+      "rate_cost": 30,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -469,6 +474,7 @@
         "type": "google.mail.message"
       },
       "kind": "read",
+      "rate_cost": 10,
       "rate_group": "gmail",
       "reads": [
         "google.message.get"
@@ -509,6 +515,7 @@
       "id": "google.message.send",
       "idempotency": "at_most_once",
       "kind": "write",
+      "rate_cost": 50,
       "rate_group": "gmail",
       "risk": 3,
       "routes": [
@@ -590,12 +597,14 @@
         "type": "google.mail.message"
       },
       "kind": "read",
+      "rate_cost": 20,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
         {
           "method": "GET",
-          "path": "/users/me/threads/{id}"
+          "path": "/users/me/threads/{id}",
+          "raw_rate_cost": 60
         }
       ],
       "scopes": [
@@ -647,6 +656,7 @@
       "id": "google.message.labels.update",
       "idempotency": "natural",
       "kind": "write",
+      "rate_cost": 3,
       "rate_group": "gmail",
       "reads": [
         "google.message.get"
@@ -955,6 +965,7 @@
       "id": "google.message.trash",
       "idempotency": "natural",
       "kind": "write",
+      "rate_cost": 10,
       "rate_group": "gmail",
       "reads": [
         "google.message.get"
@@ -981,6 +992,7 @@
       "id": "google.message.untrash",
       "idempotency": "natural",
       "kind": "write",
+      "rate_cost": 3,
       "rate_group": "gmail",
       "reads": [
         "google.message.get"
@@ -1028,6 +1040,7 @@
         "type": "google.mail.draft"
       },
       "kind": "read",
+      "rate_cost": 3,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -1037,7 +1050,8 @@
         },
         {
           "method": "GET",
-          "path": "/users/me/drafts/{id}"
+          "path": "/users/me/drafts/{id}",
+          "rate_cost": 10
         }
       ],
       "scopes": [
@@ -1078,6 +1092,7 @@
         "version_order": "equality"
       },
       "kind": "read",
+      "rate_cost": 30,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -1127,6 +1142,7 @@
         "version_order": "equality"
       },
       "kind": "read",
+      "rate_cost": 30,
       "rate_group": "gmail",
       "risk": 1,
       "routes": [
@@ -1153,6 +1169,7 @@
       "id": "google.draft.create",
       "idempotency": "at_most_once",
       "kind": "write",
+      "rate_cost": 5,
       "rate_group": "gmail",
       "risk": 2,
       "routes": [
@@ -1185,6 +1202,7 @@
       "id": "google.message.attach.send",
       "idempotency": "at_most_once",
       "kind": "write",
+      "rate_cost": 50,
       "rate_group": "gmail",
       "risk": 3,
       "routes": [
@@ -1216,6 +1234,7 @@
       "id": "google.draft.attach.create",
       "idempotency": "at_most_once",
       "kind": "write",
+      "rate_cost": 5,
       "rate_group": "gmail",
       "risk": 2,
       "routes": [
@@ -1251,6 +1270,7 @@
           "name": "google.mail.draft"
         }
       ],
+      "rate_cost": 8,
       "rate_group": "gmail",
       "reads": [
         "google.draft.get",
@@ -1287,6 +1307,7 @@
           "name": "google.mail.draft"
         }
       ],
+      "rate_cost": 5,
       "rate_group": "gmail",
       "reads": [
         "google.draft.get"
@@ -1332,6 +1353,7 @@
           "name": "google.mail.draft"
         }
       ],
+      "rate_cost": 50,
       "rate_group": "gmail",
       "reads": [
         "google.draft.get",
@@ -1627,9 +1649,10 @@
       "rps": 5
     },
     "gmail": {
-      "assumption": "Gmail API per-user limit of 250 quota units per second for any registered app; users.history.list costs 2 units and messages.get 5, so 10 requests per second stays inside it",
+      "assumption": "Gmail API limit of 6,000 quota units a minute for each user and project (Google's quota page, 2026-12). One request of this group's measure is 2 units, what users.history.list costs, so that a poll counts 1; rate_cost is a method's units halved and rounded up",
+      "burst": 1500,
       "poll_share": 0.5,
-      "rps": 10,
+      "rps": 25,
       "sources_at_cap": 50
     }
   },
@@ -1777,10 +1800,11 @@
       "/gmail/v1/users/me/history",
       "/gmail/v1/users/me/profile"
     ],
+    "rate_cost": 25,
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

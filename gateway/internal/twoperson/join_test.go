@@ -10,15 +10,21 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
-// Every way of joining by invite checks the two-person rule again at the accept: an admin invite made while the rule
-// held nothing joins nobody as admin once it holds, and stays open.
-func TestAdminInviteCheckedOnEveryJoin(t *testing.T) {
+// Every way of joining by invite checks the two-person rule again at the accept: an invite with more than the member role
+// made while the rule held nothing joins nobody once it holds, and stays open.
+func TestInviteCheckedOnEveryJoin(t *testing.T) {
+	for _, role := range []string{"admin", "approver", "auditor"} {
+		t.Run(role, func(t *testing.T) { inviteCheckedOnEveryJoin(t, role) })
+	}
+}
+
+func inviteCheckedOnEveryJoin(t *testing.T, role string) {
 	e := newEnv(t)
-	reg, err := e.teams.Invite(e.ctx, e.a, "admin", 0)
+	reg, err := e.teams.Invite(e.ctx, e.a, role, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := e.teams.Invite(e.ctx, e.a, "admin", 0)
+	link, err := e.teams.Invite(e.ctx, e.a, role, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

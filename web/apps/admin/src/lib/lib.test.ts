@@ -157,6 +157,14 @@ describe("oauth outcome", () => {
     expect(describeOutcome({ result: "error", reason: "internal" }).retry).toBe(false);
     expect(describeOutcome({ result: "error", reason: "made_up" }).detail).toBe("The gateway could not finish the sign-in. (made_up)");
   });
+  it("says that the broker couldn't reach the service, and which server only from the gateway's record", () => {
+    const o = flowOutcome({ status: "done", result: "refused", reason: "endpoint_unreachable", detail: "https://auth.fakes.test: connection refused" })!;
+    expect(describeOutcome(o).title).toBe("The broker couldn't reach the service");
+    expect(describeOutcome(o).detail).toContain("could not reach https://auth.fakes.test: connection refused. This is the network of the broker's host");
+    const fromAddress = outcomeOf(new URLSearchParams("result=refused&reason=endpoint_unreachable&detail=evil"))!;
+    expect(describeOutcome(fromAddress).detail).toContain("could not reach the service; its log names the server. ");
+    expect(describeOutcome(fromAddress).detail).not.toContain("evil");
+  });
   it("takes the gateway's record of a sign-in only when it is done, with codes only", () => {
     expect(flowOutcome({ status: "done", result: "denied", reason: "redirect_uri_mismatch" })).toEqual({ result: "denied", reason: "redirect_uri_mismatch" });
     expect(flowOutcome({ status: "done", result: "connected" })).toEqual({ result: "connected" });
@@ -188,8 +196,8 @@ describe("permission shortcuts", () => {
     for (const p of presets) {
       expect(presetOutcomes[p].read).toBe("allow");
       expect(["ask_person", "deny", "allow"]).toContain(presetOutcomes[p].high_risk);
-      // No shortcut allows an explicit op.
-      expect(presetOutcomes[p].explicit).toBe("needs_rule");
+      // Full access alone allows an explicit op.
+      expect(presetOutcomes[p].explicit).toBe(p === "full-access" ? "allow" : "needs_rule");
     }
     expect(presetOutcomes["trusted-writes"].write).toBe("allow");
     expect(presetOutcomes["trusted-writes"].outward).toBe("ask");
