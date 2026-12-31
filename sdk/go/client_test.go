@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -351,6 +352,46 @@ func TestCancelledRequestFinishesItsRenewal(t *testing.T) {
 			t.Fatal("waits for ever")
 		}
 	})
+}
+
+// A renewal that has no connection yet has used nothing up: whoever cancels does not wait for it, and it sends nothing.
+func TestCancelledRequestStopsAnUnsentRenewal(t *testing.T) {
+	for name, connects := range map[string]bool{"no connection": false, "a connection after the cancel": true} {
+		t.Run(name, func(t *testing.T) {
+			a := newAS(t)
+			var sent atomic.Bool
+			a.onRefresh = func() { sent.Store(true) }
+			ctx, cancel := context.WithCancel(t.Context())
+			end := make(chan struct{})
+			defer close(end)
+			c := newClient(t, a, NewMemoryTokenStore(&Tokens{Refresh: "rt-0"}))
+			c.grace = time.Hour
+			c.oauth.Transport = &http.Transport{
+				DisableKeepAlives: true,
+				DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
+					cancel()
+					if !connects {
+						<-end
+						return nil, errors.New("no connection")
+					}
+					return (&net.Dialer{}).DialContext(context.Background(), network, addr)
+				},
+			}
+			done := make(chan error, 1)
+			go func() { _, err := c.accessToken(ctx, ResourceAPI, false); done <- err }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("err = %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("waits although nothing was sent")
+			}
+			if sent.Load() {
+				t.Error("the token was sent after the cancel")
+			}
+		})
+	}
 }
 
 func TestRefusedRefreshMeansSignedOut(t *testing.T) {
