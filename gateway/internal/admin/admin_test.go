@@ -569,7 +569,7 @@ func newWorldOfOne(t *testing.T, change func(*admin.Config)) *world {
 	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
 	wsp := core.WorkspaceID(res.WorkspaceID)
 	w := &world{t: t, ctx: ctx, db: db, st: st, wsp: wsp, owner: core.PrincipalID(res.OwnerID),
-		group: ids.New(ids.PrefixBrokerGroup), audit: &fakes.AuditLog{}, policy: &fakes.PolicyStore{Tx: st.WithWorkspace}}
+		group: ids.New(ids.PrefixBrokerGroup), audit: &fakes.AuditLog{}, policy: &fakes.PolicyStore{}}
 	w.q(func(q *store.Queries) error {
 		_, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: w.group, Name: "default",
 			Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: time.Now()})
@@ -1030,8 +1030,7 @@ func TestDisableAndRemove(t *testing.T) {
 
 func ptrShortcut(p gen.Shortcut) *gen.Shortcut { return &p }
 
-// A rename moves the label and the policy; the old label stays reserved to the connection; a policy refusal undoes
-// it.
+// A rename moves the label; the old label stays reserved to the connection.
 func TestRenameConnection(t *testing.T) {
 	w := newWorld(t)
 	c := w.create("work", gen.ShortcutReadOnly, nil)
@@ -1047,9 +1046,6 @@ func TestRenameConnection(t *testing.T) {
 	got, err := rename("work", "work-github")
 	if err != nil || got.Label != "work-github" || got.Id != c.Id {
 		t.Fatalf("rename: %+v %v", got, err)
-	}
-	if !slices.Equal(w.policy.Renamed, []string{"work->work-github"}) {
-		t.Fatalf("policy renames %v", w.policy.Renamed)
 	}
 	if ev := w.events(); ev[len(ev)-1] != "connection.renamed" {
 		t.Fatalf("audit %v", ev)
@@ -1072,26 +1068,8 @@ func TestRenameConnection(t *testing.T) {
 	if _, err := rename("other", "Bad label"); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatalf("bad label: %v", err)
 	}
-	// A policy refusal (a condition reads the label) leaves the connection as it was.
-	w.policy.RenameRefused = kelso.New(problem.Conflict, "rule r1: its condition reads connection.label")
-	if _, err := rename("work-github", "gh"); kelso.CodeOf(err) != problem.Conflict {
-		t.Fatalf("policy refusal: %v", err)
-	}
-	w.policy.RenameRefused = nil
-	// A failure after the row's rename, before the commit (a crash): the rename rolls back with the policy, so the
-	// connection keeps its label and the policy that names it. (The real audit log writes in that transaction too;
-	// this fake records at once.)
-	renames := len(w.policy.Renamed)
-	w.policy.RenameFailAfter = errors.New("crash before commit")
-	if _, err := rename("work-github", "gh"); err == nil {
-		t.Fatal("a failed rename succeeded")
-	}
-	if now := w.get(c.Id); now.Label != "work-github" || len(w.policy.Renamed) != renames {
-		t.Fatalf("after the failure: label %s, policy renames %v", now.Label, w.policy.Renamed)
-	}
-	w.policy.RenameFailAfter = nil
 	if _, err := rename("work-github", "gh"); err != nil {
-		t.Fatalf("gh after the failure: %v", err)
+		t.Fatal(err)
 	}
 	// A connection may take back a label it held; others still may not.
 	if got, err := rename("gh", "work"); err != nil || got.Label != "work" {
@@ -1099,6 +1077,24 @@ func TestRenameConnection(t *testing.T) {
 	}
 	if _, err := rename("other", "gh"); kelso.CodeOf(err) != problem.Conflict {
 		t.Fatalf("another connection took a retired label: %v", err)
+	}
+}
+
+// A change set's connection gets the id it has had since the proposal, at the broker too: the set's policy holds rules
+// for that id.
+func TestCreateConnectionTakesTheSetsID(t *testing.T) {
+	w := newWorld(t)
+	id := core.ConnectionID(ids.New(ids.PrefixConnection))
+	res, err := w.admin.CreateConnection(core.WithCreatedID(w.as(), id), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "github", Label: "work", Shortcut: ptrShortcut(gen.ShortcutReadOnly)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.(gen.CreateConnection201JSONResponse).Id; got != string(id) {
+		t.Fatalf("created %s, want %s", got, id)
+	}
+	if _, ok := w.broker.records[string(id)]; !ok {
+		t.Fatalf("the broker has %v", w.broker.records)
 	}
 }
 

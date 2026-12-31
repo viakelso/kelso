@@ -19,12 +19,12 @@ var connectorTargets = NewTargetCanon(github.Connector(), slack.Connector())
 
 func canonPolicy(t testing.TB, src string) *Policy {
 	t.Helper()
-	_, p, err := parse([]byte(src), WithTargetCanon(connectorTargets))
+	_, p, err := parseNamed([]byte(src), WithTargetCanon(connectorTargets))
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, src)
 	}
-	if p.conns["github-org"] == nil {
-		p.conns["github-org"] = &compiledConn{topDirect: map[string]bool{}}
+	if p.conns[string(conID("github-org"))] == nil {
+		p.conns[string(conID("github-org"))] = &compiledConn{topDirect: map[string]bool{}}
 	}
 	return p
 }
@@ -120,7 +120,7 @@ func TestTargetCanonRefusesUnmatchableValues(t *testing.T) {
 		"owner with a slash":      `{id: r, match: {targets: {owner: ["a/b"]}}, outcome: deny}`,
 		"channel name, not an id": `{id: r, match: {connection: {connector: [slack]}, targets: {channel: ["#general"]}}, outcome: deny}`,
 	} {
-		_, err := ParseDocument([]byte("version: 1\nrules: ["+rule+"]"), WithTargetCanon(connectorTargets))
+		_, err := documentNamed([]byte("version: 1\nrules: ["+rule+"]"), WithTargetCanon(connectorTargets))
 		var pe *ParseError
 		if !errors.As(err, &pe) || !strings.HasPrefix(pe.Path, "rules[0].match.targets.") {
 			t.Errorf("%s: %v", name, err)
@@ -128,7 +128,7 @@ func TestTargetCanonRefusesUnmatchableValues(t *testing.T) {
 		}
 		canary.AssertAbsent(t, name, []byte(err.Error()))
 		// Without canonicalisers the document is accepted.
-		if _, err := ParseDocument([]byte("version: 1\nrules: [" + rule + "]")); err != nil {
+		if _, err := documentNamed([]byte("version: 1\nrules: [" + rule + "]")); err != nil {
 			t.Errorf("%s without canonicalisers: %v", name, err)
 		}
 	}
@@ -137,14 +137,14 @@ func TestTargetCanonRefusesUnmatchableValues(t *testing.T) {
 // The stored document keeps the author's spelling (and so its hash); compiling canonicalises.
 func TestTargetCanonKeepsDocument(t *testing.T) {
 	src := `{version: 1, rules: [{id: r, match: {targets: {repo: ["Acme/API"]}}, outcome: deny}]}`
-	doc, p, err := parse([]byte(src), WithTargetCanon(connectorTargets))
+	doc, p, err := parseNamed([]byte(src), WithTargetCanon(connectorTargets))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if doc.Rules[0].Match.Targets["repo"][0] != "Acme/API" {
 		t.Fatalf("document rewritten: %v", doc.Rules[0].Match.Targets)
 	}
-	_, plain, _ := parse([]byte(src))
+	_, plain, _ := parseNamed([]byte(src))
 	if p.Hash() != plain.Hash() {
 		t.Fatal("canonicalising changed the version hash")
 	}
@@ -153,7 +153,7 @@ func TestTargetCanonKeepsDocument(t *testing.T) {
 // Engine drafts use the engine's options.
 func TestEngineDraftCanonicalises(t *testing.T) {
 	e := NewEngine(nil, WithTargetCanon(connectorTargets))
-	draft, _ := json.Marshal(`{version: 1, connections: {github-org: {shortcut: read-only}}, rules: [{id: r, match: {targets: {repo: ["ACME/api"]}}, outcome: deny}]}`)
+	draft, _ := json.Marshal(string(byID([]byte(`{version: 1, connections: {github-org: {shortcut: read-only}}, rules: [{id: r, match: {targets: {repo: ["ACME/api"]}}, outcome: deny}]}`))))
 	d := githubCall(t, github.IssueGet, `{"owner":"acme","name":"api","number":1}`)
 	got := e.Decide(context.Background(), d, core.DecisionContext{Draft: draft})
 	if got.Outcome != core.OutcomeDeny || got.Rules[0] != "r" {
@@ -202,7 +202,7 @@ func TestMatchesTargetLiteralsAreCanonical(t *testing.T) {
 		"unmatchable":    "matchesTarget('repo', ['" + secret + "'])",
 		"inside a logic": "op.kind == 'write' && !matchesTarget('repo', ['acme/web', 'Acme/API'])",
 	} {
-		_, err := ParseDocument([]byte(rule(when)), WithTargetCanon(connectorTargets))
+		_, err := documentNamed([]byte(rule(when)), WithTargetCanon(connectorTargets))
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.Path != "rules[1].when" {
 			t.Errorf("%s: %v", name, err)
@@ -226,7 +226,7 @@ func TestMatchesTargetLiteralsAreCanonical(t *testing.T) {
 		"a negated allow":       allow("!matchesTarget('repo', principal.roles)"),
 		"a negated allow, expr": allow("!matchesTarget('repo', ['acme/web', 'Acme/' + 'API'])"),
 	} {
-		_, err := ParseDocument([]byte(src), WithTargetCanon(connectorTargets))
+		_, err := documentNamed([]byte(src), WithTargetCanon(connectorTargets))
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.Path != "rules[1].when" || !strings.Contains(err.Error(), "string literals only") {
 			t.Errorf("%s: %v", name, err)
@@ -239,7 +239,7 @@ func TestMatchesTargetLiteralsAreCanonical(t *testing.T) {
 	// upgrade) still loads, so the active policy doesn't silently deny everything; the finding is reported.
 	var reported []error
 	src := rule("matchesTarget('repo', ['Acme/API'])")
-	if _, _, err := parse([]byte(src), WithTargetCanon(connectorTargets), loading(func(err error) { reported = append(reported, err) })); err != nil {
+	if _, _, err := parseNamed([]byte(src), WithTargetCanon(connectorTargets), loading(func(err error) { reported = append(reported, err) })); err != nil {
 		t.Fatalf("loading a stored version: %v", err)
 	}
 	var pe *ParseError

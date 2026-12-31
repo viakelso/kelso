@@ -23,7 +23,7 @@ type accountCtx struct {
 }
 
 func (c accountCtx) Connection() kit.Connection {
-	return kit.Connection{ID: "con_cal", Label: "mail", Connector: "google", Account: c.account}
+	return kit.Connection{ID: string(conID("mail")), Label: "mail", Connector: "google", Account: c.account}
 }
 
 // A calendar has two spellings, "primary" and the account's address. A rule on the address covers calls that say
@@ -53,12 +53,12 @@ func TestCalendarPrimaryAndAddressAreOneTarget(t *testing.T) {
 		for _, ruleValue := range []string{"Alice.Tester@EXAMPLE.com", account} {
 			src := "version: 1\nrules:\n  - {id: all, match: {op: {kind: read}}, outcome: allow}\n" +
 				"  - {id: cal, match: {targets: {calendar: [\"" + ruleValue + "\"]}}, outcome: deny}\n"
-			_, p, err := parse([]byte(src), WithTargetCanon(canon))
+			_, p, err := parseNamed([]byte(src), WithTargetCanon(canon))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			if p.conns["github-org"] == nil {
-				p.conns["github-org"] = &compiledConn{topDirect: map[string]bool{}}
+			if p.conns[string(conID("github-org"))] == nil {
+				p.conns[string(conID("github-org"))] = &compiledConn{topDirect: map[string]bool{}}
 			}
 			if got := decide(p, d); got.Outcome != core.OutcomeDeny {
 				t.Errorf("call on %q, rule on %q: %s %v", spelling, ruleValue, got.Outcome, got.Rules)
@@ -75,7 +75,7 @@ func TestCalendarPrimaryAndAddressAreOneTarget(t *testing.T) {
 		t.Fatal("primary resolved without an account")
 	}
 	// A rule on "primary" is refused when the policy is saved: it would name no calendar.
-	_, err := ParseDocument([]byte(`{version: 1, rules: [{id: r, match: {targets: {calendar: [primary]}}, outcome: deny}]}`),
+	_, err := documentNamed([]byte(`{version: 1, rules: [{id: r, match: {targets: {calendar: [primary]}}, outcome: deny}]}`),
 		WithTargetCanon(canon))
 	var pe *ParseError
 	if !errors.As(err, &pe) || !strings.HasPrefix(pe.Path, "rules[0].match.targets.") {
@@ -151,7 +151,7 @@ func TestGoogleDraftTrashAndDeletePolicy(t *testing.T) {
 	}
 
 	canon := NewTargetCanon(google.Connector())
-	_, rp, err := parse([]byte(`version: 1
+	_, rp, err := parseNamed([]byte(`version: 1
 connections: { github-org: { shortcut: trusted-writes } }
 rules:
   - { id: no-mallory, match: { op: { id: ["google.draft.*"] }, targets: { recipient: ["Mallory@Outside.example.net"] } }, outcome: deny }
@@ -184,7 +184,7 @@ func TestGoogleRecipientRulesCoverBothSends(t *testing.T) {
 	canon := NewTargetCanon(google.Connector())
 	policy := func(ops string) *Policy {
 		t.Helper()
-		_, p, err := parse([]byte(`version: 1
+		_, p, err := parseNamed([]byte(`version: 1
 connections: { github-org: { shortcut: trusted-writes } }
 rules:
   - { id: no-mallory, match: { op: { id: [`+ops+`] }, targets: { recipient: ["mallory@outside.example.net"] } }, outcome: deny }

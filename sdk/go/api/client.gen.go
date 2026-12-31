@@ -531,8 +531,8 @@ type ClientInterface interface {
 	// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 	// their label back, connections it created are disabled, join tokens it created are revoked, and then the
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+	// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+	// setup mode's set, a change logged but never
 	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -548,8 +548,8 @@ type ClientInterface interface {
 	// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 	// their label back, connections it created are disabled, join tokens it created are revoked, and then the
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+	// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+	// setup mode's set, a change logged but never
 	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -994,14 +994,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+	// RenameConnectionWithBody Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+	// RenameConnection Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1217,7 +1217,7 @@ type ClientInterface interface {
 	// GetActivePolicy The active policy version.
 	//
 	// Corresponds with GET /v1/admin/policies/active (the `GetActivePolicy` operationId).
-	GetActivePolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetActivePolicy(ctx context.Context, params *GetActivePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckPolicyWithBody Check a draft policy document without storing it - the first error with its line, or the lint findings.
 	//
@@ -1298,7 +1298,7 @@ type ClientInterface interface {
 	// GetPolicyVersion One policy version.
 	//
 	// Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
-	GetPolicyVersion(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetPolicyVersion(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ActivatePolicyVersion Make a version active (rollback included). Widening needs step-up; If-Match on the active ETag.
 	//
@@ -2165,7 +2165,7 @@ type ClientInterface interface {
 
 	// CallMCPToolWithBody Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -2182,7 +2182,7 @@ type ClientInterface interface {
 
 	// CallMCPTool Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -2207,7 +2207,7 @@ type ClientInterface interface {
 	// each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 	// calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
 	// are the server's hints and decide nothing. An owner pins tools in the permission settings
-	// (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+	// (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
 	// for their own personal connection) for the add-connection review. Only a connector whose manifest names an
 	// MCP server answers; any other is not_found.
 	//
@@ -3962,8 +3962,8 @@ func (c *Client) NarrowChangeSet(ctx context.Context, id string, body NarrowChan
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 // their label back, connections it created are disabled, join tokens it created are revoked, and then the
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
 // recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 // policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 // refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -3989,8 +3989,8 @@ func (c *Client) UndoChangeSetWithBody(ctx context.Context, id string, params *U
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 // their label back, connections it created are disabled, join tokens it created are revoked, and then the
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
 // recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 // policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 // refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -4815,7 +4815,7 @@ func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath
 	return c.Client.Do(req)
 }
 
-// RenameConnectionWithBody Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+// RenameConnectionWithBody Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4832,7 +4832,7 @@ func (c *Client) RenameConnectionWithBody(ctx context.Context, connection Connec
 	return c.Client.Do(req)
 }
 
-// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+// RenameConnection Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5258,8 +5258,8 @@ func (c *Client) CreatePolicyVersion(ctx context.Context, params *CreatePolicyVe
 // GetActivePolicy The active policy version.
 //
 // Corresponds with GET /v1/admin/policies/active (the `GetActivePolicy` operationId).
-func (c *Client) GetActivePolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetActivePolicyRequest(c.Server)
+func (c *Client) GetActivePolicy(ctx context.Context, params *GetActivePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetActivePolicyRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -5409,8 +5409,8 @@ func (c *Client) DraftPolicyRule(ctx context.Context, body DraftPolicyRuleJSONRe
 // GetPolicyVersion One policy version.
 //
 // Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
-func (c *Client) GetPolicyVersion(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPolicyVersionRequest(c.Server, version)
+func (c *Client) GetPolicyVersion(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPolicyVersionRequest(c.Server, version, params)
 	if err != nil {
 		return nil, err
 	}
@@ -7236,7 +7236,7 @@ func (c *Client) CallHTTP(ctx context.Context, connection ConnectionPath, params
 
 // CallMCPToolWithBody Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 // overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 // pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -7263,7 +7263,7 @@ func (c *Client) CallMCPToolWithBody(ctx context.Context, connection ConnectionP
 
 // CallMCPTool Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 // overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 // pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -7298,7 +7298,7 @@ func (c *Client) CallMCPTool(ctx context.Context, connection ConnectionPath, par
 // each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 // calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
 // are the server's hints and decide nothing. An owner pins tools in the permission settings
-// (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+// (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
 // for their own personal connection) for the add-connection review. Only a connector whose manifest names an
 // MCP server answers; any other is not_found.
 //
@@ -12953,7 +12953,7 @@ func NewCreatePolicyVersionRequestWithBody(server string, params *CreatePolicyVe
 }
 
 // NewGetActivePolicyRequest constructs an http.Request for the GetActivePolicy method
-func NewGetActivePolicyRequest(server string) (*http.Request, error) {
+func NewGetActivePolicyRequest(server string, params *GetActivePolicyParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -12969,6 +12969,33 @@ func NewGetActivePolicyRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Names != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "names", *params.Names, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -13100,7 +13127,7 @@ func NewDraftPolicyRuleRequestWithBody(server string, contentType string, body i
 }
 
 // NewGetPolicyVersionRequest constructs an http.Request for the GetPolicyVersion method
-func NewGetPolicyVersionRequest(server string, version int) (*http.Request, error) {
+func NewGetPolicyVersionRequest(server string, version int, params *GetPolicyVersionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13123,6 +13150,33 @@ func NewGetPolicyVersionRequest(server string, version int) (*http.Request, erro
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Names != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "names", *params.Names, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -19982,8 +20036,8 @@ type ClientWithResponsesInterface interface {
 	// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 	// their label back, connections it created are disabled, join tokens it created are revoked, and then the
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+	// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+	// setup mode's set, a change logged but never
 	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -19999,8 +20053,8 @@ type ClientWithResponsesInterface interface {
 	// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 	// their label back, connections it created are disabled, join tokens it created are revoked, and then the
 	// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-	// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-	// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+	// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+	// setup mode's set, a change logged but never
 	// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 	// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 	// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -20463,14 +20517,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
 	RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error)
 
-	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
 	RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
 
-	// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+	// RenameConnectionWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20704,7 +20758,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/admin/policies/active (the `GetActivePolicy` operationId).
-	GetActivePolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetActivePolicyResponse, error)
+	GetActivePolicyWithResponse(ctx context.Context, params *GetActivePolicyParams, reqEditors ...RequestEditorFn) (*GetActivePolicyResponse, error)
 
 	// CheckPolicyWithBodyWithResponse Check a draft policy document without storing it - the first error with its line, or the lint findings.
 	//
@@ -20787,7 +20841,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
-	GetPolicyVersionWithResponse(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*GetPolicyVersionResponse, error)
+	GetPolicyVersionWithResponse(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*GetPolicyVersionResponse, error)
 
 	// ActivatePolicyVersionWithResponse Make a version active (rollback included). Widening needs step-up; If-Match on the active ETag.
 	//
@@ -21724,7 +21778,7 @@ type ClientWithResponsesInterface interface {
 
 	// CallMCPToolWithBodyWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -21741,7 +21795,7 @@ type ClientWithResponsesInterface interface {
 
 	// CallMCPToolWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -21766,7 +21820,7 @@ type ClientWithResponsesInterface interface {
 	// each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 	// calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
 	// are the server's hints and decide nothing. An owner pins tools in the permission settings
-	// (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+	// (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
 	// for their own personal connection) for the add-connection review. Only a connector whose manifest names an
 	// MCP server answers; any other is not_found.
 	//
@@ -33816,8 +33870,8 @@ func (c *ClientWithResponses) NarrowChangeSetWithResponse(ctx context.Context, i
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 // their label back, connections it created are disabled, join tokens it created are revoked, and then the
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
 // recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 // policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 // refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -33839,8 +33893,8 @@ func (c *ClientWithResponses) UndoChangeSetWithBodyWithResponse(ctx context.Cont
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
 // their label back, connections it created are disabled, join tokens it created are revoked, and then the
 // policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-// stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
 // recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
 // policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
 // refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -34531,7 +34585,7 @@ func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, 
 	return ParseRemoveConnectionResponse(rsp)
 }
 
-// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34544,7 +34598,7 @@ func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.C
 	return ParseRenameConnectionResponse(rsp)
 }
 
-// RenameConnectionWithResponse Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
+// RenameConnectionWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34904,8 +34958,8 @@ func (c *ClientWithResponses) CreatePolicyVersionWithResponse(ctx context.Contex
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/admin/policies/active (the `GetActivePolicy` operationId).
-func (c *ClientWithResponses) GetActivePolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetActivePolicyResponse, error) {
-	rsp, err := c.GetActivePolicy(ctx, reqEditors...)
+func (c *ClientWithResponses) GetActivePolicyWithResponse(ctx context.Context, params *GetActivePolicyParams, reqEditors ...RequestEditorFn) (*GetActivePolicyResponse, error) {
+	rsp, err := c.GetActivePolicy(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -35029,8 +35083,8 @@ func (c *ClientWithResponses) DraftPolicyRuleWithResponse(ctx context.Context, b
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
-func (c *ClientWithResponses) GetPolicyVersionWithResponse(ctx context.Context, version int, reqEditors ...RequestEditorFn) (*GetPolicyVersionResponse, error) {
-	rsp, err := c.GetPolicyVersion(ctx, version, reqEditors...)
+func (c *ClientWithResponses) GetPolicyVersionWithResponse(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*GetPolicyVersionResponse, error) {
+	rsp, err := c.GetPolicyVersion(ctx, version, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -36542,7 +36596,7 @@ func (c *ClientWithResponses) CallHTTPWithResponse(ctx context.Context, connecti
 
 // CallMCPToolWithBodyWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 // overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 // pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -36565,7 +36619,7 @@ func (c *ClientWithResponses) CallMCPToolWithBodyWithResponse(ctx context.Contex
 
 // CallMCPToolWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
 // overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
 // pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -36596,7 +36650,7 @@ func (c *ClientWithResponses) CallMCPToolWithResponse(ctx context.Context, conne
 // each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 // calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
 // are the server's hints and decide nothing. An owner pins tools in the permission settings
-// (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+// (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
 // for their own personal connection) for the add-connection review. Only a connector whose manifest names an
 // MCP server answers; any other is not_found.
 //

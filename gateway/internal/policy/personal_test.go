@@ -16,11 +16,9 @@ import (
 // makes with the workspace-wide document, and the classifier that finds a workspace-wide change widening a personal
 // connection.
 
-const (
-	mineID = core.ConnectionID("con_minemineminemineminemine")
-	teamID = core.ConnectionID("con_teamteamteamteamteamteam")
-	bob    = core.UserID("usr_bobbobbobbobbobbobbobbob")
-)
+const bob = core.UserID("usr_bobbobbobbobbobbobbobbob")
+
+var mineID, teamID = conID("mine"), conID("team")
 
 // personalBase is a workspace document with a shared connection (team) and B's personal one (mine).
 const personalBase = `
@@ -108,7 +106,7 @@ func TestPersonalWideningCases(t *testing.T) {
 			if ok != c.widens {
 				t.Fatalf("widens mine = %v, want %v (%v)", ok, c.widens, got)
 			}
-			if c.widens && !slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(r, c.because) }) {
+			if c.widens && !slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(byLabel(r), c.because) }) {
 				t.Fatalf("reasons %q lack %q", reasons, c.because)
 			}
 		})
@@ -124,7 +122,7 @@ func TestPersonalWideningMissingEntry(t *testing.T) {
 	removed := strings.Replace(personalBase, "team: {}, mine: {}", "team: {}", 1)
 	gone := mustDoc(t, removed)
 	has := func(got map[core.ConnectionID][]string, want string) bool {
-		return slices.ContainsFunc(got[mineID], func(r string) bool { return strings.Contains(r, want) })
+		return slices.ContainsFunc(got[mineID], func(r string) bool { return strings.Contains(byLabel(r), want) })
 	}
 	if got := PersonalWidening(full, gone, nil, cons); !has(got, "connections.mine: removed (to stop the connection, disable or remove it)") {
 		t.Fatalf("removing the entry: %v", got)
@@ -272,7 +270,7 @@ func TestPersonalEffectivePolicy(t *testing.T) {
 		t.Fatalf("the owner's entry reaches no other connection: %s", got)
 	}
 	del := Evaluate(eff, personalDesc("mine", mineID, "personal", op("github.repo.delete", "write", 3, "destructive")), core.DecisionContext{}).Decision
-	if del.Outcome != core.OutcomeDeny || !slices.Contains(del.Rules, "connections.mine.owner.no-delete") {
+	if del.Outcome != core.OutcomeDeny || !slices.Contains(allByLabel(del.Rules), "connections.mine.owner.no-delete") {
 		t.Fatalf("the owner's rule: %+v", del)
 	}
 	// A workspace-wide deny narrows the owner's entry.
@@ -295,7 +293,7 @@ func TestPersonalEffectivePolicy(t *testing.T) {
 
 // An owner's rule id can't collide with an admin's: owner. is reserved in the workspace document.
 func TestPersonalOwnerPrefixReserved(t *testing.T) {
-	_, err := ParseDocument([]byte("version: 1\nconnections: { mine: { rules: [ { id: owner.x, match: {}, outcome: deny } ] } }\n"))
+	_, err := documentNamed([]byte("version: 1\nconnections: { mine: { rules: [ { id: owner.x, match: {}, outcome: deny } ] } }\n"))
 	if err == nil || !strings.Contains(err.Error(), "reserved") {
 		t.Fatalf("owner. in the workspace document: %v", err)
 	}
@@ -373,7 +371,7 @@ func TestPersonalWideningProperty(t *testing.T) {
 				}
 			}
 		}
-		next, err := ParseDocument([]byte("version: 1\n" + addLine(personalBase, "rules:\n", strings.Join(lines, ""))))
+		next, err := documentNamed([]byte("version: 1\n" + addLine(personalBase, "rules:\n", strings.Join(lines, ""))))
 		if err != nil {
 			rt.Fatal(err)
 		}
@@ -433,7 +431,7 @@ func TestTheOwnersLimitIsNamed(t *testing.T) {
 			}
 			dec := Evaluate(eff, personalDesc("mine", mineID, "personal", append([]func(*core.Descriptor){write}, tc.opts...)...), core.DecisionContext{}).Decision
 			by := core.Denial(dec).DecidedBy()
-			if dec.Outcome != core.OutcomeDeny || by == nil || by.Layer != tc.layer || by.Rule != tc.rule || by.Caller != tc.caller {
+			if dec.Outcome != core.OutcomeDeny || by == nil || by.Layer != tc.layer || byLabel(by.Rule) != tc.rule || by.Caller != tc.caller {
 				t.Fatalf("%+v: %+v", dec, by)
 			}
 		})

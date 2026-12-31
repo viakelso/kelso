@@ -123,7 +123,7 @@ describe("drafts", () => {
 describe("what changes", () => {
   it("lists actions whose permission moves, ops of one action together", () => {
     expect(actionChanges(preview({ label: "allow", comment: "ask" }), preview({ label: "allow", comment: "allow" }))).toEqual([
-      { service: "work-github", connector: "github", label: "Comment on issues", ops: ["github.issue.comment.create"], from: "ask", to: "allow" },
+      { service: "github@work-github", connector: "github", label: "Comment on issues", ops: ["github.issue.comment.create"], from: "ask", to: "allow" },
     ]);
     expect(actionChanges(preview({ label: "allow" }), preview({ label: "deny" }))[0]).toMatchObject({ label: "Label issues", ops: ["github.issue.label.add", "github.issue.label.remove"], to: "deny" });
     expect(actionChanges(preview({ comment: "ask" }), preview({ comment: undefined }))[0]).toMatchObject({ from: "ask", to: undefined });
@@ -148,7 +148,7 @@ describe("what changes", () => {
     expect(lines).toEqual([
       { label: "Outward", value: "Ask me → Allowed" },
       { label: "Risky actions", value: "Ask me → Allowed" },
-      { label: "Will run without asking", value: "Comment on issues (work-github)" },
+      { label: "Will run without asking", value: "Comment on issues (github@work-github)" },
       { label: "Send as you", value: "Ask me → Allowed" }, // full access means full (30 Send as you)
       { label: "Far-reaching actions", value: "Need your choice → Follow their category" },
       { label: "Requests kelso doesn't recognise", value: "Refused → Follow the categories" },

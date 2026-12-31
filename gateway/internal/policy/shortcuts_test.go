@@ -78,7 +78,7 @@ func TestExplainGoldenShortcuts(t *testing.T) {
 		for _, c := range cases {
 			out[c.name] = Evaluate(p, c.d, c.dc)
 		}
-		testkit.GoldenJSON(t, "explain-"+preset, out)
+		testkit.GoldenJSON(t, "explain-"+preset, jsonNamed(t, out))
 	}
 }
 

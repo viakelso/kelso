@@ -112,7 +112,7 @@ func TestClientNeverDecidesOwnerWidening(t *testing.T) {
 	if err := json.Unmarshal(view.Settings, &st); err != nil {
 		t.Fatal(err)
 	}
-	st["services"] = map[string]any{"my-slack": map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
+	st["services"] = map[string]any{mine: map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
 	raw, _ := json.Marshal(st)
 	_, err = e.pol.PutPermissions(core.WithStepUp(core.WithPrincipal(e.ctx, e.a)), e.wsp, e.a.ID, raw, nil, view.ETag, true, "en")
 	h := e.held(err, core.OpPolicyActivate)

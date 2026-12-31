@@ -55,7 +55,7 @@ modes:
 // team and leaves another team's alone; a chat-scoped rule masks a Telegram message of that chat only.
 func TestDeclaredPartitions(t *testing.T) {
 	ix := manifestIndex(t, "linear", "telegram")
-	_, p, err := parse([]byte(partitionDoc), WithFieldMaps(ix))
+	_, p, err := parseNamed([]byte(partitionDoc), WithFieldMaps(ix))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDeclaredPartitions(t *testing.T) {
 		map[string]any{"id": "n2", "team": "ENG", "issue": "ENG-1", "title": "Release", "type": "issueCommentMention",
 			"comment": map[string]any{"id": "c2", "body": other}},
 	}})
-	linearConn := core.ConnectionRef{ID: "con_linear", Label: "work-linear", Connector: "linear"}
+	linearConn := core.ConnectionRef{ID: conID("work-linear"), Label: "work-linear", Connector: "linear"}
 	r := p.ScreenContent(context.Background(), linearConn, screen.Op{ID: "linear.notification.list", PrincipalKind: "agent"},
 		ix.FieldMap("linear.notification.list"), nil, notifs)
 	out := string(r.Response.JSON)
@@ -83,7 +83,7 @@ func TestDeclaredPartitions(t *testing.T) {
 			map[string]any{"update_id": 1, "message": map[string]any{"text": text, "from": map[string]any{"id": 7}}}}})
 		return b
 	}
-	botConn := core.ConnectionRef{ID: "con_bot", Label: "team-bot", Connector: "telegram"}
+	botConn := core.ConnectionRef{ID: conID("team-bot"), Label: "team-bot", Connector: "telegram"}
 	op := screen.Op{ID: "telegram.update.list", PrincipalKind: "agent"}
 	fm := ix.FieldMap("telegram.update.list")
 	if got := string(p.ScreenContent(context.Background(), botConn, op, fm, nil, page("-1001", hidden)).Response.JSON); strings.Contains(got, hidden) {
@@ -120,7 +120,7 @@ func TestUnknownPartitions(t *testing.T) {
 		if tc.ix != nil {
 			opts = append(opts, WithFieldMaps(tc.ix))
 		}
-		_, _, err := parse(doc(tc.scope), opts...)
+		_, _, err := parseNamed(doc(tc.scope), opts...)
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v", tc.scope, err)
@@ -145,7 +145,7 @@ func withPartition(name string) *FieldMapIndex {
 // parsedOnly parses and normalises without compiling.
 func parsedOnly(t *testing.T, src []byte) *Document {
 	t.Helper()
-	d, err := parseDocument(src)
+	d, err := parseDocument(byID(src))
 	if err != nil {
 		t.Fatal(err)
 	}

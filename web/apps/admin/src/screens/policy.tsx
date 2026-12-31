@@ -13,6 +13,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { type Api, ApiError, type Schemas, type StepUpSigner } from "@kelso/sdk-ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useConnectionNames } from "../lib/connection-names";
 import { applyFix, diffStat, docLocks, draftKinds, isConditionError, lineDiff, lockText, matchText, ruleGroups } from "../lib/policy";
 import { text as permText } from "../lib/permissions";
 import { useRouter } from "../lib/router";
@@ -86,6 +87,7 @@ export function Policy() {
 function ActiveVersion({ v }: { v: Version }) {
   const groups = ruleGroups(v.document);
   const locks = docLocks(v.document);
+  const name = useConnectionNames();
   return (
     <Card data-testid="policy-active">
       <CardHeader>
@@ -119,9 +121,9 @@ function ActiveVersion({ v }: { v: Version }) {
             </p>
             <ul className="flex flex-col divide-y rounded-md border text-sm">
               {locks.map((l, i) => (
-                <li key={`${l.connection}-${i}`} className="flex flex-wrap items-center gap-2 px-3 py-2" data-testid={`policy-lock-${l.connection}`}>
+                <li key={`${l.connection}-${i}`} className="flex flex-wrap items-center gap-2 px-3 py-2" data-testid={`policy-lock-${name(l.connection)}`}>
                   <span>
-                    Connection <PlainText text={l.connection} mono />:
+                    Connection <PlainText text={name(l.connection)} mono />:
                   </span>
                   <span>
                     <PlainText text={lockText(l)} max={300} />
@@ -132,11 +134,11 @@ function ActiveVersion({ v }: { v: Version }) {
           </section>
         ) : null}
         {groups.map((g) => (
-          <section key={g.connection ?? ""} className="flex flex-col gap-1" data-testid={g.connection ? `policy-group-${g.connection}` : "policy-group-workspace"}>
+          <section key={g.connection ?? ""} className="flex flex-col gap-1" data-testid={g.connection ? `policy-group-${name(g.connection)}` : "policy-group-workspace"}>
             <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium">
               {g.connection ? (
                 <>
-                  Connection <PlainText text={g.connection} mono />
+                  Connection <PlainText text={name(g.connection)} mono />
                   {g.shortcut ? <Badge variant="outline">{g.shortcut === "custom" ? "own permission settings" : `shortcut ${g.shortcut}`}</Badge> : null}
                 </>
               ) : (
@@ -157,11 +159,11 @@ function ActiveVersion({ v }: { v: Version }) {
                       ) : null}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      <PlainText text={matchText(r.match)} max={300} mono />
+                      <PlainText text={name(matchText(r.match))} max={300} mono />
                       {r.when ? (
                         <>
                           {" "}
-                          · when <PlainText text={r.when} max={200} mono />
+                          · when <PlainText text={name(r.when)} max={200} mono />
                         </>
                       ) : null}
                     </span>
@@ -544,6 +546,7 @@ function Widening({ v }: { v: Version }) {
 }
 
 function RuleFormView({ form, setForm, labels, apps, busy, onAdd }: { form: RuleForm; setForm: (f: RuleForm) => void; labels: string[]; apps: Schemas["App"][]; busy: boolean; onAdd: () => void }) {
+  const name = useConnectionNames();
   const k = draftKinds.find((d) => d.kind === form.kind)!;
   const ready = form.connection !== "" && (form.kind !== "allow_op" || /^[a-z0-9][a-z0-9._-]*$/.test(form.op.trim()));
   return (
@@ -555,7 +558,7 @@ function RuleFormView({ form, setForm, labels, apps, busy, onAdd }: { form: Rule
             <option value="">Choose a connection</option>
             {labels.map((l) => (
               <option key={l} value={l}>
-                {l}
+                {name(l)}
               </option>
             ))}
           </Select>
@@ -595,6 +598,7 @@ function RuleFormView({ form, setForm, labels, apps, busy, onAdd }: { form: Rule
 }
 
 function TestResult({ r }: { r: Schemas["PolicyTestResult"] }) {
+  const name = useConnectionNames();
   const failed = (r.fixtures ?? []).filter((f) => !f.passed);
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3 text-sm" data-testid="policy-test">
@@ -610,13 +614,13 @@ function TestResult({ r }: { r: Schemas["PolicyTestResult"] }) {
               {c.op ? <PlainText text={c.op} mono /> : null}
               {c.connection ? (
                 <span className="text-muted-foreground">
-                  on <PlainText text={c.connection} mono />
+                  on <PlainText text={name(c.connection)} mono />
                 </span>
               ) : null}
               <Badge variant={outcomeTone[c.before] ?? "outline"}>{c.before}</Badge>→<Badge variant={outcomeTone[c.after] ?? "outline"}>{c.after}</Badge>
               {c.rules?.length ? (
                 <span className="text-xs text-muted-foreground">
-                  by <PlainText text={c.rules.join(", ")} mono />
+                  by <PlainText text={name(c.rules.join(", "))} mono />
                 </span>
               ) : null}
             </li>

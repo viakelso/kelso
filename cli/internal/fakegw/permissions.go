@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -222,17 +223,41 @@ func (g *Gateway) GetPermissions(_ context.Context, req gen.GetPermissionsReques
 	return gen.GetPermissions200JSONResponse{Body: g.permView(p), Headers: gen.GetPermissions200ResponseHeaders{ETag: &et}}, nil
 }
 
+// byName is a connection that the settings name by something else than its id, as the gateway refuses it; "" when none is.
+func byName(s gen.PermissionSettings) string {
+	if s.Services != nil {
+		for k := range *s.Services {
+			if !strings.HasPrefix(k, "con_") {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// shown is reasons with the connections' names in place of their ids, as the gateway answers them.
+func (g *Gateway) shown(reasons []string) []string {
+	out := []string{}
+	for _, r := range reasons {
+		for _, c := range g.Connections {
+			r = strings.ReplaceAll(r, c.Id, c.Connector+"@"+c.Label)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 func (g *Gateway) PreviewPermissions(_ context.Context, req gen.PreviewPermissionsRequestObject) (gen.PreviewPermissionsResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := g.permsLocked()
 	p.Previews = append(p.Previews, *req.Body)
 	p.Locales = append(p.Locales, deref(req.Params.Locale))
-	next := written(*req.Body)
-	reasons := loosens(p.Settings, next)
-	if reasons == nil {
-		reasons = []string{}
+	if byName(*req.Body) != "" {
+		return gen.PreviewPermissionsdefaultApplicationProblemPlusJSONResponse{Body: Prob("invalid_input", 400, ""), StatusCode: 400}, nil
 	}
+	next := written(*req.Body)
+	reasons := g.shown(loosens(p.Settings, next))
 	var keeps *[]string
 	if len(reasons) > 0 && len(p.Keeps) > 0 {
 		keeps = &p.Keeps
@@ -255,8 +280,11 @@ func (g *Gateway) PutPermissions(_ context.Context, req gen.PutPermissionsReques
 		return fail("conflict", http.StatusConflict)
 	}
 	next := written(*req.Body)
-	reasons := loosens(p.Settings, next)
+	reasons := g.shown(loosens(p.Settings, next))
 	g.mu.Unlock()
+	if byName(*req.Body) != "" {
+		return fail("invalid_input", http.StatusBadRequest)
+	}
 	raw, _ := json.Marshal(req.Body)
 	var body any
 	_ = json.Unmarshal(raw, &body)

@@ -18,7 +18,7 @@ import (
 
 func mustDoc(t testing.TB, src string) *Document {
 	t.Helper()
-	d, err := ParseDocument([]byte("version: 1\n" + src))
+	d, err := documentNamed([]byte("version: 1\n" + src))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, src)
 	}
@@ -104,6 +104,7 @@ modes:
 				t.Fatal("the edit did not apply")
 			}
 			ch := Classify(mustDoc(t, c.from), mustDoc(t, c.to))
+			ch.Reasons = allByLabel(ch.Reasons)
 			if ch.Widening != c.widening {
 				t.Fatalf("widening %v, want %v (%v)", ch.Widening, c.widening, ch.Reasons)
 			}
@@ -281,7 +282,7 @@ func docWith(t *rapid.T, m *Masking) (*Document, *Policy) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, p, err := parse(b)
+	d, p, err := parseNamed(b)
 	if err != nil {
 		t.Fatalf("generated document: %v\n%s", err, b)
 	}
@@ -369,7 +370,7 @@ func TestLockedScopeNeverPasses(t *testing.T) {
 // a connection's trust entry is removed while connector entries exist, a mode moves away from enforce, or taint is
 // switched off.
 func TestTrustAndModesWideningProperty(t *testing.T) {
-	labels := []string{"a", "b"}
+	labels := []string{string(conID("a")), string(conID("b"))}
 	genSpec := func(t *rapid.T, l string) TrustSpec {
 		return TrustSpec{
 			Domains:       rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"x.example", "y.example"}), 0, 2, rapid.ID[string]).Draw(t, l+"d"),
@@ -422,7 +423,7 @@ func normalisedDoc(d *Document) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseDocument(b)
+	return documentNamed(b)
 }
 
 // referenceWidening is the plain reading of the rules for trust and modes.
@@ -468,7 +469,7 @@ func referenceWidening(p, n *Document, labels []string) bool {
 		if err != nil {
 			panic(err)
 		}
-		c, _ := pol.FilterConnection(core.ConnectionRef{Label: label, Connector: "github"})
+		c, _ := pol.FilterConnection(core.ConnectionRef{ID: conID(label), Label: label, Connector: "github"})
 		return c.Mode
 	}
 	rank := map[string]int{"enforce": 2, "audit": 1, "permissive": 0}
@@ -502,7 +503,7 @@ masking:
 `
 	prev := mustDoc(t, withLock)
 	next := mustDoc(t, strings.Replace(withLock, "masking:\n  locks:\n    - { connection: google-2, scope: { mailbox: \"*\" }, never_pass: [auth_link, auth_mail, otp] }\n", "", 1))
-	r := WideningReasons(prev, next)
+	r := allByLabel(WideningReasons(prev, next))
 	want := "the lock of connection google-2 is removed: sign-in links, sign-in mail and one-time codes may reach agents, " +
 		"and its binary files no longer need approval by default"
 	if len(r) != 1 || r[0] != want {

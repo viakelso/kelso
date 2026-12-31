@@ -9,7 +9,7 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 )
 
-// OpIndex is the categories of the ops of a workspace's connections as they are now: connection label, op id,
+// OpIndex is the categories of the ops of a workspace's connections as they are now: connection id, op id,
 // categories (30 Categories). The store judges per-action overrides against it.
 type OpIndex map[string]map[string]OpCategories
 
@@ -23,7 +23,7 @@ type OpCategories struct {
 	coversExplicit bool
 }
 
-// NewOpIndex returns the index of the given categories: connection label, op id, categories.
+// NewOpIndex returns the index of the given categories: connection id, op id, categories.
 func NewOpIndex(cats map[string]map[string][]string) OpIndex {
 	ix := OpIndex{}
 	for label, ops := range cats {

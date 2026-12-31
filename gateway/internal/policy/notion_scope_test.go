@@ -59,7 +59,7 @@ func TestNotionDatabaseScopedDataRule(t *testing.T) {
 	}
 	rule := screen.DataRule{Name: "tasks", Match: screen.Match{Scope: map[string]string{"database": fakes.NotionDBTasks}},
 		Action: screen.ActionWithhold, Unit: screen.UnitField}
-	c := screen.Connection{ID: "con_nt", Label: "nt", Connector: "notion", Mode: "enforce", Rules: []screen.DataRule{rule}}
+	c := screen.Connection{ID: string(conID("nt")), Label: "nt", Connector: "notion", Mode: "enforce", Rules: []screen.DataRule{rule}}
 	q := func(s string) string { return `"` + s + `"` }
 	task, hb := `{"page":`+q(fakes.NotionTask1), `{"page":`+q(fakes.NotionHandbook)
 	for _, tc := range []struct {

@@ -218,9 +218,9 @@ rules:
 			t.Errorf("%s: still allowed", name)
 		}
 	}
-	// A label matcher also matches the connection id.
-	byID := mustPolicy(t, `{version: 1, rules: [{id: a, match: {connection: [con_aaaaaaaaaaaaaaaaaaaaaaaaaa]}, outcome: allow}]}`)
-	if got := decide(byID, desc()).Outcome; got != core.OutcomeAllow {
+	// The matcher written with the connection's id.
+	withID := mustPolicy(t, `{version: 1, rules: [{id: a, match: {connection: [`+string(conID("github-org"))+`]}, outcome: allow}]}`)
+	if got := decide(withID, desc()).Outcome; got != core.OutcomeAllow {
 		t.Fatalf("connection id: %s", got)
 	}
 }

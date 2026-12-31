@@ -1,31 +1,21 @@
 package policy
 
-import (
-	"slices"
+import "viakelso.com/kelso/gateway/internal/core"
 
-	"viakelso.com/kelso/gateway/internal/core"
-)
+// How a policy document refers to a connection: by its id, everywhere. A name can be given to another connection, and what
+// the document says must not move with it. Lookups by connection in this package go through entryKey or namesConnection.
+// Whoever changes them also changes catalog.OpCategories, filesWideningReasons and taint's settings, which look
+// connections up themselves.
 
-// How a policy document refers to a connection. Every lookup by connection goes through entryKey or namesConnection, so
-// that what a document calls a connection is decided in one place.
+// entryKey is the key of a connection's own entries: connections.<key>, permissions.services.<key>, trust.connections.<key>
+// and modes.connections.<key>. The op index is keyed the same way: catalog.OpCategories fills it.
+func entryKey(con core.ConnectionRef) string { return string(con.ID) }
 
-// entryKey is the key of a connection's own entries: connections.<key> and permissions.services.<key>. The op index is
-// keyed the same way.
-func entryKey(con core.ConnectionRef) string { return con.Label }
+// namesConnection reports whether id, of a rule's connection matcher, a data rule or a lock, refers to con.
+func namesConnection(id string, con core.ConnectionRef) bool { return id != "" && id == string(con.ID) }
 
-// connectionNames are the names by which a rule's connection matcher, a data rule, a lock, a trust section or a mode may
-// refer to con: its label and its id.
-func connectionNames(con core.ConnectionRef) []string {
-	return slices.DeleteFunc([]string{con.Label, string(con.ID)}, func(n string) bool { return n == "" })
-}
-
-// namesConnection reports whether name refers to con.
-func namesConnection(name string, con core.ConnectionRef) bool {
-	return name != "" && (name == con.Label || name == string(con.ID))
-}
-
-// names reports whether a matcher's set of connection names refers to con.
-func (s set) names(con core.ConnectionRef) bool { return s[con.Label] || s[string(con.ID)] }
+// names reports whether a matcher's set of connections has con.
+func (s set) names(con core.ConnectionRef) bool { return s[string(con.ID)] }
 
 // ref is c as the lookups take it.
 func (c PersonalConnection) ref() core.ConnectionRef {

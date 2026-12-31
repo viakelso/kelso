@@ -32,8 +32,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export const boardApp = "app_boardboardboardboardboard";
 export const digestApp = "app_digestdigestdigestdigest";
 const githubCon = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
-const slackCon = "con_slackslackslackslackslack";
-const gmailCon = "con_gmailgmailgmailgmailgmail";
+const slackCon = "con_slackslackslackslackslacks";
+const gmailCon = "con_gmailgmailgmailgmailgmailg";
 const user = "usr_dddddddddddddddddddddddddd";
 const otherUser = "usr_eeeeeeeeeeeeeeeeeeeeeeeeee";
 

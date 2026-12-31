@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,8 +107,7 @@ func TestChangeSetInterruptedApplyIsReported(t *testing.T) {
 	}
 }
 
-// renameAdmin is a connection whose rename moves the policy to the new label, as admin.RenameConnection does: the
-// active policy names the connection's label.
+// renameAdmin has one connection, which can be renamed, and takes every create.
 type renameAdmin struct {
 	httpapi.Admin
 	c       *csWorld
@@ -116,6 +116,7 @@ type renameAdmin struct {
 	scope   string                  // the default scope of a new connection; "" is shared
 	created []*gen.ConnectionCreate // what the create got
 	carried []string                // and the scope its context carried
+	ids     []core.ConnectionID     // and the id
 	renamed func()                  // runs after a rename was made
 
 	disabled  int
@@ -135,6 +136,7 @@ func (a *renameAdmin) ListConnectors(context.Context, gen.ListConnectorsRequestO
 
 func (a *renameAdmin) CreateConnection(ctx context.Context, req gen.CreateConnectionRequestObject) (gen.CreateConnectionResponseObject, error) {
 	a.created, a.carried = append(a.created, req.Body), append(a.carried, core.ConnectionScope(ctx))
+	a.ids = append(a.ids, core.CreatedIDFrom(ctx))
 	v := a.view()
 	v.Label = req.Body.Label
 	return gen.CreateConnection201JSONResponse(v), nil
@@ -167,7 +169,6 @@ func (a *renameAdmin) RenameConnection(ctx context.Context, req gen.RenameConnec
 		return nil, kelso.New(problem.Conflict, "If-Match does not match the active policy version")
 	}
 	a.label = req.Body.Label
-	core.PolicyWritten(ctx, act.ETag, a.c.activate("connection: "+a.label))
 	if a.renamed != nil {
 		a.renamed()
 	}
@@ -177,42 +178,52 @@ func (a *renameAdmin) RenameConnection(ctx context.Context, req gen.RenameConnec
 func newRenameWorld(t *testing.T) (*csWorld, *renameAdmin) {
 	adm := &renameAdmin{id: "con_" + strings.Repeat("a", 26), label: "work"}
 	c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) { adm.c, cfg.Admin = c, adm })
-	c.activate("connection: work")
+	c.activate("one: true")
 	return c, adm
 }
 
-// The policy names a connection by label: an undo that rolls the policy back to before a rename renames the
-// connection back too, so it never runs under a label the active policy has no entry for.
+// A rename and the policy are undone each on its own: the policy holds no name. Undoing a policy item alone would
+// otherwise take back a name the person wanted to keep.
 func TestChangeSetUndoRenamesBack(t *testing.T) {
-	for _, only := range [][]int{nil, {0}} {
-		c, adm := newRenameWorld(t)
-		v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"}),
-			item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"}))
-		if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
-			t.Fatalf("confirm: %d %s", r.code, r.body)
-		}
-		if adm.label != "home" {
-			t.Fatalf("label after the set: %s", adm.label)
-		}
-		body := map[string]any{}
-		if only != nil {
-			body["items"] = only
-		}
-		r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", body, "Kelso-Step-Up", stepUpHeader())
-		if r.code != http.StatusOK {
-			t.Fatalf("undo %v: %d %s", only, r.code, r.body)
-		}
-		act, _ := c.pstore.Active(context.Background(), c.wsp)
-		if adm.label != "work" || !strings.Contains(act.Source, "connection: "+adm.label) {
-			t.Fatalf("undo %v: the connection is %q under policy %q", only, adm.label, act.Source)
-		}
-		var un gen.ChangeSet
-		r.json(&un)
-		for _, it := range un.Items {
-			if it.Status != "undone" {
-				t.Fatalf("undo %v: item %d is %s", only, it.Index, it.Status)
+	for _, tc := range []struct {
+		name          string
+		only          []int
+		label, source string
+	}{
+		{"everything", nil, "work", "one: true"},
+		{"the policy", []int{0}, "home", "one: true"},
+		{"the rename", []int{1}, "work", "two: true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, adm := newRenameWorld(t)
+			v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "two: true"}),
+				item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"}))
+			if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
+				t.Fatalf("confirm: %d %s", r.code, r.body)
 			}
-		}
+			if adm.label != "home" {
+				t.Fatalf("label after the set: %s", adm.label)
+			}
+			body := map[string]any{}
+			if tc.only != nil {
+				body["items"] = tc.only
+			}
+			r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", body, "Kelso-Step-Up", stepUpHeader())
+			if r.code != http.StatusOK {
+				t.Fatalf("undo: %d %s", r.code, r.body)
+			}
+			act, _ := c.pstore.Active(context.Background(), c.wsp)
+			if adm.label != tc.label || act.Source != tc.source {
+				t.Fatalf("the connection is %q under policy %q", adm.label, act.Source)
+			}
+			var un gen.ChangeSet
+			r.json(&un)
+			for _, it := range un.Items {
+				if undone := it.Status == "undone"; undone != (tc.only == nil || slices.Contains(tc.only, it.Index)) {
+					t.Fatalf("item %d is %s", it.Index, it.Status)
+				}
+			}
+		})
 	}
 }
 
@@ -230,9 +241,8 @@ func TestSetupModeUndoRenamesBack(t *testing.T) {
 	if r.code != http.StatusOK {
 		t.Fatalf("undo: %d %s", r.code, r.body)
 	}
-	act, _ := c.pstore.Active(context.Background(), c.wsp)
-	if adm.label != "work" || !strings.Contains(act.Source, "connection: work") {
-		t.Fatalf("the connection is %q under policy %q", adm.label, act.Source)
+	if adm.label != "work" {
+		t.Fatalf("the connection is %q", adm.label)
 	}
 }
 

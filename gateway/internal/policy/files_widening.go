@@ -12,46 +12,30 @@ import (
 // max_bytes no larger (absent is unlimited) and a binary no looser (allow < ask < deny). A lock added or removed
 // changes the binary default with it, and is judged the same way.
 //
-// A connection's rules depend on its label (its connections section, a lock naming the label) and its id (a lock
-// naming the id), and a document alone doesn't say which label an id has. So the rules are compared for every
-// identity a connection could have: each label either document names in connections or in a lock (or none, for
-// a connection without a section), paired with each lock name used as an id (or none). A pairing that matches no
-// real connection can only add reasons: the check fails closed.
+// The rules are compared for every connection that either document names, in connections or in a lock, and for one that
+// neither names.
 func filesWideningReasons(prev, next *Document) []string {
-	labels := map[string]bool{"": true}
 	ids := map[string]bool{"": true}
 	for _, d := range []*Document{prev, next} {
 		if d == nil {
 			continue
 		}
-		for l := range d.Connections {
-			labels[l] = true
+		for id := range d.Connections {
+			ids[id] = true
 		}
-		if d.Masking != nil {
-			for _, l := range d.Masking.Locks {
-				labels[l.Connection], ids[l.Connection] = true, true
-			}
+		for _, l := range locksOf(d) {
+			ids[l.Connection] = true
 		}
 	}
-	ls, is := sortedKeys(labels), sortedKeys(ids)
 	var out []string
-	seen := map[string]bool{}
-	for _, l := range ls {
-		for _, id := range is {
-			con := core.ConnectionRef{ID: core.ConnectionID(id), Label: l}
-			where := "files"
-			if l != "" {
-				where = "connections." + l + ".files"
-			}
-			if id != "" && id != l {
-				where += " (connection " + id + ")"
-			}
-			for _, why := range fileRulesWiden(fileRules(prev, con), fileRules(next, con)) {
-				if r := where + ": " + why; !seen[r] {
-					seen[r] = true
-					out = append(out, r)
-				}
-			}
+	for _, id := range sortedKeys(ids) {
+		where := "files"
+		if id != "" {
+			where = "connections." + id + ".files"
+		}
+		con := core.ConnectionRef{ID: core.ConnectionID(id)}
+		for _, why := range fileRulesWiden(fileRules(prev, con), fileRules(next, con)) {
+			out = append(out, where+": "+why)
 		}
 	}
 	return out

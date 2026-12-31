@@ -37,7 +37,7 @@ masking:
 // by name and action only.
 func TestExplainContent(t *testing.T) {
 	p := mustPolicy(t, explainContentDoc)
-	d := core.Descriptor{Connection: core.ConnectionRef{ID: "con_x", Label: "work-mail", Connector: "google"},
+	d := core.Descriptor{Connection: core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail", Connector: "google"},
 		Op: &core.OpRef{ID: "google.message.list", Version: 1}, Principal: core.Principal{Kind: "agent"}}
 	got := p.ExplainContent(d)
 	want := []core.ContentExplanation{
@@ -66,16 +66,16 @@ func TestExplainContent(t *testing.T) {
 		t.Fatalf("rules %v", names)
 	}
 	// A connection without rules or locks gets nothing.
-	if x := mustPolicy(t, "version: 1\n").ExplainContent(core.Descriptor{Connection: core.ConnectionRef{Label: "repo", Connector: "github"}}); x != nil {
+	if x := mustPolicy(t, "version: 1\n").ExplainContent(core.Descriptor{Connection: core.ConnectionRef{ID: conID("repo"), Label: "repo", Connector: "github"}}); x != nil {
 		t.Fatalf("%+v", x)
 	}
 }
 
 func TestEngineExplainFillsContent(t *testing.T) {
-	draft, _ := json.Marshal(explainContentDoc + "rules: [{id: a, match: {}, outcome: allow}]\n")
+	draft, _ := json.Marshal(string(byID([]byte(explainContentDoc + "rules: [{id: a, match: {}, outcome: allow}]\n"))))
 	e := NewEngine(nil)
 	d := desc()
-	d.Connection = core.ConnectionRef{ID: "con_x", Label: "work-mail", Connector: "google"}
+	d.Connection = core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail", Connector: "google"}
 	x, err := e.Explain(t.Context(), d, core.DecisionContext{Draft: draft})
 	if err != nil {
 		t.Fatal(err)

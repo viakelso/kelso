@@ -72,7 +72,7 @@ func TestPolicyVersionsImmutableAndNotify(t *testing.T) {
 	}
 }
 
-// A policy version is format 2 unless the insert says otherwise, and no other format than 1 and 2 is stored.
+// A policy version is format 3 unless the insert says otherwise, and no later format is stored.
 func TestPolicyFormatColumn(t *testing.T) {
 	ctx := context.Background()
 	db, s := open(t, 4)
@@ -80,10 +80,10 @@ func TestPolicyFormatColumn(t *testing.T) {
 	id := ids.New(ids.PrefixPolicyVersion)
 	var got int16
 	if err := db.Admin.QueryRow(ctx, `INSERT INTO policy_versions (workspace_id, id, version, hash, document, author_id)
-		VALUES ($1, $2, 1, '\x01', '{"version":1}', 'usr_x') RETURNING format`, string(wsp), id).Scan(&got); err != nil || got != 2 {
-		t.Fatalf("format %d, %v; want 2", got, err)
+		VALUES ($1, $2, 1, '\x01', '{"version":1}', 'usr_x') RETURNING format`, string(wsp), id).Scan(&got); err != nil || got != 3 {
+		t.Fatalf("format %d, %v; want 3", got, err)
 	}
-	if _, err := db.Admin.Exec(ctx, `UPDATE policy_versions SET format = 3 WHERE id = $1`, id); err == nil {
-		t.Fatal("format 3 accepted")
+	if _, err := db.Admin.Exec(ctx, `UPDATE policy_versions SET format = 4 WHERE id = $1`, id); err == nil {
+		t.Fatal("format 4 accepted")
 	}
 }

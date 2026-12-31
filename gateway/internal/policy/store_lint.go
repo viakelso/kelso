@@ -89,11 +89,38 @@ func problemOf(source string, err error) *core.PolicyProblem {
 	return out
 }
 
+// placeInWritten moves the columns of lint from the source with ids to the one its author has, with names: an editor
+// replaces the value it finds there.
+func (s *Store) placeInWritten(ctx context.Context, wsp core.WorkspaceID, written string, lint []core.PolicyLint) error {
+	if len(lint) == 0 {
+		return nil
+	}
+	cons, err := s.connectionNames(ctx, wsp)
+	if err != nil {
+		return err
+	}
+	out, cuts, _ := resolveNames([]byte(written), cons)
+	if len(cuts) == 0 {
+		return nil
+	}
+	for i := range lint {
+		if l := &lint[i]; l.Column > 0 {
+			l.Column = writtenColumn([]byte(written), out, cuts, l.Line, l.Column)
+		}
+	}
+	return nil
+}
+
 // Check implements core.PolicyStore.
 func (s *Store) Check(ctx context.Context, wsp core.WorkspaceID, source, fixtures string) (core.PolicyCheck, error) {
-	doc, draft, err := parse([]byte(source), s.opts...)
+	written := source
+	source, doc, draft, err := s.parseSource(ctx, wsp, source)
 	if err != nil {
-		return core.PolicyCheck{Error: problemOf(source, err), Lint: []core.PolicyLint{}}, nil
+		var ke *kelso.Error
+		if errors.As(err, &ke) { // not about the document
+			return core.PolicyCheck{}, err
+		}
+		return core.PolicyCheck{Error: problemOf(written, err), Lint: []core.PolicyLint{}}, nil
 	}
 	lint, omitted, err := s.lint(ctx, wsp, doc, source)
 	if err != nil {
@@ -103,9 +130,16 @@ func (s *Store) Check(ctx context.Context, wsp core.WorkspaceID, source, fixture
 	if err != nil {
 		return core.PolicyCheck{}, kelso.Wrap(problem.Internal, err, "")
 	}
+	if err := s.placeInWritten(ctx, wsp, written, lint); err != nil {
+		return core.PolicyCheck{}, err
+	}
 	out := core.PolicyCheck{Valid: true, Lint: lint, LintOmitted: omitted, Document: canon}
 	if fixtures != "" {
-		if out.Fixtures, err = RunFixtures(draft, []byte(fixtures)); err != nil {
+		cons, err := s.connectionNames(ctx, wsp)
+		if err != nil {
+			return core.PolicyCheck{}, err
+		}
+		if out.Fixtures, err = RunFixtures(draft, []byte(fixtures), cons); err != nil {
 			return core.PolicyCheck{}, invalid(err)
 		}
 	}
@@ -141,8 +175,23 @@ func (s *Store) DraftRule(ctx context.Context, wsp core.WorkspaceID, d core.Poli
 			return core.PolicyDraft{}, err
 		}
 	}
+	cons, err := s.connectionNames(ctx, wsp)
+	if err != nil {
+		return core.PolicyDraft{}, err
+	}
+	resolved, errs := ResolveNames([]byte(source), cons)
+	if len(errs) > 0 {
+		return core.PolicyDraft{}, invalid(NamesError(errs))
+	}
+	source = string(resolved)
+	if d.Connection != "" {
+		id, why := resolveName(d.Connection, cons)
+		if why != "" {
+			return core.PolicyDraft{}, invalid(perr("connection", "%s", why))
+		}
+		d.Connection = id
+	}
 	var out DraftedRule
-	var err error
 	if d.Kind == DraftTrustShared {
 		out, err = ShareTrust([]byte(source), active, s.opts...)
 	} else {

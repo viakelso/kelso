@@ -213,11 +213,11 @@ permissions:
         - { id: billing.refund, match: { http: { methods: [POST], path: "/v1/invoices/*/refund" } }, as: { kind: write, risk: 4, effects: [money, irreversible] } }
         - { id: billing.drop, match: { graphql: { type: mutation, roots: ["delete*"] } }, as: high_risk }
 `)
-	ps := ok.Patterns(core.ConnectionRef{Label: "billing"})
+	ps := ok.Patterns(core.ConnectionRef{ID: conID("billing"), Label: "billing"})
 	if len(ps) != 3 || ps[0].ID != "billing.search" || ps[1].As.Risk != 4 || ps[2].As.Kind != "write" || ps[2].As.Risk != 4 {
 		t.Fatalf("patterns: %+v", ps)
 	}
-	if ok.Patterns(core.ConnectionRef{Label: "other"}) != nil {
+	if ok.Patterns(core.ConnectionRef{ID: conID("other"), Label: "other"}) != nil {
 		t.Fatal("patterns of another service")
 	}
 	for name, src := range map[string]string{
@@ -233,11 +233,11 @@ permissions:
 		"subscription":         `[{ id: b.s, match: { graphql: { type: subscription } }, as: write }]`,
 	} {
 		doc := "version: 1\nconnections: { billing: {} }\npermissions: { shortcut: trusted-writes, services: { billing: { patterns: " + src + " } } }\n"
-		if _, _, err := parse([]byte(doc)); err == nil {
+		if _, _, err := parseNamed([]byte(doc)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, _, err := parse([]byte("version: 1\npermissions: { shortcut: trusted-writes, unknown: maybe }\n")); err == nil {
+	if _, _, err := parseNamed([]byte("version: 1\npermissions: { shortcut: trusted-writes, unknown: maybe }\n")); err == nil {
 		t.Error("unknown: maybe accepted")
 	}
 }
@@ -245,7 +245,7 @@ permissions:
 func TestUnknownAndPatternsAreLoosenings(t *testing.T) {
 	base := "version: 1\nconnections: { billing: {} }\npermissions: { shortcut: trusted-writes%s, services: { billing: { unknown: %s%s } } }\n"
 	doc := func(ws, svc, patterns string) *Document {
-		d, _, err := parse([]byte(fmt.Sprintf(base, ws, svc, patterns)))
+		d, _, err := parseNamed([]byte(fmt.Sprintf(base, ws, svc, patterns)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -286,8 +286,8 @@ func TestUnknownAndPatternsAreLoosenings(t *testing.T) {
 		}
 	}
 	// deny is the default and stored empty, so a document that says it hashes like one that doesn't.
-	a, _, _ := parse([]byte("version: 1\npermissions: { shortcut: trusted-writes, unknown: deny }\n"))
-	b, _, _ := parse([]byte("version: 1\npermissions: { shortcut: trusted-writes }\n"))
+	a, _, _ := parseNamed([]byte("version: 1\npermissions: { shortcut: trusted-writes, unknown: deny }\n"))
+	b, _, _ := parseNamed([]byte("version: 1\npermissions: { shortcut: trusted-writes }\n"))
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	if string(ja) != string(jb) {
@@ -367,7 +367,7 @@ func TestWhenChecks(t *testing.T) {
 		`{id: a, match: {op: {id: [x.y]}}, when: 'args[principal.id] == 1', outcome: deny}`,
 	}
 	for _, r := range ok {
-		if _, err := ParseDocument([]byte("version: 1\nrules: [" + r + "]")); err != nil {
+		if _, err := documentNamed([]byte("version: 1\nrules: [" + r + "]")); err != nil {
 			t.Errorf("%s: %v", r, err)
 		}
 	}
@@ -383,7 +383,7 @@ func TestWhenChecks(t *testing.T) {
 		"two-var comprehension": `{id: a, match: {}, when: '{"a": 1}.all(op, v, v > 0)', outcome: allow}`,
 	}
 	for name, r := range bad {
-		_, err := ParseDocument([]byte("version: 1\nrules: [" + r + "]"))
+		_, err := documentNamed([]byte("version: 1\nrules: [" + r + "]"))
 		if err == nil || !strings.Contains(err.Error(), "rules[0].when") {
 			t.Errorf("%s: accepted (%v)", name, err)
 		}
@@ -396,11 +396,11 @@ func TestControlCharactersRefused(t *testing.T) {
 		"version: 1\nrules: [{id: a, match: {targets: {repo: [\"a\\x1bb\"]}}, outcome: deny}]",
 		"version: 1\nmasking: {\"k\\u0085\": 1}",
 	} {
-		if _, err := ParseDocument([]byte(src)); err == nil {
+		if _, err := documentNamed([]byte(src)); err == nil {
 			t.Errorf("accepted %q", src)
 		}
 	}
-	if _, err := ParseDocument([]byte("version: 1\nrules: [{id: a, match: {}, outcome: deny, when: \"true &&\\n\\ttrue\"}]")); err != nil {
+	if _, err := documentNamed([]byte("version: 1\nrules: [{id: a, match: {}, outcome: deny, when: \"true &&\\n\\ttrue\"}]")); err != nil {
 		t.Fatalf("tab and newline: %v", err)
 	}
 }
@@ -456,17 +456,17 @@ func TestToolPinsInPolicy(t *testing.T) {
 	h1 := "sha256:" + strings.Repeat("ab", 32)
 	h2 := "sha256:" + strings.Repeat("cd", 32)
 	doc := func(tools string) *Document {
-		d, _, err := parse([]byte("version: 1\nconnections: { gh: {} }\npermissions: { shortcut: trusted-writes, services: { gh: { tools: {" + tools + "} } } }\n"))
+		d, _, err := parseNamed([]byte("version: 1\nconnections: { gh: {} }\npermissions: { shortcut: trusted-writes, services: { gh: { tools: {" + tools + "} } } }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
 	p := mustPolicy(t, "version: 1\nconnections: { gh: {} }\npermissions:\n  shortcut: trusted-writes\n  services:\n    gh:\n      tools: { get_issue: \""+h1+"\" }\n      patterns: [{ id: gh.rotate, match: { mcp: { tool: [rotate_*] } }, as: high_risk }]\n")
-	if pins := p.Pins(core.ConnectionRef{Label: "gh"}); len(pins) != 1 || len(pins["get_issue"]) != 32 {
+	if pins := p.Pins(core.ConnectionRef{ID: conID("gh"), Label: "gh"}); len(pins) != 1 || len(pins["get_issue"]) != 32 {
 		t.Fatalf("pins: %v", pins)
 	}
-	if p.Pins(core.ConnectionRef{Label: "other"}) != nil {
+	if p.Pins(core.ConnectionRef{ID: conID("other"), Label: "other"}) != nil {
 		t.Fatal("pins of another service")
 	}
 	for name, src := range map[string]string{
@@ -477,7 +477,7 @@ func TestToolPinsInPolicy(t *testing.T) {
 		"bad tool glob": `patterns: [{ id: gh.r, match: { mcp: { tool: ["*/b"] } }, as: write }]`,
 	} {
 		src := "version: 1\nconnections: { gh: {} }\npermissions: { shortcut: trusted-writes, services: { gh: { " + src + " } } }\n"
-		if _, _, err := parse([]byte(src)); err == nil {
+		if _, _, err := parseNamed([]byte(src)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

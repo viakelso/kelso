@@ -193,6 +193,156 @@ func (q *Queries) PolicySetActive(ctx context.Context, workspaceID string, versi
 	return err
 }
 
+const policyUpgradeActive = `-- name: PolicyUpgradeActive :many
+
+SELECT v.id, v.version, v.hash, v.document, v.source, v.format
+FROM policy_active a JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
+WHERE a.workspace_id = $1
+`
+
+type PolicyUpgradeActiveRow struct {
+	ID       string
+	Version  int32
+	Hash     []byte
+	Document json.RawMessage
+	Source   string
+	Format   int16
+}
+
+// The queries of the update to documents that hold ids (policy.Upgrade). They name their columns, all of the first
+// schema: the check before an update reads a database that the newer migrations haven't reached.
+func (q *Queries) PolicyUpgradeActive(ctx context.Context, workspaceID string) ([]PolicyUpgradeActiveRow, error) {
+	rows, err := q.db.Query(ctx, policyUpgradeActive, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PolicyUpgradeActiveRow{}
+	for rows.Next() {
+		var i PolicyUpgradeActiveRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.Hash,
+			&i.Document,
+			&i.Source,
+			&i.Format,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policyUpgradeConnections = `-- name: PolicyUpgradeConnections :many
+SELECT id, label, connector, (status = 'removed')::boolean AS removed FROM connections WHERE workspace_id = $1 ORDER BY label, id
+`
+
+type PolicyUpgradeConnectionsRow struct {
+	ID        string
+	Label     string
+	Connector string
+	Removed   bool
+}
+
+func (q *Queries) PolicyUpgradeConnections(ctx context.Context, workspaceID string) ([]PolicyUpgradeConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, policyUpgradeConnections, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PolicyUpgradeConnectionsRow{}
+	for rows.Next() {
+		var i PolicyUpgradeConnectionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Connector,
+			&i.Removed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policyUpgradeEntries = `-- name: PolicyUpgradeEntries :many
+SELECT p.connection_id, p.version, p.document, p.updated_by, c.label
+FROM connection_policies p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+WHERE p.workspace_id = $1 AND c.status <> 'removed' ORDER BY c.label, c.id
+`
+
+type PolicyUpgradeEntriesRow struct {
+	ConnectionID string
+	Version      int32
+	Document     json.RawMessage
+	UpdatedBy    string
+	Label        string
+}
+
+// What owners wrote for their personal connections.
+func (q *Queries) PolicyUpgradeEntries(ctx context.Context, workspaceID string) ([]PolicyUpgradeEntriesRow, error) {
+	rows, err := q.db.Query(ctx, policyUpgradeEntries, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PolicyUpgradeEntriesRow{}
+	for rows.Next() {
+		var i PolicyUpgradeEntriesRow
+		if err := rows.Scan(
+			&i.ConnectionID,
+			&i.Version,
+			&i.Document,
+			&i.UpdatedBy,
+			&i.Label,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const policyUpgradeEntry = `-- name: PolicyUpgradeEntry :execrows
+UPDATE connection_policies SET document = $1, version = version + 1, updated_at = $2
+WHERE workspace_id = $3 AND connection_id = $4 AND version = $5
+`
+
+type PolicyUpgradeEntryParams struct {
+	Document     json.RawMessage
+	UpdatedAt    time.Time
+	WorkspaceID  string
+	ConnectionID string
+	Version      int32
+}
+
+// The owner's entry in its new form. The caller acts as the owner (PersonalPolicySetActor).
+func (q *Queries) PolicyUpgradeEntry(ctx context.Context, arg PolicyUpgradeEntryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, policyUpgradeEntry,
+		arg.Document,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const policyVersionByHash = `-- name: PolicyVersionByHash :many
 SELECT workspace_id, id, version, hash, document, source, author_id, widening, signed_bundle_id, created_at, format FROM policy_versions WHERE workspace_id = $1 AND hash = $2
 `

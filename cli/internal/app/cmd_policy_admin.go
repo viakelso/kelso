@@ -27,9 +27,10 @@ func init() {
 	register(&command{
 		name:     "policy show",
 		summary:  "Print the active policy's source (or one version's with --version); redirected, the exact source, not JSON",
-		examples: []string{"kelso policy show", "kelso policy show --version 3 --json"},
+		examples: []string{"kelso policy show", "kelso policy show --version 3 --json", "kelso policy show --names"},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "version", Kind: argv.Int, Help: "a version number instead of the active one"},
+			{Name: "names", Kind: argv.Bool, Help: "write connections by their present names instead of their ids, to read it or for another installation; `when` conditions keep ids"},
 		}},
 		run: runPolicyShow,
 	})
@@ -125,15 +126,19 @@ func runPolicyShow(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	var v *api.PolicyVersion
+	var names *api.PolicyNamesQuery
+	if on := inv.flag("names"); on {
+		names = &on
+	}
 	if inv.res.Set["version"] {
 		n, _ := inv.res.Values["version"].(int64)
-		r, err := s.admin().GetPolicyVersionWithResponse(ctx, int(n))
+		r, err := s.admin().GetPolicyVersionWithResponse(ctx, int(n), &api.GetPolicyVersionParams{Names: names})
 		if err := check(r, err, http.StatusOK); err != nil {
 			return err
 		}
 		v = r.JSON200
 	} else {
-		r, err := s.admin().GetActivePolicyWithResponse(ctx)
+		r, err := s.admin().GetActivePolicyWithResponse(ctx, &api.GetActivePolicyParams{Names: names})
 		if err := check(r, err, http.StatusOK); err != nil {
 			return err
 		}
@@ -232,7 +237,7 @@ func pushPolicy(ctx context.Context, inv *invocation, src string) (*api.PolicyVe
 // activatePolicy activates version n over the active version the CLI read (If-Match), so a concurrent activation
 // isn't silently replaced. A widening version gets a passkey step-up bound to exactly this activation.
 func activatePolicy(ctx context.Context, inv *invocation, s *session, n int) (*api.PolicyVersion, error) {
-	ar, err := s.admin().GetActivePolicyWithResponse(ctx)
+	ar, err := s.admin().GetActivePolicyWithResponse(ctx, nil)
 	if err := check(ar, err, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -244,7 +249,7 @@ func activatePolicy(ctx context.Context, inv *invocation, s *session, n int) (*a
 	if etag == "" {
 		return nil, clierr.New("internal", clierr.ExitOther, "the gateway sent the active policy without an ETag", "")
 	}
-	vr, err := s.admin().GetPolicyVersionWithResponse(ctx, n)
+	vr, err := s.admin().GetPolicyVersionWithResponse(ctx, n, nil)
 	if err := check(vr, err, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -260,7 +265,7 @@ func activatePolicy(ctx context.Context, inv *invocation, s *session, n int) (*a
 		if n, err = trustShared(ctx, inv, s, *vr.JSON200.Source); err != nil {
 			return nil, err
 		}
-		vr, err = s.admin().GetPolicyVersionWithResponse(ctx, n)
+		vr, err = s.admin().GetPolicyVersionWithResponse(ctx, n, nil)
 		if err := check(vr, err, http.StatusOK); err != nil {
 			return nil, err
 		}

@@ -198,7 +198,7 @@ func TestOpCategoriesCoversEveryConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"theirs", "pending"} {
+	for _, label := range []string{"con_theirs", "con_pending"} {
 		if got := ix[label]["github.repo.delete"]; !slices.Contains(got, manifest.CategoryHighRisk) {
 			t.Fatalf("%s github.repo.delete: %v", label, got)
 		}
@@ -320,7 +320,7 @@ func TestAsPerson(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, says := ix[label][core.OpsAsPerson]; says != want {
+			if _, says := ix[string(def.Connection.ID)][core.OpsAsPerson]; says != want {
 				t.Errorf("kinds %v, %s: the op index says as person %v", kinds, label, says)
 			}
 		}

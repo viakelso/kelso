@@ -55,7 +55,7 @@ func delegated(p core.Principal) bool {
 func (s *Server) asOpener(ctx context.Context, m *changeset.Mode, agent core.Principal) (context.Context, core.Principal) {
 	as := m.AsOpener(s.cfg.Workspace)
 	ctx = core.WithAdminVia(withElevated(ctx, as), core.AdminVia{SetupMode: m.ID, Agent: agent.ID})
-	return core.WithPrincipal(ctx, as), as
+	return s.asCaller(ctx, as), as
 }
 
 // readInSetupMode runs one of the reads setup mode covers as the opener. It changes nothing, so it isn't logged in

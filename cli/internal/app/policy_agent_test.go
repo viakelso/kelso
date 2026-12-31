@@ -106,6 +106,29 @@ func TestPolicyShowRoundTrips(t *testing.T) {
 	}
 }
 
+// With --names the source has names, to keep as a file; without it what is stored, ids.
+func TestPolicyShowNames(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	id := "con_" + strings.Repeat("a", 26)
+	src := "connections: { " + id + ": {} }\n"
+	if r := h.run("policy", "push", writeFile(t, "p.yaml", src)); r.code != 0 {
+		t.Fatalf("push: %d %s", r.code, r.err)
+	}
+	h.g.Policy.Names = map[string]string{id: "work-github"}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"policy", "show", "--version", "2"}, src},
+		{[]string{"policy", "show", "--version", "2", "--names"}, "connections: { work-github: {} }\n"},
+	} {
+		if r := h.run(c.args...); r.code != 0 || r.out != c.want {
+			t.Errorf("%v: %d %q, want %q", c.args, r.code, r.out, c.want)
+		}
+	}
+}
+
 func TestPolicyApplyStopsOnAFailedFixture(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()

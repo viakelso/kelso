@@ -1636,7 +1636,7 @@ paths:
         each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
         calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
         are the server's hints and decide nothing. An owner pins tools in the permission settings
-        (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+        (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
         for their own personal connection) for the add-connection review. Only a connector whose manifest names an
         MCP server answers; any other is not_found.
       x-kelso-stability: beta
@@ -1658,7 +1658,7 @@ paths:
       x-kelso-scopes: []
       summary: Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
       description: |
-        Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+        Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
         an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
         overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
         pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -2228,6 +2228,7 @@ paths:
       summary: The active policy version.
       x-kelso-stability: beta
       x-kelso-cli: kelso policy show
+      parameters: [{ $ref: "#/components/parameters/PolicyNamesQuery" }]
       responses:
         "200":
           description: Active version.
@@ -2247,6 +2248,7 @@ paths:
       x-kelso-stability: beta
       parameters:
         - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - $ref: "#/components/parameters/PolicyNamesQuery"
       responses:
         "200":
           description: Version.
@@ -2545,8 +2547,8 @@ paths:
         Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
         their label back, connections it created are disabled, join tokens it created are revoked, and then the
         policy goes back to the version active before the set (change_set_stale when someone changed it since).
-        Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-        stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+        Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+        setup mode's set, a change logged but never
         recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
         policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
         refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -2866,11 +2868,9 @@ paths:
       x-kelso-workspace: home
       x-kelso-scopes: [admin:connections, admin:personal_connections]
       summary: >-
-        Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every
-        rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher
-        already names the new label, refuses the rename. The old
-        label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds
-        ids and goes on.
+        Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays
+        reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids
+        and goes on.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Rename connection {connection}"
@@ -6242,6 +6242,15 @@ components:
       in: header
       required: false
       schema: { type: string }
+    PolicyNamesQuery:
+      name: names
+      in: query
+      required: false
+      description: >-
+        Write the connections in source by their present names instead of their ids, to read it or to use it in another
+        installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name
+        doesn't lead back to it. hash and document are always those of the stored version, with ids.
+      schema: { type: boolean, default: false }
     LocaleQuery:
       name: locale
       in: query
@@ -9179,8 +9188,8 @@ components:
       type: object
       required: [connection, own, shortcut, steering, send_as_you, marked, unknown, tool_definitions, sensitive, sensitive_held_by_rule, permissions, confirm_by, overrides]
       properties:
-        connection: { type: string, description: The connection's label. }
-        connection_id: { type: string }
+        connection: { type: string, description: The connection's label; its id when the caller can't see the connection. }
+        connection_id: { type: string, description: "The connection's id, the key of its entry in settings.services." }
         connector: { type: string }
         own: { type: boolean, description: The connection has its own entry; otherwise it follows the workspace's. }
         shortcut: { type: string, description: The shortcut its resolved permissions match, or custom. }
@@ -9233,8 +9242,8 @@ components:
       type: object
       required: [connection, own, shortcut, steering, send_as_you, categories]
       properties:
-        connection: { type: string }
-        connection_id: { type: string }
+        connection: { type: string, description: The connection's label; its id when the caller can't see the connection. }
+        connection_id: { type: string, description: "The connection's id, the key of its entry in settings.services." }
         connector: { type: string }
         own: { type: boolean }
         shortcut: { type: string }
@@ -9324,7 +9333,12 @@ components:
           type: string
           description: What the item changes, for the diff.
           enum: [policy, policy_activate, permissions, connection_create, connection, workspace_settings, broker_group, join_token, watch]
-        body: { type: object, additionalProperties: true }
+        body:
+          type: object
+          additionalProperties: true
+          description: >-
+            What the item sends. A policy source holds connection ids. An item that creates a connection has the id the
+            connection will have in connection_id, given by the gateway; a policy version earlier in the set may name it.
         diff: { $ref: "#/components/schemas/ChangeSetDiff" }
         status: { type: string, enum: [pending, applied, failed, skipped, undone] }
         problem: { $ref: "#/components/schemas/ErrorCode" }
@@ -9334,8 +9348,7 @@ components:
           type: string
           description: >-
             How Undo reverses the item: policy (the version active before the set is activated again),
-            disable_connection, revoke_join_token, rename_back (the connection gets its label back; a rename moves the
-            policy, so undoing either a rename or a policy item undoes both), or manual (listed for the person).
+            disable_connection, revoke_join_token, rename_back (the connection gets its label back), or manual (listed for the person).
           enum: [policy, disable_connection, revoke_join_token, rename_back, manual]
         at: { $ref: "#/components/schemas/Time" }
     ChangeSetDiff:
@@ -9544,7 +9557,7 @@ components:
         input: { $ref: "#/components/schemas/JSONObject" }
         as: { type: string, description: Principal id to evaluate as (admin:policy). }
         principal: { $ref: "#/components/schemas/ExplainPrincipal" }
-        source: { type: string, description: Draft policy YAML instead of the active version. }
+        source: { type: string, description: "Draft policy YAML instead of the active version. Connections by id; also by name with admin:policy." }
     ExplainPrincipal:
       type: object
       description: >-

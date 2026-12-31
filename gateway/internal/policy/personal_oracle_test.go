@@ -125,10 +125,10 @@ func TestPersonalWideningOracle(t *testing.T) {
 	}
 	levels := []core.Level{core.LevelStandard, core.LevelTop}
 	// The op index, as the catalog gives it: each op's categories from its manifest entry.
-	ix := OpIndex{"mine": {}, "team": {}}
+	ix := OpIndex{string(conID("mine")): {}, string(conID("team")): {}}
 	for _, o := range ops {
 		d := personalDesc("mine", mineID, "personal", o)
-		ix["mine"][d.Op.ID] = OpCategories{Own: d.Op.Categories()}
+		ix[string(conID("mine"))][d.Op.ID] = OpCategories{Own: d.Op.Categories()}
 	}
 	rapid.Check(t, func(rt *rapid.T) {
 		var entry *PersonalEntry
@@ -144,7 +144,7 @@ func TestPersonalWideningOracle(t *testing.T) {
 		con.Env = "prod"
 		cons := []PersonalConnection{con}
 		parse := func(s oracleState) *Document {
-			d, err := ParseDocument([]byte(s.yaml()))
+			d, err := documentNamed([]byte(s.yaml()))
 			if err != nil {
 				rt.Fatalf("%v\n%s", err, s.yaml())
 			}

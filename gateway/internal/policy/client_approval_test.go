@@ -25,7 +25,7 @@ func TestClientApprovalApprovers(t *testing.T) {
 	}
 	for _, bad := range []string{`[none]`, `[sms]`, `[]`} {
 		src := `{version: 1, rules: [{id: w, match: {op: {kind: write}}, outcome: ask, approvers: {client_step_up: ` + bad + `}}]}`
-		if _, _, err := parse([]byte(src)); err == nil {
+		if _, _, err := parseNamed([]byte(src)); err == nil {
 			t.Errorf("client_step_up %s accepted", bad)
 		}
 	}
@@ -63,7 +63,7 @@ rules:
 `
 	doc := func(approvers string) *Document {
 		t.Helper()
-		d, err := ParseDocument([]byte(strings.Replace(base, "APPROVERS", approvers, 1)))
+		d, err := documentNamed([]byte(strings.Replace(base, "APPROVERS", approvers, 1)))
 		if err != nil {
 			t.Fatal(err)
 		}

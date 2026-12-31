@@ -11,12 +11,14 @@ import (
 // change set: "GitHub, Delete issues: Ask me → Allowed"), for what a change set's permissions item changes: the
 // categories and "Send as you" by their names and permissions, an action by its label, the protection against
 // steering, who confirms, risky actions in a group, marked actions, unknown requests and tool
-// definitions by the page's words; a connection's own field after its label ("github · Delete issues"). A field it has no
-// words for (patterns, tools, an override's recorded categories) is left to its path. It implements changeset.FieldNamer.
+// definitions by the page's words; a connection's own field after its name ("github@work · Delete issues"). A field it has
+// no words for (patterns, tools, an override's recorded categories) is left to its path. It implements changeset.FieldNamer.
 type SettingsNamer struct {
 	Locale string
-	// Actions are the action labels by connection label and op id; an op without one is named by its id.
+	// Actions are the action labels by connection id and op id; an op without one is named by its id.
 	Actions map[string]map[string]string
+	// Connections are the connections' shown names by id; one without stays its id.
+	Connections map[string]string
 }
 
 // settingText is the settings page's words for the fields beside the categories, one table per locale.
@@ -57,7 +59,11 @@ func (n SettingsNamer) words() settingText {
 func (n SettingsNamer) Name(keys []string) string {
 	if len(keys) > 2 && keys[0] == "services" {
 		if name := n.name(keys[2:], keys[1]); name != "" {
-			return keys[1] + " · " + name
+			con := n.Connections[keys[1]]
+			if con == "" {
+				con = keys[1]
+			}
+			return con + " · " + name
 		}
 		return ""
 	}

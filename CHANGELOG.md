@@ -266,6 +266,14 @@ This will be the first public release. **There is no upgrade path from an instal
   reading; to change things it has to be made again with `ops:write`. A request of such a login that is still waiting
   for approval ends as failed and says why.
 
+- A policy holds connections by id. You go on writing names (`github-org`, or `github@github-org` where two services share
+  a label); saving replaces them by ids, and the same file saved again changes nothing. `kelso policy show --names` gives the
+  source back with names. A name that leads to no connection is refused: create the connection first, or propose a change
+  set that creates it and sets its rules.
+- Renaming a connection, or giving its old name to another one, never changes who may do what. An answer is filtered by the
+  rules of its connection also when that is renamed meanwhile. A rename makes no new policy version.
+- In a policy condition `connection.label` is gone; use `connection.id`.
+
 ### People and apps
 
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or

@@ -14,7 +14,7 @@ import (
 var (
 	post   = op("slack.message.post", "write", 3, "outward")
 	react  = op("slack.reaction.add", "write", 2, "outward")
-	onChat = func(d *core.Descriptor) { d.Connection.Label = "slack" }
+	onChat = conn("slack")
 	person = func(d *core.Descriptor) { d.Connection.AsPerson = true }
 )
 
@@ -61,7 +61,7 @@ func TestSendAsYouDecides(t *testing.T) {
 func TestSendAsYouSettings(t *testing.T) {
 	parse := func(perms string) *Document {
 		t.Helper()
-		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\npermissions: " + perms + "\n"))
+		doc, err := documentNamed([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\npermissions: " + perms + "\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestSendAsYouSettings(t *testing.T) {
 	if doc.Permissions.sendAsYou("slack") != core.OutcomeAsk || doc.Permissions.sendAsYou("github-org") != core.OutcomeAsk {
 		t.Fatalf("services: %+v", doc.Permissions.Services)
 	}
-	_, err := ParseDocument([]byte("version: 1\nconnections: { slack: {} }\npermissions: { shortcut: full-access, send_as_you: maybe }\n"))
+	_, err := documentNamed([]byte("version: 1\nconnections: { slack: {} }\npermissions: { shortcut: full-access, send_as_you: maybe }\n"))
 	if err == nil || !strings.Contains(err.Error(), "send_as_you") {
 		t.Fatalf("invalid value: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestSendAsYouSettings(t *testing.T) {
 func TestSendAsYouWidening(t *testing.T) {
 	doc := func(perms string) *Document {
 		t.Helper()
-		d, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\npermissions: " + perms + "\n"))
+		d, err := documentNamed([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\npermissions: " + perms + "\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,8 +123,8 @@ func TestSendAsYouWidening(t *testing.T) {
 
 // A version stored before the setting keeps its hash: the value its shortcut implies is left out.
 func TestSendAsYouKeepsStoredHashes(t *testing.T) {
-	src := []byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"github-org":{}},"permissions":{"read":"allow","write":"allow","outward":"allow","high_risk":"allow","high_risk_touch":"each"}}`)
-	p, err := parseStored(src, sha256.Sum256(src))
+	src := byID([]byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"github-org":{}},"permissions":{"read":"allow","write":"allow","outward":"allow","high_risk":"allow","high_risk_touch":"each"}}`))
+	p, err := parseStored(src, sha256.Sum256(src), formatCurrent)
 	if err != nil {
 		t.Fatalf("a version stored before the setting: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestSendAsYouKeepsStoredHashes(t *testing.T) {
 		t.Fatalf("full access: send as you %q", p.perms.sendAsYou(""))
 	}
 	hash := func(s string) [32]byte {
-		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
+		doc, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +165,7 @@ func TestSendAsYouFixtures(t *testing.T) {
   expect: allow
   rules: [permissions.outward]
 `
-	res, err := RunFixtures(p, []byte(src))
+	res, err := RunFixtures(p, []byte(src), testConnections)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSendAsYouFixtures(t *testing.T) {
 	if len(res) != 2 {
 		t.Fatalf("%d results", len(res))
 	}
-	if _, err := RunFixtures(p, []byte("- name: c\n  as_person: true\n  content: { op: slack.message.list@1, output: {} }\n")); err == nil ||
+	if _, err := RunFixtures(p, []byte("- name: c\n  as_person: true\n  content: { op: slack.message.list@1, output: {} }\n"), testConnections); err == nil ||
 		!strings.Contains(err.Error(), "as_person") {
 		t.Fatalf("a content fixture with as_person: %v", err)
 	}

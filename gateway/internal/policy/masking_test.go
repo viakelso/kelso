@@ -32,7 +32,7 @@ func firstPartyIndex(t testing.TB) *FieldMapIndex {
 	return NewFieldMapIndex(ms...)
 }
 
-const contentDoc = `
+var contentDoc = `
 version: 1
 connections:
   work-mail: { shortcut: read-only }
@@ -52,7 +52,7 @@ masking:
       action: withhold
       ttl: 72h
     - name: legal-box
-      match: { connection: con_mail, scope: { mailbox: "legal@corp.example" } }
+      match: { connection: ` + string(conID("work-mail")) + `, scope: { mailbox: "legal@corp.example" } }
       action: withhold
   locks:
     - { connection: work-mail, scope: { mailbox: "*" }, never_pass: [otp, auth_mail, auth_link] }
@@ -69,7 +69,7 @@ modes:
 `
 
 func TestContentSectionsParseAndRoundTrip(t *testing.T) {
-	doc, p, err := parse([]byte(contentDoc), WithFieldMaps(firstPartyIndex(t)))
+	doc, p, err := parseNamed([]byte(contentDoc), WithFieldMaps(firstPartyIndex(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +79,10 @@ func TestContentSectionsParseAndRoundTrip(t *testing.T) {
 	if d := doc.Masking.Rules[2].Match.Detector; d == nil || d.Name != "ticket" || d.Regex == "" {
 		t.Fatalf("detector %+v", d)
 	}
-	if got := doc.Trust.Connections["work-mail"].Domains; !slices.Equal(got, List{"corp.example"}) {
+	if got := doc.Trust.Connections[string(conID("work-mail"))].Domains; !slices.Equal(got, List{"corp.example"}) {
 		t.Fatalf("domains not normalised: %v", got)
 	}
-	if doc.Modes.Connections["work-mail"].Mode != ModeEnforce {
+	if doc.Modes.Connections[string(conID("work-mail"))].Mode != ModeEnforce {
 		t.Fatal("mode")
 	}
 	// The canonical JSON reads back to the same document and hash (stored versions load).
@@ -90,7 +90,7 @@ func TestContentSectionsParseAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc2, p2, err := parse(canon)
+	doc2, p2, err := parseNamed(canon)
 	if err != nil {
 		t.Fatalf("canonical form does not parse: %v\n%s", err, canon)
 	}
@@ -106,12 +106,12 @@ func TestContentSectionsParseAndRoundTrip(t *testing.T) {
 // An absent and an empty masking section are the same document, with one hash.
 func TestEmptyContentSectionsHashAsAbsent(t *testing.T) {
 	base := "version: 1\nconnections: { github-org: {} }\n"
-	_, a, err := parse([]byte(base))
+	_, a, err := parseNamed([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, extra := range []string{"masking: {}\n", "masking: { rules: [], locks: [] }\n", "trust: {}\n", "modes: {}\n"} {
-		_, b, err := parse([]byte(base + extra))
+		_, b, err := parseNamed([]byte(base + extra))
 		if err != nil {
 			t.Fatalf("%q: %v", extra, err)
 		}
@@ -166,7 +166,7 @@ func TestContentSectionErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := ParseDocument([]byte("version: 1\n" + c.yaml + "\n"))
+			_, err := documentNamed([]byte("version: 1\n" + c.yaml + "\n"))
 			var pe *ParseError
 			if !errors.As(err, &pe) {
 				t.Fatalf("got %v, want a ParseError", err)
@@ -193,7 +193,7 @@ func TestFieldMapChecks(t *testing.T) {
 		`{ name: a, match: { scope: { repo: "*" } }, action: drop }`,
 	}
 	for _, r := range ok {
-		if _, _, err := parse([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix)); err != nil {
+		if _, _, err := parseNamed([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix)); err != nil {
 			t.Errorf("%s: %v", r, err)
 		}
 	}
@@ -203,14 +203,14 @@ func TestFieldMapChecks(t *testing.T) {
 		`{ name: a, match: { op: "google.message.get", scope: { repo: "x" } }, action: drop }`:   "masking.rules[0].match.scope.repo",
 	}
 	for r, path := range bad {
-		_, _, err := parse([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix))
+		_, _, err := parseNamed([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix))
 		var pe *ParseError
 		if !errors.As(err, &pe) || pe.Path != path {
 			t.Errorf("%s: got %v, want an error at %s", r, err, path)
 		}
 		// A stored version that fails the check still loads, with a warning.
 		var warned []error
-		_, p, err := parse([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix), loading(func(e error) { warned = append(warned, e) }))
+		_, p, err := parseNamed([]byte("version: 1\nmasking: { rules: [ "+r+" ] }\n"), WithFieldMaps(ix), loading(func(e error) { warned = append(warned, e) }))
 		if err != nil || len(warned) != 1 || len(p.Warnings()) != 1 {
 			t.Errorf("%s: loading gave %v, warnings %v", r, err, warned)
 		}
@@ -218,11 +218,11 @@ func TestFieldMapChecks(t *testing.T) {
 }
 
 func TestFilterConnectionSelection(t *testing.T) {
-	_, p, err := parse([]byte(contentDoc))
+	_, p, err := parseNamed([]byte(contentDoc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	mail := core.ConnectionRef{ID: "con_mail", Label: "work-mail", Connector: "google"}
+	mail := core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail", Connector: "google"}
 	c, ok := p.FilterConnection(mail)
 	if !ok {
 		t.Fatal("work-mail is configured")
@@ -238,19 +238,19 @@ func TestFilterConnectionSelection(t *testing.T) {
 		t.Fatalf("rules %v", names)
 	}
 	// the document's lock only: no lock comes from anywhere else
-	if len(c.Locks) != 1 || c.Locks[0].Connection != "work-mail" {
+	if len(c.Locks) != 1 || c.Locks[0].Connection != string(mail.ID) {
 		t.Fatalf("locks %+v", c.Locks)
 	}
 	if c.Mode != "enforce" {
 		t.Fatalf("mode %q", c.Mode)
 	}
-	gh := core.ConnectionRef{ID: "con_gh", Label: "github-org", Connector: "github"}
+	gh := core.ConnectionRef{ID: conID("github-org"), Label: "github-org", Connector: "github"}
 	c, ok = p.FilterConnection(gh)
 	if !ok || len(c.Rules) != 2 || len(c.Locks) != 0 || c.Mode != "audit" {
 		t.Fatalf("github-org: ok %v, %+v", ok, c)
 	}
 	// Nothing configured: the default.
-	_, p, err = parse([]byte("version: 1\nconnections: { github-org: {} }\n"))
+	_, p, err = parseNamed([]byte("version: 1\nconnections: { github-org: {} }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,12 +268,12 @@ func sameLock(a, b screen.Lock) bool {
 }
 
 func TestDataRulesForExplain(t *testing.T) {
-	_, p, err := parse([]byte(contentDoc))
+	_, p, err := parseNamed([]byte(contentDoc))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
-	for _, r := range p.DataRules(core.ConnectionRef{ID: "con_x", Label: "github-org"}) {
+	for _, r := range p.DataRules(core.ConnectionRef{ID: conID("github-org"), Label: "github-org"}) {
 		names = append(names, r.Name)
 	}
 	if !slices.Equal(names, []string{"cards", "tickets"}) {
@@ -282,59 +282,13 @@ func TestDataRulesForExplain(t *testing.T) {
 }
 
 var (
-	contentConn = core.ConnectionRef{ID: "con_mail", Label: "work-mail", Connector: "google"}
+	contentConn = core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail", Connector: "google"}
 	contentOp   = screen.Op{ID: "google.message.list", PrincipalKind: "agent"}
 )
 
 func jsonString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
-}
-
-func TestRenameContent(t *testing.T) {
-	doc := mustDoc(t, `
-masking:
-  rules:
-    - { name: a, match: { connection: work-mail, detector: otp }, action: drop }
-    - { name: b, match: { connection: other, detector: otp }, action: drop }
-  locks:
-    - { connection: work-mail, never_pass: [otp] }
-trust: { connections: { work-mail: { domains: [corp.example] } } }
-modes: { connections: { work-mail: { mode: enforce } } }
-`)
-	changed, err := doc.renameContent("work-mail", "mail")
-	if err != nil || !changed {
-		t.Fatalf("%v %v", changed, err)
-	}
-	if doc.Masking.Rules[0].Match.Connection != "mail" || doc.Masking.Rules[1].Match.Connection != "other" ||
-		doc.Masking.Locks[0].Connection != "mail" {
-		t.Fatalf("masking %+v", doc.Masking)
-	}
-	if _, ok := doc.Trust.Connections["mail"]; !ok || len(doc.Trust.Connections) != 1 {
-		t.Fatalf("trust %+v", doc.Trust)
-	}
-	if doc.Modes.Connections["mail"].Mode != ModeEnforce || len(doc.Modes.Connections) != 1 {
-		t.Fatalf("modes %+v", doc.Modes)
-	}
-	// The renamed document classifies as unchanged against itself, and nothing else names the old label.
-	if changed, err := doc.renameContent("work-mail", "x"); err != nil || changed {
-		t.Fatalf("second rename: %v %v", changed, err)
-	}
-	for _, to := range []string{"other"} {
-		d := mustDoc(t, "masking: { rules: [ { name: a, match: { connection: m, detector: otp }, action: drop }, { name: b, match: { connection: other, detector: otp }, action: keep } ] }\n")
-		if _, err := d.renameContent("m", to); err == nil {
-			t.Fatalf("renaming onto a label a rule names must conflict")
-		}
-	}
-	for _, src := range []string{
-		"masking: { locks: [ { connection: m, never_pass: [otp] }, { connection: n, never_pass: [otp] } ] }\n",
-		"trust: { connections: { m: { orgs: [a] }, n: { orgs: [b] } } }\n",
-		"modes: { connections: { m: { mode: audit }, n: { mode: permissive } } }\n",
-	} {
-		if _, err := mustDoc(t, src).renameContent("m", "n"); err == nil {
-			t.Fatalf("%s: renaming onto a named label must conflict", src)
-		}
-	}
 }
 
 // With several majors of a connector declaring an op in different versions, FieldMap gives the newest version's map

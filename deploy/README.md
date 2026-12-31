@@ -338,6 +338,10 @@ the old gateway before the migrations, and starts the new one after them. Do it 
 - if other gateways use the same database, stop all of them before you run the installer on the first host;
 - if you run the migrations yourself (`kelso-gateway init`), stop every gateway before that.
 
+Before it stops the old gateway, the installer checks that the new release can convert the policies. If it can't, it names
+every place to change and stops there; nothing was migrated, and the old gateway runs on. Change the policy in it, then run the
+installer again. If you run the migrations yourself, `kelso-gateway init --check` of the new release is the same check.
+
 If the upgrade fails after the stop, the installer says that the gateway is stopped. Remove the cause and run it again; don't
 start the gateway by hand before that. If nothing was migrated yet, the installer of the release you had brings it back too.
 

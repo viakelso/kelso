@@ -20,13 +20,16 @@ var testApps = []LintApp{{ID: appTriage, Name: "triage-bot"}, {ID: appOther, Nam
 
 func lintOf(t *testing.T, src string, apps []LintApp) []LintFinding {
 	t.Helper()
-	doc, err := ParseDocument([]byte(src))
+	doc, err := documentNamed([]byte(src))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	fs, omitted := Lint(doc, apps)
 	if omitted != 0 {
 		t.Fatalf("%d findings omitted", omitted)
+	}
+	for i := range fs {
+		fs[i].Path, fs[i].Rule = byLabel(fs[i].Path), byLabel(fs[i].Rule)
 	}
 	return fs
 }
@@ -93,7 +96,7 @@ func TestLintWithoutApps(t *testing.T) {
 	}
 }
 
-// Connection rules are linted with their deciding id and path, after the workspace-wide ones, connections by label.
+// Connection rules are linted with their deciding id and path, after the workspace-wide ones, connections by id.
 func TestLintConnectionRules(t *testing.T) {
 	src := `version: 1
 connections:
@@ -210,7 +213,7 @@ func TestLintPathologicalDraft(t *testing.T) {
 		fmt.Fprintf(&b, "  - { id: r%d, match: { principal: { app: [%s] } }, outcome: deny }\n", i, strings.Join(names, ", "))
 	}
 	src := b.String()
-	doc, err := ParseDocument([]byte(src))
+	doc, err := documentNamed([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +250,7 @@ func TestLintPositions(t *testing.T) {
 	src := "version: 1\nrules:\n" +
 		"  - { id: triage-bot-deny, match: { principal: { kind: [user], app: [Other, triage-bot] } }, outcome: deny }\n" +
 		"  - id: block\n    match:\n      principal:\n        app:\n          - app_aaaaaaaaaaaaaaaaaaaaaaaaaa\n          - triage-bot\n    outcome: deny\n"
-	doc, err := ParseDocument([]byte(src))
+	doc, err := documentNamed([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}

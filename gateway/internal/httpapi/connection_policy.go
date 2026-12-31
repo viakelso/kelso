@@ -32,7 +32,7 @@ func (s *Server) personalPolicies() (PersonalPolicies, error) {
 }
 
 // genPersonalPolicy is the entry in the API's shape: its rules as the document writes them.
-func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) {
+func (s *Server) genPersonalPolicy(ctx context.Context, v policy.PersonalPolicyView) (gen.PersonalPolicy, error) {
 	rules := make([]gen.JSONObject, 0, len(v.Entry.Rules))
 	for _, r := range v.Entry.Rules {
 		b, err := json.Marshal(r)
@@ -70,7 +70,7 @@ func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) 
 		out.SensitiveHeldByRule = &v.SensitiveHeldByRule
 	}
 	if v.Kept != nil {
-		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(v.Kept.Kept), Loosened: nonNil(v.Kept.Loosened)}
+		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(s.showNames(ctx, v.Kept.Kept)), Loosened: nonNil(s.showNames(ctx, v.Kept.Loosened))}
 	}
 	return out, nil
 }
@@ -89,7 +89,7 @@ func (s *Server) GetPersonalPolicy(ctx context.Context, req gen.GetPersonalPolic
 	if err != nil {
 		return nil, err
 	}
-	out, err := genPersonalPolicy(v)
+	out, err := s.genPersonalPolicy(ctx, v)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (s *Server) PutPersonalPolicy(ctx context.Context, req gen.PutPersonalPolic
 	if err != nil {
 		return nil, err
 	}
-	out, err := genPersonalPolicy(v)
+	out, err := s.genPersonalPolicy(ctx, v)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (s *Server) FollowWorkspacePolicy(ctx context.Context, req gen.FollowWorksp
 	if err != nil {
 		return nil, err
 	}
-	out, err := genPersonalPolicy(v)
+	out, err := s.genPersonalPolicy(ctx, v)
 	if err != nil {
 		return nil, err
 	}

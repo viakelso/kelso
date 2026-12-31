@@ -989,7 +989,10 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 			return nil, err
 		}
 	default:
-		cf.id = ids.New(ids.PrefixConnection)
+		// A change set's connection has its id since the proposal: the set's policy holds rules for it.
+		if cf.id = string(core.CreatedIDFrom(ctx)); cf.id == "" {
+			cf.id = ids.New(ids.PrefixConnection)
+		}
 	}
 	rec, obj, err := s.record(cf.id)
 	if err != nil {
@@ -1307,10 +1310,8 @@ func (a *Admin) AdoptConnection(ctx context.Context, req gen.AdoptConnectionRequ
 	return gen.AdoptConnection200JSONResponse(a.connectionView(c)), nil
 }
 
-// RenameConnection gives a connection a new label (the HTTP layer verified the step-up). The policy move and the
-// row's rename are one transaction (core.PolicyStore.RenameConnection runs the rename inside its own): the
-// connection never runs under a label its policy doesn't know, and a refusal (a rule's condition reads
-// connection.label) or a failure leaves both as they were. The old label is kept in former_labels, reserved to this
+// RenameConnection gives a connection a new label (the HTTP layer verified the step-up). The policy names the
+// connection by its id, so nothing it says moves. The old label is kept in former_labels, reserved to this
 // connection: agent configs that name it stop matching, and no other connection inherits them. The broker's record is not involved: labels are the gateway's.
 func (a *Admin) RenameConnection(ctx context.Context, req gen.RenameConnectionRequestObject) (gen.RenameConnectionResponseObject, error) {
 	p, c, err := a.changeableConnection(ctx, req.Connection)
@@ -1328,7 +1329,7 @@ func (a *Admin) RenameConnection(ctx context.Context, req gen.RenameConnectionRe
 		return gen.RenameConnection200JSONResponse(a.connectionView(c)), nil
 	}
 	from := c.Label
-	_, err = a.cfg.Policy.RenameConnection(ctx, a.cfg.Workspace, from, to, p.ID, func(q *store.Queries, pv core.PolicyVersion) error {
+	err = a.tx(ctx, func(q *store.Queries) error {
 		if err := a.labelFreeFor(ctx, q, to, c.ID); err != nil {
 			return err
 		}
@@ -1346,8 +1347,7 @@ func (a *Admin) RenameConnection(ctx context.Context, req gen.RenameConnectionRe
 		if c, err = a.connection(ctx, q, c.ID, false); err != nil {
 			return err
 		}
-		return a.audit(ctx, q, "connection.renamed", p.ID, map[string]any{"connection": c.ID, "from": from, "to": to,
-			"policy_version": pv.Version})
+		return a.audit(ctx, q, "connection.renamed", p.ID, map[string]any{"connection": c.ID, "from": from, "to": to})
 	})
 	if err != nil {
 		return nil, err
@@ -1824,8 +1824,8 @@ func (a *Admin) labelFreeFor(ctx context.Context, q *store.Queries, label, self 
 	return nil
 }
 
-// labelTaken is the conflict for a label in use. A removed connection's label stays reserved: policy entries and
-// token constraints name connections by label, and a new connection must not inherit them.
+// labelTaken is the conflict for a label in use. A removed connection's label stays reserved: agent
+// configs name connections by label, and a new connection must not inherit them.
 func labelTaken(c store.Connection) error {
 	if c.Status == "removed" {
 		return kelso.New(problem.Conflict, "the label belonged to a removed connection and stays reserved; choose another")
