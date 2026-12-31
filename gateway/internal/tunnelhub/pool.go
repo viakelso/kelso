@@ -79,11 +79,16 @@ func (h *Hub) registerPool(ctx context.Context, m *brokerv1.RegisterRequest, r p
 	if h.cfg.Pools == nil {
 		return nil, denied
 	}
-	// Within a workspace a key is a pool's or a broker's. Other workspaces aren't asked: a role there gives nothing here.
-	if _, err := h.brokerRow(ctx, r.home, r.id); err == nil {
-		return nil, denied
-	} else if kelso.CodeOf(err) != problem.NotFound {
+	// Within a workspace a key is a pool's or a broker's. Other workspaces aren't asked: a role there gives nothing here. A key that
+	// became both at once is a pool (poolStoreStands), so it isn't kept from its certificate.
+	if pool, err := h.cfg.Pools.Get(ctx, r.id); err != nil {
 		return nil, failed
+	} else if pool == nil || pool.WorkspaceID != string(r.home) {
+		if _, err := h.brokerRow(ctx, r.home, r.id); err == nil {
+			return nil, denied
+		} else if kelso.CodeOf(err) != problem.NotFound {
+			return nil, failed
+		}
 	}
 	now := h.cfg.Clock.Now()
 	status, err := h.cfg.Pools.Register(ctx, brokerpools.Registration{Home: r.home, TokenID: r.tok.ID, SecretHash: SecretHash(r.tok.Secret),
