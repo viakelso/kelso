@@ -1,6 +1,11 @@
 package admin
 
-import "viakelso.com/kelso/gateway/internal/policy"
+import (
+	"fmt"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/policy"
+)
 
 // The health view's words for people (22 Screens: Health), one set per locale: each issue's summary and its fix
 // label. Codes, actions, commands, op names and the connector's setup guide help stay as they are.
@@ -26,6 +31,8 @@ type healthWords struct {
 	checkCredential            string
 	budgetShared               func(sources, others int) string // others 0: unknown
 	loosen                     string
+	dailyLimit                 func(server string, used, limit int) string
+	untilDayEnds               func(t time.Time) string
 	watchDegraded              func(n int) string
 	nothingToDo                string
 	pausedByPolicy             func(n int) string
@@ -94,6 +101,16 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 			"more polls than the service allows them."
 	},
 	loosen: "Accept a looser latency on some watches, or remove some",
+	dailyLimit: func(server string, used, limit int) string {
+		if server != "" {
+			server = " " + server
+		}
+		return fmt.Sprintf("Today's calls to the service's MCP server%s are near the service's own limit: about %d of %d, over all "+
+			"connections to this service. At the limit the service refuses calls; kelso can't raise it.", server, used, limit)
+	},
+	untilDayEnds: func(t time.Time) string {
+		return "Make fewer calls until the service's day ends at " + t.UTC().Format("15:04") + " UTC"
+	},
 	watchDegraded: func(n int) string {
 		return plural(n, "event source", "event sources") + " deliver events later than usual (the service limits or slows the polls)."
 	},

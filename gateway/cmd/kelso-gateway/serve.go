@@ -736,6 +736,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
+		Usage:   opruntime.StoreUsage{Tx: st.WithWorkspace},
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {

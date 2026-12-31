@@ -54,7 +54,9 @@ func TestConnectionsStatus(t *testing.T) {
 		Status: gen.ConnectionStatusActive, State: gen.ConnectionHealthReportStateOk,
 		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealthOk},
 		Credential: gen.ConnectionHealthCredential{State: gen.ConnectionHealthCredentialStateOk, Source: gen.ConnectionHealthCredentialSourceOauth},
-		Broker:     gen.ConnectionHealthBroker{Online: true}, Issues: []gen.ConnectionHealthIssue{}}
+		Broker:     gen.ConnectionHealthBroker{Online: true}, Issues: []gen.ConnectionHealthIssue{},
+		Usage: &[]gen.ConnectionHealthUsage{{Server: "docs", Limit: 100, Used: 39, UsedByAll: 79, ResetsAt: at,
+			Callers: []gen.ConnectionHealthCaller{{Consumer: "programs", Used: 39}}}}}
 	why := "this kelso-broker is too old\x1b[2J"
 	refused := gen.ConnectionHealthReport{Connection: "con_dddddddddddddddddddddddddd", Label: "wiki", Connector: "notion",
 		Status: gen.ConnectionStatusActive, State: gen.ConnectionHealthReportStateFailing,
@@ -107,6 +109,10 @@ func TestConnectionsStatus(t *testing.T) {
 	r = h.run("connections", "status", "wiki")
 	if r.code != 0 || !strings.Contains(r.out, "refused: this kelso-broker is too old") || strings.Contains(r.out, "\x1b") {
 		t.Fatalf("show: %d\n%q%s", r.code, r.out, r.err)
+	}
+	r = h.run("connections", "status", "chat")
+	if !strings.Contains(r.out, "docs: about 39 of 100 calls today by this connection, 79 by all to this service") || !strings.Contains(r.out, "programs 39") {
+		t.Fatalf("no daily limit:\n%s", r.out)
 	}
 	h.tty = false
 

@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/reach"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -52,7 +53,7 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 			{ID: "demo.page.drop", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle,
 				Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "DELETE", Path: "/pages/{title}"}}},
 		}}
-	e := newCapEnv(t, c, m, func(string, string) string { return `{"id":"api"}` }, clock)
+	e := newCapEnv(t, c, m, func(string, string) string { return `{"id":"api"}` }, func(cfg *opruntime.Config) { cfg.Clock = clock })
 	byHTTP := e.router.Func
 	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 		if req.Exec.GetMcp() == nil {

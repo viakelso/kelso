@@ -573,6 +573,35 @@ time as in RFC 3339, `provider` a short plain name and `url` an https address of
 **Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
 reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
 
+## A daily limit
+
+A service may allow only a number of calls a day on its MCP server, and count some tools more than once. The server's entry in the
+manifest then says so:
+
+```yaml
+mcp:
+  - id: mail
+    url: https://mcp.example.com/mail
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles     # whose midnight ends the day
+      weights: { search_threads: 10 }    # tools that count more than once
+      url: https://example.com/limits    # where the service says so
+```
+
+- **kelso counts what it sends** to such a server: every call of a tool, by an operation or as such, with its weight, by
+  connection, day and [consumer](40-oauth-app-use.md#the-consumer). A failed call counts, and so does one whose answer was lost. What
+  the broker refused doesn't, and neither does the list of tools. Counts are kept for 35 days.
+- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A count
+  that couldn't be written is lost; it never stops a call.
+- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the sum
+  over all of the workspace's connections to the service, since they often use one app. Of the other connections only the sum is
+  shown. From 80 percent of the sum on, the health has the warning `daily_limit_near`.
+- **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
+
+Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
+can't see their sum.
+
 ## Catalog conventions
 
 | Topic | Rule |

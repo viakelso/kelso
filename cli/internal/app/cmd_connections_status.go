@@ -131,6 +131,22 @@ func writeHealth(w io.Writer, h api.ConnectionHealthReport) {
 	if h.Calls.RateLimitedUntil != nil {
 		line("rate limit", "until "+stamp(h.Calls.RateLimitedUntil))
 	}
+	if h.Usage != nil {
+		for _, u := range *h.Usage {
+			v := fmt.Sprintf("about %d of %d calls today by this connection, %d by all to this service; until %s", u.Used, u.Limit, u.UsedByAll, stamp(&u.ResetsAt))
+			if u.Server != "" {
+				v = c(u.Server) + ": " + v
+			}
+			for _, x := range u.Callers {
+				who := x.Consumer
+				if who == "" {
+					who = "unknown"
+				}
+				v += fmt.Sprintf(" · %s %d", c(who), x.Used)
+			}
+			line("daily limit", v)
+		}
+	}
 	wt := h.Watches
 	if wt.Active+wt.Paused+wt.SourcesActive+wt.SourcesDegraded+wt.SourcesFailing > 0 {
 		v := strconv.Itoa(wt.Active) + " active, " + strconv.Itoa(wt.Paused) + " paused; sources " +
