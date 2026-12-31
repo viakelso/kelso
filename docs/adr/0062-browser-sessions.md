@@ -29,11 +29,13 @@ keeping an image current is a product in itself, and others offer it: as a cloud
 3. **Provider, profile, session, access and lease are five things.** The profile is what people name, share and allow.
 4. **The provider is a connection,** and its key stays at the broker. A profile is a connection too, and names its provider.
    Agents never get the provider or its operations.
-5. **Opening is an operation the gateway runs itself.** Whether it asks is a setting, and "Full access" includes it.
+5. **Opening is an operation the gateway runs itself.** Whether it asks is a setting, and "Full access" includes it from the first
+   version on.
 6. **An agent connects directly where the provider's address is good for one session only,** and through a relay of kelso
    everywhere else. The direct address passes through the gateway, which is a stated exception to what a gateway may see.
-7. **A session has ended when the provider says so,** and no other session gets the profile before. A lease that has run out
-   only starts the ending.
+7. **A session has ended when the provider says so,** and no other session gets the profile before that and before the profile is
+   saved. A lease that has run out only starts the ending. **A start without a clear answer is never sent again** unless the
+   provider itself prevents a second one.
 8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
    This authority covers ending and looking whether it has ended, nothing else.
 9. **What a provider can't enforce isn't offered.**
@@ -47,8 +49,11 @@ keeping an image current is a product in itself, and others offer it: as a cloud
 - An approval to open a browser is worth much more than one for a single operation. The text of the request is part of the
   security.
 - A provider sees every page, cookie and password in its browsers. Choosing one means trusting it.
-- With the direct way kelso can't cut a connection itself, and a person who takes over has no lock against the agent.
-- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word.
+- With the direct way kelso can't cut a connection itself. An agent whose access has ended keeps the browser until the provider
+  has ended it, and a person has it alone only after the agent's session has ended.
+- A profile can stay blocked for as long as a provider doesn't answer. A person can free it on their own word. After a start that
+  stayed unknown it is freed after a long wait, which rests on an assumption about the provider.
+- The first version serves one workspace of a gateway and profiles that were signed in at the provider.
 - Without an absolute time limit at the provider, a browser runs on when kelso is down.
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
 - The relay costs a two-way stream in the tunnel, and page contents then pass through the gateway.

@@ -33,9 +33,10 @@ How much kelso can enforce depends on [how the agent connects](#two-ways-to-conn
 |---|---|---|
 | Who opens a profile, with or without asking | yes | yes |
 | One session at a time | yes, unless somebody uses the provider past kelso | the same |
-| An end when access, time or a person ends it | by ending it at the provider | kelso's connection at once, the browser at the provider |
+| When access, time or a person ends it | nothing more is handed out, at once. **The agent keeps the browser until the provider has ended it** | kelso's connection is cut at once, the browser ends at the provider |
 | Certainty that it has ended | when the provider confirms it | the same for the browser |
-| Time without use | only signs of life, not what the browser does | yes |
+| Time without use | only signs of life, not what the browser does. Too long without one asks the provider for the end | yes |
+| A person in control and the agent out | only by ending the agent's session first | yes |
 | Only certain sites | as far as the provider enforces it | the same. A filter on CDP is no wall |
 | A record of who opened what, why and for how long | yes | yes |
 | A record of what was done inside | no | that commands ran, not what they meant |
@@ -91,21 +92,34 @@ things differ:
 
 A profile can't move to another provider. That takes a new sign-in.
 
+### Workspaces and doubles
+
+- **The first version serves one workspace of a gateway,** the one the browser service is set up for, as the code does today. It
+  refuses every other one. Serving several needs that service for each workspace and tests across them, and is a step of
+  its own.
+- **Every lookup** of a provider, profile or session names the workspace and the provider connection it belongs to. An id from
+  another one is answered as if it didn't exist.
+- **One external profile, one connection.** The lock that keeps sessions apart belongs to a connection, so two connections for
+  the same external profile would allow two browsers. The pair of the provider's own project or account id and its profile id
+  is unique in the database, also when two provider connections use the same project. kelso reads the project id with the
+  key and doesn't take a typed one. What another kelso or a person does with the same account, it can't see.
+
 ### The adapter
 
-| Call | What it does |
-|---|---|
-| create and delete a profile | at the provider. Where the provider has no call to delete one, the page says so and where to do it |
-| start | a session for a profile, with kelso's session id as its mark and the hardest time limit the provider has |
-| find | the session with a certain mark, or none |
-| status | runs, has ended, or unknown |
-| end | exactly one session |
-| address | for the agent's tool |
-| live view | an address for a person, where the provider has one |
+| Call | What it does | First version |
+|---|---|---|
+| start | a session for a profile, with a mark and the hardest time limit the provider has | yes |
+| find | every session with a certain mark | yes |
+| status | of one session: runs, has ended, **has ended and its profile can be used again**, or unknown | yes |
+| end | exactly one session | yes |
+| address | for the agent's tool | yes |
+| create and delete a profile, live view, list of sites | at the provider, where it has them | later |
 
-An adapter also states **what its provider can do**: an absolute time limit and its range, whether an end cuts open
-connections, a list of sites and what it covers, watching without control, recording. **What the provider can't do is not
-offered.** It is never accepted and then ignored.
+**What a provider can't do is not offered.** It is never accepted and then ignored. In the first version that is written down
+with the adapter; a general description of abilities comes when a second provider needs one.
+
+**An adapter is used only after a trial with a real account** has shown that the address is good for this one session and that
+an end cuts connections that are already open. If either isn't so, the provider needs the relay.
 
 - **The provider's operations belong to the gateway alone.** Its manifest marks them so. They are in nobody's catalog, no
   principal can call them, no setting allows them, and raw requests on such a connection are refused. Otherwise an
@@ -123,8 +137,11 @@ The agent gets the provider's address for this one session and connects to it.
 alone. So:
 
 - it goes only to the one that opened the session, over its own authenticated request, when it asks for it;
-- it is never stored. A second request reads it from the provider again;
-- it is in no log, audit entry, error or approval. The CLI hands it to the tool without printing it, unless asked to print it.
+- the same holder can fetch it again while the session runs, because an answer can get lost on the way. It is the same
+  address, not one for a single use;
+- it is never stored: not with the session, not in a stored result or a cache for repeated requests. Each request reads it
+  from the provider;
+- it is in no log, trace, audit entry, error or approval. The CLI hands it to the tool without printing it, unless asked to print it.
 
 **The address passes through the gateway.** The rule that the gateway can't obtain a service credential
 ([02](02-architecture.md#design-rules-that-hold-everywhere)) goes on holding for the provider's key. It doesn't hold
@@ -175,8 +192,8 @@ provider is asked afterwards.
   `high` still ends it.
 - **The start page** may hold what only the agent and the approver should see. It can't have a user name or password. No log
   or error has it, and the audit log has its origin only.
-- **Whether it asks** is a [setting](#settings). It is marked `explicit` and falls in `high_risk`: a category set to "allow"
-  doesn't open a profile. Where it asks, a person decides, never a reviewer agent.
+- **Whether it asks** is a [setting](#settings), and with "Full access" it doesn't. It is marked `explicit` and falls in
+  `high_risk`: a single category set to "allow" doesn't open a profile. Where it asks, a person decides, never a reviewer agent.
 
 Reading the state of a session, fetching its address, a sign of life and closing it are plain requests of the one that
 opened it. "The one" is its token family and work session, not only its agent: two tokens of one agent can have different
@@ -189,12 +206,9 @@ stateDiagram-v2
   [*] --> waiting: may open
   waiting --> ready: its turn, and the provider has started it
   ready --> active: the address was fetched
-  active --> person: a person takes over
-  person --> active: hands back
   waiting --> ending
   ready --> ending
   active --> ending
-  person --> ending
   ending --> ended: the provider has confirmed it
 ```
 
@@ -205,9 +219,33 @@ stateDiagram-v2
 4. It **ends** when the agent closes it, its time or the longest session is over, there was no sign of life for too long, a
    person ends it, or access ends.
 
-**A start without an answer** is unknown, not failed. The gateway waits until the request can't run any more and then looks
-for the session by its mark. Only if there is none, it starts once more. If a session turns up that nobody waits for any
-longer, it is ended.
+### Starting without an answer
+
+A request that got no clear answer may still be carried out later. **That a search finds nothing doesn't prove that nothing will
+start.** A second start could then give one profile two browsers. So:
+
+1. **The attempt is stored before anything is sent:** workspace, provider connection, the provider's id of the profile, the
+   session and the profile's number, which rises with each attempt. The mark is made of the last two and an id of this kelso.
+2. **Each attempt is sent once.** A gateway that finds a stored attempt without a result, after a crash or beside another
+   gateway, never sends it again. It only looks.
+3. **Not started for certain** is only what the broker refused before sending, or what the provider clearly refused. Then the next
+   attempt may follow at once.
+4. **Everything else is unknown.** The profile stays taken, and the gateway looks for the mark, often at first and later
+   every 5 minutes. A session that turns up is used if it is still wanted, and otherwise ended.
+5. **Every session with a mark of this kelso that nobody waits for is ended,** also a second one of the same attempt. The gateway
+   looks for such sessions when it starts, before it starts any browser, and every hour. That also covers a gateway
+   restored from a backup, which has forgotten sessions. A copy of a kelso, for example for testing, has the same marks, so it
+   must not use the same provider key: it would end the sessions of the real one.
+
+Where the provider itself prevents a second one, the adapter uses that and may send again. Kernel's names are unique among
+the running sessions of a project, so there the mark is the name. Even then an attempt can be carried out late, after the first
+session has ended, so point 5 applies too. Browserbase documents a search by metadata, but nothing that prevents a second one.
+
+**An unknown start frees the profile** when the time limit it asked the provider for and one hour more have passed and every
+search was empty, or when a person says that nothing runs, as under [Ending](#ending). The hour is an assumption: no provider
+promises how late a request can still be carried out. Without it, an agent that works alone would stay locked out until
+somebody comes. If a session turns up after that, it is ended, and the audit log says that two may have run at once. Without
+a hard time limit, only a person can free it.
 
 ### While it runs
 
@@ -221,20 +259,31 @@ longer, it is ended.
 ### Ending
 
 Revoking a token family, pausing or removing the profile, and a person pressing End mark the session `ending` in their own
-transaction. Everything else is found by the check, at most 30 seconds later. From then on kelso refuses everything for this
-session, and the gateway ends it at the provider.
+transaction. Everything else is found by the check, at most 30 seconds later. **From then on kelso hands out nothing more for this
+session, and asks the provider to end it.** With the direct way that is all kelso can do: an agent that has the address keeps
+the browser until the provider has ended it.
 
-**It has ended only when the provider says so.** Until then every page shows "ending", and the next session waits.
+**It has ended only when the provider says so.** Until then every page shows "ending", never "ended" or "access removed", and the
+next session waits.
 
 - **A lease that has run out ends nothing by itself.** It only starts the ending. The browser at the provider may still run
   and its address may still work, so the profile isn't free.
 - **No answer, or a refusal:** the gateway tries again, first after seconds, later every 5 minutes, and tells the profile's
   owner.
-- **What else counts as an end:** the provider's absolute time limit that was set at the start, plus 5 minutes. Without such
-  a limit nothing does.
+- **What else counts as an end:** the provider's absolute time limit that was set at the start, plus 5 minutes, for a session
+  whose start is known. That trusts the provider to keep its own limit, as its confirmation does. A lost answer or a time limit
+  of kelso never counts.
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
   shared one, with a step-up. The audit log has it as that person's word.
-- **Then a pause,** as long as the provider needs to save the profile, before the next session starts.
+- **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early gets
+  old sign-ins, or loses new ones. So the next one waits until `status` says that the profile can be used again. Where the
+  provider reports that, the adapter asks. Where it only documents a time, as Browserbase does with "a few seconds", the
+  adapter waits 30 seconds. That is a wait and no proof: if saving took longer or failed, kelso doesn't notice, and the page says
+  so.
+
+**The work is done after the transaction, outside every lock,** by a job that is stored with the session and goes on after a
+restart. Each request has a time limit. So a provider that hangs holds up neither the database nor other profiles. Two gateways
+may both ask for the same end, which does no harm.
 
 If kelso itself is down, only the provider's own limit ends a session. So the adapter always sets the hardest limit there
 is, and the page of the provider's connection says when there is none.
@@ -248,21 +297,23 @@ seconds, for exactly one request. What is new is on whose authority.
 - **The authority is the session's own record,** in the state `ending`. No token, policy or approval is asked. So nobody
   whose access has ended, and no rule that says deny, can keep a session alive. The gateway does the same today when it looks
   something up [for a watch](10-content-pipeline.md).
+- **The usual checks for a call don't apply:** a paused profile, a removed member or a used-up approval doesn't stop it.
 - **The chain** has one entry: the owner of a personal provider connection, or the person on whose authority the session was
-  opened for a shared one. The broker checks it against `root_principals`, as always.
+  opened for a shared one. If that isn't known any more, it is whoever connected the provider. The broker checks it against `root_principals`, as always.
 - **The audit entry** says `actor: system`, `authorized_by: browser_session`, the session and the reason.
 
 **It can only end.** Four things see to that:
 
 | Where | What holds |
 |---|---|
-| The gateway's function | takes a kelso session id and nothing else. It refuses unless that session is `ending`, and reads the provider's id from the record |
+| The gateway's function | takes a kelso session id and nothing else. It refuses unless that session is `ending`. Workspace, provider connection, profile, number and the provider's session id all come from the stored record, and must belong together |
 | The operation | its own, `<provider>.session.end`, with fixed method, path and body. The provider's session id is the only thing that varies, and has a fixed form |
 | The grant | has the hash of that one request. The broker refuses any other method, address or body |
 | What is never used | a provider's call that ends all sessions |
 
-The same authority covers two reads, `status` and `find`, because an end has to be confirmed. It never covers starting, an
-address or a live view. Those need the opener's access at that moment, or a signed-in person's.
+The same authority covers two reads: `status`, because an end has to be confirmed, and `find`, also for a
+[start without an answer](#starting-without-an-answer). A session that only `find` knows is first stored as `ending` and then
+ended the same way. It never covers starting, an address, a live view, or deleting a profile. Those need the opener's access at that moment, or a signed-in person's.
 
 **What this doesn't protect against** is a compromised gateway: it signs every grant and could sign one that starts a session.
 There only the broker's ceiling helps. An operator can leave starting out of it and keep ending.
@@ -272,29 +323,30 @@ without that person refuses it. Therefore the gateway starts no session on a con
 the end. If it is narrowed later, the session stays `ending`, as above.
 
 **Pausing or removing a provider's connection** takes its key away from the gateway too, and with it the way to end anything.
-So it goes in this order: nothing new starts, all its sessions end, and once that is confirmed the connection is disabled. A
-person who doesn't want to wait can disable it at once. The page then names the sessions that may still run.
+So it goes in this order: nothing new starts, all its sessions end, and once that is confirmed the connection is disabled.
+Its key and its broker stay until then, also when it is being removed. A person who doesn't want to wait can disable it at
+once. The page then names the sessions that may still run.
 
 ## Signing in, watching and taking over
 
-The profile's owner, and for a shared profile the workspace's owners and admins, may do this. It uses the provider's live
-view. Its address is a secret like the agent's, is given to one person once, and is as short-lived as the provider allows.
+**Not in the first version.** There a person signs in on the provider's own page and connects the finished profile to kelso.
 
-- **Signing in** happens in a session of the person's own that no agent has an address for. That is how a profile starts.
-- **Watching without control** is offered only where the provider enforces it. Elsewhere the page says that whoever watches
-  can also type.
-- **Taking over is an agreement, not a lock, with the direct way.** The session is `person`, the agent is told to wait, and
-  its time stands still. But its connection stays, and it could go on. The page says so. With the relay the agent is cut
-  off first and gets a new token afterwards.
-- **Never type a password after taking over.** A script the agent left in the page can read it. End the session and sign in
-  in a new one.
+Later, the profile's owner, and for a shared profile the workspace's owners and admins, can do it from kelso, with the provider's
+live view. Its address is a secret like the agent's, is given to one person, and is as short-lived as the provider allows.
+
+- **Signing in** happens in a session of the person's own that no agent has an address for.
+- **Beside the agent:** the person watches, and at most providers can type too. The agent stays connected and can go on. The page
+  says both.
+- **Instead of the agent:** the agent's session ends first, and the person gets a new one after that is confirmed. With the direct
+  way there is no other way to have the browser alone. With the relay the agent can be cut off and come back.
+- **Never type a password beside an agent,** or in a browser that one has just used. A script left in the page can read it.
 - **A person's access is checked too.** If it ends and the provider can't withdraw a live view, the session ends.
 
 ### When a sign-in has expired
 
 | | What happens | What it costs |
 |---|---|---|
-| **A clean profile** (default) | the person signs in to an empty browser that no agent has used. It replaces the old profile once they are done | every other site in the profile is signed out too |
+| **A clean profile** (default, recommended) | the person signs in to an empty browser that no agent has used. It replaces the old profile once they are done | every other site in the profile is signed out too |
 | **The same profile** | the person signs in where the agents have worked | a page or setting that an agent or a site left there can read what they type |
 
 The choice is shown at that moment, with these words, and its default is a setting of the profile.
@@ -324,9 +376,10 @@ Everything that protects only the owner from themselves can be changed.
 - **Who and where.** On the profile's page or with `kelso browser`. For a personal profile only its owner, for a shared one
   the workspace's owners and admins. Loosening needs a touch, tightening doesn't ([30](30-agent-permissions.md#rules)). An
   agent can prepare such a change and never make it.
-- **"Full access" includes browsers.** Its explanation names them. A profile's own choice comes first, and so does a rule that
-  says ask or deny. A permission set to "Allowed" by hand still doesn't open a profile. Whoever has "Full access" already
-  when this is built keeps being asked until they confirm it once.
+- **"Full access" includes browsers, from the first version on.** Its explanation names them. A profile's own choice comes first,
+  and so does a rule that says ask or deny. A single permission set to "Allowed" by hand still doesn't open a profile. Nobody
+  has to confirm "Full access" again: whoever connects a profile under it reads there that agents will open it without
+  asking, and can choose otherwise.
 - **"None" still has an end:** the agent, a person or access that ends. The provider's own limit holds too, and the page
   names it.
 - **When it counts.** Times and access at the next check. Sites from the next session on, unless the provider can change them
@@ -338,18 +391,34 @@ Everything that protects only the owner from themselves can be changed.
 |---|---|---|
 | One session at a time in a profile | system | the profile's data. Two browsers that save the same one damage it |
 | The next session waits for a confirmed end | system | whoever is next |
-| Access that ends, ends the session | system | the decision of whoever took it away |
+| When access ends, nothing more is handed out and the provider is asked for the end | system | the decision of whoever took it away. What the provider does with it is [its own](#ending) |
 | No agent gets the provider's key or its operations | system | all other profiles of that account |
+| One provider profile is connected only once | system | the same: two connections would have two queues |
 | A workspace sees only its own provider connections, profiles and sessions | system | the workspaces from each other |
 | How many wait in the queue | system | the others who wait |
 | Sessions at once, regions, the hardest time limit | the provider's | its own limits |
+
+## The first version
+
+As small as it can be and still useful:
+
+- one provider whose address is good for one session, connected directly;
+- a profile that a person has signed in at the provider and connects by its id;
+- open, state, address, sign of life and close, by CLI and MCP, with queue, approval where it is on, and "Full access";
+- starting, ending and saving as above, with the stored job and the search for late sessions;
+- one workspace.
+
+The other settings of the table, making profiles, live view, a second provider and the relay come after it, each on its own. If a
+browser server on an own machine is to be first, the relay comes before it, and all the rest stays the same.
 
 ## Threats
 
 | Threat | What limits it | What remains |
 |---|---|---|
 | A page tells the agent what to do | approval where it is on, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
-| A stolen address of a session | given only to the opener, never stored or logged, one session, a time limit | until the end the thief is the agent |
+| A stolen address of a session | given only to the opener, never stored or logged, one session, a time limit | until the provider has ended it the thief is the agent |
+| Access ends and the agent goes on | the provider is asked at once and again, its hard time limit | the agent acts until the provider has ended the browser |
+| A start is carried out late | attempts are stored first and sent once, marks, the search for late sessions | two browsers in one profile for a while, if it comes after the profile was freed |
 | A stolen live view address | one session, as short-lived as the provider allows | the thief sees the picture, and at some providers can type |
 | The agent copies cookies | accounts with few rights, a list of sites where there is one | they work elsewhere until the service ends them |
 | A page or agent waits for a person to type | sign-in in a session of its own, a clean profile as the default | whoever types a secret into a used browser may lose it |
@@ -369,17 +438,28 @@ The gateway's part was written for an own browser host. This changes when the fi
 | Whose turn it is, checking access again, ending | stays, but talks to an adapter instead of a host |
 | **A lease that has run out frees the profile** | must go. It was right for a host that stops its browsers by itself. Here it only starts the ending |
 | **A profile must name a browser host and can't name a broker** | must go, with a new migration. It names a provider's connection |
-| `browser_sessions` | gets the provider's id for the session and the opener's chain |
-| `browser_profiles` | gets the provider's id for the profile, and "every public site" |
+| `browser_sessions` | gets the provider's id for the session, the opener's chain, and the stored attempts and ending |
+| `browser_profiles` | gets the provider's project and profile id, unique together, and "every public site" |
+| Making a profile writes "ask" for it | goes. Without a choice of its own a profile follows the workspace |
+| One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | stays and [rests](38-browser-host.md) |
 
-**Tests** use a pretend provider that loses answers, repeats them, answers late and refuses to end. Every adapter passes the
-same list. No test reaches a real provider. What only a real account can show is tried by hand before a provider counts as
-supported, and written down with its date: does an end cut open connections, is the profile saved, is a session found by its
-mark.
+**Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
+
+- a start that is carried out after the search found nothing; the same answer twice; a cancelled request that starts anyway;
+- a crash between the start and storing its id; two gateways at once; a gateway restored from a backup;
+- an end without an answer, repeated, refused, and a status that never comes;
+- an ended session whose profile isn't saved yet;
+- ending while the agent, the token, the approval and the profile are gone, and that this right can do nothing else;
+- ids of another workspace, provider connection or profile, and one external profile connected twice;
+- a provider that hangs while other profiles go on;
+- "Full access" opens without asking, "ask" and "never" on the profile win, and a strict workspace stays strict.
+
+What only a real account can show is tried by hand before an adapter is used, and written down with its date: does an end cut open
+connections, is the address for one session only, when is the profile saved, is a session found by its mark.
 
 ## Not in the first version
 
-Sign-in without showing credentials to the agent, checked uploads and downloads, several agents in one profile, sharing a
+Beyond what [the section above](#the-first-version) leaves for later: sign-in without showing credentials to the agent, checked uploads and downloads, several agents in one profile, sharing a
 profile between workspaces, an account of kelso's operator for its customers, [screening](10-content-pipeline.md) of pages,
 rules for single clicks, a warning when a site also has a connector, and [an own browser host](38-browser-host.md).

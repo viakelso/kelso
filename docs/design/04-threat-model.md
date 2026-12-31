@@ -360,9 +360,9 @@ decides who opens it, for how long, and ends it. A page can steer the agent, and
 - **The provider can** see and use everything in the profiles it keeps, and what people type there.
 - **A stolen session address** is the agent until the session ends at the provider. It is a bearer secret, since browser
   tools have no DPoP.
-- **Ending access** ends the session at the provider, and it counts as ended only when the provider confirms it. If kelso or
-  the provider is down, only the provider's own time limit ends it, where there is one. A person who takes over a session
-  that is connected directly has no lock against the agent.
+- **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
+  connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
+  provider's own time limit ends it, where there is one.
 
 [38](38-browser-sessions.md#threats) has the full table.
 
