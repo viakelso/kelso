@@ -209,7 +209,7 @@ How it works:
 ends that one membership, and the account's other workspaces are untouched
 ([29](29-workspaces-and-teams.md#leaving-removal-and-the-last-owner-rule)):
 
-1. Revoke all their token families, sessions, PATs and device enrolments (immediate).
+1. Revoke all their token families, those of their agents too, sessions, PATs and device enrolments (immediate).
 2. Disable their personal connections. The drafts kelso keeps at a service with them are deleted there first, while the
    broker still has the credential, or they would post by themselves
    ([09](09-connectors.md#items-kelso-keeps-alive)); the answer names what is left, and the owners and admins are told.

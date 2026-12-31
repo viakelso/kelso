@@ -26,7 +26,7 @@ import (
 // A user can also give an agent a login from the web admin, as `kelso agent token` does from the CLI: the page
 // generates the agent's key, registers the agent under the user with its thumbprint, and asks for a login with a
 // passkey step-up. The gateway mints a refreshable family per resource bound to that key, rooted at the user (chain
-// user → agent), within the user's roles and never with an admin or deciding scope.
+// user → agent), within the user's roles and today without admin or deciding scopes.
 
 var _ core.DeviceAdmin = (*Service)(nil)
 

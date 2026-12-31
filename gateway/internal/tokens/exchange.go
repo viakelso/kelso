@@ -110,8 +110,8 @@ func (s *Service) spendActor(ctx context.Context, q *store.Queries, wsp ids.Work
 //     tokens are bound to the agent's key;
 //   - the request's DPoP proof is by the subject token's key (with ath over the subject token), so a stolen
 //     DPoP-bound token can't be exchanged; for an unbound subject it is by the agent's key;
-//   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents never get
-//     admin or deciding scopes, and the chain stays within MaxChainLen;
+//   - scopes, connections, ops, IP prefixes and the expiry may only narrow (refused otherwise), agents get no
+//     admin or deciding scopes today, and the chain stays within MaxChainLen;
 //   - the subject's work session is open, whatever session is asked for (checkExchangeSession);
 //   - the work session follows the rules of 05 Work sessions (resolveSession).
 func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req core.TokenRequest) (core.TokenResult, error) {
@@ -242,7 +242,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if len(l.chain)+1 > MaxChainLen {
 			return oauthErr("invalid_request", "delegation too deep")
 		}
-		// Scopes: narrower only; agents never hold admin or deciding scopes.
+		// Scopes: narrower only; today no agent holds admin or deciding scopes.
 		scopes := reqScopes
 		if scopes == nil {
 			for _, sc := range l.scopes {

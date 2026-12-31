@@ -626,8 +626,8 @@ Four things with four lives:
 ### An agent's own access
 
 **Setting up an agent offers this first,** on the page and in the CLI, with one [confirmation](#confirmations). The
-agent gets a root family: rooted at the person, bound to the agent's key, within the person's roles, and never with an
-admin or deciding scope. The same step shows side by side "ends after 30 days without use" and "keep until I end it",
+agent gets a root family: rooted at the person, bound to the agent's key, within the person's roles, and today without
+admin or deciding scopes. The same step shows side by side "ends after 30 days without use" and "keep until I end it",
 says that the second is for agents that work rarely, and takes a chosen end ([below](#the-clock)). The agent's parent is
 the person and not a device, so signing out the device or signing in again doesn't touch it.
 
@@ -649,7 +649,7 @@ What ends what:
 | "sign out everywhere" | ends | asks; preselected: end them too | the same |
 | one access is ended | – | ends, with what is lent from it | the same |
 | the person is disabled | paused | paused | paused |
-| the person is removed | ends | end | end |
+| the person is removed | ends | end: each of them is the person's | end |
 | kelso has no refresh token from the provider, and the person hasn't signed in there for 7 days | paused until they do, with what is lent from it | go on, unless whoever runs kelso chose otherwise | the same |
 | the provider refuses the person's token | paused until they sign in there again | paused too | paused too |
 | the provider reports the person as removed, or an admin offboards them | ends | end | end |
@@ -801,7 +801,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   takes a confirmation. It holds for all logins of an agent or an app: for those that live, and for a new one
   that is made while the same person keeps a living one, unless an end is chosen for the new one. A device has no next
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
-  Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
+  Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
+  as the end.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
   CLI show it. An agent that works moves the idle end by working, so this is mostly a chosen or an absolute end. After
@@ -1086,7 +1087,7 @@ Done once, in the migration, and not again at a later start:
 | `approvals:read` | listing approvals the principal may see, for apps that show them |
 | `approvals:read_all` | an app's: reading, with the preview, every approval its person may decide, not only its own requests, and deciding them with `approvals:decide`; only while the app's `signed_approval_decisions` is on ([35](35-client-approvals.md)) |
 | `agents:mint` | token exchange for agents with the app as actor (apps only, [ADR-0031](../adr/0031-registered-app-clients.md)) |
-| `admin:*` (`admin:policy`, `admin:connections`, `admin:personal_connections`, `admin:brokers`, `admin:users`, `admin:apps`, `admin:audit`) | admin API areas; user sessions only, never agents. `admin:connections` (`connections.manage`: admins and owners) covers every connection; `admin:personal_connections` (`connections.personal`: members) only the caller's own personal connections, so a member never creates, shares or changes a shared connection ([14](14-team-mode.md#roles)). Broker changes that alter what policy sees (creating a group with labels, changing group labels and required assurance, moving a broker) need `admin:policy` as well as `admin:brokers` ([03](03-deployment-and-topology.md#broker-groups-and-binding)) |
+| `admin:*` (`admin:policy`, `admin:connections`, `admin:personal_connections`, `admin:brokers`, `admin:users`, `admin:apps`, `admin:audit`) | admin API areas; today for user sessions only, not for agents. `admin:connections` (`connections.manage`: admins and owners) covers every connection; `admin:personal_connections` (`connections.personal`: members) only the caller's own personal connections, so a member never creates, shares or changes a shared connection ([14](14-team-mode.md#roles)). Broker changes that alter what policy sees (creating a group with labels, changing group labels and required assurance, moving a broker) need `admin:policy` as well as `admin:brokers` ([03](03-deployment-and-topology.md#broker-groups-and-binding)) |
 | `audit:read` | reading the workspace audit log and proofs |
 | `workspaces:manage` | planned: the management routes of [managed workspaces](37-managed-workspaces.md#api), and nothing else; only a managing app gets it, by `client_credentials` with a key of its manage set |
 

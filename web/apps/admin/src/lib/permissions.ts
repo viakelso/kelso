@@ -491,7 +491,7 @@ export const text = {
     touchGroup: "Can be approved together",
     alwaysYours: "Always yours",
     alwaysYoursText:
-      "Agents can never change kelso itself: credentials, keys, these settings, new connections, trust, or other people's approvals. Each such change needs your passkey.",
+      "Credentials, keys, these settings, new connections, trust and other people's approvals. An agent can change some of them, but only after your passkey: when you confirm what it proposes, or for a short time in setup mode.",
     unsaved: "Unsaved changes",
     discard: "Discard",
     save: "Save",
