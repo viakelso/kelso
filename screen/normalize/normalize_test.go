@@ -139,12 +139,16 @@ func TestTruncated(t *testing.T) {
 // checkMap asserts the mapping invariants: every copy byte maps into the original, ranges well formed.
 func checkMap(t *testing.T, src string, nt *Text) {
 	t.Helper()
-	if len(nt.lo) != len(nt.S) || len(nt.hi) != len(nt.S) {
+	if nt.same {
+		if !strings.HasPrefix(src, nt.S) {
+			t.Fatalf("copy %q isn't what was read of %q", nt.S, src)
+		}
+	} else if len(nt.lo) != len(nt.S) || len(nt.hi) != len(nt.S) {
 		t.Fatalf("map length %d/%d for copy %d", len(nt.lo), len(nt.hi), len(nt.S))
 	}
-	for i := range nt.lo {
-		if nt.lo[i] < 0 || nt.lo[i] > nt.hi[i] || int(nt.hi[i]) > len(src) {
-			t.Fatalf("byte %d maps to [%d,%d) of %d", i, nt.lo[i], nt.hi[i], len(src))
+	for i := range len(nt.S) {
+		if lo, hi := nt.Span(i, i+1); lo < 0 || lo > hi || hi > len(src) {
+			t.Fatalf("byte %d maps to [%d,%d) of %d", i, lo, hi, len(src))
 		}
 	}
 	s, e := nt.Span(0, len(nt.S))

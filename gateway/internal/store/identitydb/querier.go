@@ -82,6 +82,8 @@ type Querier interface {
 	// now(): a clock that was ahead can have left a since that is still to come.
 	ForgetReachable(ctx context.Context) (int64, error)
 	ForgetUnreachable(ctx context.Context, accountID string) error
+	FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error)
+	FormerPoolStoreGone(ctx context.Context, enrolmentID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.
@@ -131,6 +133,9 @@ type Querier interface {
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
 	// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
 	KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error)
+	// What a key is: a browser host's, or a broker's or pool's (38 Enrolment). A claim is made once and never changes.
+	KeyRoleClaim(ctx context.Context, keyID string, role string, recordID string, now time.Time) error
+	KeyRoleOf(ctx context.Context, keyID string) ([]KeyRoleOfRow, error)
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)
@@ -199,7 +204,11 @@ type Querier interface {
 	// What a store's tunnel is admitted by on this side.
 	PoolStoreAdmission(ctx context.Context, workspaceID string) ([]PoolStoreAdmissionRow, error)
 	PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) error
+	// The next one is inserted: in a closed workspace only an insert is refused.
+	PoolStoreForget(ctx context.Context, workspaceID string) error
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// Before PoolStoreForget. A store that was never offered leaves nothing.
+	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
 	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error

@@ -256,7 +256,7 @@ func (s *Service) RevokeSignedIn(ctx context.Context, p core.Principal, id core.
 		(kind != ids.KindAgent || ids.Check(ids.PrefixAgent, string(id)) != nil) {
 		return errNotFound("device")
 	}
-	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+	err = s.stop(ctx, p.Workspace, func(q *store.Queries) error {
 		now := s.now()
 		reason := "signed out by " + string(p.ID)
 		var targets []string

@@ -121,6 +121,26 @@ func TestRepeatedDestructionIsLoggedOnce(t *testing.T) {
 	}
 }
 
+// The pool's host can set a credential that the gateway hears nothing of. An order below its number doesn't reach it, and the answer
+// says so, or the gateway would take the slot for empty.
+func TestAnOrderSaysWhatItDoesNotReach(t *testing.T) {
+	p := newPool(t)
+	con := p.add(nil)
+	first := p.mustSignIn(con)
+	second := p.mustSignIn(con)
+	for _, tc := range []struct{ upTo, newer uint64 }{{first, second}, {first, second}, {second, 0}, {second, 0}} {
+		r, err := p.st.ExecCredential(context.Background(), grant.Grant{Con: con, Act: grant.Action{K: grant.ActionCredential,
+			Op: state.OpDestroy, Slot: brokerlocal.SlotDefault, Gen: tc.upTo}},
+			&brokerv1.CredentialAction{Op: state.OpDestroy, Slot: brokerlocal.SlotDefault, Generation: tc.upTo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.GetNewer() != tc.newer || r.GetGeneration() != tc.upTo {
+			t.Errorf("the order up to %d is answered with %v, want newer %d", tc.upTo, r, tc.newer)
+		}
+	}
+}
+
 // What the store destroys before it is in use has the same effect on the rest as an order that comes later: the host's log says
 // so, and the connection leaves no copy of its account's lock behind.
 func TestCatchingUpLeavesNoCopyOfALock(t *testing.T) {

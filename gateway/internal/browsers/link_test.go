@@ -2,7 +2,9 @@ package browsers
 
 import (
 	"context"
+	"errors"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
+	"viakelso.com/kelso/pkg/clock"
 )
 
 // An old connection that ends while a new one replaces it leaves the new one alone.
@@ -154,5 +157,30 @@ func TestTokenOfAReplacedConnection(t *testing.T) {
 	}
 	if err := <-got; err == nil {
 		t.Error("handed out")
+	}
+}
+
+// A host that the hub refuses hears why, so a withdrawn one stops asking; renewal is the hub's, and refused without it.
+func TestTheHubDecidesWhoIsAHost(t *testing.T) {
+	w := newWorld(t, clock.NewFake(time.Now()))
+	withdrawn := connect.NewError(connect.CodePermissionDenied, errors.New("browser host withdrawn"))
+	w.cfg.Host = func(context.Context) (string, error) { return "", withdrawn }
+	w.restart()
+	url, client := w.serve()
+	st := browserhostv1connect.NewLinkClient(client, url).Connect(w.ctx)
+	_ = st.CloseRequest()
+	if _, err := st.Receive(); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "withdrawn") {
+		t.Errorf("a withdrawn host: %v", err)
+	}
+	renew := browserhostv1connect.NewLinkClient(client, url).RenewCertificate
+	if _, err := renew(w.ctx, connect.NewRequest(&v1.RenewCertificateRequest{})); connect.CodeOf(err) != connect.CodeUnimplemented {
+		t.Errorf("a renewal without the hub: %v", err)
+	}
+	w.cfg.Renew = func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+		return connect.NewResponse(&v1.RenewCertificateResult{Certificate: []byte("new")}), nil
+	}
+	w.restart()
+	if r, err := renew(w.ctx, connect.NewRequest(&v1.RenewCertificateRequest{})); err != nil || string(r.Msg.GetCertificate()) != "new" {
+		t.Errorf("a renewal: %v, %v", r, err)
 	}
 }

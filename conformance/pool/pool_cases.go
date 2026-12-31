@@ -68,6 +68,7 @@ func RunPool(t *testing.T, start func(*testing.T, PoolGateway) PoolTarget) {
 		"every word is carried out before the permit":    {run: poolSecondWord},
 		"an ordinary store takes no order":               {ordinary: true, run: poolOrdinary},
 		"a removed store never comes back":               {run: poolRemoval},
+		"a new store only after the one that is gone":    {run: poolNextStore},
 		"what was stored outlives a restart":             {run: poolRestarts},
 		"an unknown protocol ends the connection":        {run: poolProtocol},
 		"a frame that is too large isn't read":           {run: poolLargeFrames},
@@ -294,8 +295,10 @@ type enrolled struct {
 	offer *brokerv1.StoreOffer
 }
 
-func (p *poolPeer) enrol(workspace, app string) {
-	p.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: workspace, App: app}}})
+func (p *poolPeer) enrol(workspace, app string) { p.enrolAfter(workspace, app, "") }
+
+func (p *poolPeer) enrolAfter(workspace, app, after string) {
+	p.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: workspace, App: app, After: after}}})
 }
 
 // offered waits for an offer and checks its proof.
@@ -701,6 +704,57 @@ func poolRemoval(t *testing.T, g *playedGateway) {
 	p = g.connection()
 	p.removed(s)
 	stays()
+}
+
+func poolNextStore(t *testing.T, g *playedGateway) {
+	p := g.connection()
+	first, _ := p.inUse(g.app, conA)
+	workspace, after := first.ref.GetWorkspace(), first.ref.GetEnrolmentId()
+	p.enrolAfter(workspace, g.app, after)
+	p.refused(brokerv1.StoreRefusal_CODE_CONFLICT) // the pool has it still, so nobody was told that it is gone
+	g.holds(first, conA, true)
+	p.remove(first.ref, 0)
+	p.removed(first)
+	for _, wrong := range []string{"", newID("enr_"), "x"} {
+		p.enrolAfter(workspace, g.app, wrong)
+		p.removed(first)
+	}
+	p.enrolAfter(workspace, newID("app_"), after)
+	p.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
+	p.enrolAfter(workspace, g.app, after)
+	second := p.offered(workspace, g.app)
+	if second.ref.GetEnrolmentId() == after || second.ref.GetBrokerId() == first.ref.GetBrokerId() ||
+		bytes.Equal(second.offer.GetSealingPub(), first.offer.GetSealingPub()) {
+		t.Fatal("the new store has something of the old one")
+	}
+	p.enrolAfter(workspace, g.app, after) // the answer was lost
+	if again := p.offered(workspace, g.app); !same(again.ref, second.ref) {
+		t.Fatal("asked twice, the pool makes two")
+	}
+	g.pool.Stop(t)
+	g.pool.Start(t)
+	p = g.connection()
+	if again := p.offered(workspace, g.app); !same(again.ref, second.ref) {
+		t.Fatal("after a restart the pool offers another one")
+	}
+	p.bind(second, p.certificate(second))
+	if l := p.standing(second); l.Highest != 0 || len(l.Retired) != 0 {
+		t.Fatalf("a new store stands at %+v", l)
+	}
+	p.catchUp(second, poolwire.List{})
+	p.admit(second)
+	p.remove(first.ref, 0) // names a store that is gone, and mustn't reach this one
+	if m := g.pool.SignIn(t, workspace, conA, slot); m == 0 {
+		t.Fatal("the new store gives a sign-in no number")
+	}
+	g.holds(second, conA, true)
+	p.remove(second.ref, 0)
+	p.removed(second)
+	if !g.pool.Gone(t, workspace) {
+		t.Fatal("something is left of the second store")
+	}
+	p.enrolAfter(workspace, g.app, after) // a gateway from before the second one
+	p.removed(second)
 }
 
 func poolRestarts(t *testing.T, g *playedGateway) {

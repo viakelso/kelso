@@ -49,6 +49,10 @@ type Config struct {
 	Log   *slog.Logger
 	// Limits are what this worker's HTTP/2 receiver keeps for streams, which Hello names (38 Streams). Nil: the defaults.
 	Limits *v1.Limits
+	// Viewers is how many viewers a profile may have at once; 0: DefaultViewers.
+	Viewers int
+	// Rate is the most pictures a second for a viewer, at most MaxRate; 0: DefaultRate.
+	Rate uint32
 }
 
 // Host is safe for concurrent use.
@@ -73,6 +77,7 @@ type Host struct {
 	stopping bool                               // Stop was called: nothing starts any more
 	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
 	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
+	viewers  map[string]*viewer
 }
 
 // profile is what is wanted for a profile, and what there is.
@@ -102,6 +107,12 @@ type run struct {
 	token              [sha256.Size]byte    // the hash of the agent's token; zero: none
 	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
 	cdp                int                  // CDP streams among them
+	view               view                 // its viewers at Neko
+	control            []string             // the viewers that Neko may give control to
+	untidy             bool                 // Neko isn't as wanted: settleView is to be tried again
+	tidied             time.Duration        // when settleView last began
+	tidying            bool                 // a tick's settleView is at work
+	stale              int                  // len(view.stale), for h.mu
 }
 
 // question is a question about a lease that waits for its answer.
@@ -144,7 +155,7 @@ func (h *Host) window() int { return int(h.lease()/quickest) + 1 }
 
 // New returns a Host. It does nothing until it is connected.
 func New(cfg Config) *Host {
-	h := &Host{cfg: cfg, profiles: map[string]*profile{}}
+	h := &Host{cfg: cfg, profiles: map[string]*profile{}, viewers: map[string]*viewer{}}
 	h.ctx, h.end = context.WithCancel(context.Background())
 	h.stuck, h.jam = context.WithCancelCause(context.Background())
 	for _, id := range cfg.Memory.Profiles() {
@@ -264,7 +275,18 @@ func (h *Host) Tick() {
 		case now-r.asked >= h.every(r.granted):
 			h.ask(p)
 		}
+		if r != nil && !r.over && r.browser != nil && r.untidy && !r.tidying && now-r.tidied >= tidyEvery {
+			r.tidying = true
+			b := r.browser
+			h.work.Go(func() {
+				_ = h.settleView(r, b)
+				h.mu.Lock()
+				r.tidying = false
+				h.mu.Unlock()
+			})
+		}
 	}
+	h.tickViewers(now)
 }
 
 // want is the gateway's wanted state for a profile. After an error the gateway has to send it again.
@@ -292,6 +314,7 @@ func (h *Host) want(w *v1.Want) error {
 	// What belongs to the number before ends now, also if the new one can't be written down. Nobody waits for its answer
 	// any more, and "reached" would be wrong for a session that is ended here before its browser ran.
 	p.owed, p.refused = false, 0
+	h.outdated(id, w.GetNumber())
 	goesOn := false
 	hosts := slices.Equal(w.GetRunning().GetHosts(), p.want.GetRunning().GetHosts()) // a running browser can't take others
 	for _, r := range []*run{p.run, p.next} {
@@ -488,6 +511,15 @@ func (h *Host) step(p *profile) bool {
 	case p.refused != 0: // its browser has gone in the first case
 		h.reached(p.id, p.refused, v1.Failure_FAILURE_START)
 		p.refused = 0
+	case p.owed && r != nil && r.browser != nil && !r.over && !r.settled(p.want):
+		// Neko may still give control to a viewer that loses it, with its keys held down: it is taken back first.
+		b := r.browser
+		var err error
+		wait(func() { err = h.settleView(r, b) })
+		if err != nil && p.run == r && !r.over {
+			h.cfg.Log.Error("Neko may give control to somebody who doesn't have it, so the browser ends", "error", err)
+			h.lose(p, v1.Failure_FAILURE_GONE)
+		}
 	case p.owed && (r == nil || r.browser != nil):
 		id, number, failure := p.want.GetProfileId(), p.want.GetNumber(), p.failure
 		p.owed = false
@@ -598,6 +630,9 @@ func (h *Host) ask(p *profile) {
 func (h *Host) renewed(a *v1.RenewResult) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.viewerRenewed(a) {
+		return
+	}
 	for _, p := range h.profiles {
 		r := p.run
 		if r == nil {

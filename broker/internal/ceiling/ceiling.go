@@ -135,7 +135,15 @@ func Check(rec brokerlocal.ConnectionRecord, g grant.Grant, localFlow bool) erro
 			return denied("access")
 		}
 	case grant.ActionMCP:
-		if !tierAllows(c.MCP, kind) || !tierAllows(c.MCP, g.Act.Egress) {
+		if g.Act.Op != "" { // an op's call, bounded as one: the mcp tier is for the server's tools as such
+			id, _, err := manifest.ParseOpRef(g.Act.Op)
+			if err != nil {
+				return denied("op reference")
+			}
+			if !brokerlocal.OpsAllow(c.Ops, id) {
+				return denied("ops")
+			}
+		} else if !tierAllows(c.MCP, kind) || !tierAllows(c.MCP, g.Act.Egress) {
 			return denied("mcp tier")
 		}
 		if (writes || g.Act.Egress != manifest.KindRead) && c.Access != brokerlocal.AccessReadWrite {

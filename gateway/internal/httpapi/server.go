@@ -392,6 +392,8 @@ type reqInfo struct {
 	// an operation that looks at none.
 	tokenRefused bool
 	byToken      *core.Principal
+	// handed: the request's call went to the pipeline, or its Idempotency-Key to the store. Until then nothing was sent.
+	handed bool
 }
 
 func info(ctx context.Context) *reqInfo {

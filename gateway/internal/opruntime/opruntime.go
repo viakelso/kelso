@@ -587,6 +587,7 @@ type runCtx struct {
 	verbs      map[string]bool       // the verbs a mail write's run sent (mail.go): each at most once
 	file       any                   // the call entry's file object (download.go)
 	sentStages map[core.StageID]bool // the staged files an upload step sent (upload.go)
+	toolRan    bool                  // a tool of the run's own ran, or may have (toolAnswer)
 	upHosts    []string              // the host of every upload step sent, in order (upload.go)
 	upAnswer   *kit.Response         // the service's answer when the last request sent was an upload step
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
@@ -778,7 +779,7 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 	wsp := c.call.Descriptor.Workspace
 	back := c.call.Approval != "" && (notSent || ranNothing(r))
 	if !notSent {
-		if !sentNothing(r, c.call.Descriptor.MCP != nil) {
+		if !sentNothing(r, c.call.Descriptor.MCP != nil || manifest.UsesTools(c.op)) {
 			return
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
@@ -1124,6 +1125,9 @@ func refusalOf(r *brokerv1.ExecResult) error {
 	}
 	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" {
 		switch r.GetRefusal() {
+		case grant.RefusalDefinitionChanged: // only an op's tool has a detail; nobody pinned it, so nobody can review it
+			return &kelso.Error{Code: problem.DefinitionChanged, Refusal: r.GetRefusal(), Detail: "the service changed the tool " +
+				"behind this operation, so kelso didn't call it: " + d + "; it works again once the connector is updated"}
 		case grant.RefusalCredentialMoved:
 			d += " (an admin: kelso connections credential)"
 			fallthrough

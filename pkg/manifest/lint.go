@@ -671,6 +671,12 @@ func (l *linter) ops() {
 			if rt.Verb != "" {
 				continue // a mail verb (lintMail)
 			}
+			if rt.Tool != nil {
+				if err := checkToolRoute(l.m, op, rt); err != nil {
+					l.add(rp+".tool", "tool_route", "%v", err)
+				}
+				continue
+			}
 			if !slices.Contains(Methods, rt.Method) {
 				l.add(rp+".method", "route_method", "unknown method %q", rt.Method)
 			}

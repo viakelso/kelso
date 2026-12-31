@@ -294,7 +294,11 @@ func (l *poolLink) ask(st brokerpools.Store) {
 	l.asked[st.WorkspaceID] = st.State
 	switch st.State {
 	case brokerpools.StoreWanted:
-		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: st.WorkspaceID, App: st.AppID}}})
+		e := &brokerv1.EnrolStore{Workspace: st.WorkspaceID, App: st.AppID}
+		if st.Follows != nil {
+			e.After = *st.Follows
+		}
+		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: e}})
 	case brokerpools.StoreRemoving:
 		delete(l.words, st.WorkspaceID) // what the store still answers to it doesn't count
 		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: refOf(st)}}})

@@ -410,6 +410,44 @@ read. The review and pins above are what the broker checks on every call; it kee
 Numbers in a tool's arguments go out as written, and an integer beyond 2^53 is refused (`invalid_input`, send it as a
 string), because the arguments hash is RFC 8785.
 
+### Operations through a tool
+
+A service may offer something only through its MCP server, or ask agents to come that way. An operation of kelso's own can
+then be carried out by a tool. Agents see the operation as any other, with kelso's name, input, answer and preview; it is
+not a tool of the server they call, and no owner pins it.
+
+In the manifest the operation's route names the tool in place of a method and a path:
+
+```yaml
+routes:
+  - tool:
+      name: files/search                       # <server id>/<tool>
+      returns: { "files[*].id": string }       # the fields of the answer the operation reads
+      hints: { readOnlyHint: true }            # the server's marks that have to stay as they are
+```
+
+- **The class is the operation's**, never the server's marks. The grant names the operation (`op` in the mcp action), and the
+  broker finds the operation in its own manifest: the tool has to be one of its routes, and the grant's class no weaker than
+  the operation's. The connection's `ops` and `access` bound the call; its `mcp` tier doesn't, since that is for the server's
+  tools as such. The receipt names the operation, and the call draws from its rate group. Whether the credential may be used is
+  asked with the operation's scopes for each request of the session, its first included.
+- **What the operation needs is checked before each call**, against the definition the server lists at that moment: the tool
+  is there once, it declares every argument kelso is about to send with that type, nested ones too, it requires no other, its
+  output schema has
+  each field of `returns`, and its marks are those of `hints`. A read stops too when the tool is marked as one that changes
+  something. A new description, a new optional argument or a new field stops nothing: a pin would, and an owner could do
+  nothing about it.
+- **A tool that no longer fits isn't called.** The call ends as `definition_changed` and says what is missing, in the
+  manifest's words, never the server's. It works again once the connector is updated.
+- **A failed tool may have done a part of its work.** Nothing in the answer says so. A write that may happen once at most
+  (`at_most_once`) then ends as `unknown_outcome`, unless the operation knows that nothing was done. A call the server refused
+  before it ran the tool is `invalid_input`.
+- **A question from the service** ends the call as `source_forbidden`; nothing was changed.
+- **An approval binds the tool's arguments** as it binds a JSON body.
+
+One operation can have routes of both kinds. An operation with a tool route can't yet be a
+[declared read](09-connectors.md#declared-reads) of another, carry a file or be a watch's poll.
+
 ### MCP servers with and without sessions
 
 The broker speaks the MCP versions 2025-03-26 to 2025-11-25, which open a session, and 2026-07-28, which has none. It finds

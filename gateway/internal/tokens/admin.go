@@ -173,13 +173,18 @@ func (s *Service) ListFamilies(ctx context.Context, p core.Principal, pg core.To
 	return out, next, nil
 }
 
+// stopAs is asCaller for whatever ends an access, run again after a deadlock.
+func (s *Service) stopAs(ctx context.Context, p core.Principal, fn func(q *store.Queries, c *caller) error) error {
+	return store.AgainAfterDeadlock(func() error { return s.asCaller(ctx, p, fn) })
+}
+
 // RevokeFamilyAs implements core.TokenAdmin.
 func (s *Service) RevokeFamilyAs(ctx context.Context, p core.Principal, fam core.FamilyID) error {
 	if ids.Check(ids.PrefixFamily, string(fam)) != nil {
 		return errNotFound("family")
 	}
 	var revoked []string
-	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+	err := s.stopAs(ctx, p, func(q *store.Queries, c *caller) error {
 		f, err := q.GetTokenFamily(ctx, string(p.Workspace), string(fam))
 		if err != nil {
 			if store.IsNotFound(err) {
@@ -296,7 +301,7 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
 		return errNotFound("agent")
 	}
-	return s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
+	return s.stopAs(ctx, p, func(q *store.Queries, c *caller) error {
 		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 		if err != nil {
 			if store.IsNotFound(err) {

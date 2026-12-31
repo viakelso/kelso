@@ -82,17 +82,17 @@ func (s *State) CaughtUp() error {
 // destroy carries out "destroy up to a generation" (37 Destroying a credential). A nil error confirms it. After any other
 // answer the sign-ins are retired as far as the store could write that, and the order has to come again. The account pin
 // and the connection stay. A connection or slot that the store doesn't know has nothing left to destroy; its number is
-// never given again.
-func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) error {
+// never given again. newer is the number of a newer sign-in that the slot holds, which this order doesn't reach, 0 for none.
+func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) (newer uint64, err error) {
 	if !s.st.TakesOrders() {
-		return refuse(grant.RefusalLocalOnly, "")
+		return 0, refuse(grant.RefusalLocalOnly, "")
 	}
 	if !brokerlocal.ValidConnectionID(con) || !brokerlocal.ValidSlot(slot) {
-		return refuse(grant.RefusalRequestMismatch, "connection or slot")
+		return 0, refuse(grant.RefusalRequestMismatch, "connection or slot")
 	}
 	var order uint64
 	s.mu.Lock()
-	err := s.update(func(tx *store.Tx) error {
+	err = s.update(func(tx *store.Tx) error {
 		rec, ok, err := tx.Record(con)
 		if err != nil {
 			return err
@@ -104,6 +104,9 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 		had, hadOne, err := tx.CredentialMeta(con, slot)
 		if err != nil {
 			return err
+		}
+		if newer = 0; hadOne && had.Generation > upTo {
+			newer = had.Generation
 		}
 		before, err := tx.Retired(con, slot, upTo)
 		if err != nil {
@@ -119,7 +122,7 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 		if err := s.dropCopies(tx, con); err != nil {
 			return err
 		}
-		if before == after && (!hadOne || had.Generation > upTo) {
+		if before == after && (!hadOne || newer > 0) {
 			return nil // repeated: the log says once what went, and the receipts name every order
 		}
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: con,
@@ -128,14 +131,14 @@ func (s *State) destroy(ctx context.Context, con, slot string, upTo uint64) erro
 	s.mu.Unlock()
 	switch {
 	case Code(err) != "":
-		return err
+		return 0, err
 	case errors.Is(err, store.ErrInvalid):
-		return refuse(grant.RefusalRequestMismatch, "generation")
+		return 0, refuse(grant.RefusalRequestMismatch, "generation")
 	case err != nil:
-		return refuse(grant.RefusalStoreUnavailable, "")
+		return 0, refuse(grant.RefusalStoreUnavailable, "")
 	}
 	if err := s.st.ReplaceKey(ctx, order); err != nil {
-		return refuse(grant.RefusalStoreUnavailable, "")
+		return 0, refuse(grant.RefusalStoreUnavailable, "")
 	}
-	return nil
+	return newer, nil
 }

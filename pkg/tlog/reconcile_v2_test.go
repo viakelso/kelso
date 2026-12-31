@@ -117,6 +117,7 @@ func TestEntryOp(t *testing.T) {
 		{"call.completed", "", "mcp", "mcp"},
 		{"connection.credential_put", "", "", "put"},
 		{"connection.credential_rotate", "", "", "rotate"},
+		{"connection.credential_destroy", "", "", "destroy"},
 		{"connection.checked", "", "", "check"},
 		{"connection.oauth_begun", "", "", "oauth.begin"},
 		{"connection.oauth_completed", "", "", "oauth.complete"},

@@ -42,7 +42,7 @@ func newRegister(t *testing.T) (*Register, string) {
 
 func reserve(t *testing.T, r *Register, ws, app string) Entry {
 	t.Helper()
-	e, err := r.Reserve(ws, app)
+	e, err := r.Reserve(ws, app, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestReserveRefusesWhatTheHostDidNotAllow(t *testing.T) {
 		"no workspace":                  {"", app1, ErrInvalid},
 		"upper case":                    {strings.ToUpper(wsB), app1, ErrInvalid},
 	} {
-		if _, err := r.Reserve(tc.ws, tc.app); !errors.Is(err, tc.want) {
+		if _, err := r.Reserve(tc.ws, tc.app, ""); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
@@ -134,7 +134,7 @@ func TestReserveRefusesWhatTheHostDidNotAllow(t *testing.T) {
 	if err := r.AllowApp(app1, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Reserve(wsC, app1); !errors.Is(err, ErrNotAllowed) {
+	if _, err := r.Reserve(wsC, app1, ""); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("%v, want ErrNotAllowed", err)
 	}
 	reserve(t, r, wsA, app1)
@@ -147,7 +147,7 @@ func TestReserveKeepsTheLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	reserve(t, r, wsA, app1)
-	if _, err := r.Reserve(wsB, app1); !errors.Is(err, ErrFull) {
+	if _, err := r.Reserve(wsB, app1, ""); !errors.Is(err, ErrFull) {
 		t.Fatalf("a second one under way: %v, want ErrFull", err)
 	}
 	bind := func(ws string) {
@@ -158,17 +158,17 @@ func TestReserveKeepsTheLimits(t *testing.T) {
 	}
 	bind(wsA)
 	r.free = func() (uint64, error) { return 109, nil }
-	if _, err := r.Reserve(wsB, app1); !errors.Is(err, ErrFull) {
+	if _, err := r.Reserve(wsB, app1, ""); !errors.Is(err, ErrFull) {
 		t.Fatalf("no room on the disk: %v, want ErrFull", err)
 	}
 	r.free = func() (uint64, error) { return 0, errors.New("statfs") }
-	if _, err := r.Reserve(wsB, app1); err == nil {
+	if _, err := r.Reserve(wsB, app1, ""); err == nil {
 		t.Fatal("a disk that can't be measured passes for an empty one")
 	}
 	r.free = func() (uint64, error) { return 110, nil }
 	reserve(t, r, wsB, app1)
 	bind(wsB)
-	if _, err := r.Reserve(wsC, app1); !errors.Is(err, ErrFull) {
+	if _, err := r.Reserve(wsC, app1, ""); !errors.Is(err, ErrFull) {
 		t.Fatalf("a third store: %v, want ErrFull", err)
 	}
 	if err := errors.Join(r.Removing(wsA), r.Removed(wsA)); err != nil {
@@ -189,7 +189,7 @@ func TestRemovedStays(t *testing.T) {
 	}
 	late := func(when string) {
 		t.Helper()
-		if _, err := r.Reserve(wsA, app1); !errors.Is(err, ErrRemoved) {
+		if _, err := r.Reserve(wsA, app1, ""); !errors.Is(err, ErrRemoved) {
 			t.Errorf("%s: reserve: %v, want ErrRemoved", when, err)
 		}
 		if err := r.Bind(wsA); !errors.Is(err, ErrRemoved) {
@@ -241,5 +241,59 @@ func TestDropFreesOnlyAnUnboundPlace(t *testing.T) {
 	}
 	if err := r.Bind(wsB); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("bind without an enrolment: %v, want ErrNotFound", err)
+	}
+}
+
+// Only who heard that the old store is gone gets the workspace another one, and the old one never takes its place again.
+func TestTheNextStoreFollowsTheRemovedOne(t *testing.T) {
+	r, dir := newRegister(t)
+	first := reserve(t, r, wsA, app1)
+	if err := errors.Join(r.SetBroker(wsA, "brk_one"), r.Bind(wsA)); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ = r.Get(wsA)
+	refused := func(when, app, after string, want error) {
+		t.Helper()
+		if _, err := r.Reserve(wsA, app, after); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+	}
+	refused("a store that is here", app1, first.ID, ErrConflict)
+	if err := r.Removing(wsA); err != nil {
+		t.Fatal(err)
+	}
+	refused("one that is going", app1, first.ID, ErrRemoved)
+	if err := r.Removed(wsA); err != nil {
+		t.Fatal(err)
+	}
+	refused("without its name", app1, "", ErrRemoved)
+	refused("another app", app2, first.ID, ErrConflict)
+	second, err := r.Reserve(wsA, app1, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID || second.KeySpace == first.KeySpace || second.Broker != "" || second.State != Reserved {
+		t.Fatalf("the next store %+v has something of %+v", second, first)
+	}
+	if again, err := r.Reserve(wsA, app1, first.ID); err != nil || again != second {
+		t.Fatalf("asked again: %+v %v", again, err)
+	}
+	_ = r.Close()
+	if r, err = open(t, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	r.free = func() (uint64, error) { return 1 << 40, nil }
+	if former, err := r.Former(wsA); err != nil || len(former) != 1 || former[0].KeySpace != first.KeySpace {
+		t.Fatalf("the register forgot the first store: %+v %v", former, err)
+	}
+	if err := r.Adopt(first); !errors.Is(err, ErrRemoved) {
+		t.Errorf("the first store's folder is taken in again: %v", err)
+	}
+	if err := r.Drop(wsA); err != nil {
+		t.Fatal(err)
+	}
+	refused("after the next one was dropped", app1, "", ErrRemoved)
+	if _, err := r.Reserve(wsA, app1, first.ID); err != nil {
+		t.Errorf("after the next one was dropped: %v", err)
 	}
 }

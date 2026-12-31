@@ -533,6 +533,9 @@ func (set *toolSet) fingerprint() string {
 // process. A panic is logged by its type and stack, never its value, which may hold arguments.
 func (sess *session) guard(name string, scopes []string, h mcp.ToolHandler) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {
+		if callTool(name) {
+			ctx = context.WithValue(ctx, handedKey{}, new(bool))
+		}
 		defer func() {
 			if r := recover(); r != nil {
 				sess.s.cfg.Log.ErrorContext(ctx, "mcp tool handler panic", "tool", name,

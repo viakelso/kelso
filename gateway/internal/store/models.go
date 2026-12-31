@@ -326,7 +326,7 @@ type BrokerGroup struct {
 type BrokerJoinToken struct {
 	WorkspaceID     string
 	ID              string
-	GroupID         string
+	GroupID         *string
 	SecretHash      []byte
 	TrustBundleHash []byte
 	CreatedBy       string
@@ -334,6 +334,12 @@ type BrokerJoinToken struct {
 	UsedAt          *time.Time
 	UsedByBrokerID  *string
 	CreatedAt       time.Time
+	Kind            string
+	HostName        *string
+	HostScope       *string
+	HostOwner       *string
+	LocalMachine    *string
+	LocalKey        *string
 }
 
 type BrokerKeyset struct {
@@ -384,13 +390,27 @@ type BrokerSession struct {
 }
 
 type BrowserHost struct {
-	WorkspaceID  string
-	ID           string
-	Name         string
-	Status       string
-	EventsStored int64
-	Connection   int64
-	CreatedAt    time.Time
+	WorkspaceID    string
+	ID             string
+	Name           string
+	Status         string
+	EventsStored   int64
+	Connection     int64
+	CreatedAt      time.Time
+	KeyID          *string
+	IdentityPub    []byte
+	Scope          string
+	OwnerUserID    *string
+	JoinTokenID    *string
+	JoinGid        []byte
+	Sas            string
+	Version        string
+	RegisteredFrom string
+	CertNotAfter   *time.Time
+	ApprovedBy     *string
+	ApprovedAt     *time.Time
+	WithdrawnBy    *string
+	WithdrawnAt    *time.Time
 }
 
 type BrowserProfile struct {
@@ -690,11 +710,14 @@ type CredentialLocator struct {
 }
 
 type CredentialOrder struct {
-	WorkspaceID  string
-	ConnectionID string
-	Slot         string
-	UpTo         int64
-	ChangedAt    time.Time
+	WorkspaceID    string
+	ConnectionID   string
+	Slot           string
+	UpTo           int64
+	ChangedAt      time.Time
+	Ordered        int64
+	ConfirmedEpoch *int64
+	ConfirmedAt    *time.Time
 }
 
 type CredentialsSealed struct {
@@ -829,6 +852,16 @@ type FileStageChunk struct {
 	Last        bool
 }
 
+type FormerPoolStore struct {
+	EnrolmentID string
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	BrokerID    string
+	State       string
+	ReplacedAt  time.Time
+}
+
 type GatewayInstance struct {
 	WorkspaceID  string
 	Instance     string
@@ -940,6 +973,13 @@ type KeyRewrapJob struct {
 	RewrappedAt     *time.Time
 	RetireAfter     *time.Time
 	RetiredAt       *time.Time
+}
+
+type KeyRole struct {
+	KeyID     string
+	Role      string
+	RecordID  string
+	CreatedAt time.Time
 }
 
 type ManagedWorkspace struct {
@@ -1185,6 +1225,7 @@ type PoolStore struct {
 	SealingPub  []byte
 	CreatedAt   time.Time
 	ChangedAt   time.Time
+	Follows     *string
 }
 
 type ReadTaint struct {
@@ -1259,6 +1300,22 @@ type SetupMode struct {
 	ExpiresAt      time.Time
 	EndedAt        *time.Time
 	EndReason      *string
+}
+
+type SignInPlace struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	After        int64
+}
+
+type SignInsUnderWay struct {
+	WorkspaceID  string
+	ID           string
+	ConnectionID string
+	Slot         string
+	Ordered      int64
+	BegunAt      time.Time
 }
 
 type Source struct {

@@ -253,6 +253,12 @@ func (r *Records) Register(ctx context.Context, m Registration, now time.Time) (
 			status = p.Status
 			return nil
 		}
+		// A key that is a browser host's, now or before, never becomes a pool's (store.KeyClaim).
+		if c, err := store.ClaimKeyIn(ctx, q, string(m.ID), store.KeyBroker, string(m.ID), now); err != nil {
+			return err
+		} else if c.Role != store.KeyBroker {
+			return ErrRefused
+		}
 		others, err := q.PoolLock(ctx, string(m.ID)) // it joined with another token
 		if err != nil {
 			return err
@@ -353,15 +359,16 @@ func (r *Records) Holds(ctx context.Context, wsp core.WorkspaceID, broker core.B
 	return a.Epoch, true, nil
 }
 
-// Want asks a pool for the store of a workspace that has none. app is what the workspace's own side names as the app that runs it,
-// or empty.
-func (r *Records) Want(ctx context.Context, wsp core.WorkspaceID, pool core.BrokerID, app string, now time.Time) error {
-	return internalUnless(r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
-		st, err := q.GetManagedStanding(ctx, string(wsp))
+// Want asks a pool for the workspace's store, and returns what there is of it then. app is what the workspace's own side names as
+// the app that runs it, or empty. The first store stays the workspace's until nothing is left of it, or its pool is revoked. Then
+// this asks for another one, and the old one stays out for good.
+func (r *Records) Want(ctx context.Context, wsp core.WorkspaceID, pool core.BrokerID, app string, now time.Time) (st Store, err error) {
+	err = internalUnless(r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		managed, err := q.GetManagedStanding(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
-		if st.AppID != app {
+		if managed.AppID != app {
 			return core.CheckUnavailable(errors.New("brokerpools: the two sides name different apps"))
 		}
 		pools, err := q.PoolGet(ctx, string(pool))
@@ -371,18 +378,69 @@ func (r *Records) Want(ctx context.Context, wsp core.WorkspaceID, pool core.Brok
 		if len(pools) != 1 || pools[0].Status != Active {
 			return kelso.New(problem.NotFound, "an active broker pool")
 		}
-		if err := q.PoolStoreWant(ctx, string(wsp), string(pool), app, now); err != nil {
-			return err
-		}
-		have, err := q.PoolStoreGet(ctx, string(wsp))
+		have, err := q.PoolStoreLock(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
-		if len(have) != 1 || have[0].PoolID != string(pool) || have[0].State == StoreRemoving || have[0].State == StoreRemoved {
-			return kelso.New(problem.Conflict, "the workspace's store is another pool's, or was removed")
+		if len(have) == 1 {
+			if next, err := replaceable(ctx, q, have[0], app); err != nil {
+				return err
+			} else if next {
+				if err := q.PoolStoreKeepFormer(ctx, now, string(wsp)); err != nil {
+					return err
+				}
+				if err := q.PoolStoreForget(ctx, string(wsp)); err != nil {
+					return err
+				}
+			}
 		}
+		if err := q.PoolStoreWant(ctx, string(wsp), string(pool), app, now); err != nil {
+			return err
+		}
+		if have, err = q.PoolStoreGet(ctx, string(wsp)); err != nil {
+			return err
+		}
+		if len(have) != 1 || have[0].PoolID != string(pool) {
+			return kelso.New(problem.Conflict, "another pool holds the workspace's store")
+		}
+		st = have[0]
 		return nil
 	}))
+	return st, err
+}
+
+// replaceable reports whether the workspace may get another store in place of st.
+func replaceable(ctx context.Context, q *identitydb.Queries, st Store, app string) (bool, error) {
+	pools, err := q.PoolGet(ctx, st.PoolID)
+	if err != nil {
+		return false, err
+	}
+	switch revoked := len(pools) == 1 && pools[0].Status == Revoked; {
+	case !revoked && st.State == StoreRemoving:
+		return false, kelso.New(problem.Conflict, "the workspace's store is still being removed")
+	case !revoked && st.State != StoreRemoved:
+		return false, nil
+	case st.AppID != app:
+		return false, kelso.New(problem.Conflict, "the workspace's store was another app's")
+	}
+	return true, nil
+}
+
+// Former is a store that the workspace had before its present one.
+type Former = identitydb.FormerPoolStore
+
+// Former returns the store of this enrolment if it was the workspace's before its present one, else nil.
+func (r *Records) Former(ctx context.Context, wsp core.WorkspaceID, enrolment string) (*Former, error) {
+	f, err := one(ctx, r, wsp, func(q *identitydb.Queries) ([]Former, error) { return q.FormerPoolStore(ctx, enrolment, "") })
+	if err != nil || f == nil || f.WorkspaceID != string(wsp) {
+		return nil, err
+	}
+	return f, nil
+}
+
+// FormerGone notes that nothing is left of a former store.
+func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment) })
 }
 
 // Offer is what a pool offers as a workspace's store.
@@ -412,6 +470,11 @@ func (r *Records) Bind(ctx context.Context, o Offer, now time.Time, accept func(
 			return err
 		} else if len(pools) > 0 {
 			return ErrTaken // a pool's key is no store's
+		}
+		if former, err := q.FormerPoolStore(ctx, o.Enrolment, string(o.Broker)); err != nil {
+			return err
+		} else if len(former) > 0 {
+			return ErrTaken
 		}
 		if err := q.PoolStoreBind(ctx, identitydb.PoolStoreBindParams{WorkspaceID: string(o.Workspace), EnrolmentID: o.Enrolment,
 			BrokerID: string(o.Broker), SealingPub: o.SealingPub, Now: now}); err != nil {

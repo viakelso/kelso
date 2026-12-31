@@ -174,6 +174,7 @@ func (sess *session) callVendorTool(ctx context.Context, req *mcp.CallToolReques
 	if strings.TrimSpace(a.Connection) == "" {
 		return sess.errorResult(ctx, kelso.New(problem.InvalidInput, "connection: name the account"))
 	}
+	handOver(ctx)
 	resp, err := vc.CallMCP(ctx, pipeline.MCPCallRequest{Principal: sess.p, Connection: a.Connection, Tool: a.Tool,
 		Arguments: a.Arguments, DryRun: dryRun(req)})
 	if err != nil {

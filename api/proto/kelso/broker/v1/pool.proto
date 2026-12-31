@@ -83,11 +83,15 @@ message StoreRef {
 // Enrolling
 // ---------------------------------------------------------------------------------------------------------------
 
-// EnrolStore asks for a workspace's store. It can be repeated: the pool answers with the offer it made before.
+// EnrolStore asks for a workspace's store. It can be repeated: the pool answers with the offer it made before. For a workspace
+// whose store it removed it answers StoreRemoved, unless the gateway names that one in after.
 message EnrolStore {
   string workspace = 1;
   // The managing app, "app_…". Empty: an ordinary workspace, which the pool refuses unless its host allows them.
   string app = 2;
+  // The enrolment that the workspace had at this pool before, once the pool said that it is removed. Then the pool makes another
+  // one. So a gateway from an old copy, which doesn't know of the removal, gets none.
+  string after = 3;
 }
 
 // StoreOffer is the pool's answer. The gateway keeps the first one for a workspace. The same one again gets the same

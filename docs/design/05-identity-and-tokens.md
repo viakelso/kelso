@@ -780,6 +780,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.
+- **A stop holds against any change at the same time.** Whatever stops an access or changes its end locks the access first, and
+  then what hangs on it. If the database still ends a stop in favour of something else, the stop is tried again.
 - **The stored limits hold, for all gateways.** A gateway that starts with another value than the one last asked for
   stores it as the new wish and says so in its log. Each use is recorded under the stored limits, read in the same
   transaction, so two gateways can't judge one access differently.

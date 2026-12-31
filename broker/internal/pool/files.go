@@ -58,11 +58,12 @@ func (n enrolmentNote) entry() Entry {
 	return Entry{V: 1, Workspace: n.Workspace, ID: n.ID, App: n.App, Ordinary: n.App == "", Broker: n.Broker, KeySpace: n.KeySpace}
 }
 
-// bindingNote is what the gateway fixed with its first binding.
+// bindingNote is what the gateway fixed with its first binding. Only the host has the trust bundle replaced (RepinKeys).
 type bindingNote struct {
 	V           int    `json:"v"`
 	Group       string `json:"group"`
 	TrustBundle []byte `json:"trust_bundle"`
+	Repin       bool   `json:"repin,omitempty"` // the store hasn't taken the bundle over yet
 }
 
 func (p *Pool) folder(workspace string) string {
@@ -220,11 +221,12 @@ func (p *Pool) fill(f *files, dir string, b bindingNote, der []byte) error {
 	if err != nil {
 		return err
 	}
-	f.group, f.bundle, f.certs = b.Group, b.TrustBundle, certs
+	f.group, f.bundle, f.repin, f.certs = b.Group, b.TrustBundle, b.Repin, certs.ForStore()
 	return nil
 }
 
-// takeBinding checks and stores a binding, and makes the store with the first one. What the first one fixed stays.
+// takeBinding checks and stores a binding, and makes the store with the first one. What the first one fixed stays, but for the trust
+// bundle if the host asked for the gateway's present one: the store is closed then, and opens with it.
 func (p *Pool) takeBinding(t *member, m *brokerv1.StoreBinding) error {
 	if !poolwire.ValidBinding(m.GetCertificate(), m.GetTrustBundle(), m.GetGroupConfig()) {
 		return errBinding
@@ -241,6 +243,20 @@ func (p *Pool) takeBinding(t *member, m *brokerv1.StoreBinding) error {
 	dir := p.folder(t.workspace)
 	if _, err := f.id.TLSCertificate(m.GetCertificate()); err != nil {
 		return fmt.Errorf("%w: %w", errBinding, err)
+	}
+	var repin bool
+	p.set(t, func() { repin = t.repin })
+	if repin && p.read(t).State == Bound {
+		b := bindingNote{V: 1, Group: f.group, TrustBundle: m.GetTrustBundle(), Repin: true}
+		if err := errors.Join(p.fill(&files{id: f.id}, dir, b, m.GetCertificate()), p.namesGateway(b)); err != nil {
+			return fmt.Errorf("%w: %w", errBinding, err)
+		}
+		p.halt(t) // what runs still has the old keys, and may write its certificate
+		if err := errors.Join(writeDurable(filepath.Join(dir, certFile), m.GetCertificate()), writeJSON(filepath.Join(dir, bindingFile), b)); err != nil {
+			return err
+		}
+		p.set(t, func() { t.repin = false })
+		return nil
 	}
 	if f.certs != nil {
 		if err := f.certs.Accept(m.GetCertificate()); err != nil && p.read(t).State == Bound {

@@ -704,6 +704,8 @@ type Route struct {
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`
+	// Tool (tool_route.go) makes the route a tool of one of the connector's MCP servers instead of an HTTP request.
+	Tool *ToolRoute `json:"tool,omitempty"`
 }
 
 // ContentMap is the field map of an op's projected output for the content pipeline (10 Field maps). Paths use the
@@ -804,12 +806,15 @@ type ConfMap struct {
 
 // ItemMap groups fields of one message so item classes (auth_mail) can act on the whole item.
 type ItemMap struct {
-	Path    string            `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
-	Sender  string            `json:"sender,omitempty"`  // relative path of the sender address
-	Subject string            `json:"subject,omitempty"` // relative path of the subject
-	Headers string            `json:"headers,omitempty"` // relative path of a [{name, value}] header list
-	Keep    []string          `json:"keep,omitempty"`    // relative paths kept when the item is dropped (from, date, labels)
-	Fields  map[string]string `json:"fields,omitempty"`  // other named relative paths (snippet, body, links)
+	Path    string `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
+	Sender  string `json:"sender,omitempty"`  // relative path of the sender address
+	Subject string `json:"subject,omitempty"` // relative path of the subject
+	Headers string `json:"headers,omitempty"` // relative path of a [{name, value}] header list
+	// NoHeaders is the relative path of a boolean that is false when the message was read with its headers. With anything
+	// else there a message with a code or a password reset counts as an automated one.
+	NoHeaders string            `json:"no_headers,omitempty"`
+	Keep      []string          `json:"keep,omitempty"`   // relative paths kept when the item is dropped (from, date, labels)
+	Fields    map[string]string `json:"fields,omitempty"` // other named relative paths (snippet, body, links)
 }
 
 // AnswersWith says that a write's answer shows the item the read op Op shows. The write isn't decided as that read. When

@@ -403,6 +403,10 @@ caller is told `unknown_outcome`: its `refusal` names the step that failed (`ste
 When the broker refused or failed the call's last request after an earlier write was answered, `refusal` also has the
 broker's code (`broker`), and the result's `last` is that grant's outcome, for an HTTP call too.
 
+When a limit refused the call, its `refusal` names the deciding rule (`rule`) and the place whose limit it is (`layer`),
+as the caller's `decided_by` does ([13](13-public-api-and-integrations.md#errors)). Where the caller isn't told the place,
+the entry leaves it out too, because the caller may read their own entries. Both are content.
+
 An entry's `receipt` is the receipt of its last grant (`grant`), and `receipts` lists every receipt the gateway
 received for the call, in grant order; a grant whose answer never came back (a timeout, a dropped tunnel) has none.
 An earlier grant (a page of a multi-page call, a retry) whose broker receipt is in `receipts` is logged: it is
@@ -445,7 +449,7 @@ connection. The entry's op is its `op` member (`http.raw` and `graphql.raw` read
 also has `class`, its whole classification (by, kind, risk, effects, flow, the op or pattern id, and the candidate
 ops of a route several share), and `http` or `graphql`, the request's method and path or type, roots and operation
 name); an admin entry of a credential action names it by its event (`connection.credential_put` is `put`,
-`connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
+`connection.credential_destroy` is `destroy`, `connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
 `oauth.complete`); the connection is its `connection` member. Later versions name both too; `v: 1` receipts from older
 brokers still verify and reconcile, without this check, and the report counts them (`receipts_v1`).
 

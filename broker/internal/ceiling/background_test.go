@@ -225,8 +225,8 @@ func TestBackgroundComesAfterEveryWaitingCall(t *testing.T) {
 	}
 }
 
-// A refused poll keeps the only slot free for as long before its time as the last background request took. One that its
-// rate group refused never ran and doesn't count.
+// A refused poll keeps the only slot free for as long before its time as the longest background request of late took. One
+// that its rate group refused never ran and doesn't count.
 func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
 	clock := testkit.NewClock(t0)
 	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
@@ -263,6 +263,68 @@ func TestBackgroundEndsBeforeAWaitingPollIsDue(t *testing.T) {
 	}
 	release()
 	back()
+}
+
+// A slow background request among many fast ones still says how long the next may take, for ten minutes.
+func TestBackgroundRemembersTheSlowOne(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	read := func(d time.Duration) {
+		t.Helper()
+		release, _, err := l.AcquireBackground("a", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(d)
+		release()
+	}
+	// room reports whether a background request may begin at a time before a refused poll is due.
+	room := func(before time.Duration) bool {
+		l.PollDue("a", "src", clock.Now().Add(before))
+		defer l.PollDue("a", "src", time.Time{})
+		release, refund, err := l.AcquireBackground("a", r)
+		if err != nil {
+			return false
+		}
+		refund()
+		release()
+		return true
+	}
+	read(20 * time.Second)
+	for range 500 {
+		read(time.Second)
+	}
+	if room(19*time.Second) || !room(21*time.Second) {
+		t.Error("the slow request is forgotten after 500 fast ones")
+	}
+	for range 101 {
+		read(time.Second)
+	}
+	if !room(6 * time.Second) {
+		t.Error("the slow request still counts after ten minutes")
+	}
+}
+
+// After a very long background request there is always a poll due before another such one would end. The others get through
+// again after ten minutes, although none has ended since.
+func TestBackgroundRunsAgainAfterAVeryLongOne(t *testing.T) {
+	clock := testkit.NewClock(t0)
+	l, r := ceiling.NewLimiter(clock.Now, 32), brokerlocal.Rate{RPS: 10, Burst: 20, Concurrency: 1}
+	release, _, err := l.AcquireBackground("a", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	release()
+	for waited := time.Duration(0); waited <= 11*time.Minute; waited += 30 * time.Second {
+		l.PollDue("a", "src", clock.Now().Add(time.Minute))
+		if _, _, err := l.AcquireBackground("a", r); (err == nil) != (waited > 10*time.Minute) {
+			t.Fatalf("after %s: %v", waited, err)
+		} else if err == nil {
+			return
+		}
+		clock.Advance(30 * time.Second)
+	}
 }
 
 // Calls that overlap every few seconds leave background work the time between them: a call refused several times waits once,
@@ -413,4 +475,84 @@ func TestSharedBudgetCountsTheCost(t *testing.T) {
 		wants(t, g, m, "con_a", t0, 0)
 		wants(t, g, m, "con_b", t0, 2*time.Second)
 	})
+}
+
+// Background work leaves calls and polls their reserve only if it takes its whole cost, from its connection's budget and
+// from a shared one, and asks for room for all of it.
+func TestBackgroundTakesItsWholeCost(t *testing.T) {
+	for name, shared := range map[string]bool{"own": false, "shared": true} {
+		t.Run(name, func(t *testing.T) {
+			g, m := ceiling.NewGroups(), groupManifest()
+			other := "con_a"
+			if shared {
+				other = "con_b"
+				g.Share("con_a", "app")
+				g.Share("con_b", "app")
+			}
+			if err := g.Background("con_a", m, "core", 3, t0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.CallWithin("con_a", m, "core", 3, "call", t0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if w := ceiling.RetryAfter(g.Background(other, m, "core", 1, t0)); w != 2*time.Second {
+				t.Errorf("waits %v, want 2s", w)
+			}
+		})
+	}
+	t.Run("room", func(t *testing.T) {
+		g, m := ceiling.NewGroups(), groupManifest()
+		if _, err := g.CallWithin("con_a", m, "core", 3, "call", t0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if w := ceiling.RetryAfter(g.Background("con_a", m, "core", 3, t0)); w != time.Second {
+			t.Errorf("waits %v, want 1s", w)
+		}
+	})
+}
+
+// An urgent poll that waits doesn't wait longer for a call that came after it, whatever the call costs, and doesn't run early
+// when that call is taken back.
+func TestUrgentPollIgnoresTheCostOfALaterCall(t *testing.T) {
+	for name, cancel := range map[string]bool{"the call waits": false, "the call is taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			g, m := ceiling.NewGroups(), groupManifest()
+			if _, err := g.CallWithin("con_a", m, "core", 10, "call", t0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if ok, w := g.Poll("con_a", m, "core", 2, true, t0); ok || w != 2*time.Second {
+				t.Fatal(ok, w)
+			}
+			later, err := g.CallWithin("con_a", m, "core", 4, "later", t0, time.Minute)
+			if err != nil || later.Wait != 6*time.Second {
+				t.Fatal(later.Wait, err)
+			}
+			if cancel {
+				later.Cancel()
+				if ok, _ := g.Poll("con_a", m, "core", 2, true, t0); ok {
+					t.Error("the poll ran before its requests were there")
+				}
+			} else if ok, w := g.Poll("con_a", m, "core", 2, true, t0.Add(2*time.Second)); !ok {
+				t.Errorf("the poll waits %v more", w)
+			}
+		})
+	}
+}
+
+// A call that is taken back returns to the shared budget what it took from it, not its whole cost: it may have found less.
+func TestSharedBudgetGetsBackWhatWasTaken(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	g.Share("con_a", "app")
+	g.Share("con_b", "app")
+	if _, err := g.CallWithin("con_a", m, "core", 8, "first", t0, 0); err != nil {
+		t.Fatal(err)
+	}
+	second, err := g.CallWithin("con_a", m, "core", 4, "second", t0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Cancel() // it had found 2
+	if w := ceiling.RetryAfter(g.Background("con_b", m, "core", 1, t0)); w != 4*time.Second {
+		t.Errorf("waits %v, want 4s", w)
+	}
 }

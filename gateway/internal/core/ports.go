@@ -1180,6 +1180,12 @@ type Disabled struct {
 	Deleted bool
 }
 
+// SignInStart is a sign-in, or a credential that somebody sets, before its broker has answered.
+type SignInStart struct {
+	ID      string // names it among those under way
+	Ordered int64  // how many times its slot was ordered destroyed by then
+}
+
 // ExecRequest is one tunnel execution.
 type ExecRequest struct {
 	Workspace WorkspaceID
