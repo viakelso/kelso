@@ -742,6 +742,72 @@ func TestAFailedHandOutDeliversNothing(t *testing.T) {
 	}
 }
 
+// The last check of the access comes before the count, which may wait for its rows. A token that expires meanwhile gets
+// nothing and uses up nothing, also if the rows are free again soon after.
+func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
+	const life = 2 * time.Second
+	for name, next := range map[string]func(w *world, p core.Principal, sub core.SubscriptionID) (int, error){
+		"long poll": func(w *world, p core.Principal, sub core.SubscriptionID) (int, error) {
+			page, err := w.q.Read(w.ctx, p, sub, "", 10, 30*time.Second)
+			return len(page.Events), err
+		},
+		"stream": func(w *world, p core.Principal, sub core.SubscriptionID) (int, error) {
+			s, err := w.q.Stream(w.ctx, p, sub, "", false)
+			if err != nil {
+				return 0, err
+			}
+			defer func() { _ = s.Close() }()
+			if _, err := s.Next(w.ctx); err != nil {
+				return 0, err
+			}
+			return 1, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var w *world
+			var expires time.Time
+			prepared, freed := false, make(chan struct{})
+			w = newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Clock, cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = core.SystemClock{}, 10*time.Minute, time.Minute, 1
+				raise := cfg.Taints
+				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if prepared && p.TokenExpiresAt.Equal(expires) { // the last check before the count
+						resume := storetest.StallTable(t, w.db, "event_queue")
+						time.AfterFunc(time.Until(expires)+500*time.Millisecond, func() { resume(); close(freed) })
+						expires = time.Time{}
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			p := w.appX
+			p.TokenExpiresAt = time.Now().Add(life)
+			expires = p.TokenExpiresAt
+			if n, err := next(w, p, sub.ID); n != 0 || kelso.CodeOf(err) != problem.Unauthenticated {
+				t.Errorf("%d events, %v", n, err)
+			}
+			<-freed
+			if got := pageIDs(t, w.read(w.appX, sub.ID, "", 10)); !slices.Equal(got, fmtIDs(ev)) {
+				t.Fatalf("a later reader got %v", got)
+			}
+		})
+	}
+}
+
+// onRaise calls raised after a reader's session was marked with what was prepared for it.
+type onRaise struct {
+	core.TaintTracker
+	raised func()
+}
+
+func (o onRaise) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, t core.Taint) error {
+	defer o.raised()
+	return o.TaintTracker.RaiseTo(ctx, wsp, s, t)
+}
+
 // lateSource is a DeliveryPolicy whose answer about one source always comes too late.
 type lateSource struct {
 	denyPolicy

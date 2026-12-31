@@ -1254,8 +1254,9 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   acks (`kelso events list`, `kelso events tail` without `--ack`), so peeking often enough at an event its consumer
   doesn't ack moves it to the dead letters sooner. It counts at the moment the event goes out: for a request after the
   last check of its access, for a stream one event at a time. What was only read from the queue uses up none, however the
-  request or stream ends, and an event whose delivery can't be counted doesn't go out. What went out to a client that is
-  gone by then has used up one. An event never goes out more often than the limit, also with several readers. A peek
+  request or stream ends, and an event whose delivery can't be counted doesn't go out. That holds for a token that expires
+  before the count is done, too. A delivery is an attempt that was committed: what went out to a client that is gone by then
+  has used up one, and so can a gateway that dies between counting and sending. An event never goes out more often than the limit, also with several readers. A peek
   reads by long-poll, never by stream (below), and stops after a few events (`--count`).
 
 ### Server-sent events

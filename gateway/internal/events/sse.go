@@ -171,7 +171,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 // reader acked the event or got its last delivery, so the queue has to be read again.
 func (e *eventStream) first(ctx context.Context) (d core.Delivery, ok bool, err error) {
 	it := e.buf[0]
-	out, err := e.s.handOut(ctx, e.rd.p.Workspace, e.id, []item{it}, e.epoch, e.bufAt)
+	out, err := e.s.handOut(ctx, e.rd.p.Workspace, e.id, []item{it}, e.epoch, e.bufAt, e.rd)
 	if err != nil {
 		return core.Delivery{}, false, err
 	}
