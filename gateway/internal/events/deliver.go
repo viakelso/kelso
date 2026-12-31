@@ -208,19 +208,21 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 }
 
 // handOut counts the delivery of items just before they go out, and returns those that may. Nothing goes out if that fails. It
-// has no longer than AccessTimeout, and not past the time for which what was prepared since begun is good. For a reader that is
-// asked for its access again (rd) it ends with the token too, since that check came before the wait for the rows.
+// has no longer than AccessTimeout, and not past the time for which what was prepared since begun is good: then it ends with
+// errOutdated, and the events are to be prepared again. For a reader that is asked for its access again (rd) it ends with the
+// token too, since that check came before the wait for the rows.
 func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.SubscriptionID, items []item, epoch int64,
 	begun time.Time, rd *reader) ([]item, error) {
 	pos := make([]int64, len(items))
 	for i, it := range items {
 		pos[i] = int64(it.pos) //nolint:gosec // CHECK >= 1
 	}
-	most := s.cfg.AccessTimeout
+	most, late := s.cfg.AccessTimeout, error(kelso.New(problem.Transient, ""))
 	if !begun.IsZero() {
-		most = min(most, s.cfg.Recheck-time.Since(begun))
+		if left := s.cfg.Recheck - time.Since(begun); left < most {
+			most, late = left, errOutdated
+		}
 	}
-	late := kelso.New(problem.Transient, "")
 	if rd != nil && !rd.p.TokenExpiresAt.IsZero() {
 		if left := rd.p.TokenExpiresAt.Sub(s.now()); left < most {
 			most, late = left, kelso.New(problem.Unauthenticated, "expired")
@@ -503,6 +505,15 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			}
 			old = old || s.outdated(from.begun)
 		}
+		if !old && len(items) > 0 {
+			items, err = s.handOut(ctx, wsp, id, items, 0, from.begun, rd)
+			switch old = errors.Is(err, errOutdated); {
+			case err != nil && !old:
+				return core.EventPage{}, err
+			case !old && len(items) == 0: // other readers got or acked them all meanwhile
+				continue
+			}
+		}
 		left := time.Until(deadline)
 		if old {
 			if left > 0 || !few {
@@ -510,14 +521,6 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 				continue
 			}
 			items, more = nil, true
-		}
-		if len(items) > 0 {
-			if items, err = s.handOut(ctx, wsp, id, items, 0, from.begun, rd); err != nil {
-				return core.EventPage{}, err
-			}
-			if len(items) == 0 { // other readers got or acked them all meanwhile
-				continue
-			}
 		}
 		if len(items) > 0 || left <= 0 {
 			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more}
