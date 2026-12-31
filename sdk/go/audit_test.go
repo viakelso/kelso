@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +96,23 @@ func TestParseApprovalEvidence(t *testing.T) {
 		if _, err := ParseApprovalEvidence([]byte(bad), "wsp_x"); !errors.Is(err, ErrAuditResponse) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The largest page of the largest entries is read: a check of the log would stop at one that is refused.
+func TestAuditEntriesReadsTheLargestPage(t *testing.T) {
+	raw, body := entryJSON(t)
+	large := `{"s":"` + strings.Repeat("a", tlog.MaxEntryBytes-len(`{"s":""}`)) + `"}`
+	item := strings.Replace(raw, string(body), large, 1)
+	hash := strings.SplitN(strings.SplitN(raw, `"hashes":[`, 2)[1], `]`, 2)[0]
+	item = strings.Replace(item, `"hashes":[`+hash, `"hashes":[`+strings.Repeat(hash+",", 63)+hash, 1)
+	page := `{"complete":true,"pending":0,"items":[` + strings.Repeat(item+",", MaxAuditPage-1) + item + `]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, page) }))
+	defer srv.Close()
+	c := newClient(t, &as{t: t, srv: srv}, NewMemoryTokenStore(&Tokens{Refresh: "rt-x", Access: map[string]AccessToken{ResourceAPI: {Token: "at-1", Expiry: time.Now().Add(time.Hour)}}}))
+	got, err := c.AuditEntries(t.Context(), 0, MaxAuditPage)
+	if err != nil || len(got.Records) != MaxAuditPage || len(got.Records[MaxAuditPage-1].Entry) != tlog.MaxEntryBytes {
+		t.Fatalf("a page of %d bytes: %v", len(page), err)
 	}
 }
 

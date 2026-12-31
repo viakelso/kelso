@@ -331,7 +331,7 @@ Approvals                                                               [ Approv
   content a tap away; all ticked. Approve is enabled once the whole list was on screen, as for a single statement.
 - **One touch approves exactly the ticked requests**: the button names the count, the page builds the batch statement
   when it is pressed, and a request that arrives meanwhile is shown as "not included" and stays pending. More than
-  100 are approved in parts ("Approving the first 100 of 140").
+  20 are approved in parts ("Approving the first 20 of 140").
 - **Approve all** opens the same list for every groupable request, grouped with headers, and approves them with one
   touch over one statement.
 - **Phone**: groups as rows; a group opens full-screen with the list and a sticky Approve button at the bottom.

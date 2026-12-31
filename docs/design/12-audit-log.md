@@ -19,7 +19,7 @@ app that reads its own entries is shown a file's digest only where it is of what
 |---|---|
 | `call` | op/mcp/http/graphql call: decision, outcome, status, latency, bytes, grant id, broker receipt hash, screening summary; `call.read`, a declared read made for a call (its read op, purpose, grant, receipt, outcome; [09](09-connectors.md#declared-reads)) |
 | `refusal` | refused before execution: authn failure (rate-capped), policy deny, broker refusal; `call.read_refused`, a declared read the gateway refused before signing it (a broker's refusal of a declared read is a `call.read` entry, so reconciliation matches its receipt) |
-| `approval` | created, decided (with the signed statement `st` and the passkey evidence, [06](06-broker-protocol-and-grants.md#approval-statement)), expired, executed, failed, unknown |
+| `approval` | created, decided (with the evidence and, inside it, the signed statement `st`, [06](06-broker-protocol-and-grants.md#approval-statement)), expired, executed, failed, unknown |
 | `content` | release of withheld items, detokenisation, filter-unavailable events |
 | `admin` | any change: policy versions, connections, members, brokers, apps, tokens minted/revoked, ceilings, step-ups (with the summary the user saw); a ceiling changed at the broker (`kelso-broker ceiling apply`, a clip) is `connection.ceiling_changed` with the ceiling before and after (its `file_hosts` included), recorded when the broker's state report brings it; a record the broker answered with after the outcome of a change was lost is `connection.record_changed` (status `answered`), with both digests and every field that changed; a disabling the broker made later than the gateway, and every one that follows a removal, is `connection.disabled_at_broker`; a broker's word that it has no such connection, because its host deleted it, is `connection.deleted_at_broker`, once for each deletion; a broker's store from before disablings it had confirmed is `broker.store_restored`, with how many connections it is told to disable again; an enabling on the broker's host is `connection.enabled_at_broker`, and a change there that has the connection active but enabled nothing, because the gateway had disabled it and the broker hadn't confirmed that yet, is `connection.kept_disabled`, once per disabling; what became of the drafts kelso kept with a connection that was removed, or whose owner left, is `connection.drafts_ended`, with how many were deleted at the service and the ids, times and codes of those that are left |
 | `auth` | sign-ins, failed assertions (rate-capped), device approvals, token family revocations, `passkey.registered` (with the public key) and removed |
@@ -59,6 +59,15 @@ app that reads its own entries is shown a file's digest only where it is of what
   `summary_safe` when its values are not content (a Jira project key filter, a fixed status list), and an admin may
   opt a connection into logging query text, as an audit entry of its own. "No content bodies, ever" therefore holds
   for query text too.
+- **Size.** An entry holds at most 64 KiB of canonical JSON. Over 16 KiB the gateway replaces the largest values by
+  `‹truncated:len›`, so that an action that already happened is always logged. An approval's decision is the exception,
+  because its evidence proves something only while it is whole: it may use the 64 KiB, nothing in it is replaced, and a
+  decision that doesn't fit is refused and not taken. Its statement is inside the evidence that signs it, and is a member
+  of its own (`statement`) only in a client's decision, which has no such evidence. That leaves room for a
+  [batch](08-approvals.md#approval-fatigue) of 20 with both evidences of a floor action.
+- **Entries from before this rule** can lack the evidence of a decision: when about 14 or more requests were approved with
+  one touch, or fewer large ones, `evidence` is a `‹truncated:len›` mark. The chain is valid, but `verify-approval` can't
+  prove these decisions, and nothing can repair the entries.
 
 ## Structure
 

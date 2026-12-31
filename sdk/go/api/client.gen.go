@@ -1568,7 +1568,7 @@ type ClientInterface interface {
 	// BuildApprovalStatementWithBody Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 	//
 	// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 	// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 	// (single_reason) refuses the whole statement with not_groupable, naming it.
 	//
@@ -1580,7 +1580,7 @@ type ClientInterface interface {
 	// BuildApprovalStatement Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 	//
 	// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 	// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 	// (single_reason) refuses the whole statement with not_groupable, naming it.
 	//
@@ -5965,7 +5965,7 @@ func (c *Client) DecideApprovalBatch(ctx context.Context, body DecideApprovalBat
 // BuildApprovalStatementWithBody Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 //
 // The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 // any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 // (single_reason) refuses the whole statement with not_groupable, naming it.
 //
@@ -5987,7 +5987,7 @@ func (c *Client) BuildApprovalStatementWithBody(ctx context.Context, contentType
 // BuildApprovalStatement Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 //
 // The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 // any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 // (single_reason) refuses the whole statement with not_groupable, naming it.
 //
@@ -20519,7 +20519,7 @@ type ClientWithResponsesInterface interface {
 	// BuildApprovalStatementWithBodyWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 	//
 	// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 	// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 	// (single_reason) refuses the whole statement with not_groupable, naming it.
 	//
@@ -20531,7 +20531,7 @@ type ClientWithResponsesInterface interface {
 	// BuildApprovalStatementWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 	//
 	// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+	// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 	// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 	// (single_reason) refuses the whole statement with not_groupable, naming it.
 	//
@@ -34556,7 +34556,7 @@ func (c *ClientWithResponses) DecideApprovalBatchWithResponse(ctx context.Contex
 // BuildApprovalStatementWithBodyWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 //
 // The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 // any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 // (single_reason) refuses the whole statement with not_groupable, naming it.
 //
@@ -34574,7 +34574,7 @@ func (c *ClientWithResponses) BuildApprovalStatementWithBodyWithResponse(ctx con
 // BuildApprovalStatementWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
 //
 // The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
 // any groups) form an approval-batch of exactly those requests; one that must be approved on its own
 // (single_reason) refuses the whole statement with not_groupable, naming it.
 //

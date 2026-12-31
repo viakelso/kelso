@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/evidence"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Verdicts.
@@ -347,7 +348,21 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	}
 	e := decidedEntry(rec, dec.User, VerdictApprove, ev.ST, encEv, ev.Cred, now)
 	e.Fields["method"] = string(core.ConfirmPasskey) // the method the person confirmed in (ADR-0027 §1)
-	return s.cfg.Audit.Append(ctx, q, e)
+	return s.appendDecision(ctx, q, e, inBatch)
+}
+
+// appendDecision logs a decision in the transaction that takes it. An entry too large to hold its evidence whole undoes the
+// decision, because the log could never prove it.
+func (s *Service) appendDecision(ctx context.Context, q *store.Queries, e core.AuditEntry, inBatch bool) error {
+	err := s.cfg.Audit.Append(ctx, q, e)
+	if errors.Is(err, tlog.ErrEntryTooLarge) {
+		detail := "the decision's evidence is too large for the audit log, so nothing was decided"
+		if inBatch {
+			detail += ": choose fewer"
+		}
+		return invalid(detail)
+	}
+	return err
 }
 
 func (s *Service) insertDecision(ctx context.Context, q *store.Queries, rec record, dec Decider, in core.DecisionInput,
@@ -387,7 +402,7 @@ func (s *Service) insertDecisionVia(ctx context.Context, q *store.Queries, rec r
 
 // decidedEntry builds the approval.decided audit entry (08 Evidence, 12 What is logged) with the audit package's
 // ApprovalDecided, so its members and encodings are the ones `kelso audit verify-approval` (pkg/tlog) reads:
-// statement and evidence as the exact bytes (standard base64 in the JSON entry), credential_id as base64url
+// evidence as the exact bytes (standard base64 in the JSON entry; the statement is inside), credential_id as base64url
 // without padding (audit.CredentialKey, as in passkey.registered). The decider is the human user, which the
 // evidence's who names. The call, chain, connection and op are added. A deny carries no statement or evidence.
 func decidedEntry(rec record, decider core.UserID, verdict string, st, ev, cred []byte, at time.Time) core.AuditEntry {

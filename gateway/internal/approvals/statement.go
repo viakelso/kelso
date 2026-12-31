@@ -94,6 +94,12 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 	if err != nil {
 		return core.StatementToSign{}, internal("encode statement", err)
 	}
+	if len(items) > 1 && len(st) > maxBatchBytes {
+		return core.StatementToSign{}, invalid("these requests are too large to approve together: choose fewer")
+	}
+	if err := fitsAlone(st, false); err != nil {
+		return core.StatementToSign{}, err
+	}
 	challenge := [32]byte(evidence.Challenge(st))
 	aids := make([]string, len(items))
 	for i, it := range items {
@@ -101,6 +107,9 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 	}
 	ch, err := s.confirmer().Create(ctx, p, core.ConfirmApproval, strings.Join(aids, ","), challenge[:], exp)
 	if err != nil {
+		return core.StatementToSign{}, err
+	}
+	if err := fitsAlone(st, ch.Floor); err != nil { // only the challenge says whether two evidences will hold it
 		return core.StatementToSign{}, err
 	}
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
@@ -128,6 +137,19 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 	}
 	return core.StatementToSign{Statement: st, Challenge: challenge, ChallengeID: string(ch.ID), Broker: brk, ExpiresAt: exp,
 		Method: method, Floor: ch.Floor}, nil
+}
+
+// fitsAlone refuses the statement of a request that the audit log couldn't hold with its evidence, before a person signs
+// it. With floor two evidences hold the statement.
+func fitsAlone(st []byte, floor bool) error {
+	limit := 2 * maxBatchBytes
+	if floor {
+		limit = maxBatchBytes
+	}
+	if len(st) > limit {
+		return invalid("this request can't be approved because it is too large; it can only be denied")
+	}
+	return nil
 }
 
 // openForTouch reports whether rec may be signed now: pending, or approved with its last statement expired.

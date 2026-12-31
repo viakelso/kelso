@@ -2,6 +2,7 @@ package approvals_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // The statement names the broker picked now, lives at most 10 minutes, carries the approval's binding, and its
@@ -260,7 +262,6 @@ func TestDecisionVerifiesOfflineFromTheLog(t *testing.T) {
 	}
 	// Round-trip through JSON as the log stores it.
 	var log struct {
-		Statement  []byte `json:"statement"`
 		Evidence   []byte `json:"evidence"`
 		Credential string `json:"credential_id"`
 	}
@@ -275,14 +276,13 @@ func TestDecisionVerifiesOfflineFromTheLog(t *testing.T) {
 	b, _ = json.Marshal(registered.Fields)
 	_ = json.Unmarshal(b, &reg)
 	ev, err := evidence.DecodeEvidence(log.Evidence)
-	if err != nil || !bytes.Equal(ev.ST, log.Statement) {
+	if err != nil {
 		t.Fatalf("evidence: %v", err)
 	}
-	// The encodings are pinned: the exact statement and evidence bytes in standard base64 (encoding/json), the
+	// The encodings are pinned: the exact evidence bytes, the statement inside, in standard base64 (encoding/json), the
 	// credential id in base64url without padding, as audit.ApprovalDecided and passkey.registered write them.
 	raw, _ := json.Marshal(decided.Fields)
 	for _, want := range []string{
-		`"statement":"` + base64.StdEncoding.EncodeToString(log.Statement) + `"`,
 		`"evidence":"` + base64.StdEncoding.EncodeToString(log.Evidence) + `"`,
 		`"credential_id":"` + base64.RawURLEncoding.EncodeToString(ev.Cred) + `"`,
 		`"decider":"` + string(w.ownerID) + `"`,
@@ -292,7 +292,7 @@ func TestDecisionVerifiesOfflineFromTheLog(t *testing.T) {
 			t.Fatalf("approval.decided lacks %s: %s", want, raw)
 		}
 	}
-	golden := audit.ApprovalDecided(w.wsp, a.ID, core.PrincipalID(w.ownerID), "approve", log.Statement, log.Evidence,
+	golden := audit.ApprovalDecided(w.wsp, a.ID, core.PrincipalID(w.ownerID), "approve", ev.ST, log.Evidence,
 		ev.Cred, decided.Time, map[string]any{"call": decided.Fields["call"], "chain": decided.Fields["chain"],
 			"connection": decided.Fields["connection"], "op": decided.Fields["op"], "method": "passkey"})
 	if g, _ := json.Marshal(golden.Fields); !bytes.Equal(g, raw) || golden.Event != decided.Event || golden.Kind != decided.Kind {
@@ -588,7 +588,7 @@ func TestNotOwnIsSingle(t *testing.T) {
 	}
 }
 
-// At most MaxBatch (100) requests per touch. (One agent holds at most pending_approvals_per_principal; the setting is
+// At most MaxBatch requests per touch. (One agent holds at most pending_approvals_per_principal; the setting is
 // raised here so one requester fills a statement.)
 func TestBatchLimit(t *testing.T) {
 	t.Parallel()
@@ -606,6 +606,56 @@ func TestBatchLimit(t *testing.T) {
 	}
 	if b, err := evidence.DecodeBatch(sts.Statement); err != nil || len(b.Items) != approvals.MaxBatch {
 		t.Fatalf("batch of %d: %v", len(b.Items), err)
+	}
+}
+
+// refusingLog refuses decisions as the real log does one that is too large.
+type refusingLog struct{ core.AuditLog }
+
+func (l refusingLog) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) error {
+	if e.Event == audit.EventApprovalDecided {
+		return fmt.Errorf("%w: %w", audit.ErrBadEntry, tlog.ErrEntryTooLarge)
+	}
+	return l.AuditLog.Append(ctx, q, e)
+}
+
+// Requests whose evidence the log couldn't hold are refused before the person signs, and a decision the log refuses isn't
+// taken: the approval stays pending, and the person is told why.
+func TestEvidenceTheLogCannotHoldDecidesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	large := func(body string, size int) core.ApprovalID {
+		req := w.holdRequest(w.comment(body))
+		req.Bind = map[string]string{"owner": strings.Repeat("a", size)}
+		a, err := w.svc.Hold(w.ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	one, two := large("one", 10<<10), large("two", 10<<10)
+	_, err := w.svc.Statement(w.ctx, w.owner, []core.ApprovalID{one, two})
+	wantCode(t, err, problem.InvalidInput)
+	if !strings.Contains(err.Error(), "choose fewer") {
+		t.Fatalf("the refusal doesn't say what to do: %v", err)
+	}
+	if _, err := w.svc.Statement(w.ctx, w.owner, []core.ApprovalID{one}); err != nil {
+		t.Fatalf("alone: %v", err)
+	}
+
+	w.svc = w.service(approvals.Config{Audit: refusingLog{w.audit}})
+	three, four := w.hold(w.comment("three")).ID, w.hold(w.comment("four")).ID
+	for _, list := range [][]core.ApprovalID{{two}, {three, four}} {
+		_, err = w.approve(w.owner, w.ownerKey, list...)
+		wantCode(t, err, problem.InvalidInput)
+		if strings.Contains(err.Error(), "choose fewer") != (len(list) > 1) {
+			t.Errorf("%d requests: %v", len(list), err)
+		}
+		for _, id := range list {
+			if st := w.row(id).Status; st != string(core.ApprovalPending) || len(w.decisions(id)) != 0 {
+				t.Fatalf("%s with %d decisions", st, len(w.decisions(id)))
+			}
+		}
 	}
 }
 

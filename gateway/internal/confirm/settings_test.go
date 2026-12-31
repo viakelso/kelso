@@ -38,9 +38,9 @@ func (w *world) admin(name, sub string, key *webauthntest.Key) core.Principal {
 func newKey() *webauthntest.Key { return webauthntest.New(origin, rpID, webauthntest.ES256) }
 
 // approvePasskey approves id as p with key, in the passkey method.
-func (w *world) approvePasskey(p core.Principal, key *webauthntest.Key, id core.ApprovalID) error {
+func (w *world) approvePasskey(p core.Principal, key *webauthntest.Key, list ...core.ApprovalID) error {
 	w.t.Helper()
-	sts, err := w.apr.Statement(w.ctx, p, []core.ApprovalID{id})
+	sts, err := w.apr.Statement(w.ctx, p, list)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (w *world) approvePasskey(p core.Principal, key *webauthntest.Key, id core.
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	_, err = w.apr.Decide(w.ctx, p, core.DecisionInput{IDs: []core.ApprovalID{id}, Verdict: approvals.VerdictApprove,
+	_, err = w.apr.Decide(w.ctx, p, core.DecisionInput{IDs: list, Verdict: approvals.VerdictApprove,
 		ChallengeID: sts.ChallengeID, Evidence: ev, PreviewSeen: true})
 	return err
 }

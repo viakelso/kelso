@@ -152,11 +152,10 @@ func (s scoped) othersPersonal(ctx context.Context, wsp core.WorkspaceID, p core
 // the approval see, or can't be read, and p neither reads the log itself nor may decide every such approval. cache holds
 // the answers of one read, by approval.
 func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e map[string]any, cache map[core.ApprovalID]bool) (bool, error) {
-	v, ok := e["statement"]
-	if !ok || v == nil || v == "" || readsLog(p) {
+	if readsLog(p) {
 		return false, nil
 	}
-	items, ok := statementItems(v)
+	items, ok := statementItems(e)
 	if !ok {
 		return true, nil
 	}
@@ -180,16 +179,53 @@ func (s scoped) hidesStatement(ctx context.Context, p core.Principal, e map[stri
 	return false, nil
 }
 
-// statementItems decodes an entry's statement (base64 of a statement or a batch); false when it is neither.
-func statementItems(v any) ([]evidence.Statement, bool) {
+// statementItems decodes every statement an entry shows: the one it names and those its evidence holds. None is no
+// items; false when one can't be read.
+func statementItems(e map[string]any) ([]evidence.Statement, bool) {
+	var sts [][]byte
+	if v := e["statement"]; v != nil && v != "" {
+		b, ok := decodeMember(v)
+		if !ok {
+			return nil, false
+		}
+		sts = append(sts, b)
+	}
+	if v := e["evidence"]; v != nil && v != "" {
+		b, ok := decodeMember(v)
+		if !ok {
+			return nil, false
+		}
+		set, err := evidence.DecodeDecisionEvidence(b)
+		if err != nil {
+			return nil, false
+		}
+		for i := range set {
+			sts = append(sts, set[i:i+1].Statement())
+		}
+	}
+	var out []evidence.Statement
+	for _, st := range sts {
+		items, ok := itemsOf(st)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, items...)
+	}
+	return out, true
+}
+
+// decodeMember returns the bytes of an entry's binary member (standard base64).
+func decodeMember(v any) ([]byte, bool) {
 	s, ok := v.(string)
 	if !ok {
 		return nil, false
 	}
 	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		return nil, false
-	}
+	return b, err == nil
+}
+
+// itemsOf returns the items of an encoded statement or batch; false when b is neither.
+func itemsOf(b []byte) ([]evidence.Statement, bool) {
 	if st, err := evidence.DecodeStatement(b); err == nil {
 		return []evidence.Statement{st}, true
 	}
@@ -291,6 +327,12 @@ func dropUpstreamEvidence(e map[string]any) bool {
 	v, ok := e["evidence"]
 	if !ok || v == nil || v == "" || passkeyEvidence(v) {
 		return false
+	}
+	if b, ok := decodeMember(v); ok && e["statement"] == nil {
+		// The log holds the statement only inside the evidence. It holds no token, so it is still shown.
+		if set, err := evidence.DecodeDecisionEvidence(b); err == nil {
+			e["statement"] = base64.StdEncoding.EncodeToString(set.Statement())
+		}
 	}
 	delete(e, "evidence")
 	return true

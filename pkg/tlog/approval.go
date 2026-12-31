@@ -17,7 +17,7 @@ import (
 // signed checkpoint down to the passkey signature, trusting nothing the gateway serves on its own.
 //
 //	pinned log key → checkpoint → inclusion proof → leaf → commitment → entry body (+ salt)
-//	  → statement and evidence members → WebAuthn assertion → passkey.registered entry (included the same way)
+//	  → evidence member with the statement it signs → WebAuthn assertion → passkey.registered entry (included the same way)
 //
 // A decision a client app made ends at the app's key instead: the app's JWS → the key the entry records → an
 // app.keys_seen entry of the app, earlier in the log, that logged that key (included the same way).
@@ -82,7 +82,7 @@ func evidenceErr(seq uint64, reason string, err error) error {
 // VerifyApprovalBundle checks an approval bundle against pinned log keys and returns every decision, all of
 // which verified: the checkpoint opens under keys (with their windows); each decision and passkey entry is
 // present, hashes to its commitment and leaf, and is included in the checkpoint's tree; the decision entry names
-// the approval and the workspace; its evidence carries exactly its statement; the statement names the approval and the
+// the approval and the workspace; a statement the entry names is the evidence's; that statement names the approval and the
 // workspace; and the WebAuthn assertion verifies against the public key of a passkey.registered entry of the decider
 // for that credential. It fails on the first problem.
 func VerifyApprovalBundle(b ApprovalBundle, keys *KeyPins) ([]VerifiedDecision, error) {
@@ -162,7 +162,9 @@ func VerifyApprovalBundle(b ApprovalBundle, keys *KeyPins) ([]VerifiedDecision, 
 		if err != nil {
 			return nil, evidenceErr(r.Seq, "evidence", err)
 		}
-		if !bytes.Equal(ev.ST, f.Statement) {
+		// The gateway logs the statement once, inside the evidence that signs it. An entry that names it beside the
+		// evidence must name the same one.
+		if len(f.Statement) != 0 && !bytes.Equal(ev.ST, f.Statement) {
 			return nil, evidenceErr(r.Seq, "the evidence signs other statement bytes than the entry records", nil)
 		}
 		cred, err := base64.RawURLEncoding.DecodeString(f.CredentialID)

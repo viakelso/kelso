@@ -253,18 +253,21 @@ approve" when the user is also the approver.
   `outward`, Risky actions: allowed, with confirmation or forbidden); loosening needs a fresh confirmation; only
   changes of kelso itself never relax. **Groups replace batching**: the inbox groups pending requests by account,
   service and action with counts and offers "approve all"; opening a group shows every request, and one touch over
-  an `approval-batch` of exactly the listed requests (at most 100) approves them, never a later one. Approvals of
+  an `approval-batch` of exactly the listed requests (at most 20) approves them, never a later one. Approvals of
   other members' requests, internal ops, requests held by the taint gate and, while `high_risk_touch` is `each`,
   risky requests stay one touch each, and `approvers.batch` is gone
   ([30 Approving in bulk](30-agent-permissions.md#approving-in-bulk)). There is no cadence setting and no approval
   window; an admin window never covers approval decisions.
 - **One touch over several requests:** one passkey touch signs an `approval-batch` that lists every statement, and
   the UI shows every item; each item is consumed separately. Any of the decider's pending requests may be listed
-  together, across groups, sessions and time, at most 100, unless one has a `single_reason`: `not_own` (its chain is
+  together, across groups, sessions and time, at most 20, unless one has a `single_reason`: `not_own` (its chain is
   rooted at another member), `internal` (a release or detokenisation), `taint` (held by the taint gate's
   one-approval-per-call, or its session is tainted now, [07](07-policy-model.md#taint-gate)) or `high_risk` (the
   policy kept it to one touch, `ApproverSpec.one_touch`). The gateway checks it when it builds the statement,
-  whatever a client selected, and refuses with `not_groupable` naming the request.
+  whatever a client selected, and refuses with `not_groupable` naming the request. Each item's
+  [entry in the audit log](12-audit-log.md#entry-shape) holds the whole statement, so that it can be verified alone; that
+  is why a touch covers no more than 20, and why requests that are very large together are refused (`invalid_input`). One
+  request that is too large for its entry alone can't be approved, only denied; the refusal comes before anybody signs.
 - **Groups in the list:** `GET /v1/approvals` gives each approval its `categories`, its `group` (key, connection,
   service and action: the op without its version) and, for one the caller may decide now that can't be grouped, its
   `single_reason`. The group is a hint for the UI, re-derived on each list, never an authorization.
