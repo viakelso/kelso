@@ -94,6 +94,7 @@ type Gateway struct {
 	tokenOf     map[string]string // identity key -> the join token id it registered with
 	joined      map[string]bool   // the identity keys whose join was approved
 	revoked     map[string]bool   // broker ids an admin revoked
+	hangUp      bool
 	registers   int
 	renewals    int
 	discoveries int
@@ -227,6 +228,13 @@ func (g *Gateway) SetPending(n int) {
 func (g *Gateway) Revoke(brokerID string) {
 	g.mu.Lock()
 	g.revoked[brokerID] = true
+	g.mu.Unlock()
+}
+
+// HangUp makes Connect end every stream before its Hello, without a reason.
+func (g *Gateway) HangUp() {
+	g.mu.Lock()
+	g.hangUp = true
 	g.mu.Unlock()
 }
 
@@ -427,8 +435,11 @@ func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[broker
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
 	}
 	s.g.mu.Lock()
-	revoked := s.g.revoked[p.Subject.CommonName]
+	revoked, hangUp := s.g.revoked[p.Subject.CommonName], s.g.hangUp
 	s.g.mu.Unlock()
+	if hangUp {
+		panic(http.ErrAbortHandler)
+	}
 	if revoked {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("broker revoked"))
 	}

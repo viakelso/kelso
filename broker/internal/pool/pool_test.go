@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	bolt "go.etcd.io/bbolt"
 	"google.golang.org/protobuf/proto"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	poolcases "viakelso.com/kelso/conformance/pool"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/keywrap"
@@ -1336,6 +1338,29 @@ func TestARevokedPoolSaysSo(t *testing.T) {
 	r.f.Revoke(r.id.BrokerID())
 	if err := c.p.c.Certificates.Renew(context.Background(), c.p.c.Gateway); !errors.Is(err, tunnel.ErrPoolRevoked) {
 		t.Errorf("the renewal: %v", err)
+	}
+}
+
+// As TestARefusalBeforeTheHelloIsLoggedWithItsReason, for a pool.
+func TestARefusalBeforeThePoolsHelloHasItsReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		refuse func(r *rig)
+		want   connect.Code
+	}{
+		"revoked":          {func(r *rig) { r.f.Revoke(r.id.BrokerID()) }, connect.CodePermissionDenied},
+		"without a reason": {func(r *rig) { r.f.HangUp() }, connect.CodeInternal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			p := r.start().p
+			p.c.Gateway.Certificate = p.c.Certificates.Current
+			p.c.Gateway.DialContext = tunneltest.LateHello
+			c.refuse(r)
+			welcomed, err := p.connect(t.Context())
+			if welcomed || connect.CodeOf(err) != c.want {
+				t.Errorf("welcomed %t, %v; want %v", welcomed, err, c.want)
+			}
+		})
 	}
 }
 

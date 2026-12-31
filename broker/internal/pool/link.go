@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -106,8 +107,10 @@ func (p *Pool) connect(ctx context.Context) (welcomed bool, err error) {
 		defer l.mu.Unlock()
 		l.moved.Broadcast()
 	})()
-	if err := l.stream.Send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Hello{Hello: &brokerv1.PoolHello{
-		PoolId: p.c.Identity.BrokerID(), Version: p.c.Version, Protocol: poolwire.Protocol, Run: p.run}}}); err != nil {
+	err = l.stream.Send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Hello{Hello: &brokerv1.PoolHello{
+		PoolId: p.c.Identity.BrokerID(), Version: p.c.Version, Protocol: poolwire.Protocol, Run: p.run}}})
+	// The gateway may refuse the stream before the Hello is written. Then Send has only io.EOF and Receive has the reason.
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("pool: connect: %w", err)
 	}
 	late := time.AfterFunc(welcomeTimeout, func() { end(errNoWelcome) })
