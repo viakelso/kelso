@@ -293,6 +293,8 @@ type Querier interface {
 	CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error)
 	// How long any statement of this transaction waits for a lock.
 	CallStartLockWait(ctx context.Context, wait string, workspaceID string) error
+	// The recorded call that has run longest, and how many there are.
+	CallStartOldest(ctx context.Context, workspaceID string) ([]CallStartOldestRow, error)
 	// Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 	// renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 	// network stays held until the database notices.
@@ -878,6 +880,8 @@ type Querier interface {
 	ListBodilessCallAuditEntries(ctx context.Context, workspaceID string, afterSeq *int64, maxRows int32) ([]*int64, error)
 	// Sequenced call and refusal entries that name a broker, from a sequence number on (reconciliation).
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
+	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
+	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
 	// Active devices that held no live token family of their own as the statement began, from a device id on: their sign-in
 	// lapsed (idle expiry or ceiling) or was revoked before a holder's revocation signed the device out. These are
@@ -1205,12 +1209,15 @@ type Querier interface {
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
 	// Moves the idle expiry of a family on refresh; the caller caps it at not_after.
 	SlideTokenFamily(ctx context.Context, expiresAt time.Time, workspaceID string, iD string) error
+	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
+	// its watches aren't paused.
+	SourceAwaits(ctx context.Context, now time.Time, workspaceID string, iD string, was time.Time) error
 	// The live sources of a rate group's poll budget with what admission weighs (kind, group, requests per poll, cap,
 	// max_s): the connection's own, and, when it shares a service app's budget (share, connection_budget_shares), those
 	// of every connection with the same share. Sources of other groups count too when their kind is one of also_kinds:
 	// kinds whose fan-out's recency request is charged to this group (manifest.FirstRateGroup).
 	SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGroupParams) ([]SourceBudgetOfGroupRow, error)
-	// The live source of a key, locked: watches of one root with equal canonical arguments share it.
+	// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 	SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error)
 	SourceCountConnection(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error)
@@ -1238,14 +1245,19 @@ type Querier interface {
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
 	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
-	// A broker connected: sources on the connections whose record it holds that no broker has yet are proposed again.
+	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
+	// A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
+	// update, are proposed again.
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
-	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
+	// Sources that a broker refused before @before, or that waited for its update since then, are proposed again: the ceiling
+	// or the broker may have changed.
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+	// app's may still wait to be proposed with its name, until its broker is updated.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-	// last stop (@epoch).
+	// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
 	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row

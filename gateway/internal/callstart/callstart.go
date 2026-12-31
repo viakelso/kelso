@@ -416,6 +416,8 @@ func (r *Records) withdraw(ctx context.Context, wsp core.WorkspaceID, g *Record)
 		return errNever
 	})
 	switch {
+	case store.IsDeleting(err): // sealed: no record was open then, and one that still comes is refused too
+		return nil
 	case !errors.Is(err, errNever):
 		return err
 	case time.Since(g.first.tried) < 2*r.cfg.Wait:

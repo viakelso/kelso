@@ -115,7 +115,8 @@ var identityOthers = map[string]string{
 		broker_pools.registered_from broker_pools.run`,
 	"in the record of a pool's store, which stays": `pool_stores.pool_id pool_stores.app_id pool_stores.state
 		pool_stores.broker_id pool_stores.sealing_pub`,
-	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by`,
+	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
+		workspace_removals.log_checkpoint workspace_removals.log_keys`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
 	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
 		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors
@@ -131,7 +132,7 @@ var references = map[string]string{
 	"account_emails(account_id) -> accounts(id)":           "neither is a workspace's",
 	"account_passkeys(account_id) -> accounts(id)":         "the account stays",
 	"account_sessions(account_id) -> accounts(id)":         "neither is a workspace's",
-	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays",
+	"account_sessions(passkey_id) -> account_passkeys(id)": "cleared for a passkey that goes; the session stays, ended",
 	"managed_workspaces(app_id) -> managing_apps(id)":      "both stay",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",

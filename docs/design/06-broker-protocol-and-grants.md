@@ -619,7 +619,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | State | Content | Initial source |
 |---|---|---|
 | Trust bundle | pinned gateway keyset (grant keys), broker CA, `gateway_identity` (the `gid`, formerly `gateway_spki`) | the join token carries its hash |
-| Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults; the local operator changes them |
+| Broker settings | the **creation cap** for connections created over the tunnel, broker-wide rate cap | `kelso-broker join` writes the defaults (`--allow-changes`: a wider cap); the local operator changes them |
 | Manifests | connector manifests by `id@version` and digest | first-party manifests are compiled into the signed broker binary (embedded from `api/manifests/<id>/v<major>.yaml`, [09](09-connectors.md#manifest)); installing third-party manifests locally, with their signature checked, is planned |
 | Connection records | connector and major version, the **resolved fence**, the config values that shape it, slots, the **account pin**, scope (shared or personal), owner, ceiling | the gateway or the local operator, per the table below |
 | Host's list | the products of a host that serves several, and their apps ([40](40-oauth-app-use.md#the-hosts-list)) | empty; the local operator |
@@ -704,7 +704,14 @@ both per connection and **unique per broker**:
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts
   read-only, and writes need `kelso-broker ceiling apply` on the broker host. The installer offers that step for the
   first connection ([16](16-operations.md#install)). An operator who trusts the gateway for new connections can raise
-  the cap.
+  the cap: `kelso-broker join --allow-changes`, which the installer passes only after a yes typed at its terminal, sets
+  `access: read_write`, `raw: allow`, `mcp: allow` and `files: allow` and keeps the cap's other fields.
+  `files` follows once the broker has met its gateway, which has to know the field, with the limit of 25 MiB if the cap
+  has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
+  whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
+  leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
+  connections made after it: ceilings and locks that exist don't change. For a new connection that isn't read-only the
+  gateway proposes the first three, so the cap decides; it doesn't ask for uploads yet.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**
 account up to the cap, which needs the user to complete a consent flow for an account no connection holds yet.
@@ -967,13 +974,16 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
     record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
     with its id as the label: the answer has no label, and an admin picks one at adoption. One whose owner is no user of
-    the workspace is refused, and that session doesn't ask for the same record again.
+    the workspace is refused, and so is any while the workspace is being deleted. That session doesn't ask for the same
+    record again; the broker's next one does.
   - **What an answer lacks.** It is the record alone. The scopes come with the next report. The account's label, kind and
     context, and the mark that its token administers the service, come back when the broker probes the account again: with
-    a new credential or sign-in, or with **Check now** once the connection is adopted. Until then the kind counts as
-    unknown, and the adoption says, on the page and in what the passkey signs, that the account's details are not known: a
-    missing warning doesn't mean that it is no administrator. The client id of the OAuth app comes back when an admin
-    stores the app again. The preset hint doesn't come back; the admin picks a shortcut at adoption.
+    a new credential or sign-in, or with **Check now** once the connection is adopted, which on a personal connection only
+    its owner can press. Until then the kind counts as unknown, and the adoption says, on the page and in what the passkey
+    signs, that the account's details are not known: a missing warning doesn't mean that it is no administrator. An
+    account that the service gives no name, kind or mark for looks the same, also after a check: the gateway doesn't store
+    that a probe has answered. The client id of the OAuth app comes back when an admin stores the app again. The preset
+    hint doesn't come back; the admin picks a shortcut at adoption.
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,

@@ -310,6 +310,7 @@ describe("watch status", () => {
     expect(sourceState({ status: "active", source_status: "degraded", source_reason: "stream_shared" })?.detail).toContain("Some events don't arrive");
     expect(sourceState({ status: "active", source_status: "degraded", source_reason: "stream_down", cap_s: 30 })?.detail).toContain("Events are being lost");
     expect(sourceState({ status: "active", source_status: "failing", source_reason: "stream_unavailable" })?.detail).toContain("no working stream credential");
+    expect(sourceState({ status: "active", source_status: "pending", source_reason: "broker_outdated" })?.detail).toContain("has to be updated first");
     expect(sourceState({ status: "active", source_status: "active" })).toBeUndefined();
     expect(sourceState({ status: "paused", source_status: "failing" })).toBeUndefined();
     expect(reasonText("something_new")).toBe("the broker reported a problem (something_new)");

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -649,6 +650,13 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 	}
 	switch name {
 	case "setup":
+		if slices.ContainsFunc(rest, func(a string) bool {
+			name, _, _ := strings.Cut(a, "=")
+			return name == "--allow-changes" || name == "-allow-changes"
+		}) {
+			return usagef("pool setup: --allow-changes is for a single broker. In a pool every store has its own settings: " +
+				"kelso-broker --state-dir <pool folder>/stores/WORKSPACE settings apply, while the pool runs")
+		}
 		in, err := joinFlags(fs, rest, e)
 		if err != nil {
 			return err

@@ -136,6 +136,8 @@ type Principal struct {
 	Constraints Constraints   `json:"constraints"`
 	// WebSession is set when the caller is a user with a web session (cookie), not a token.
 	WebSession string `json:"-"`
+	// ActsFor is whose work kelso itself goes on with, as Consumer names it: set only on the keeper's principal.
+	ActsFor string `json:"-"`
 	// AuthTime is the time of the last passkey assertion (web sessions, top tokens).
 	AuthTime time.Time `json:"-"`
 	// TokenExpiresAt is when the access token the principal was verified from expires; zero for a web session. A response
@@ -165,6 +167,8 @@ func (p Principal) Root() PrincipalID { return p.Chain.Root() }
 // every token derived from it shares. A client id doesn't count: anybody can name one.
 func (p Principal) Consumer() string {
 	switch {
+	case p.ActsFor != "":
+		return p.ActsFor
 	case p.App != "":
 		return p.App
 	case p.WebSession != "":

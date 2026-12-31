@@ -164,9 +164,9 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourceInsert :exec
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp,
-                     status, rate_group, requests_per_poll, sync, created_at, updated_at)
+                     status, rate_group, requests_per_poll, consumer, sync, created_at, updated_at)
 VALUES (@workspace_id, @id, @connection_id, @kind, @args, @args_hash, @root_principal_id, @cap_s, @min_s, @max_s, @exp,
-        'pending', @rate_group, @requests_per_poll, 'propose', @now, @now);
+        'pending', @rate_group, @requests_per_poll, @consumer, 'propose', @now, @now);
 
 -- name: SourceGet :many
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
@@ -175,10 +175,10 @@ SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: SourceByKey :many
--- The live source of a key, locked: watches of one root with equal canonical arguments share it.
+-- The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 SELECT * FROM sources
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND kind = @kind AND args_hash = @args_hash
-  AND root_principal_id = @root_principal_id AND status <> 'removed'
+  AND root_principal_id = @root_principal_id AND consumer = @consumer AND status <> 'removed'
 FOR UPDATE;
 
 -- name: SourceLockConnection :exec
@@ -238,19 +238,36 @@ UPDATE sources SET status = 'removed', sync = 'remove', updated_at = @now WHERE 
 
 -- name: SourcesToSync :many
 -- Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
--- last stop (@epoch).
-SELECT * FROM sources s WHERE s.workspace_id = @workspace_id AND (s.sync = 'remove' OR @propose::boolean AND s.sync <> 'none'
+-- last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
+SELECT * FROM sources s WHERE s.workspace_id = @workspace_id AND (s.sync = 'remove' OR @propose::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = @epoch))
-ORDER BY s.updated_at, s.id LIMIT @lim;
+ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT @lim;
 
 -- name: SourceSynced :exec
 -- A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
 -- read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
 UPDATE sources SET sync = 'none', broker_id = sqlc.narg(broker_id), exp = @exp, status = @status,
+                   state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN @status = 'failing' THEN failing_since END,
                    renewed_at = @now::timestamptz, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
+
+-- name: SourceAwaits :exec
+-- The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
+-- its watches aren't paused.
+UPDATE sources SET sync = 'await', updated_at = @now,
+                   status = CASE WHEN broker_id IS NULL THEN 'pending' ELSE status END,
+                   failing_since = CASE WHEN broker_id IS NULL THEN NULL ELSE failing_since END,
+                   state_reason = CASE WHEN broker_id IS NULL OR status = 'pending' THEN 'broker_outdated' ELSE state_reason END
+WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = 'propose';
+
+-- name: SourceUnnamedAtBroker :one
+-- Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+SELECT EXISTS (SELECT 1 FROM sources o JOIN sources s ON s.workspace_id = o.workspace_id AND s.connection_id = o.connection_id
+    AND s.kind = o.kind AND s.args_hash = o.args_hash AND s.root_principal_id = o.root_principal_id
+  WHERE s.workspace_id = @workspace_id AND s.id = @id AND o.id <> s.id AND o.consumer <> '' AND o.sync <> 'none'
+    AND o.broker_id = @broker_id AND o.exp > @now::timestamptz);
 
 -- name: SourceRefused :exec
 -- A broker refused a proposal: the source fails and its reason is kept (a code).
@@ -259,18 +276,22 @@ UPDATE sources SET sync = 'none', status = 'failing', state_reason = @reason,
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourcesToRenew :many
--- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+-- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+-- app's may still wait to be proposed with its name, until its broker is updated.
 SELECT * FROM sources s
-WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND s.sync = 'none' AND s.broker_id IS NOT NULL
+WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
+  AND s.broker_id IS NOT NULL
   AND (@broker_id::text = '' OR s.broker_id = @broker_id::text) AND s.exp <= @before::timestamptz
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = @epoch)
 ORDER BY s.id LIMIT 5000;
 
 -- name: SourcesRetryFailing :execrows
--- Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
+-- Sources that a broker refused before @before, or that waited for its update since then, are proposed again: the ceiling
+-- or the broker may have changed.
 UPDATE sources SET sync = 'propose', updated_at = @now
-WHERE workspace_id = @workspace_id AND status = 'failing' AND sync = 'none' AND updated_at < @before;
+WHERE workspace_id = @workspace_id AND status <> 'removed' AND (status = 'failing' AND sync = 'none' OR sync = 'await')
+  AND updated_at < @before;
 
 -- name: WatchLockWorkspace :exec
 -- Serialises the watch-count limits of a workspace across concurrent creates and resumes.
@@ -280,11 +301,13 @@ SELECT pg_advisory_xact_lock(hashtextextended(workspace_id || '/watches', 52)) F
 UPDATE sources SET exp = @exp, renewed_at = @now::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourcesOfBrokerConnections :exec
--- A broker connected: sources on the connections whose record it holds that no broker has yet are proposed again.
+-- A broker connected: sources on the connections whose record it holds that no broker has yet, or that waited for its
+-- update, are proposed again.
 UPDATE sources s SET sync = 'propose', updated_at = @now
 FROM connections c
-WHERE s.workspace_id = @workspace_id AND c.workspace_id = s.workspace_id AND c.id = s.connection_id AND c.broker_id = @broker_id
-  AND s.status <> 'removed' AND s.broker_id IS NULL AND s.sync = 'none';
+WHERE s.workspace_id = @workspace_id AND c.workspace_id = s.workspace_id AND c.id = s.connection_id AND s.status <> 'removed'
+  AND (c.broker_id = @broker_id AND s.broker_id IS NULL AND s.sync = 'none'
+       OR (c.broker_id = @broker_id OR c.broker_id IS NULL) AND s.sync = 'await');
 
 -- name: SourceSetEpoch :exec
 -- The broker epoch of the newest batch accepted (never moves back), and when the newest batch and, for a gap batch, the

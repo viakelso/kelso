@@ -6647,7 +6647,7 @@ export interface components {
             };
             /** @description The latency the source meets now, as its broker last reported it; absent when unknown. */
             expected_latency_s?: number;
-            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content. */
+            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content. */
             source_reason?: string;
             /** @description When the gateway last accepted a batch of the source; kept on the source row, so pruning old batches keeps it. */
             last_batch_at?: components["schemas"]["Time"];

@@ -341,6 +341,7 @@ func TestKeeperSweep(t *testing.T) {
 		item("QDEAD", now.Add(-time.Hour), &dead), item("QWEB", now, nil), item("QLATER", now.Add(time.Hour), &fam),
 		item("QGONE", now.Add(-2*time.Minute), &fam), item("QFAIL", now.Add(-3*time.Minute), &fam),
 		item("QREFUSED", now.Add(-4*time.Minute), &fam)} {
+		it.Consumer = "app_maker"
 		s.rows[key(*it)] = it
 	}
 	r := &renewer{s: s, outcome: func(rn pipeline.Renewal) (bool, error) {
@@ -386,6 +387,9 @@ func TestKeeperSweep(t *testing.T) {
 			!slices.Equal(p.Chain.IDs, []core.PrincipalID{"usr_owner", keeper.PrincipalID}) || p.Chain.Hash == ([32]byte{}) ||
 			len(p.Scopes) != 0 || p.Family != "" {
 			t.Errorf("%s: the keeper renews: %+v", id, p)
+		}
+		if c := p.Consumer(); c != "app_maker" || by[id].Consumer != c {
+			t.Errorf("%s: renewed for %q, kept for %q", id, c, by[id].Consumer)
 		}
 	}
 	if *by["QDEAD"].Family != dead {

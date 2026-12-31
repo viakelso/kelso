@@ -555,11 +555,13 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 	case "join":
 		registerOnly := fs.Bool("register-only", false, "register, print the broker id and SAS as one line of JSON and end, without "+
 			"waiting for the approval; the same join run again completes it once the broker is approved")
+		allowChanges := fs.Bool("allow-changes", false, "connections added over the gateway from now on may also change things, upload files, send "+
+			"requests kelso doesn't recognise and use the services' own tools (default: read only; the settings on this host change it later)")
 		in, err := joinFlags(fs, rest, e)
 		if err != nil {
 			return err
 		}
-		in.RegisterOnly = *registerOnly
+		in.RegisterOnly, in.AllowChanges = *registerOnly, *allowChanges
 		return join(ctx, dir, in, e.opts, e.stdout)
 	case "run":
 		if err := e.runFlags(fs, rest); err != nil {

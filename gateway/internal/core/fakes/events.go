@@ -269,7 +269,7 @@ type Sources struct {
 
 func (s *Sources) key(t core.WorkspaceID, r core.SourceRequest) [32]byte {
 	h := sha256.New()
-	for _, f := range []string{string(t), string(r.Connection), r.Kind, string(r.Root)} {
+	for _, f := range []string{string(t), string(r.Connection), r.Kind, string(r.Root), string(r.Consumer)} {
 		_ = binary.Write(h, binary.BigEndian, uint64(len(f)))
 		h.Write([]byte(f))
 	}

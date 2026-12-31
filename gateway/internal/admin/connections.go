@@ -80,12 +80,13 @@ func apiCeiling(raw json.RawMessage) *gen.Ceiling {
 }
 
 // presetCeiling is what a new connection asks for when the admin gives no ceiling: what its permission shortcut can
-// use, read and write unless it is read-only (none: the workspace's settings, which may allow writes). The broker
-// clips it to its creation cap.
+// use, which is everything unless it is read-only (none: the workspace's settings, which may allow writes, requests
+// kelso doesn't recognise and the service's own tools). The broker clips it to its creation cap, read-only unless its
+// host raised it.
 func presetCeiling(shortcut string) brokerlocal.Ceiling {
 	c := brokerlocal.DefaultCreationCap()
 	if shortcut != "read-only" {
-		c.Access = brokerlocal.AccessReadWrite
+		c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
 	}
 	return c
 }

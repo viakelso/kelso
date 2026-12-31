@@ -647,6 +647,9 @@ type Op struct {
 	// budget polls of the same group share (23 Cadence, budgets and backoff). A route may name its own; an op of a
 	// manifest with a single rate group draws from that one unless it says otherwise.
 	RateGroup string `json:"rate_group,omitempty"`
+	// Background marks a read whose calls are background work (39 Budget): at the broker they take at most half of their
+	// rate group, and only what other calls and polls leave.
+	Background bool `json:"background,omitempty"`
 }
 
 // Route is one HTTP request shape an op may send.

@@ -2,14 +2,17 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
 // Deleting a workspace for good (11 Deletion and crypto-shredding). The database holds the marks that stop writes to it and
@@ -55,7 +58,8 @@ func (s *Store) CloseWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int
 	return err
 }
 
-// ReopenWorkspace lifts CloseWorkspace, under a higher gen.
+// ReopenWorkspace lifts CloseWorkspace, under a higher gen. It comes after Identity.UndoRemoval and never before: this side
+// doesn't know of the final step, so it would open a workspace whose things at brokers and browser hosts are being removed.
 func (s *Store) ReopenWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
 	_, err := s.removal(ctx, wsp, `SELECT kelso_reopen($1, $2)`, gen)
 	return err
@@ -96,17 +100,63 @@ func (s *Store) removal(ctx context.Context, wsp ids.WorkspaceID, call string, a
 	return n, err
 }
 
+// ClearWorkspace takes the name, the slug and the settings from a sealed workspace's own row, which stays with its audit log.
+func (s *Store) ClearWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
+	_, err := s.removal(ctx, wsp, `SELECT kelso_clear_workspace($1, $2)`, gen)
+	return err
+}
+
+// WorkspaceTablesLeft returns the tables that still have rows of the workspace. It asks the catalogue and not RemovalOrder, so
+// that a table missing there is found too.
+func (s *Store) WorkspaceTablesLeft(ctx context.Context, wsp ids.WorkspaceID) (left []string, err error) {
+	err = s.WithWorkspace(ctx, wsp, func(q *Queries) error {
+		rows, err := q.db.Query(ctx, `SELECT c.relname::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'workspace_id'
+			WHERE c.relnamespace = to_regnamespace(quote_ident(current_schema())) AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`)
+		if err != nil {
+			return err
+		}
+		tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, t := range tables {
+			var has bool
+			if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+pgx.Identifier{t}.Sanitize()+` WHERE workspace_id = $1)`, string(wsp)).Scan(&has); err != nil {
+				return fmt.Errorf("store: count %s: %w", t, err)
+			}
+			if has {
+				left = append(left, t)
+			}
+		}
+		return nil
+	})
+	return left, err
+}
+
 // RemovalStep is a step of a deletion that its record keeps the time of.
 type RemovalStep string
 
 // The steps, in their order. The database refuses one whose predecessor isn't recorded; only StepCredentials may be missing.
 const (
 	StepCredentials RemovalStep = "credentials_destroyed" // every broker confirmed it
+	StepFinal       RemovalStep = "final"                 // it can't be taken back any more
 	StepOutside     RemovalStep = "outside"
+	StepLogKept     RemovalStep = "log_kept" // the record has what the audit log is verified with
 	StepKeys        RemovalStep = "keys_destroyed"
 	StepRows        RemovalStep = "rows_removed"
 	StepLog         RemovalStep = "log_removed"
 )
+
+// RemovalNote is a step that is done, with what the record keeps of it.
+type RemovalNote struct {
+	Step RemovalStep `json:"-"`
+	// Of StepLogKept: the last checkpoint, a signed note, and the public keys it is checked with, a JSON list.
+	Checkpoint *string         `json:"checkpoint,omitempty"`
+	Keys       json.RawMessage `json:"keys,omitempty"`
+	// Entry is for the audit log of the workspace Home, and is written once, together with the step.
+	Home  ids.WorkspaceID `json:"-"`
+	Entry json.RawMessage `json:"-"`
+}
 
 // BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good.
 func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string) error {
@@ -123,12 +173,85 @@ func (i *Identity) SealRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 	return i.removal(ctx, wsp, `SELECT kelso_removal_seal($1, $2)`, gen)
 }
 
+// Removals returns the deletions that aren't finished, oldest first.
+func (i *Identity) Removals(ctx context.Context) (out []Removal, err error) {
+	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		out, err = q.ListWorkspaceRemovals(ctx)
+		return err
+	})
+	return out, err
+}
+
+// Removal is a deletion that has begun. Now is the database's time, by which the others count.
+type Removal = identitydb.ListWorkspaceRemovalsRow
+
+// Keyless returns those of wsps whose keys a deletion destroyed.
+func (i *Identity) Keyless(ctx context.Context, wsps []ids.WorkspaceID) (out []ids.WorkspaceID, err error) {
+	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		asked := make([]string, len(wsps))
+		for n, w := range wsps {
+			asked[n] = string(w)
+		}
+		gone, err := q.ListKeylessWorkspaces(ctx, asked)
+		for _, w := range gone {
+			out = append(out, ids.WorkspaceID(w))
+		}
+		return err
+	})
+	return out, err
+}
+
 // NoteRemoval records, once, that a step is done.
-func (i *Identity) NoteRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_note($1, $2, $3)`, gen, string(step))
+func (i *Identity) NoteRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, n RemovalNote) error {
+	detail, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		var now bool
+		if err := tx.QueryRow(ctx, `SELECT kelso_removal_note($1, $2, $3, $4)`, string(wsp), gen, string(n.Step), detail).Scan(&now); err != nil {
+			return err
+		}
+		if !now || n.Entry == nil {
+			return nil
+		}
+		_, err := identitydb.New(tx).EnqueueAuditEntry(ctx, string(n.Home), n.Entry, nil, time.Now().UTC())
+		return err
+	})
+}
+
+// RemoveWorkspace removes the rows of a sealed workspace on the identity side, except the directory's. codes are the ids of
+// its invites and enrolment codes. Accounts stay, and so do addresses, unverified if only the workspace's provider had vouched
+// for them.
+func (i *Identity) RemoveWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int64, codes []string) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if sealed, err := q.RemovalSealed(ctx, string(wsp), gen); err != nil {
+			return err
+		} else if !sealed {
+			return errors.New("the workspace isn't sealed at this generation")
+		}
+		if _, err := q.RemoveCeremonies(ctx, codes); err != nil {
+			return err
+		}
+		for _, remove := range []func(context.Context, string) (int64, error){q.RemoveSessionGrants, q.RemoveMemberships,
+			q.RemoveCredentialLocators, q.EndSessionsOfWorkspacePasskeys, q.RemoveWorkspacePasskeys, q.UnverifyWorkspaceEmails} {
+			if _, err := remove(ctx, string(wsp)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (i *Identity) removal(ctx context.Context, wsp ids.WorkspaceID, call string, args ...any) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, call, append([]any{string(wsp)}, args...)...)
+		return err
+	})
+}
+
+func (i *Identity) removalTx(ctx context.Context, wsp ids.WorkspaceID, fn func(tx pgx.Tx) error) error {
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
 		return ErrBadWorkspace
 	}
@@ -138,7 +261,7 @@ func (i *Identity) removal(ctx context.Context, wsp ids.WorkspaceID, call string
 	}
 	defer done()
 	return finish(ctx, tx, "identity transaction", func() error {
-		if _, err := tx.Exec(ctx, call, append([]any{string(wsp)}, args...)...); err != nil {
+		if err := fn(tx); err != nil {
 			return fmt.Errorf("store: delete workspace: %w", err)
 		}
 		return nil

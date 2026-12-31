@@ -1621,6 +1621,10 @@
             "type": "string",
             "description": "the rate group the op's calls draw from; a manifest with one rate group binds every op to it by default"
           },
+          "background": {
+            "type": "boolean",
+            "description": "on a read: its calls are background work. At the broker they take at most half of their rate group, and only what other calls and polls leave."
+          },
           "bind": {
             "type": "array",
             "items": {

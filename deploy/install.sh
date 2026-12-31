@@ -26,6 +26,8 @@
 #      `kelso-gateway admin join-token` when the gateway was set up before). Once the owner has enrolled, it approves
 #      exactly this broker on this host, with the short authentication string (SAS) this broker gave it
 #      (`kelso-gateway admin approve-broker`). Then starts the broker.
+#      Before the enrol code is printed it asks whether connections added in the browser may also change things;
+#      without a yes typed at the terminal they are read-only.
 #   6. Offers to create the first connection on this host (`kelso-broker connection add`, `credential set`, then
 #      `oauth start` or a token), applies the ceiling you choose, and tells you to adopt it in the admin page.
 #      The credential never passes through a web page.
@@ -160,7 +162,8 @@ Usage: install.sh [options]
   --min-version vX.Y.Z        refuse a release older than this one (a fresh install has no installed version to
                               compare with, so a mirror could otherwise serve an older signed release as the latest)
   --answers-from-stdin        read the prompts' answers from standard input instead of the terminal
-                              (not with `curl … | sh`: there standard input is the script)
+                              (not with `curl … | sh`: there standard input is the script). Connections added in the
+                              browser are then read-only: the question about them is asked only at a terminal
   --insecure-skip-verify      install without verifying the release signatures, for a release built on this machine
                               (only with --release-url file://…)
   --release-url URL           where the release manifest and artefacts are (default: the latest release
@@ -1643,15 +1646,39 @@ join_broker() {
 	section "Joining the broker on this host"
 	[ -z "$_jtid" ] || note "Join token $_jtid (single use), used now."
 	_rc=0
-	join_with "$_tf" --register-only >"$TMP/registered.json" || _rc=$?
+	join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} --register-only >"$TMP/registered.json" || _rc=$?
 	if [ "$_rc" = 0 ] && [ "$(json_str status "$TMP/registered.json")" != joined ]; then
 		approve_own_broker || _rc=$?
-		[ "$_rc" != 0 ] || join_with "$_tf" || _rc=$?
+		[ "$_rc" != 0 ] || join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} || _rc=$?
 	fi
 	rm -f "$_tf"
 	[ "$_rc" = 0 ] || die "kelso-broker join failed"
 	state_set broker joined
 }
+# choose_changes asks whether connections added in the browser may also change things, and sets ALLOW_CHANGES to the
+# join's flag for it. Only a yes typed at a terminal raises the limit: an empty or other answer, --answers-from-stdin
+# (which leaves standard input to the other prompts) and no terminal all keep it read-only.
+choose_changes() {
+	ALLOW_CHANGES=
+	section "Connections you add in the browser"
+	_c=
+	if [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; then
+		say "A connection links kelso to a service such as GitHub or Slack. May connections you add in the browser also change"
+		say "things there, for example send a message or close an issue?"
+		say "No: they can only read. You can allow more later, on this host."
+		say "Yes: your permission settings decide what runs and what asks you first. That includes requests kelso doesn't"
+		say "recognise and the services' own tools. But somebody who breaks into the gateway could then change things too."
+		ask _c "yes or no" no
+	fi
+	case $_c in
+	y | Y | yes | Yes | YES)
+		ALLOW_CHANGES=--allow-changes
+		note "They may also change things."
+		;;
+	*) note "They can only read. You can allow more on this host: per connection with kelso-broker ceiling apply, for new ones with kelso-broker settings apply." ;;
+	esac
+}
+
 # join_with TOKENFILE FLAGS...: kelso-broker join against this gateway.
 join_with() {
 	_jt=$1
@@ -1934,6 +1961,8 @@ main() {
 	# --- 4. the identity provider and the confirmations, before the gateway serves anyone ---
 	if [ "$SIGN_IN" = upstream ]; then setup_upstream; fi
 	setup_confirmations
+	# Asked before the enrol code sends the person to the browser: the join after it doesn't wait for the terminal.
+	[ "$UPGRADE" = 1 ] || choose_changes
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
 			section "Link the owner's sign-in at the identity provider"
