@@ -343,8 +343,12 @@ func (q *Queries) MemberRevokeDevices(ctx context.Context, workspaceID string, u
 }
 
 const memberRevokeFamilies = `-- name: MemberRevokeFamilies :many
-UPDATE token_families SET revoked_at = $1::timestamptz, revoked_reason = $2::text
-WHERE workspace_id = $3 AND root_principal_id = $4::text AND revoked_at IS NULL
+UPDATE token_families tf SET revoked_at = $1::timestamptz, revoked_reason = $2::text
+WHERE tf.workspace_id = $3 AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = $3 AND f.root_principal_id = $4::text AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE)
 RETURNING id
 `
 

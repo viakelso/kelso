@@ -210,8 +210,12 @@ SELECT now()::timestamptz AS now FROM workspaces WHERE workspace_id = @workspace
 -- name: UpstreamRevokeUserFamilies :many
 -- Revokes every token family rooted at the users (a link of theirs was removed: what it admitted ends) and returns
 -- their ids.
-UPDATE token_families SET revoked_at = @now::timestamptz, revoked_reason = @reason::text
-WHERE workspace_id = @workspace_id AND root_principal_id = ANY(@users::text[]) AND revoked_at IS NULL
+UPDATE token_families tf SET revoked_at = @now::timestamptz, revoked_reason = @reason::text
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.root_principal_id = ANY(@users::text[]) AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE)
 RETURNING id;
 
 -- The re-wrap job's sources (internal/upstream/rewrap.go; ADR-0053): each scans the rows whose data key is wrapped

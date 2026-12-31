@@ -11,6 +11,8 @@ import (
 )
 
 type Querier interface {
+	// The end that was chosen for an access. Until the transaction ends nobody takes it off.
+	AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
@@ -1051,7 +1053,7 @@ type Querier interface {
 	LockNextWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
 	// Families before the principal's row, the order a refresh takes them in (renewed, then touch), so the two can't
-	// deadlock; by id, so two sweeps take them in one order.
+	// deadlock; in the order of RevokeTokenFamilyTree.
 	LockPrincipalFamilies(ctx context.Context, workspaceID string, principalID string) ([]LockPrincipalFamiliesRow, error)
 	// Taint by provenance (10 Taint, 23 Taint). Session taint itself is the work session's (RaiseWorkSessionTaint in
 	// tokens.sql); these are the reader sessions and the read-taint record.
@@ -1274,6 +1276,8 @@ type Querier interface {
 	// Revokes every family held by a principal (an agent or device being removed) and their descendants.
 	RevokePrincipalFamilyTrees(ctx context.Context, revokedAt *time.Time, reason *string, workspaceID string, principalID string) ([]string, error)
 	// Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
+	// Whatever locks or changes several families takes them by depth and then id, so parents before children: two that meet would else
+	// wait for each other, Postgres would end one, and a stop that is ended leaves the access alive.
 	RevokeTokenFamilyTree(ctx context.Context, revokedAt *time.Time, reason *string, workspaceID string, iD string) ([]string, error)
 	RewrapApprovalInputSwap(ctx context.Context, arg RewrapApprovalInputSwapParams) (int64, error)
 	RewrapApprovalInputs(ctx context.Context, workspaceID string, keep *string, after string, lim int32) ([]RewrapApprovalInputsRow, error)

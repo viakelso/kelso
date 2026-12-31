@@ -203,6 +203,19 @@ func IsDeadlock(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "40P01"
 }
 
+// DeadlockTries bounds how often a transaction that Postgres ended for another one is tried.
+const DeadlockTries = 5
+
+// AgainAfterDeadlock runs a transaction again when Postgres ended it for another one: what stops an access must not be lost
+// because something else held a row. try sets what it hands out anew each time.
+func AgainAfterDeadlock(try func() error) error {
+	for n := 1; ; n++ {
+		if err := try(); n == DeadlockTries || !IsDeadlock(err) {
+			return err
+		}
+	}
+}
+
 // IsCheckViolation reports whether err is a check violation (SQLSTATE 23514), which the schema's triggers also raise.
 func IsCheckViolation(err error) bool {
 	var pg *pgconn.PgError
