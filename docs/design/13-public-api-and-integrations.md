@@ -204,12 +204,15 @@ it. Values may be added.
 
 A problem that doesn't say means `unknown`, and so does any other value. That is one of no call, one from an older
 gateway, or a call with an `Idempotency-Key` that was refused before kelso looked at the key: an earlier request with
-the key may have been sent, which [the key's lookup](#rest-resources) says. The member is about this call, not an
-earlier one, and `no` is no advice to retry: a denied call stays denied. A replay under an `Idempotency-Key` repeats
-what the first answer said; a key that is in use by another request, or whose request is still running, answers
-`unknown`. When it is `unknown`, the MCP text and the CLI's hint say to check a write at the service before sending it
-again, whatever the code: a service's `invalid_input` can be about the second request of a write whose first one is
-done. So does a wait for an approved call that failed, once kelso no longer keeps its error.
+the key may have been sent, which [the key's lookup](#rest-resources) says. A call refused with `invalid_dpop` doesn't
+say it either: if a proxy or the client's network layer sent the request twice, the second copy is refused for its used
+proof while the first one runs. The member is about this request, not an earlier one or another copy of it: kelso can't
+recognise a second copy with a bearer token, so where copies can happen, send an `Idempotency-Key`. And `no` is no
+advice to retry: a denied call stays denied. A replay under an `Idempotency-Key` repeats what the first answer said; a
+key that is in use by another request, or whose request is still running, answers `unknown`. When it is `unknown`, the
+MCP text and the CLI's hint say to check a write at the service before sending it again, whatever the code: a service's
+`invalid_input` can be about the second request of a write whose first one is done. So does a wait for an approved call
+that failed, once kelso no longer keeps its error.
 
 | Code | HTTP | Meaning |
 |---|---|---|

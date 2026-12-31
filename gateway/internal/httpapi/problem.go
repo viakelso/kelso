@@ -99,7 +99,7 @@ func nonEmpty(s string) *string {
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	p := problemOf(err)
 	if p.ReachedService == nil {
-		p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(callReached(r))))
+		p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(callReached(r, problem.Code(p.Code)))))
 	}
 	if p.Code == gen.ErrorCode(problem.Internal) {
 		s.cfg.Log.ErrorContext(r.Context(), "internal error", "method", r.Method, "path", r.URL.Path, "err", err)
@@ -139,15 +139,17 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // callReached is what a problem that doesn't say it itself may claim about the service, "" for a request that isn't a
 // call. A call that was refused before the pipeline got it sent nothing. With an Idempotency-Key that isn't said: an
-// earlier request with the key may have been sent, and the caller reads the answer as being about both.
-func callReached(r *http.Request) kelso.Reached {
+// earlier request with the key may have been sent, and the caller reads the answer as being about both. Nor is it said
+// with a refused proof (code): something on the way may have sent the request twice, and then the copy with the used
+// proof is refused while the other one runs.
+func callReached(r *http.Request, code problem.Code) kelso.Reached {
 	if !callRoute(r) {
 		return ""
 	}
 	if info(r.Context()).handed {
 		return kelso.ReachedUnknown
 	}
-	if len(r.Header.Values("Idempotency-Key")) > 0 {
+	if code == problem.InvalidDPoP || len(r.Header.Values("Idempotency-Key")) > 0 {
 		return ""
 	}
 	return kelso.ReachedNo
