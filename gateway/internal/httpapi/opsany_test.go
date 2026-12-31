@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -319,6 +320,7 @@ func TestKelsoSecretsNeverLeave(t *testing.T) {
 		"kelso_rt_rt0123456789abcdef_secretsecret",
 		"here is my token: kelso_pat_abc_def please",
 		"kelso_join_b3n7qkx2ma4fz6lw5ptcdr2yhe_Zq8vT1xK0aR3mN7pL2sW9eYc",
+		"here is my token: " + canary.JWT("own", "at+jwt", "https://gw.example"),
 	} {
 		in := map[string]any{"owner": "acme", "name": "api", "number": 7, "body": body}
 		for _, r := range []resp{
@@ -342,6 +344,7 @@ func TestKelsoSecretsNeverLeave(t *testing.T) {
 	}
 	// Naming the format, or a generic secret, passes (held for approval as usual).
 	for _, body := range []string{"refresh tokens look like kelso_rt_<id>_<secret>", "whsec_abcdef0123456789",
+		canary.JWT("theirs", "at+jwt", "https://idp.example"),
 		"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----"} {
 		in := map[string]any{"owner": "acme", "name": "api", "number": 7, "body": body}
 		if r := w.send(me, http.MethodPost, "/v1/ops/github.issue.comment.create", callAny(in, "")); r.code != http.StatusAccepted {

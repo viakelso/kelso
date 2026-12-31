@@ -89,7 +89,7 @@ func Wire(cfg WireConfig) (*Wired, error) {
 		rt.Policy = RuntimePolicy{Rules: cfg.Rules, Issuer: cfg.Issuer}
 	}
 	st, err := NewStages(StagesConfig{Tx: cfg.Tx, Keys: cfg.Keys, Wrapper: cfg.Wrapper, Budget: b, Clock: cfg.Clock,
-		OnDelete: cfg.OnStageDeleted})
+		OnDelete: cfg.OnStageDeleted, Issuer: cfg.Issuer})
 	if err != nil {
 		return nil, err
 	}
