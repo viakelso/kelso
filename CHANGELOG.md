@@ -267,6 +267,8 @@ This will be the first public release. **There is no upgrade path from an instal
   was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
   connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
   authorize it again.
+- An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
+  else.
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
   `--until-ended`, for example for an agent that works rarely. The lists of devices and connected apps say in `access` when each
   ends. A new login of the same device, agent or app is kept as well, unless an end is chosen for it. An agent login from the

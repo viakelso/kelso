@@ -150,13 +150,6 @@ DELETE FROM app_consents WHERE workspace_id = @workspace_id AND user_id = @user_
 DELETE FROM app_consents WHERE workspace_id = @workspace_id AND app_id = @app_id
 RETURNING user_id;
 
--- name: AppConsentConnections :many
--- The connections a user may let an app use: the workspace's active shared connections and the user's own personal
--- ones, in label order.
-SELECT id, label, connector FROM connections
-WHERE workspace_id = @workspace_id AND status = 'active' AND (scope = 'shared' OR owner_user_id = @user_id::text)
-ORDER BY label, id;
-
 -- ---------------------------------------------------------------------------------------------------------------
 -- Token families of an app
 -- ---------------------------------------------------------------------------------------------------------------

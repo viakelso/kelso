@@ -179,3 +179,57 @@ func TestLoginThatReachesNothing(t *testing.T) {
 		t.Fatalf("listed as %+v", list)
 	}
 }
+
+// A shared connection with members doesn't exist for anybody else: a login can't be limited to it, with the words for a
+// name that isn't there, and who loses it reads no new name of it. The login keeps the id, so it works on if they get it
+// back.
+func TestLoginSeesOnlySharedConnectionsOfTheUser(t *testing.T) {
+	e := setup(t)
+	bob, carol := e.addUser("bob"), e.addUser("carol")
+	work, hidden := e.connection("work"), e.connection("payroll")
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), hidden, string(carol), "")
+	bot, err := e.svc.CreateAgent(e.ctx, e.web(bob), "bot", tokenstest.NewES256().JKT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(refs ...string) error {
+		_, err := e.svc.CreateAgentLogin(e.ctx, e.web(bob), bot.ID, core.AgentLoginRequest{TTL: time.Hour, Connections: refs})
+		return err
+	}
+	missing := login(work, "nothing")
+	if code(missing) != problem.InvalidInput {
+		t.Fatalf("an unknown name: %v", missing)
+	}
+	for _, ref := range []string{"payroll", hidden} {
+		if err := login(work, ref); err == nil || err.Error() != missing.Error() {
+			t.Errorf("%s: %v, an unknown name: %v", ref, err, missing)
+		}
+	}
+	if err := login("work"); err != nil {
+		t.Fatal(err)
+	}
+	labels := func() map[string]string {
+		t.Helper()
+		list, err := e.svc.ListSignedIn(e.ctx, e.web(bob))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(list, func(d core.SignedInDevice) bool { return d.Name == "bot" })
+		if i < 0 || !slices.Equal(list[i].Connections, []string{work}) {
+			t.Fatalf("listed as %+v", list)
+		}
+		return list[i].ConnectionLabels
+	}
+	if got := labels(); got[work] != "work" {
+		t.Fatalf("labels %v", got)
+	}
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), work, string(carol), "")
+	storetest.RelabelConnection(t, e.db, work, "acquisition")
+	if got := labels(); len(got) != 0 {
+		t.Fatalf("a name of a connection bob can't use any more: %v", got)
+	}
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), work, "", "member")
+	if got := labels(); got[work] != "acquisition" {
+		t.Fatalf("labels of a connection bob has back by a role: %v", got)
+	}
+}

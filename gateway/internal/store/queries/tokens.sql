@@ -542,9 +542,20 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
 FOR UPDATE SKIP LOCKED;
 
 -- name: ListUsableConnections :many
--- The connections of refs (ids or labels) a user can use: shared ones and the user's own personal ones, a disabled one
--- too, since it may be enabled again.
-SELECT id, label FROM connections
-WHERE workspace_id = @workspace_id AND status <> 'removed' AND (scope = 'shared' OR owner_user_id = @user_id::text)
-  AND (id = ANY(@refs::text[]) OR label = ANY(@refs::text[]))
-ORDER BY id;
+-- The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+-- MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+-- role held workspace-wide. A disabled one too, since it may be enabled again.
+SELECT c.id, c.label, c.connector, c.status FROM connections c
+WHERE c.workspace_id = @workspace_id AND c.status <> 'removed'
+  AND (sqlc.narg('refs')::text[] IS NULL OR c.id = ANY(sqlc.narg('refs')::text[]) OR c.label = ANY(sqlc.narg('refs')::text[]))
+  AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
+                                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = @user_id::text AND u.status = 'active')
+          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = @user_id::text
+                   ELSE EXISTS (SELECT 1 FROM connection_members m
+                                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+                                  AND (m.principal_id = @user_id::text
+                                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
+                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
+                                                          AND b.scope = 'workspace'))) END)
+ORDER BY c.label, c.id;

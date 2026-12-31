@@ -403,17 +403,18 @@ func (s *Service) consentChoices(ctx context.Context, p core.Principal, a authz,
 	})
 }
 
-// ConsentConnections returns the connections a user may let an app use, in label order: the workspace's active
-// shared connections and the user's own personal ones, each ticked. The consent page lists them, and
-// AppRegistry.Consent accepts no other.
+// ConsentConnections returns the connections a user may let an app use, in label order: the active ones the user can use,
+// each ticked. The consent page lists them, and AppRegistry.Consent accepts no other.
 func ConsentConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID) ([]core.ConsentConnection, error) {
-	rows, err := q.AppConsentConnections(ctx, string(wsp), string(user))
+	rows, err := q.ListUsableConnections(ctx, string(wsp), nil, string(user))
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	out := make([]core.ConsentConnection, len(rows))
-	for i, c := range rows {
-		out[i] = core.ConsentConnection{ID: core.ConnectionID(c.ID), Service: c.Connector, Label: c.Label, Selected: true}
+	out := make([]core.ConsentConnection, 0, len(rows))
+	for _, c := range rows {
+		if c.Status == "active" {
+			out = append(out, core.ConsentConnection{ID: core.ConnectionID(c.ID), Service: c.Connector, Label: c.Label, Selected: true})
+		}
 	}
 	return out, nil
 }

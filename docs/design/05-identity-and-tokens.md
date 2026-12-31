@@ -375,7 +375,9 @@ kelso_session=ws_…                              (the session the device just c
 **A login's connections are ids.** `connections` takes labels and ids; the gateway resolves them when it makes the login
 and keeps and returns only ids. So the login goes on after a rename, and never reaches a connection that takes a name
 later. An entry that names no connection the user can use, or one outside the parent's list, is refused, with the same
-words for both: a limited token doesn't learn which others exist. Without a list the login reaches every connection the
+words for both: a limited token doesn't learn which others exist. A shared connection with members
+([14](14-team-mode.md#shared-and-personal-connections)) counts only for them, here, on an app's consent page and in the
+names that Devices shows. Without a list the login reaches every connection the
 user can use, now and later; an empty list is refused, as it can't mean that. A login whose list lost all its entries in
 the update that changed names to ids reaches nothing, and Devices says so. `token.family_created` records the ids.
 

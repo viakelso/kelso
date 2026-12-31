@@ -31,6 +31,15 @@ func RemoveConnection(t testing.TB, db *testkit.DB, id string) {
 	exec(t, db, `UPDATE connections SET status = 'removed' WHERE id = $1`, id)
 }
 
+// AddConnectionMember lists a member of a shared connection: a user, or a role by its name. From the first one on, nobody
+// else can use the connection.
+func AddConnectionMember(t testing.TB, db *testkit.DB, wsp, connection, user, role string) {
+	t.Helper()
+	exec(t, db, `INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, role_id, access)
+		VALUES ($1, $2, $3, nullif($4, ''), (SELECT id FROM roles WHERE workspace_id = $1 AND name = nullif($5, '')), 'read')`,
+		wsp, ids.New(ids.PrefixMember), connection, user, role)
+}
+
 // LimitFamily gives a family's limit these connections, as they are stored.
 func LimitFamily(t testing.TB, db *testkit.DB, family string, connections ...string) {
 	t.Helper()
