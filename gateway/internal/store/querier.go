@@ -1176,6 +1176,14 @@ type Querier interface {
 	PolicyLock(ctx context.Context, workspaceID string) error
 	PolicyNextVersion(ctx context.Context, workspaceID string) (int32, error)
 	PolicySetActive(ctx context.Context, workspaceID string, versionID string, updatedBy string, updatedAt time.Time) error
+	// The queries of the update to documents that hold ids (policy.Upgrade). They name their columns, all of the first
+	// schema: the check before an update reads a database that the newer migrations haven't reached.
+	PolicyUpgradeActive(ctx context.Context, workspaceID string) ([]PolicyUpgradeActiveRow, error)
+	PolicyUpgradeConnections(ctx context.Context, workspaceID string) ([]PolicyUpgradeConnectionsRow, error)
+	// What owners wrote for their personal connections.
+	PolicyUpgradeEntries(ctx context.Context, workspaceID string) ([]PolicyUpgradeEntriesRow, error)
+	// The owner's entry in its new form. The caller acts as the owner (PersonalPolicySetActor).
+	PolicyUpgradeEntry(ctx context.Context, arg PolicyUpgradeEntryParams) (int64, error)
 	PolicyVersionByHash(ctx context.Context, workspaceID string, hash []byte) ([]PolicyVersion, error)
 	PolicyVersionByID(ctx context.Context, workspaceID string, iD string) ([]PolicyVersion, error)
 	// Lookups that may find nothing are :many (zero or one row), so callers outside store need no driver error types.

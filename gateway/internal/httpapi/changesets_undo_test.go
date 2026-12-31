@@ -178,8 +178,8 @@ func TestChangeSetUndoKeepsAChoiceMadeMeanwhile(t *testing.T) {
 	}
 }
 
-// A rename back writes a policy version of its own, and the rollback after it builds on that one. A change made between the
-// two isn't the undo's, not even one that activates an older version and so takes no new number.
+// The policy is rolled back after the set's rename. A change made between the two isn't the undo's, not even one that
+// activates an older version and so takes no new number.
 func TestChangeSetUndoKeepsAChoiceMadeAfterItsRename(t *testing.T) {
 	c, adm := newRenameWorld(t)
 	older := c.activate("connection: work\nmine: true").Version

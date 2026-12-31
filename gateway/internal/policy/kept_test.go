@@ -168,7 +168,7 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 		if person {
 			ops[core.OpsAsPerson] = OpCategories{}
 		}
-		ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{"mine": ops, "team": {}})
+		ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{string(conID("mine")): ops, string(conID("team")): {}})
 		con := mine(nil)
 		if src := rapid.SampledFrom([]string{"", `{"shortcut": "full-access"}`, `{"shortcut": "approve-writes"}`,
 			`{"rules": [{"id": "d", "match": {"op": {"kind": ["write"]}}, "outcome": "ask"}]}`}).Draw(rt, "owner"); src != "" {
@@ -207,7 +207,7 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 		}
 		src := settingsYAML(rt, "v0")
 		doc := func(src string) *Document {
-			d, err := ParseDocument([]byte(src))
+			d, err := documentNamed([]byte(src))
 			if err != nil {
 				rt.Fatalf("%v\n%s", err, src)
 			}
@@ -331,7 +331,7 @@ func TestKeptThroughCovers(t *testing.T) {
 	for id, o := range keptCalls {
 		ops[id] = OpCategories{Own: personalDesc("mine", mineID, "personal", o).Op.Categories()}
 	}
-	ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{"mine": ops, "team": {}})
+	ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{string(conID("mine")): ops, string(conID("team")): {}})
 	top := func(d *core.Descriptor) { keptCalls["github.repo.archive"](d); d.Principal.Level = core.LevelTop }
 	for name, c := range map[string]struct {
 		prev, next *Document
@@ -366,7 +366,7 @@ func TestKeptThroughCoversWhen(t *testing.T) {
 	for id, o := range keptCalls {
 		ops[id] = OpCategories{Own: personalDesc("mine", mineID, "personal", o).Op.Categories()}
 	}
-	ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{"mine": ops, "team": {}})
+	ix := (&Store{opts: []Option{WithCovers(keptCovers)}}).withCovered(OpIndex{string(conID("mine")): ops, string(conID("team")): {}})
 	named := "ops: { github.repo.edit: { permission: allow, categories: [write] } }"
 	for _, risky := range []string{"ask", "deny"} {
 		prev, next := src(risky, ""), src(risky, named)
@@ -497,7 +497,7 @@ func TestEffectOnOthers(t *testing.T) {
 			got  []string
 			want string
 		}{"refused": {e.refused, c.refused}, "loosened": {e.loosened, c.loosened}} {
-			if x.want == "" && len(x.got) != 0 || x.want != "" && !slices.ContainsFunc(x.got, func(r string) bool { return strings.Contains(r, x.want) }) {
+			if x.want == "" && len(x.got) != 0 || x.want != "" && !slices.ContainsFunc(x.got, func(r string) bool { return strings.Contains(byLabel(r), x.want) }) {
 				t.Errorf("%s: %s %q, want %q", name, what, x.got, x.want)
 			}
 		}
@@ -528,11 +528,11 @@ func TestShareTrust(t *testing.T) {
 		"flow":  "{version: 1, connections: {team: {}, mine: {}}, trust: {connectors: {github: {orgs: [acme, other], collaborators: true}, slack: {authors: [U1]}}}}",
 		"more":  "version: 1\nconnections: { team: {}, mine: {} }\ntrust: { connectors: { github: { orgs: [acme, other], collaborators: true, shared: { orgs: [third] } }, slack: { authors: [U1] } } }\n",
 	} {
-		out, err := ShareTrust([]byte(src), prev)
+		out, err := ShareTrust(byID([]byte(src)), prev)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		next, err := ParseDocument([]byte(out.Source))
+		next, err := documentNamed([]byte(out.Source))
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, out.Source)
 		}
@@ -545,7 +545,7 @@ func TestShareTrust(t *testing.T) {
 			t.Errorf("comments or the line are lost: line %d\n%s", out.Line, out.Source)
 		}
 		con := mine(nil)
-		written, err := ParseDocument([]byte(src))
+		written, err := documentNamed([]byte(src))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -556,11 +556,11 @@ func TestShareTrust(t *testing.T) {
 			t.Errorf("%s: the ready form still reaches mine: %+v", name, e)
 		}
 	}
-	same := "version: 1\nconnections: { team: {}, mine: {} }\n"
+	same := string(byID([]byte("version: 1\nconnections: { team: {}, mine: {} }\n")))
 	if out, err := ShareTrust([]byte(same), prev); err != nil || out.Source != same {
 		t.Fatalf("nothing to move: %q %v", out.Source, err)
 	}
-	if _, err := ShareTrust([]byte("version: 1\nconnections: { team: {} }\ntrust:\n  connectors:\n    github: &g { orgs: [other] }\n    slack: *g\n"), prev); err == nil {
+	if _, err := ShareTrust(byID([]byte("version: 1\nconnections: { team: {} }\ntrust:\n  connectors:\n    github: &g { orgs: [other] }\n    slack: *g\n")), prev); err == nil || !strings.Contains(err.Error(), "anchors") {
 		t.Fatal("a shared YAML node is rewritten")
 	}
 }

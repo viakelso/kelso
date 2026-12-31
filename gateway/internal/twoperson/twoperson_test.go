@@ -155,6 +155,11 @@ func newEnv(t *testing.T) *env {
 	e.enrol(res.OwnerID, e.aKey)
 	e.a = e.user(res.OwnerID, "owner")
 	e.store(twoperson.On)
+	// The connection the versions name.
+	fx, group := team.New(t, db), ids.New(ids.PrefixBrokerGroup)
+	fx.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, $2)`, string(e.wsp), group)
+	fx.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+		VALUES ($1, $2, 'github-org', 'github', 1, $3, 'active', 'local')`, string(e.wsp), ids.New(ids.PrefixConnection), group)
 	return e
 }
 
@@ -1135,7 +1140,7 @@ func TestOwnerPinsOwnPersonalConnection(t *testing.T) {
 		if err := json.Unmarshal(view.Settings, &st); err != nil {
 			t.Fatal(err)
 		}
-		st["services"] = map[string]any{"my-slack": map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
+		st["services"] = map[string]any{mine: map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
 		raw, _ := json.Marshal(st)
 		_, err = e.pol.PutPermissions(core.WithStepUp(core.WithPrincipal(e.ctx, p)), e.wsp, p.ID, raw, nil, view.ETag, true, "en")
 		return err
@@ -1160,8 +1165,8 @@ func TestOwnerPinsOwnPersonalConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Pins(core.ConnectionRef{Label: "my-slack"})["draft_message"]) != 32 {
-		t.Fatalf("the pin: %v", p.Pins(core.ConnectionRef{Label: "my-slack"}))
+	if len(p.Pins(core.ConnectionRef{ID: core.ConnectionID(mine)})["draft_message"]) != 32 {
+		t.Fatalf("the pin: %v", p.Pins(core.ConnectionRef{ID: core.ConnectionID(mine)}))
 	}
 	if !slices.ContainsFunc(e.audit.Entries(), func(x core.AuditEntry) bool {
 		w, _ := x.Fields["owner_widened"].([]string)

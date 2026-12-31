@@ -155,6 +155,26 @@ func TestInitReadsTheDatabaseURLFromAFile(t *testing.T) {
 	}
 }
 
+// init --check runs beside a gateway in service: it sets nothing up, and without the owner's role it says so instead of
+// reporting that all is well.
+func TestInitCheckSetsNothingUp(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_STATE_DIR", dir)
+	t.Setenv("KELSO_MIGRATE_DATABASE_URL_FILE", "")
+	t.Setenv("KELSO_MIGRATE_DATABASE_URL", "")
+	if err := run(context.Background(), []string{"init", "--check"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "KELSO_MIGRATE_DATABASE_URL") {
+		t.Fatalf("without the owner's role: %v", err)
+	}
+	t.Setenv("KELSO_MIGRATE_DATABASE_URL", db.OwnerDSN)
+	if out := cli(t, "init", "--check"); !strings.Contains(out, "can be converted") {
+		t.Fatalf("init --check: %s", out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("init --check made the state directory: %v", err)
+	}
+}
+
 // reCopy matches value as a block to copy: alone on its line, indented by four spaces, between blank lines.
 func reCopy(value string) *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^\n    ` + regexp.QuoteMeta(value) + `\n\n`)

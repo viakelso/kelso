@@ -42,7 +42,7 @@ func (v oldVersion) hash(t *testing.T) [32]byte {
 // redeployed.
 func TestOldVersionsRefused(t *testing.T) {
 	for _, v := range oldVersions(t) {
-		_, err := parseStored([]byte(v.Document), v.hash(t), loading(func(error) {}))
+		_, err := parseStored([]byte(v.Document), v.hash(t), formatCurrent, loading(func(error) {}))
 		if !errors.Is(err, errPredatesPermissions) {
 			t.Fatalf("%s: %v", v.Name, err)
 		}
@@ -53,10 +53,10 @@ func TestOldVersionsRefused(t *testing.T) {
 func TestStoredHashMismatchRefused(t *testing.T) {
 	p := mustPolicy(t, "version: 1\nconnections: { gh: {} }\n")
 	c, _ := p.Document().Canonical()
-	if got, err := parseStored(c, p.Hash(), loading(func(error) {})); err != nil || got.Hash() != p.Hash() {
+	if got, err := parseStored(c, p.Hash(), formatCurrent, loading(func(error) {})); err != nil || got.Hash() != p.Hash() {
 		t.Fatalf("a current version doesn't load: %v", err)
 	}
-	if _, err := parseStored(c, [32]byte{1}, loading(func(error) {})); !errors.Is(err, errHashMismatch) ||
+	if _, err := parseStored(c, [32]byte{1}, formatCurrent, loading(func(error) {})); !errors.Is(err, errHashMismatch) ||
 		errors.Is(err, errPredatesPermissions) {
 		t.Fatalf("mismatch: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestStoredHashMismatchRefused(t *testing.T) {
 	if tampered == string(c) {
 		t.Fatalf("nothing tampered: %s", c)
 	}
-	if _, err := parseStored([]byte(tampered), p.Hash(), loading(func(error) {})); !errors.Is(err, errHashMismatch) {
+	if _, err := parseStored([]byte(tampered), p.Hash(), formatCurrent, loading(func(error) {})); !errors.Is(err, errHashMismatch) {
 		t.Fatalf("a tampered document loaded: %v", err)
 	}
 }

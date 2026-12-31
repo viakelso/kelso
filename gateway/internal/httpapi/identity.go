@@ -360,6 +360,12 @@ func (s *Server) StepUpOptions(ctx context.Context, req gen.StepUpOptionsRequest
 		if s.cfg.LocaliseStepUpDetails != nil {
 			d = s.cfg.LocaliseStepUpDetails(requestLocale(ctx, req.Params.Locale), d)
 		}
+		if s.cfg.ChangeSets != nil && sr.Route == "/v1/admin/change-sets/{id}/confirm" {
+			if v, err := s.cfg.ChangeSets.Get(ctx, p.Workspace, sr.Params["id"]); err == nil {
+				ctx = core.WithNewConnections(ctx, newConnections(v.Items))
+			}
+		}
+		d = s.showNames(ctx, d) // the challenge keeps the ids: they are what the request is compared with
 		r.Details = &d
 	}
 	return gen.StepUpOptions200JSONResponse(r), err

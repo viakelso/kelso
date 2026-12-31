@@ -36,8 +36,8 @@ const screens: Screen[] = [
   { name: "connections", path: "/connections" },
   { name: "connection-new", path: "/connections/new" },
   { name: "connection-github", path: `/connections/${github}` },
-  { name: "connection-slack-pending", path: "/connections/con_slackslackslackslackslack" },
-  { name: "connection-gmail-disabled", path: "/connections/con_gmailgmailgmailgmailgmail" },
+  { name: "connection-slack-pending", path: "/connections/con_slackslackslackslackslacks" },
+  { name: "connection-gmail-disabled", path: "/connections/con_gmailgmailgmailgmailgmailg" },
   { name: "oauth-wizard", path: `/connections/${github}`, ready: async (p) => { await p.getByRole("button", { name: "Replace credential" }).click(); await step(p, 1); }, more: [
     { name: "oauth-wizard-2", ready: (p) => step(p, 2) },
     { name: "oauth-wizard-3", ready: (p) => step(p, 3) },

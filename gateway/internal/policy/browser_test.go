@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/ids"
 )
 
 // Opening a browser doesn't ask where everything is allowed, and nowhere else unless somebody chose that for it. A denial
@@ -13,7 +12,8 @@ func TestOpeningABrowser(t *testing.T) {
 	allow, ask, deny := core.OutcomeAllow, core.OutcomeAsk, core.OutcomeDeny
 	open := desc(func(d *core.Descriptor) {
 		op := core.OpBrowserOpen()
-		d.Op, d.Connection.Label, d.Connection.Connector = &op, "shop", core.ConnectorBrowser
+		conn("shop")(d)
+		d.Op, d.Connection.Connector = &op, core.ConnectorBrowser
 	})
 	for name, c := range map[string]struct {
 		permissions string
@@ -48,12 +48,12 @@ func TestOpeningABrowser(t *testing.T) {
 
 // A new profile follows the settings: nothing is written for it.
 func TestANewBrowserProfileFollowsTheSettings(t *testing.T) {
-	con := core.ConnectionRef{ID: core.ConnectionID(ids.New(ids.PrefixConnection)), Label: "shop", Connector: core.ConnectorBrowser, Scope: "shared"}
+	con := core.ConnectionRef{ID: conID("shop"), Label: "shop", Connector: core.ConnectorBrowser, Scope: "shared"}
 	doc, _, err := ensureDoc(mustDoc(t, "connections: {}\npermissions: { shortcut: full-access }\n"), con, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := doc.Connections["shop"]; !ok || servicesEntry(doc, "shop") != nil {
+	if _, ok := doc.Connections[string(con.ID)]; !ok || servicesEntry(doc, string(con.ID)) != nil {
 		t.Errorf("%+v, %+v", doc.Connections, doc.Permissions)
 	}
 }

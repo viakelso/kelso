@@ -706,7 +706,7 @@ rules:
   - id: file-content-from-mail-asks
     match: { connection: [work-mail], op: { transfer: [download] }, file: { deliver: [inline, handle] } }
     outcome: ask
-files:                                     # workspace-wide, with per-connection overrides under connections.<label>.files
+files:                                     # workspace-wide, with per-connection overrides under connections.<connection>.files
   types: { allow: [text, documents, images] }   # families above, or explicit types
   max_bytes: 26214400                      # at most the broker ceiling; the smaller wins
   binary: allow                            # allow | ask | deny: binary content to agents

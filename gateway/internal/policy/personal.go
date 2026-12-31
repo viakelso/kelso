@@ -37,8 +37,8 @@ import (
 // an owner's rule never collides with an admin's.
 const ownerPrefix = "owner."
 
-// entryLabel is the connection label an owner's entry is checked under on its own.
-const entryLabel = "entry"
+// entryLabel stands for the connection an owner's entry is checked under on its own.
+const entryLabel = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // PersonalEntry is the owner's entry for a personal connection: a shortcut (empty: the workspace's permission
 // settings) and rules, as in a connection's entry of the workspace document. The stored entry keeps the shortcut's word,
@@ -223,7 +223,7 @@ func (s ServicePermissions) limits() bool {
 
 // capByAdmin is the service entry of a personal connection whose owner set a shortcut: the owner's four permissions
 // in place of the workspace's default ones, each capped by what the admin set for this connection in
-// permissions.services.<label> (the stricter wins), so an admin narrows a member's connection through the permission
+// permissions.services.<id> (the stricter wins), so an admin narrows a member's connection through the permission
 // settings too. How far they reach is capped the same way; what the owner leaves out is the connection's as without them.
 // Who confirms keeps only what both allow; the admin's other settings (steering, send as you, ops, patterns, pins) stay,
 // send as you capped by what the four imply.
@@ -296,7 +296,7 @@ func (p *Policy) WithPersonal(cons []PersonalConnection, opts ...Option) (*Polic
 		}
 		if _, err := Compile(mergePersonal(p.doc, []PersonalConnection{c}), opts...); err != nil {
 			errs = append(errs, fmt.Errorf("personal connection %s: the owner's entry doesn't compile: %w", c.ID, err))
-			doc = withoutConnection(doc, c.key())
+			doc = withoutConnection(doc, c.ID)
 			continue
 		}
 		keep = append(keep, c)
@@ -307,7 +307,7 @@ func (p *Policy) WithPersonal(cons []PersonalConnection, opts ...Option) (*Polic
 		// expected): no owner's entry applies, and their connections are denied.
 		errs = append(errs, err)
 		for _, c := range keep {
-			doc = withoutConnection(doc, c.key())
+			doc = withoutConnection(doc, c.ID)
 		}
 		if eff, err = Compile(doc, opts...); err != nil {
 			return p, append(errs, err)
@@ -332,12 +332,14 @@ func withDoc(p *Policy, d *Document, opts []Option) *Policy {
 	return p.keepVersion(q)
 }
 
-// withoutConnection is d without the connection entry of label (a copy).
-func withoutConnection(d *Document, label string) *Document {
+// withoutConnection is d without what it says for connection con alone, its entry and its permission settings (a copy):
+// calls on con are denied.
+func withoutConnection(d *Document, con core.ConnectionID) *Document {
+	key := entryKey(core.ConnectionRef{ID: con})
 	c := *d
 	c.Connections = make(map[string]ConnectionPolicy, len(d.Connections))
 	for k, v := range d.Connections {
-		if k != label {
+		if k != key {
 			c.Connections[k] = v
 		}
 	}
@@ -345,7 +347,7 @@ func withoutConnection(d *Document, label string) *Document {
 		perms := *d.Permissions
 		perms.Services = make(map[string]ServicePermissions, len(d.Permissions.Services))
 		for k, v := range d.Permissions.Services {
-			if k != label {
+			if k != key {
 				perms.Services[k] = v
 			}
 		}
@@ -372,14 +374,14 @@ func withoutNames(d *Document, names ...string) (*Document, error) {
 					return true
 				}
 			}
-			if r.Match.Connection == nil || len(r.Match.Connection.Label) == 0 {
+			if r.Match.Connection == nil || len(r.Match.Connection.ID) == 0 {
 				return false
 			}
-			l := slices.DeleteFunc(slices.Clone(r.Match.Connection.Label), named)
+			l := slices.DeleteFunc(slices.Clone(r.Match.Connection.ID), named)
 			if len(l) == 0 {
 				return true
 			}
-			r.Match.Connection.Label = l
+			r.Match.Connection.ID = l
 			return false
 		})
 	}
@@ -441,12 +443,12 @@ func PersonalWidening(prev, next *Document, ix OpIndex, cons []PersonalConnectio
 		// workspace's settings, no rules of its own.
 		base, cur := prev, next
 		if _, ok := base.Connections[c.key()]; !ok {
-			base = withEntry(base, c.key(), ConnectionPolicy{}, nil)
+			base = withEntry(base, c.ID, ConnectionPolicy{}, nil)
 		}
 		if _, ok := cur.Connections[c.key()]; !ok {
-			cur = withEntry(cur, c.key(), base.Connections[c.key()], servicesEntry(base, c.key()))
+			cur = withEntry(cur, c.ID, base.Connections[c.key()], servicesEntry(base, c.key()))
 		} else if servicesEntry(cur, c.key()) == nil {
-			cur = withEntry(cur, c.key(), cur.Connections[c.key()], servicesEntry(base, c.key()))
+			cur = withEntry(cur, c.ID, cur.Connections[c.key()], servicesEntry(base, c.key()))
 		}
 		if reasons := append(removed, personalReasons(mergePersonal(base, cons), mergePersonal(cur, cons), ix, c)...); len(reasons) > 0 {
 			out[c.ID] = reasons
@@ -455,38 +457,39 @@ func PersonalWidening(prev, next *Document, ix OpIndex, cons []PersonalConnectio
 	return out
 }
 
-// servicesEntry is d's permissions.services entry for label, nil when it has none.
-func servicesEntry(d *Document, label string) *ServicePermissions {
+// servicesEntry is d's permissions.services entry for key, nil when it has none.
+func servicesEntry(d *Document, key string) *ServicePermissions {
 	if d.Permissions == nil {
 		return nil
 	}
-	if s, ok := d.Permissions.Services[label]; ok {
+	if s, ok := d.Permissions.Services[key]; ok {
 		return &s
 	}
 	return nil
 }
 
-// removedEntry names the connection entry and the permissions.services entry for label that prev has and next
+// removedEntry names the connection entry and the permissions.services entry for key that prev has and next
 // doesn't.
-func removedEntry(prev, next *Document, label string) []string {
+func removedEntry(prev, next *Document, key string) []string {
 	var out []string
 	const fix = ": removed (to stop the connection, disable or remove it)"
-	if _, ok := prev.Connections[label]; ok {
-		if _, ok := next.Connections[label]; !ok {
-			out = append(out, "connections."+label+fix)
+	if _, ok := prev.Connections[key]; ok {
+		if _, ok := next.Connections[key]; !ok {
+			out = append(out, "connections."+key+fix)
 		}
 	}
-	if servicesEntry(prev, label) != nil && servicesEntry(next, label) == nil {
-		out = append(out, "permissions.services."+label+fix)
+	if servicesEntry(prev, key) != nil && servicesEntry(next, key) == nil {
+		out = append(out, "permissions.services."+key+fix)
 	}
 	return out
 }
 
-// withEntry is d with the connection entry cp for label, and its permissions.services entry svc (none when nil): a
+// withEntry is d with the connection entry cp for con, and its permissions.services entry svc (none when nil): a
 // copy.
-func withEntry(d *Document, label string, cp ConnectionPolicy, svc *ServicePermissions) *Document {
-	c := *withoutConnection(d, label)
-	c.Connections[label] = cp
+func withEntry(d *Document, con core.ConnectionID, cp ConnectionPolicy, svc *ServicePermissions) *Document {
+	key := entryKey(core.ConnectionRef{ID: con})
+	c := *withoutConnection(d, con)
+	c.Connections[key] = cp
 	if svc != nil {
 		perms := Permissions{}
 		if c.Permissions != nil {
@@ -498,7 +501,7 @@ func withEntry(d *Document, label string, cp ConnectionPolicy, svc *ServicePermi
 		for k, v := range perms.Services {
 			services[k] = v
 		}
-		services[label] = *svc
+		services[key] = *svc
 		perms.Services = services
 		c.Permissions = &perms
 	}
@@ -549,7 +552,7 @@ func reaches(m *ConnectionMatch, c PersonalConnection) bool {
 	if m == nil {
 		return true
 	}
-	if m.Label != nil && !slices.ContainsFunc(m.Label, func(l string) bool { return namesConnection(l, c.ref()) }) {
+	if m.ID != nil && !slices.Contains(m.ID, c.key()) {
 		return false
 	}
 	return (m.Connector == nil || slices.Contains(m.Connector, c.Connector)) &&

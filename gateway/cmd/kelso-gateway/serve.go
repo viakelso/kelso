@@ -959,7 +959,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
@@ -1862,12 +1862,16 @@ func changeSetStepUpLines(ctx context.Context, p core.Principal, v changeset.Vie
 			}
 			continue
 		}
-		body, err := authn.BodyLines(method, tmpl, it.Body)
+		sent, _, err := httpapi.SentBody(it)
+		if err != nil {
+			return nil, err
+		}
+		body, err := authn.BodyLines(method, tmpl, sent)
 		if err != nil {
 			return nil, err
 		}
 		more, err := derive(ctx, p, core.StepUpRequest{Workspace: string(p.Workspace), Method: method, Route: tmpl,
-			Params: routeParams(tmpl, it.Path), Body: it.Body})
+			Params: routeParams(tmpl, it.Path), Body: sent})
 		if err != nil {
 			return nil, err
 		}

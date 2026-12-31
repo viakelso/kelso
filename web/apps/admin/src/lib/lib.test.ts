@@ -237,7 +237,7 @@ describe("health", () => {
     expect(fixTarget({ ...r, broker: { online: false } }, issue("broker_online"))).toEqual({ kind: "link", to: "/brokers", label: "Open brokers" });
     expect(fixTarget(r, issue("check_now"))).toEqual({ kind: "check" });
     for (const a of ["enable", "widen_ceiling", "wait", "none"] as const) expect(fixTarget(r, issue(a, "kelso-broker status"))).toEqual({ kind: "none" });
-    expect(fixTarget(r, { ...issue("policy_rule"), code: "policy_denied" })).toEqual({ kind: "link", to: "/policy?draft=allow_op&connection=work&op=github.pull.merge", label: "Draft the rule" });
+    expect(fixTarget(r, { ...issue("policy_rule"), code: "policy_denied" })).toEqual({ kind: "link", to: "/policy?draft=allow_op&connection=con_a%2Fb&op=github.pull.merge", label: "Draft the rule" });
     expect(fixTarget(r, { ...issue("policy_rule"), code: "watches_paused_by_policy" })).toEqual({ kind: "link", to: "/policy", label: "Open the policy" });
   });
 

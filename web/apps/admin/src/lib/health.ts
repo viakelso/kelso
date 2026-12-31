@@ -38,7 +38,7 @@ export function fixTarget(r: Pick<Report, "connection" | "label" | "broker" | "c
       return { kind: "link", to: "/watches", label: t.openWatches };
     case "policy_rule": {
       const op = i.code === "policy_denied" ? r.calls.last_error?.op?.split("@")[0] : undefined;
-      return { kind: "link", to: op ? `/policy?${new URLSearchParams({ draft: "allow_op", connection: r.label, op }).toString()}` : "/policy", label: op ? t.draftRule : t.openPolicy };
+      return { kind: "link", to: op ? `/policy?${new URLSearchParams({ draft: "allow_op", connection: r.connection, op }).toString()}` : "/policy", label: op ? t.draftRule : t.openPolicy };
     }
     default:
       return { kind: "none" };

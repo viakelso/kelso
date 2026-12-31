@@ -61,19 +61,19 @@ masking:
 `
 
 func TestParseDesignExample(t *testing.T) {
-	doc, err := ParseDocument([]byte(designExample))
+	doc, err := documentNamed([]byte(designExample))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, _, _ := shortcutPermissions(ShortcutApproveWrites)
-	if len(doc.Rules) != 7 || doc.Permissions.Services["github-org"].CategoryPermissions != want ||
-		doc.Connections["github-org"].Shortcut != "" {
+	if len(doc.Rules) != 7 || doc.Permissions.Services[string(conID("github-org"))].CategoryPermissions != want ||
+		doc.Connections[string(conID("github-org"))].Shortcut != "" {
 		t.Fatalf("%+v", doc)
 	}
 }
 
 func TestParseNormalisesAndHashes(t *testing.T) {
-	a, err := ParseDocument([]byte(`
+	a, err := documentNamed([]byte(`
 version: 1
 rules:
   - { id: r, match: { op: { kind: [write, read, write] }, http: { methods: [post, GET] } }, outcome: allow }
@@ -82,7 +82,7 @@ connections: { c1: {} }
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := ParseDocument([]byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"c1":{}},"rules":[{"id":"r","outcome":"allow","match":{"http":{"methods":["GET","POST"]},"op":{"kind":["read","write"]}}}]}`))
+	b, err := documentNamed([]byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"c1":{}},"rules":[{"id":"r","outcome":"allow","match":{"http":{"methods":["GET","POST"]},"op":{"kind":["read","write"]}}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ connections: { c1: {} }
 	}
 	// The canonical JSON parses back to the same hash (stored documents are re-checked on load).
 	c, _ := a.Canonical()
-	back, err := ParseDocument(c)
+	back, err := documentNamed(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestParseErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseDocument([]byte(tc.src))
+			_, err := documentNamed([]byte(tc.src))
 			var pe *ParseError
 			if !errors.As(err, &pe) {
 				t.Fatalf("want ParseError, got %v", err)
@@ -197,7 +197,7 @@ func TestParseErrorsDoNotEchoValues(t *testing.T) {
 		"version: 1\nrules: [{id: a, outcome: allow, match: {op: {risk: " + c + "}}}]",
 	}
 	for _, src := range srcs {
-		_, err := ParseDocument([]byte(src))
+		_, err := documentNamed([]byte(src))
 		if err == nil {
 			t.Fatalf("no error for %q", src)
 		}
@@ -206,16 +206,16 @@ func TestParseErrorsDoNotEchoValues(t *testing.T) {
 }
 
 func TestParseLimits(t *testing.T) {
-	if _, err := ParseDocument([]byte("version: 1\n" + strings.Repeat("#", MaxSourceBytes))); err == nil {
+	if _, err := documentNamed([]byte("version: 1\n" + strings.Repeat("#", MaxSourceBytes))); err == nil {
 		t.Fatal("oversized source accepted")
 	}
 	long := "version: 1\nrules: [{id: a, outcome: allow, match: {}, when: '" + strings.Repeat("true && ", MaxWhenBytes/8+1) + "true'}]"
-	if _, err := ParseDocument([]byte(long)); err == nil {
+	if _, err := documentNamed([]byte(long)); err == nil {
 		t.Fatal("oversized when accepted")
 	}
 	// An alias bomb is refused by the YAML parser, not expanded.
 	bomb := "a: &a [x,x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]\ne: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]\nf: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]\ng: [*f,*f,*f,*f,*f,*f,*f,*f,*f]\nversion: 1\n"
-	if _, err := ParseDocument([]byte("audit:\n  " + strings.ReplaceAll(bomb, "\n", "\n  "))); err == nil {
+	if _, err := documentNamed([]byte("audit:\n  " + strings.ReplaceAll(bomb, "\n", "\n  "))); err == nil {
 		t.Fatal("alias bomb accepted")
 	}
 }
@@ -224,11 +224,11 @@ func TestShortcutsInDocument(t *testing.T) {
 	for _, name := range Shortcuts {
 		p := mustPolicy(t, "version: 1\nconnections: { github-org: { shortcut: "+name+" } }\n")
 		want, _, _ := shortcutPermissions(name)
-		svc := p.perms.Services["github-org"]
-		if p.conns["github-org"] == nil || svc.CategoryPermissions != want || svc.Shortcut != "" {
+		svc := p.perms.Services[string(conID("github-org"))]
+		if p.conns[string(conID("github-org"))] == nil || svc.CategoryPermissions != want || svc.Shortcut != "" {
 			t.Fatalf("%s: %+v", name, svc)
 		}
-		if got := MatchShortcut(svc.CategoryPermissions, svc.ConfirmBy, p.perms.reach("github-org")); got != name {
+		if got := MatchShortcut(svc.CategoryPermissions, svc.ConfirmBy, p.perms.reach(string(conID("github-org")))); got != name {
 			t.Fatalf("%s matches %q", name, got)
 		}
 	}

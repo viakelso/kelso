@@ -34,6 +34,16 @@ import (
 	"viakelso.com/kelso/gateway/internal/webauthn"
 )
 
+// ConnectionNames is implemented by *policy.Store.
+type ConnectionNames interface {
+	// ShowNames writes the connections in lines by their names.
+	ShowNames(ctx context.Context, wsp core.WorkspaceID, lines []string) []string
+	// SourceWithNames writes those of a policy's source so that saving it again gives the same version.
+	SourceWithNames(ctx context.Context, wsp core.WorkspaceID, source string) (string, error)
+	// SourceWithIDs writes a policy's source with the ids of the connections it names.
+	SourceWithIDs(ctx context.Context, wsp core.WorkspaceID, source string) (string, error)
+}
+
 // Config wires the API. Every port is required except where noted; handlers of a missing optional port answer
 // internal ("not available in this build").
 type Config struct {
@@ -100,10 +110,12 @@ type Config struct {
 	// LocaliseStepUpDetails translates a step-up's details (the English lines the gateway adds to its summary) for
 	// a page in locale; without it they are sent in English.
 	LocaliseStepUpDetails func(locale string, lines []string) []string
-	Apps                  core.AppRegistry // registered apps and the user's consents
-	Devices               core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
-	Content               ContentReleases  // content release (content.go)
-	CLIDownloads          *downloads.Set   // optional: the CLI builds served under /downloads/cli/
+	// Names writes connections by their names where a person reads them; without it the ids stay.
+	Names        ConnectionNames
+	Apps         core.AppRegistry // registered apps and the user's consents
+	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
+	Content      ContentReleases  // content release (content.go)
+	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.
 	Ready func(ctx context.Context) map[string]error
@@ -522,7 +534,7 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 					s.auditRefusal(r, &p, err)
 					return nil, err
 				}
-				ctx = core.WithPrincipal(ctx, p)
+				ctx = s.asCaller(ctx, p)
 			}
 			return f(ctx, w, r, req)
 		}
@@ -538,7 +550,7 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			if scopes, ok := opScopes[op]; ok && !hasAny(el.p, scopes) {
 				return nil, kelso.New(problem.InsufficientScope, scopes[0])
 			}
-			return f(core.WithPrincipal(ctx, el.p), w, r, req)
+			return f(s.asCaller(ctx, el.p), w, r, req)
 		}
 		p, err := s.authenticate(ctx, r)
 		if err != nil {
@@ -558,7 +570,7 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 		f := s.counted(f, op, p)
 		if scopes, ok := opScopes[op]; ok && !hasAny(p, scopes) {
 			if proposeReadable[op] && p.HasScope(core.ScopeAdminPropose) {
-				return f(core.WithPrincipal(ctx, p), w, r, req)
+				return f(s.asCaller(ctx, p), w, r, req)
 			}
 			// The agent of an open setup mode, on an allowlisted route, runs as the person who opened it, with the
 			// scopes the opener holds now (never more than when it opened).
@@ -579,8 +591,21 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 			s.auditRefusal(r, &p, err)
 			return nil, err
 		}
-		return f(core.WithPrincipal(ctx, p), w, r, req)
+		return f(s.asCaller(ctx, p), w, r, req)
 	}
+}
+
+// asCaller is ctx for a request that runs as p. Somebody who may not read the policy learns the names of the connections
+// they may see and of no other, whichever answer names one.
+func (s *Server) asCaller(ctx context.Context, p core.Principal) context.Context {
+	var known func(context.Context, core.ConnectionID) bool
+	if !p.HasScope(core.ScopeAdminPolicy) && !p.HasScope(core.ScopeAdminPropose) {
+		known = func(ctx context.Context, id core.ConnectionID) bool {
+			c, err := s.cfg.Catalog.Connection(ctx, p, string(id))
+			return err == nil && c.ID == id
+		}
+	}
+	return core.WithKnownConnections(core.WithPrincipal(ctx, p), known)
 }
 
 // counted tells Config.Used of a request of p that counts as use, once f has answered it. In setup mode that is the agent

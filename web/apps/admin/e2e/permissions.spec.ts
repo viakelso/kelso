@@ -10,6 +10,7 @@ import type { Page } from "@playwright/test";
 
 import { axe, confirmStepUp, expect, go, test } from "./fixtures";
 
+const github = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
 const shots = process.env.PERMISSIONS_SHOTS;
 
 async function open(page: Page, path = "/settings/permissions") {
@@ -141,7 +142,7 @@ test("a service with values of its own is named where the workspace's change", a
   await expect(lines).toHaveCount(0);
   await page.locator("[data-service=work-github]").getByRole("radio", { name: /Full access/ }).click();
   // Under the categories and under the workspace's reach; tightening the workspace leaves the service open.
-  await expect(lines).toHaveText(Array(2).fill("A change here doesn't reach work-github where it has its own values (see Per service)."));
+  await expect(lines).toHaveText(Array(2).fill("A change here doesn't reach github@work-github where it has its own values (see Per service)."));
   await page.getByRole("region", { name: "Shortcuts" }).getByRole("radio", { name: /Read only/ }).click();
   await expect(lines).toHaveCount(2);
   await expect(page.locator("[data-service=work-github]").getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
@@ -167,7 +168,7 @@ test("cancelling the passkey keeps the draft; per-action overrides and per-servi
   await page.getByTestId("save-bar").getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
   const put = (await mockLog()).log.filter((x) => x.method === "PUT");
-  expect(JSON.parse(put[0]!.requestBody).services["work-github"]).toMatchObject({ steering: "ask" });
+  expect(JSON.parse(put[0]!.requestBody).services[github]).toMatchObject({ steering: "ask" });
 });
 
 test("the protection against steering: on saves at once, off again takes a passkey", async ({ signedIn: page }) => {

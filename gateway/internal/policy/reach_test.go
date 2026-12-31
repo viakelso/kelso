@@ -82,7 +82,7 @@ func TestUnknownAllow(t *testing.T) {
 // of its own, as the workspace's may be looser.
 func TestReachIsStoredOnlyWhenSet(t *testing.T) {
 	stored := func(src string) string {
-		d, _, err := parse([]byte("version: 1\nconnections: { gh: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + src + " }\n"))
+		d, _, err := parseNamed([]byte("version: 1\nconnections: { gh: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + src + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestReachIsStoredOnlyWhenSet(t *testing.T) {
 		t.Error(s)
 	}
 	for _, bad := range []string{"marked: maybe", "tool_definitions: all", "sensitive: pass", "services: { gh: { sensitive: drop } }", "services: { gh: { marked: allow } }", "services: { gh: { tool_definitions: 1.0 } }"} {
-		if _, _, err := parse([]byte("version: 1\nconnections: { gh: {} }\npermissions: { shortcut: full-access, " + bad + " }\n")); err == nil {
+		if _, _, err := parseNamed([]byte("version: 1\nconnections: { gh: {} }\npermissions: { shortcut: full-access, " + bad + " }\n")); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
 	}
@@ -121,7 +121,7 @@ func TestReachIsALoosening(t *testing.T) {
 		{"unknown", doc("unknown: reads_ask,", ""), doc("unknown: allow,", ""), "permissions.unknown is looser", false},
 		{"unknown of one", doc("", ""), doc("", "unknown: allow"), "unknown requests are looser", false},
 	} {
-		if rs := WideningReasons(c.prev, c.next); !slices.ContainsFunc(rs, func(r string) bool { return strings.Contains(r, c.want) }) {
+		if rs := allByLabel(WideningReasons(c.prev, c.next)); !slices.ContainsFunc(rs, func(r string) bool { return strings.Contains(r, c.want) }) {
 			t.Errorf("%s: %q", c.name, rs)
 		}
 		if rs := WideningReasons(c.next, c.prev); len(rs) != 0 {
@@ -132,7 +132,7 @@ func TestReachIsALoosening(t *testing.T) {
 		}
 	}
 	added := mustDoc(t, "connections: { github-org: {}, new: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, marked: follow, tool_definitions: any }\n")
-	rs := WideningReasons(mustDoc(t, "connections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, marked: follow, tool_definitions: any }\n"), added)
+	rs := allByLabel(WideningReasons(mustDoc(t, "connections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, marked: follow, tool_definitions: any }\n"), added))
 	for _, want := range []string{"permissions for new: actions that reach further than usual, such as a search over everything, follow their categories", "permissions for new: tools run on any definition, reviewed or not"} {
 		if !slices.Contains(rs, want) {
 			t.Errorf("a new connection: %q", rs)
@@ -147,7 +147,7 @@ func TestKeptReach(t *testing.T) {
 	const own = "rules: [{ id: named, match: { op: { id: [github.search.code] } }, outcome: allow }]\n"
 	prev := mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow }\n"+own)
 	next := mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow, marked: follow, tool_definitions: any }\n"+own)
-	ix := OpIndex{"mine": {core.OpsExplicit: {Own: []string{"github.search.issues", "github.search.code"}},
+	ix := OpIndex{string(mineID): {core.OpsExplicit: {Own: []string{"github.search.issues", "github.search.code"}},
 		"github.search.issues": {Own: []string{"read"}}, "github.search.code": {Own: []string{"read"}}}}
 	con, e := withKept(prev, next, mine(nil), ix)
 	if len(e.keep) != 2 || len(e.refused)+len(e.loosened) != 0 {
@@ -168,8 +168,8 @@ func TestKeptReach(t *testing.T) {
 			t.Fatal(err)
 		}
 		eff, errs := p.WithPersonal([]PersonalConnection{con})
-		if len(errs) > 0 || eff.AnyToolDefinition(core.ConnectionRef{Label: "mine"}) != any || !eff.AnyToolDefinition(core.ConnectionRef{Label: "team"}) {
-			t.Errorf("%s: any definition %v, %v, %v", when, eff.AnyToolDefinition(core.ConnectionRef{Label: "mine"}), eff.AnyToolDefinition(core.ConnectionRef{Label: "team"}), errs)
+		if len(errs) > 0 || eff.AnyToolDefinition(core.ConnectionRef{ID: mineID}) != any || !eff.AnyToolDefinition(core.ConnectionRef{ID: conID("team")}) {
+			t.Errorf("%s: any definition %v, %v, %v", when, eff.AnyToolDefinition(core.ConnectionRef{ID: mineID}), eff.AnyToolDefinition(core.ConnectionRef{ID: conID("team")}), errs)
 		}
 	}
 	check("kept", con, core.OutcomeDeny, false)
@@ -197,7 +197,7 @@ func TestKeptUnknownAsk(t *testing.T) {
 // Asking for an action that covers a marked one is a loosening where the marked one needed its own choice, and none where
 // it followed its category.
 func TestAskOverACoveredMarkedAction(t *testing.T) {
-	ix := OpIndex{"github-org": {"github.issue.close": {Own: []string{"write"}, coversExplicit: true}}}
+	ix := OpIndex{string(conID("github-org")): {"github.issue.close": {Own: []string{"write"}, coversExplicit: true}}}
 	const looser = "permissions for github-org: the override of github.issue.close is looser"
 	for marked, want := range map[string]bool{MarkedOwnChoice: true, MarkedFollow: false} {
 		doc := func(svc string) *Document {
@@ -205,7 +205,7 @@ func TestAskOverACoveredMarkedAction(t *testing.T) {
 				", services: { github-org: { "+svc+" } } }\n")
 		}
 		prev, next := doc(""), doc("ops: { github.issue.close: { permission: ask, categories: [write] } }")
-		if got := wideningReasons(prev, next, ix); slices.Contains(got, looser) != want {
+		if got := wideningReasons(prev, next, ix); slices.Contains(allByLabel(got), looser) != want {
 			t.Errorf("%s: %q", marked, got)
 		}
 	}
@@ -451,7 +451,7 @@ func TestFullAccessWritesOutItsReach(t *testing.T) {
 	} {
 		p := mustPolicy(t, "version: 1\n"+c.src+"\n")
 		perms := p.Document().Permissions
-		if ws, svc := perms.reach(""), perms.reach("github-org"); ws != c.ws || svc != c.svc {
+		if ws, svc := perms.reach(""), perms.reach(string(conID("github-org"))); ws != c.ws || svc != c.svc {
 			t.Errorf("%s: the workspace %+v, the connection %+v", c.name, ws, svc)
 		}
 		if got := decide(p, search); got.Outcome != c.want {
@@ -477,7 +477,7 @@ func TestPersonalEntryReach(t *testing.T) {
 	} {
 		doc := mustDoc(t, "connections: { mine: {} }\npermissions: { "+c.ws+" read: allow, write: allow, outward: allow, high_risk: allow }\n")
 		e := mustEntry(t, c.entry)
-		r := mergePersonal(doc, []PersonalConnection{mine(e)}).Permissions.reach("mine")
+		r := mergePersonal(doc, []PersonalConnection{mine(e)}).Permissions.reach(string(mineID))
 		if got := r.Marked + " " + r.Unknown + " " + r.ToolDefinitions + " " + r.Sensitive; got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}

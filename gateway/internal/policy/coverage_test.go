@@ -15,7 +15,7 @@ func explicitOp(id, kind string) core.OpRef {
 	return core.OpRef{ID: id, Version: 1, Kind: kind, Risk: 1, Effects: []string{}, Wire: "single", Explicit: true}
 }
 
-var githubOrg = core.ConnectionRef{ID: "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", Label: "github-org", Connector: "github", Scope: "shared"}
+var githubOrg = core.ConnectionRef{ID: conID("github-org"), Label: "github-org", Connector: "github", Scope: "shared"}
 
 func TestCoverage(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -95,7 +95,7 @@ func TestCoverage(t *testing.T) {
 			var ids []string
 			for _, r := range got.Rules {
 				if !r.Preset {
-					ids = append(ids, r.ID)
+					ids = append(ids, byLabel(r.ID))
 				}
 			}
 			if c.rules != nil && !slices.Equal(ids, c.rules) {
@@ -211,7 +211,7 @@ func TestCoverageAgreesWithEvaluate(t *testing.T) {
 			}
 		}
 		src := b.String()
-		_, p, err := parse([]byte(src))
+		_, p, err := parseNamed([]byte(src))
 		if err != nil {
 			t.Fatalf("parse: %v\n%s", err, src)
 		}

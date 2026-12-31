@@ -532,10 +532,8 @@ func effectOnOthers(prev, next *Document, c PersonalConnection, ix OpIndex, iner
 	pp, np := projectOnto(pe, c), projectOnto(ne, c)
 	e.refused = append(e.refused, trustWidening(pp.Trust, np.Trust)...)
 	e.refused = append(e.refused, classificationReasons(pp.Permissions, np.Permissions, true, c.key())...)
-	for _, k := range connectionNames(c.ref()) {
-		if taintSwitch(pp, k) && !taintSwitch(np, k) {
-			e.refused = append(e.refused, "modes.connections."+k+" switches taint off")
-		}
+	if k := c.key(); taintSwitch(pp, k) && !taintSwitch(np, k) {
+		e.refused = append(e.refused, "modes.connections."+k+" switches taint off")
 	}
 	for _, r := range personalReasons(pe, ne, ix, c) {
 		if slices.Contains(e.refused, r) || strings.HasPrefix(r, "permissions") && !strings.HasPrefix(r, "permissions.high_risk_touch") ||
@@ -556,7 +554,7 @@ func taintSwitch(d *Document, key string) bool {
 func personalPair(prev, next *Document, c PersonalConnection) (pe, ne *Document) {
 	with := func(d *Document) *Document {
 		if _, ok := d.Connections[c.key()]; !ok {
-			d = withEntry(d, c.key(), ConnectionPolicy{}, nil)
+			d = withEntry(d, c.ID, ConnectionPolicy{}, nil)
 		}
 		return mergePersonal(d, []PersonalConnection{c})
 	}

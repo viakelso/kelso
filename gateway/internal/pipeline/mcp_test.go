@@ -306,9 +306,9 @@ func (c cachedPolicy) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*
 // Settings changed while a call lists the tools hold for its order: a tool that isn't known any more, or is pinned on another
 // definition, isn't called, though the gateway's cache still has the old settings.
 func TestMCPSettingsChangedWhileListing(t *testing.T) {
-	compile := func(tools string) *policy.Policy {
-		doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { read: allow, " +
-			"write: allow, outward: allow, high_risk: allow, unknown: allow, " + tools + " }\n"))
+	compile := func(con core.ConnectionID, tools string) *policy.Policy {
+		doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { " + string(con) + ": {} }\npermissions: { read: allow, " +
+			"write: allow, outward: allow, high_risk: allow, unknown: allow, " + strings.ReplaceAll(tools, "CON", string(con)) + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,8 +318,8 @@ func TestMCPSettingsChangedWhileListing(t *testing.T) {
 		}
 		return p
 	}
-	pinned := func(hash []byte) string {
-		return "services: { work-github: { tools: { get_me: \"" + manifest.ToolHashString(hash) + "\" } } }"
+	pinned := func(hash []byte) string { // CON stands for the connection's id, another one in each world
+		return "services: { CON: { tools: { get_me: \"" + manifest.ToolHashString(hash) + "\" } } }"
 	}
 	listed, other := toolHash(t, vendorTools[0]), bytes.Repeat([]byte{7}, 32)
 	write := []string{core.ScopeOpsRead, core.ScopeOpsWrite}
@@ -338,8 +338,8 @@ func TestMCPSettingsChangedWhileListing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			src := cachedPolicy{policy.NewStaticSource(), policy.NewStaticSource()}
-			src.Set(w.wsp, compile("tool_definitions: any"))
-			src.latest.Set(w.wsp, compile("tool_definitions: any"))
+			src.Set(w.wsp, compile(w.conn.Ref.ID, "tool_definitions: any"))
+			src.latest.Set(w.wsp, compile(w.conn.Ref.ID, "tool_definitions: any"))
 			eng := policy.NewEngine(src)
 			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
 				return eng.Decide(context.Background(), d, dc)
@@ -357,7 +357,7 @@ func TestMCPSettingsChangedWhileListing(t *testing.T) {
 			answer := w.router.Func
 			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 				if req.Exec.GetMcp().GetTool() == manifest.ToolsList {
-					src.latest.Set(w.wsp, compile(c.then))
+					src.latest.Set(w.wsp, compile(w.conn.Ref.ID, c.then))
 				}
 				return answer(req)
 			}

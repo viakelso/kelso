@@ -289,10 +289,16 @@ export interface ActionChange {
   to: Perm | undefined;
 }
 
+/** serviceKey is a service's key in settings.services, serviceName how the page names it. */
+export const serviceKey = (s: { connection: string; connection_id?: string }): string => s.connection_id ?? s.connection;
+export const serviceName = (s: { connection: string; connector?: string }): string => (s.connector ? `${s.connector}@${s.connection}` : s.connection);
+/** serviceNames are the names of a preview's services by their keys. */
+export const serviceNames = (p: { services: { connection: string; connection_id?: string; connector?: string }[] } | undefined): Record<string, string> => Object.fromEntries((p?.services ?? []).map((s) => [serviceKey(s), serviceName(s)]));
+
 type Flat = Map<string, { service: string; connector?: string; label: string; perm: Perm | undefined }>;
 function flatten(p: Preview): Flat {
   const m: Flat = new Map();
-  for (const s of p.services) for (const c of s.categories) for (const a of c.actions ?? []) for (const op of a.ops) m.set(`${s.connection}\u0000${op}`, { service: s.connection, ...(s.connector ? { connector: s.connector } : {}), label: a.label, perm: a.effective ?? a.permission });
+  for (const s of p.services) for (const c of s.categories) for (const a of c.actions ?? []) for (const op of a.ops) m.set(`${serviceKey(s)}\u0000${op}`, { service: serviceName(s), ...(s.connector ? { connector: s.connector } : {}), label: a.label, perm: a.effective ?? a.permission });
   return m;
 }
 
@@ -321,7 +327,7 @@ export interface CategoryChange {
 }
 
 /** categoryChanges lists the changes to the four, the workspace's first, then each service's resolved four. */
-export function categoryChanges(before: Settings, after: Settings): CategoryChange[] {
+export function categoryChanges(before: Settings, after: Settings, names: Record<string, string> = {}): CategoryChange[] {
   const out: CategoryChange[] = [];
   const fb = fourOf(before);
   const fa = fourOf(after);
@@ -332,7 +338,7 @@ export function categoryChanges(before: Settings, after: Settings): CategoryChan
     const a = fourOf(after, l);
     // A service that follows the workspace's value changes with it: the workspace's line says so.
     const own = (c: Category) => before.services?.[l]?.[c] !== undefined || after.services?.[l]?.[c] !== undefined;
-    for (const c of categories) if (b[c] !== a[c] && own(c)) out.push({ service: l, category: c, from: b[c], to: a[c] });
+    for (const c of categories) if (b[c] !== a[c] && own(c)) out.push({ service: names[l] ?? l, category: c, from: b[c], to: a[c] });
   }
   return out;
 }
@@ -344,7 +350,7 @@ const rankOf = (f: ReachField, v: string) => (reachValues[f] as readonly string[
 /** settingChanges lists the changes a draft makes besides the four permissions and the actions: the protection against
  * steering, how far allow reaches and who confirms, for the workspace and each service, and whether risky requests may be approved in a
  * group. Each line says whether it loosens, so neither the page nor the step-up hides one. */
-export function settingChanges(t: Text, before: Settings, after: Settings): { label: string; value: string; loosens: boolean }[] {
+export function settingChanges(t: Text, before: Settings, after: Settings, names: Record<string, string> = {}): { label: string; value: string; loosens: boolean }[] {
   const out: { label: string; value: string; loosens: boolean }[] = [];
   const steer = (label: string, b: "off" | "ask", a: "off" | "ask") => {
     if (b !== a) out.push({ label, value: `${b === "ask" ? t.ask : t.off} → ${a === "ask" ? t.ask : t.off}`, loosens: a === "off" });
@@ -363,7 +369,7 @@ export function settingChanges(t: Text, before: Settings, after: Settings): { la
     const a = reachOf(after, l);
     for (const f of reachFields) {
       const [from, to] = [b[f], a[f]];
-      if (from !== to) out.push({ label: l ? `${l} · ${t.reach[f].name}` : t.reach[f].name, value: `${t.reachValue[from]} → ${t.reachValue[to]}`, loosens: rankOf(f, to) > rankOf(f, from) });
+      if (from !== to) out.push({ label: l ? `${names[l] ?? l} · ${t.reach[f].name}` : t.reach[f].name, value: `${t.reachValue[from]} → ${t.reachValue[to]}`, loosens: rankOf(f, to) > rankOf(f, from) });
     }
   };
   reach();
@@ -374,12 +380,12 @@ export function settingChanges(t: Text, before: Settings, after: Settings): { la
   const labels = [...new Set([...Object.keys(before.services ?? {}), ...Object.keys(after.services ?? {})])].sort();
   for (const l of labels) {
     // A service that follows the workspace's value changes with it: the workspace's line says so.
-    if (before.services?.[l]?.steering !== undefined || after.services?.[l]?.steering !== undefined) steer(`${l} · ${t.steeringService}`, steeringOf(before, l), steeringOf(after, l));
-    if (before.services?.[l]?.send_as_you !== undefined || after.services?.[l]?.send_as_you !== undefined) asYou(`${l} · ${t.sendAsYou}`, sendAsYouOf(before, l), sendAsYouOf(after, l));
+    if (before.services?.[l]?.steering !== undefined || after.services?.[l]?.steering !== undefined) steer(`${names[l] ?? l} · ${t.steeringService}`, steeringOf(before, l), steeringOf(after, l));
+    if (before.services?.[l]?.send_as_you !== undefined || after.services?.[l]?.send_as_you !== undefined) asYou(`${names[l] ?? l} · ${t.sendAsYou}`, sendAsYouOf(before, l), sendAsYouOf(after, l));
     // One with its own four permissions is named also where it follows the workspace here: nobody would expect it to change.
     if ([before, after].some((s) => { const x = s.services?.[l]; return !!x && (reachFields.some((f) => x[f] !== undefined) || !!ownFour(x)); })) reach(l);
     const cb = (s: Settings) => s.services?.[l]?.confirm_by;
-    if (cb(before) !== undefined || cb(after) !== undefined) confirm(`${l} · ${t.whoConfirms}`, reviewerOn(cb(before) ?? before.confirm_by), reviewerOn(cb(after) ?? after.confirm_by));
+    if (cb(before) !== undefined || cb(after) !== undefined) confirm(`${names[l] ?? l} · ${t.whoConfirms}`, reviewerOn(cb(before) ?? before.confirm_by), reviewerOn(cb(after) ?? after.confirm_by));
   }
   return out;
 }
@@ -523,14 +529,14 @@ export type Text = (typeof text)["en"];
 
 /** stepUpLines are the step-up dialog's lines: the changes category by category, then action by action, the full-access
  * warning when the draft is full access, and the summary after the change. */
-export function stepUpLines(t: Text, names: Record<string, string>, before: Settings, after: Settings, changes: ActionChange[], summary: string): { label: string; value: string }[] {
+export function stepUpLines(t: Text, names: Record<string, string>, before: Settings, after: Settings, changes: ActionChange[], summary: string, services: Record<string, string> = {}): { label: string; value: string }[] {
   const lines: { label: string; value: string }[] = [];
-  for (const c of categoryChanges(before, after)) lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}` });
+  for (const c of categoryChanges(before, after, services)) lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}` });
   for (const p of perms) {
     const xs = changes.filter((c) => c.to === p);
     if (xs.length) lines.push({ label: t.becomes[p], value: xs.slice(0, 6).map((x) => `${x.label} (${x.service})`).join(", ") + (xs.length > 6 ? `, ${t.more(xs.length - 6)}` : "") });
   }
-  for (const x of settingChanges(t, before, after)) lines.push({ label: x.label, value: x.value });
+  for (const x of settingChanges(t, before, after, services)) lines.push({ label: x.label, value: x.value });
   if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access")
     lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: t.fullAccessStill });
   if (summary) lines.push({ label: t.summaryLabel, value: summary });

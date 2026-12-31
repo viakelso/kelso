@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -55,9 +56,22 @@ func newStoreEnv(t *testing.T, replay ReplaySource) *storeEnv {
 			t.Fatal(err)
 		}
 		*wsp = res.WorkspaceID
+		seedConnections(t, db, string(*wsp), "github-org", "slack", "slack-x", "slack-y", "slack-z", "work", "work-mail", "other", "billing")
 	}
 	e.s = NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock, Audit: e.audit, Replay: replay})
 	return e
+}
+
+// seedConnections adds connections with the ids the tests give their labels.
+func seedConnections(t *testing.T, db *testkit.DB, wsp string, labels ...string) {
+	t.Helper()
+	f := team.New(t, db)
+	group := ids.New(ids.PrefixBrokerGroup)
+	f.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, $3)`, wsp, group, group)
+	for _, l := range labels {
+		f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope)
+			VALUES ($1, $2, $3, 'github', 1, $4, 'active', 'local', 'shared')`, wsp, string(conID(l)), l, group)
+	}
 }
 
 func code(err error) problem.Code { return kelso.CodeOf(err) }
@@ -94,7 +108,7 @@ func TestStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v1.Version != 1 || v1.Active || !v1.Widening || v1.Source != srcV1 || v1.Author != owner {
+	if v1.Version != 1 || v1.Active || !v1.Widening || v1.Source != string(byID([]byte(srcV1))) || v1.Author != owner {
 		t.Fatalf("v1: %+v", v1)
 	}
 	if again, _ := s.Create(ctx, e.ta, owner, srcV1+"\n# same policy\n"); again.Version != 1 {
@@ -253,26 +267,36 @@ func TestStoreCreateErrors(t *testing.T) {
 	}
 }
 
+// A database that doesn't answer is no fault of the document: neither a save nor a check may say so.
+func TestStoreDatabaseFailureIsNotAnInvalidDocument(t *testing.T) {
+	s := NewStore(StoreConfig{WithWorkspace: func(context.Context, core.WorkspaceID, func(*store.Queries) error) error {
+		return errors.New("no connection")
+	}})
+	if _, err := s.Create(context.Background(), wspA, owner, srcV1); code(err) != problem.Internal {
+		t.Errorf("create: %v", err)
+	}
+	if c, err := s.Check(context.Background(), wspA, srcV1, ""); code(err) != problem.Internal {
+		t.Errorf("check: %+v %v", c, err)
+	}
+}
+
 func TestStoreEnsureConnection(t *testing.T) {
 	e := newStoreEnv(t, nil)
 	ctx := context.Background()
 	s := e.s
 	// On an empty workspace: a first document with the connection.
-	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "github-org"}, "", nil, owner)
+	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("github-org"), Label: "github-org"}, "", nil, owner)
 	if err != nil || !v.Active || v.Version != 1 {
 		t.Fatalf("first: %+v %v", v, err)
 	}
 	// Idempotent.
-	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "github-org"}, ShortcutTrustedWrites, nil, owner); err != nil || again.Version != 1 {
+	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("github-org"), Label: "github-org"}, ShortcutTrustedWrites, nil, owner); err != nil || again.Version != 1 {
 		t.Fatalf("again: %+v %v", again, err)
 	}
 	// A label in the form of a connection id is refused: matchers name connections by label or id.
 	const idLabel = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: idLabel}, "", nil, owner); code(err) != problem.InvalidInput {
+	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("x"), Label: idLabel}, "", nil, owner); code(err) != problem.InvalidInput {
 		t.Fatalf("id-like label: %v", err)
-	}
-	if _, err := s.RenameConnection(ctx, e.ta, "github-org", idLabel, owner, nil); code(err) != problem.InvalidInput {
-		t.Fatalf("rename to an id-like label: %v", err)
 	}
 	// Keeps everything else of the active document.
 	if _, err := s.Create(ctx, e.ta, owner, srcV2); err != nil {
@@ -281,62 +305,24 @@ func TestStoreEnsureConnection(t *testing.T) {
 	if _, err := s.Activate(ctx, e.ta, 2, owner, "", true); err != nil {
 		t.Fatal(err)
 	}
-	v3, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "slack"}, ShortcutReadOnly, nil, owner)
+	v3, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("slack"), Label: "slack"}, ShortcutReadOnly, nil, owner)
 	if err != nil || v3.Version != 3 || !v3.Active {
 		t.Fatalf("slack: %+v %v", v3, err)
 	}
-	doc, err := ParseDocument(v3.Document)
+	doc, err := documentNamed(v3.Document)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc := doc.Permissions.Services
-	if len(doc.Rules) != 2 || MatchShortcut(svc["slack"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly ||
-		MatchShortcut(svc["github-org"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutApproveWrites {
+	if len(doc.Rules) != 2 || MatchShortcut(svc[string(conID("slack"))].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly ||
+		MatchShortcut(svc[string(conID("github-org"))].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutApproveWrites {
 		t.Fatalf("document: %+v", doc)
 	}
-	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "bad label!"}, "", nil, owner); code(err) != problem.InvalidInput {
+	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("bad label!"), Label: "bad label!"}, "", nil, owner); code(err) != problem.InvalidInput {
 		t.Fatalf("bad label: %v", err)
 	}
-	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "x"}, "yolo", nil, owner); code(err) != problem.InvalidInput {
+	if _, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("x"), Label: "x"}, "yolo", nil, owner); code(err) != problem.InvalidInput {
 		t.Fatalf("bad shortcut: %v", err)
-	}
-}
-
-// A rename that is a step of a longer change is made over the version that change builds on, and tells it the version it
-// left. Otherwise the change's next step would write over what somebody else activated in between.
-func TestStoreRenameConnectionOverTheExpectedVersion(t *testing.T) {
-	e := newStoreEnv(t, nil)
-	ctx := context.Background()
-	s := e.s
-	for _, src := range []string{"version: 1\nconnections:\n  work: { shortcut: approve-writes }\n", "version: 1\nconnections:\n  work: { shortcut: read-only }\n"} {
-		v, err := s.Create(ctx, e.ta, owner, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.Activate(ctx, e.ta, v.Version, owner, "", true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	act, err := s.Active(ctx, e.ta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := &core.PolicyExpected{ETag: act.ETag}
-	ectx := core.WithPolicyExpected(ctx, expected)
-	ran := 0
-	within := func(*store.Queries, core.PolicyVersion) error { ran++; return nil }
-	v, err := s.RenameConnection(ectx, e.ta, "work", "home", owner, within)
-	if err != nil || ran != 1 || v.ETag == act.ETag || expected.ETag != v.ETag {
-		t.Fatalf("rename: %+v %v, expected %s", v, err, expected.ETag)
-	}
-	if _, err := s.Activate(ctx, e.ta, 1, owner, "", true); err != nil { // somebody else, back to an older version
-		t.Fatal(err)
-	}
-	if _, err := s.RenameConnection(ectx, e.ta, "work", "office", owner, within); code(err) != problem.Conflict || ran != 1 || expected.ETag != v.ETag {
-		t.Fatalf("over another version: %v, ran %d", err, ran)
-	}
-	if now, err := s.Active(ctx, e.ta); err != nil || now.Version != 1 {
-		t.Fatalf("after the refusal: %+v %v", now, err)
 	}
 }
 
@@ -364,7 +350,7 @@ func TestStoreWritesMoveTheExpectedVersion(t *testing.T) {
 	if v, err = s.Create(ectx, e.ta, owner, "version: 1\nconnections:\n  other: { shortcut: read-only }\n"); err != nil || expected.Version != first {
 		t.Fatalf("a version that is only stored: %v, expected %+v", err, expected)
 	}
-	con := func(label string) core.ConnectionRef { return core.ConnectionRef{Label: label} }
+	con := func(label string) core.ConnectionRef { return core.ConnectionRef{ID: conID(label), Label: label} }
 	if v, err = s.EnsureConnection(ectx, e.ta, con("mail"), "", nil, owner); err != nil || *expected != (core.PolicyExpected{ETag: v.ETag, Version: v.Version}) || v.Version == first {
 		t.Fatalf("a new connection: %+v %v, expected %+v", v, err, expected)
 	}
@@ -384,109 +370,8 @@ func TestStoreWritesMoveTheExpectedVersion(t *testing.T) {
 	}
 }
 
-func TestStoreRenameConnection(t *testing.T) {
-	e := newStoreEnv(t, nil)
-	ctx := context.Background()
-	s := e.s
-	src := `
-version: 1
-connections:
-  work: { shortcut: approve-writes, rules: [ { id: own, match: { op: { kind: write } }, outcome: ask } ] }
-  other: { shortcut: read-only }
-rules:
-  - { id: reads, match: { connection: [work], op: { kind: read } }, outcome: allow }
-  - { id: either, match: { connection: { label: [other, work], connector: [github] } }, outcome: ask }
-  - { id: bots, match: { principal: { kind: [app] } }, outcome: deny }
-`
-	if _, err := s.Create(ctx, e.ta, owner, src); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Activate(ctx, e.ta, 1, owner, "", true); err != nil {
-		t.Fatal(err)
-	}
-	// The caller's part fails (a crash before the commit): nothing changed, the active version is still 1.
-	if _, err := s.RenameConnection(ctx, e.ta, "work", "work-github", owner, func(*store.Queries, core.PolicyVersion) error {
-		return errors.New("crash")
-	}); err == nil {
-		t.Fatal("a failed transaction succeeded")
-	}
-	if act, err := s.Active(ctx, e.ta); err != nil || act.Version != 1 {
-		t.Fatalf("after the failure: %+v %v", act, err)
-	}
-	ran := 0
-	v, err := s.RenameConnection(ctx, e.ta, "work", "work-github", owner, func(_ *store.Queries, pv core.PolicyVersion) error {
-		ran++
-		if pv.Version != 2 {
-			t.Errorf("the caller sees version %d", pv.Version)
-		}
-		return nil
-	})
-	if err != nil || v.Version != 2 || !v.Active || ran != 1 {
-		t.Fatalf("rename: %+v %v", v, err)
-	}
-	// A relabel neither widens nor narrows.
-	if v.Widening {
-		t.Fatal("the relabelled version is stored as widening")
-	}
-	doc, err := ParseDocument(v.Document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cp, ok := doc.Connections["work-github"]
-	svc := doc.Permissions.Services
-	if _, old := doc.Connections["work"]; old || !ok || MatchShortcut(svc["work-github"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutApproveWrites ||
-		MatchShortcut(svc["other"].CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly || len(svc) != 2 {
-		t.Fatalf("connections: %+v", doc.Connections)
-	}
-	if len(cp.Rules) != 1 || cp.Rules[0].ID != "own" {
-		t.Fatalf("the entry's own rules: %+v", cp.Rules)
-	}
-	if got := []string(doc.Rules[0].Match.Connection.Label); !slices.Equal(got, []string{"work-github"}) {
-		t.Fatalf("rule reads: %v", got)
-	}
-	if got := []string(doc.Rules[1].Match.Connection.Label); !slices.Equal(got, []string{"other", "work-github"}) {
-		t.Fatalf("rule either: %v", got)
-	}
-	// Nothing names a label: no new version.
-	if again, err := s.RenameConnection(ctx, e.ta, "nobody", "nobody-2", owner, nil); err != nil || again.Version != 2 {
-		t.Fatalf("nothing to rename: %+v %v", again, err)
-	}
-	// The new label has an entry already: refused.
-	if _, err := s.RenameConnection(ctx, e.ta, "work-github", "other", owner, nil); code(err) != problem.Conflict {
-		t.Fatalf("onto an entry: %v", err)
-	}
-	// A condition naming the label is CEL, not rewritten: refused, naming the rule.
-	cel := src + "  - { id: by-label, match: { op: { kind: write } }, when: 'connection.label == \"other\"', outcome: ask }\n"
-	if _, err := s.Create(ctx, e.ta, owner, cel); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Activate(ctx, e.ta, 3, owner, "", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.RenameConnection(ctx, e.ta, "other", "other-2", owner, nil); code(err) != problem.Conflict ||
-		!strings.Contains(err.Error(), "by-label") {
-		t.Fatalf("condition naming the label: %v", err)
-	}
-	// A matcher already naming the new label would start applying to the renamed connection (an allow rule widens
-	// it): refused, naming the rule; the policy is changed first.
-	ahead := src + "  - { id: ahead, match: { connection: [staging] }, outcome: allow }\n"
-	if _, err := s.Create(ctx, e.ta, owner, ahead); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Activate(ctx, e.ta, 4, owner, "", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.RenameConnection(ctx, e.ta, "work", "staging", owner, nil); code(err) != problem.Conflict ||
-		!strings.Contains(err.Error(), "ahead") {
-		t.Fatalf("matcher naming the new label: %v", err)
-	}
-	if act, err := s.Active(ctx, e.ta); err != nil || act.Version != 4 {
-		t.Fatalf("after the refusal: %+v %v", act, err)
-	}
-}
-
-// Any condition that may read connection.label refuses a rename, however it spells the label; reading other fields
-// of the connection doesn't.
+// A condition that may read connection.label is found however it spells the label, so that none is left unconverted;
+// reading other fields of the connection isn't one.
 func TestWhenMayReadLabel(t *testing.T) {
 	for src, want := range map[string]bool{
 		`connection.label == "work"`:                    true,
@@ -522,7 +407,7 @@ func TestStorePolicyTest(t *testing.T) {
 	}
 	e := newStoreEnv(t, items)
 	ctx := context.Background()
-	if _, err := e.s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "github-org"}, ShortcutApproveWrites, nil, owner); err != nil {
+	if _, err := e.s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("github-org"), Label: "github-org"}, ShortcutApproveWrites, nil, owner); err != nil {
 		t.Fatal(err)
 	}
 	res, err := e.s.Test(ctx, e.ta, core.PolicyTestRequest{
@@ -536,7 +421,7 @@ func TestStorePolicyTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testkit.GoldenJSON(t, "policy-test", res)
+	testkit.GoldenJSON(t, "policy-test", jsonNamed(t, res))
 	if res.Replayed != 3 || len(res.Changed) != 2 || res.Changed[0].Seq != 2 || res.Changed[1].Seq != 3 ||
 		res.Changed[1].Before != core.OutcomeAsk || res.Changed[1].After != core.OutcomeDeny || !res.Fixtures[0].Passed {
 		t.Fatalf("%+v", res)
@@ -656,7 +541,7 @@ func TestCloneDocumentRefusesBrokenDocument(t *testing.T) {
 
 // A stored document that doesn't match its hash is refused (corruption), and nothing is cached for it.
 func TestCompiledRefusesHashMismatch(t *testing.T) {
-	doc, p, err := parse([]byte("version: 1\nrules: [{id: a, match: {}, outcome: allow}]\n"))
+	doc, p, err := parseNamed([]byte("version: 1\nrules: [{id: a, match: {}, outcome: allow}]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,11 +643,9 @@ func TestStoreLoadsAVersionASaveWouldRefuse(t *testing.T) {
 	}
 }
 
-// A rename commits the connection's new label and the moved policy together, but a call may still pair the new label
-// with the policy before it, or the old label with the policy after it (the catalog and the policy cache are read
-// apart; another gateway hears of the version on NOTIFY). Both pairings fail closed. In this process, no cached policy
-// is served while the change commits.
-func TestRenameWindowFailsClosed(t *testing.T) {
+// While a new version commits, this process serves no cached policy: a call that reads the policy during the change gets
+// the one before it, and that one isn't kept for the calls after it.
+func TestNoPolicyIsCachedDuringAChange(t *testing.T) {
 	e := newStoreEnv(t, nil)
 	ctx := context.Background()
 	s := e.s
@@ -778,7 +661,11 @@ func TestRenameWindowFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RenameConnection(ctx, e.ta, "work", "work-github", owner, func(*store.Queries, core.PolicyVersion) error {
+	next, _, err := parseNamed([]byte(strings.Replace(src, "outcome: allow", "outcome: deny", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.insertWith(ctx, e.ta, owner, true, "policy.created", insertOpts{within: func(*store.Queries, core.PolicyVersion) error {
 		// Inside the change: the active policy is read from the database (still version 1, uncommitted) and not
 		// cached, so it can't be served after the commit. The reader is another request, so another goroutine.
 		var p *Policy
@@ -796,60 +683,12 @@ func TestRenameWindowFailsClosed(t *testing.T) {
 			t.Error("a policy read during the change was cached")
 		}
 		return nil
-	}); err != nil {
+	}}, func(*Document) (*Document, *Policy, string, bool, error) { return s.regenerated(e.ta, next) }); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.ActivePolicy(ctx, e.ta)
 	if err != nil || after.Hash() == before.Hash() {
-		t.Fatalf("after the rename the cache served the old policy: %v", err)
-	}
-	for name, got := range map[string]core.Decision{
-		"new label, old policy": decide(before, desc(write, conn("work-github"))),
-		"old label, new policy": decide(after, desc(write, conn("work"))),
-	} {
-		if got.Outcome != core.OutcomeDeny || got.Rules[0] != "hard.no_connection_policy" {
-			t.Errorf("%s: %+v", name, got)
-		}
-	}
-	if got := decide(after, desc(write, conn("work-github"))); got.Outcome != core.OutcomeDeny ||
-		got.Rules[0] != "permissions.services.work-github.write" {
-		t.Fatalf("renamed: %+v", got)
-	}
-}
-
-// A rename moves the content sections with the connection: its data rules keep applying, and the relabelled
-// version is not a widening.
-func TestStoreRenameConnectionMovesContent(t *testing.T) {
-	e := newStoreEnv(t, nil)
-	ctx := context.Background()
-	src := `
-version: 1
-connections:
-  work: { shortcut: read-only }
-masking:
-  rules:
-    - { name: bank, match: { connection: work, from: ["*@bank.example"] }, action: drop, unit: item }
-  locks:
-    - { connection: work, never_pass: [otp] }
-modes: { connections: { work: { mode: enforce } } }
-`
-	if _, err := e.s.Create(ctx, e.ta, owner, src); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.s.Activate(ctx, e.ta, 1, owner, "", true); err != nil {
-		t.Fatal(err)
-	}
-	v, err := e.s.RenameConnection(ctx, e.ta, "work", "work-mail", owner, nil)
-	if err != nil || v.Widening {
-		t.Fatalf("rename: %+v %v", v, err)
-	}
-	doc, err := ParseDocument(v.Document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if doc.Masking.Rules[0].Match.Connection != "work-mail" || doc.Masking.Locks[0].Connection != "work-mail" ||
-		doc.Modes.Connections["work-mail"].Mode != ModeEnforce {
-		t.Fatalf("content not renamed: %s", v.Document)
+		t.Fatalf("after the change the cache served the old policy: %v", err)
 	}
 }
 
@@ -891,27 +730,27 @@ func TestStoreEnsureConnectionDefaultLocks(t *testing.T) {
 	ctx := context.Background()
 	s := e.s
 	lock := core.DefaultLock{Scope: map[string]string{"mailbox": "*"}, NeverPass: []string{"otp", "auth_link", "auth_mail"}}
-	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "work-mail"}, "", []core.DefaultLock{lock}, owner)
+	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail"}, "", []core.DefaultLock{lock}, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := ParseDocument(v.Document)
+	doc, err := documentNamed(v.Document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Masking == nil || len(doc.Masking.Locks) != 1 || doc.Masking.Locks[0].Connection != "work-mail" ||
+	if doc.Masking == nil || len(doc.Masking.Locks) != 1 || doc.Masking.Locks[0].Connection != string(conID("work-mail")) ||
 		doc.Masking.Locks[0].Scope["mailbox"] != "*" || len(doc.Masking.Locks[0].NeverPass) != 3 {
 		t.Fatalf("masking %+v", doc.Masking)
 	}
 	if !strings.Contains(v.Source, "never_pass") {
 		t.Fatalf("the lock isn't in the source the owner sees:\n%s", v.Source)
 	}
-	_, p, err := parse([]byte(v.Document))
+	_, p, err := parseNamed([]byte(v.Document))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, ok := p.FilterConnection(core.ConnectionRef{ID: "con_x", Label: "work-mail", Connector: "google"})
-	want := screen.Lock{Connection: "work-mail", Scope: map[string]string{"mailbox": "*"}, NeverPass: []string{"auth_link", "auth_mail", "otp"}}
+	c, ok := p.FilterConnection(core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail", Connector: "google"})
+	want := screen.Lock{Connection: string(conID("work-mail")), Scope: map[string]string{"mailbox": "*"}, NeverPass: []string{"auth_link", "auth_mail", "otp"}}
 	if !ok || len(c.Locks) != 1 || !sameLock(c.Locks[0], want) {
 		t.Fatalf("filter connection %v %+v", ok, c)
 	}
@@ -925,7 +764,7 @@ func TestStoreEnsureConnectionDefaultLocks(t *testing.T) {
 		t.Fatal("removing the default lock isn't a widening")
 	}
 	// Already there: nothing more is written, even with defaults.
-	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "work-mail"}, "", []core.DefaultLock{lock}, owner); err != nil || again.Version != v.Version {
+	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail"}, "", []core.DefaultLock{lock}, owner); err != nil || again.Version != v.Version {
 		t.Fatalf("again: %+v %v", again, err)
 	}
 }
@@ -950,21 +789,68 @@ rules:
 		t.Fatal(err)
 	}
 	lock := core.DefaultLock{Scope: map[string]string{"mailbox": "*"}, NeverPass: []string{"otp", "auth_link", "auth_mail"}}
-	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "work-mail"}, ShortcutTrustedWrites, []core.DefaultLock{lock}, owner)
+	v, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail"}, ShortcutTrustedWrites, []core.DefaultLock{lock}, owner)
 	if err != nil || v.Version == v1.Version {
 		t.Fatalf("ensure: %+v %v", v, err)
 	}
-	doc, err := ParseDocument(v.Document)
+	doc, err := documentNamed(v.Document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Masking == nil || len(doc.Masking.Locks) != 1 || doc.Masking.Locks[0].Connection != "work-mail" {
+	if doc.Masking == nil || len(doc.Masking.Locks) != 1 || doc.Masking.Locks[0].Connection != string(conID("work-mail")) {
 		t.Fatalf("masking %+v", doc.Masking)
 	}
-	if svc := doc.Permissions.Services["work-mail"]; MatchShortcut(svc.CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly {
+	if svc := doc.Permissions.Services[string(conID("work-mail"))]; MatchShortcut(svc.CategoryPermissions, nil, core.PermissionReach{}) != ShortcutReadOnly {
 		t.Fatalf("the entry's settings changed: %+v", svc)
 	}
-	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "work-mail"}, "", []core.DefaultLock{lock}, owner); err != nil || again.Version != v.Version {
+	if again, err := s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("work-mail"), Label: "work-mail"}, "", []core.DefaultLock{lock}, owner); err != nil || again.Version != v.Version {
 		t.Fatalf("again: %+v %v", again, err)
+	}
+}
+
+// A rename moves nothing in the policy: the connection keeps its rules under the new name, and another connection that
+// gets the old name gets none of them. The version stays the same.
+func TestStoreRenameKeepsRights(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	src := "version: 1\nconnections: { work: { shortcut: full-access, rules: [ { id: own, match: { op: { kind: write } }, outcome: allow } ] } }\n" +
+		"rules: [ { id: named, match: { connection: work, op: { kind: read } }, outcome: deny } ]\n"
+	if _, err := e.s.Create(ctx, e.ta, owner, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Activate(ctx, e.ta, 1, owner, "", true); err != nil {
+		t.Fatal(err)
+	}
+	work := func(label string, id core.ConnectionID) func(*core.Descriptor) {
+		return func(d *core.Descriptor) { d.Connection.ID, d.Connection.Label = id, label }
+	}
+	p, err := e.s.ActivePolicy(ctx, e.ta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []func(*core.Descriptor){write, op("github.issue.get", "read", 1)} {
+		before := decide(p, desc(call, work("work", conID("work"))))
+		renamed := decide(p, desc(call, work("renamed", conID("work"))))
+		if before.Outcome != renamed.Outcome || !slices.Equal(before.Rules, renamed.Rules) {
+			t.Errorf("before the rename %+v, after it %+v", before, renamed)
+		}
+		if want := map[string]core.Outcome{"write": core.OutcomeAllow, "read": core.OutcomeDeny}[desc(call).Op.Kind]; before.Outcome != want {
+			t.Errorf("before the rename %+v, want %s", before, want)
+		}
+		other := decide(p, desc(call, work("work", conID("slack"))))
+		if other.Outcome != core.OutcomeDeny || slices.Contains(other.Rules, "named") || slices.Contains(other.Rules, "connections.work.own") {
+			t.Errorf("another connection with the old name: %+v", other)
+		}
+	}
+	// The same file applied again changes nothing, also when it names the connection by its id.
+	for _, again := range []string{src, string(byID([]byte(src)))} {
+		if v, err := e.s.Create(ctx, e.ta, owner, again); err != nil || v.Version != 1 || !v.Active {
+			t.Errorf("the same source again: version %d, active %t, %v", v.Version, v.Active, err)
+		}
+	}
+	// A name nobody has is refused, and says what comes first.
+	if _, err := e.s.Create(ctx, e.ta, owner, "version: 1\nconnections: { nobody: {} }\n"); code(err) != problem.InvalidInput ||
+		!strings.Contains(err.Error(), "Connections come first") {
+		t.Errorf("an unknown name: %v", err)
 	}
 }

@@ -173,7 +173,7 @@ func (e *errRecorded) Error() string {
 
 // policyItem names a request that replaces the policy, or its permission settings, as a whole: "permissions" (the
 // settings), "policy" (a version, an activation), "connection" for one that writes the policy as a side effect (a
-// connection's creation, adoption or rename), or "" for any other.
+// connection's creation or adoption), or "" for any other.
 func policyItem(method, path string) string {
 	switch {
 	case method == http.MethodPut && path == "/v1/admin/permissions":
@@ -182,7 +182,7 @@ func policyItem(method, path string) string {
 		strings.HasPrefix(path, "/v1/admin/policies/") && strings.HasSuffix(path, "/activate")):
 		return "policy"
 	case method == http.MethodPost && (path == "/v1/admin/connections" ||
-		strings.HasPrefix(path, "/v1/admin/connections/") && (strings.HasSuffix(path, "/adopt") || strings.HasSuffix(path, "/rename"))):
+		strings.HasPrefix(path, "/v1/admin/connections/") && strings.HasSuffix(path, "/adopt")):
 		return "connection"
 	}
 	return ""
@@ -191,7 +191,7 @@ func policyItem(method, path string) string {
 // afterPolicyItem refuses to record a request that replaces the policy or its settings after an earlier item that
 // does, as the gateway refuses such a set: each command builds its request from the policy as it is now, not from the
 // draft, so the later one would undo the earlier change without showing it. The permission settings after a policy
-// version replace only the settings, and are recorded. After a connection's creation, adoption or rename, which
+// version replace only the settings, and are recorded. After a connection's creation or adoption, which
 // writes the policy itself, none is recorded: it would be shown against the policy before that write and could never
 // be applied; it goes before the connection's change.
 func afterPolicyItem(d draft, method, path string) error {
@@ -622,7 +622,7 @@ func runChangeSetDeny(ctx context.Context, inv *invocation) error {
 // undoesPolicy reports whether undoing the items (nil: all) rolls the policy back.
 func undoesPolicy(items []api.ChangeSetItem, only *[]int) bool {
 	return slices.ContainsFunc(items, func(it api.ChangeSetItem) bool {
-		return (it.Undo == "policy" || it.Undo == "rename_back") && (only == nil || slices.Contains(*only, it.Index))
+		return it.Undo == "policy" && (only == nil || slices.Contains(*only, it.Index))
 	})
 }
 

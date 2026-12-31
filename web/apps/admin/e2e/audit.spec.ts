@@ -104,7 +104,7 @@ test("filters the entries by the connection they are about", async ({ signedIn: 
   await control(page, {
     entries: [
       { kind: "call", entry: { what: "github call", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb" } },
-      { kind: "call", entry: { what: "slack call", connection: "con_slackslackslackslackslack" } },
+      { kind: "call", entry: { what: "slack call", connection: "con_slackslackslackslackslacks" } },
     ],
   });
   await go(page, "/audit");

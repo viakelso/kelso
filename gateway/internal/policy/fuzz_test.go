@@ -130,7 +130,7 @@ func FuzzParseDocument(f *testing.F) {
 	f.Add([]byte(`{"version":1,"rules":[{"id":"a","match":{"args":{"n":{"lt":1}}},"outcome":"allow","when":"has(args.n) && args.n < 2"}]}`))
 	f.Add([]byte("version: 1\nrules: [{id: a, match: {targets: {repo: [x]}}, when: 'matchesTarget(\"repo\", [\"x\"])', outcome: deny}]"))
 	f.Fuzz(func(t *testing.T, src []byte) {
-		doc, err := ParseDocument(src)
+		doc, err := documentNamed(src)
 		if err != nil {
 			var pe *ParseError
 			if !asParseError(err, &pe) {
@@ -143,7 +143,7 @@ func FuzzParseDocument(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		back, err := ParseDocument(c)
+		back, err := documentNamed(c)
 		if err != nil {
 			t.Fatalf("canonical form does not parse: %v\n%s", err, c)
 		}
@@ -192,6 +192,6 @@ func FuzzFixtures(f *testing.F) {
 	f.Add([]byte("- name: a\n  descriptor: {tier: op, op: {id: x, kind: read, risk: 1}}\n  expect: allow\n"))
 	p := mustPolicy(f, "version: 1\n")
 	f.Fuzz(func(t *testing.T, src []byte) {
-		_, _ = RunFixtures(p, src)
+		_, _ = RunFixtures(p, src, testConnections)
 	})
 }

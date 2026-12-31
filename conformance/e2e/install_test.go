@@ -547,6 +547,9 @@ printf 'docker %s\n' "$*" >>"$log"
 stdin() { got=$(cat); [ -z "$got" ] || printf 'STDIN %s\n' "$got" >>"$log"; }
 case "$*" in
 *' pull') exit 0 ;;
+*' -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --check')
+	[ -z "${FAKE_CHECK_FAILS:-}" ] || { echo "rules[0]: write connection.id" >&2; exit 1; }
+	exit 0 ;;
 *' run --rm -T -v '*':/run/secrets/migrate_database_url:ro -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --json '*)
 	stdin
 	mig=$(printf '%s\n' "$*" | sed -n 's/.* -v \([^ ]*\):\/run\/secrets\/migrate_database_url:ro .*/\1/p')
@@ -775,12 +778,17 @@ func TestInstallerComposeFlow(t *testing.T) {
 			return out, readLog(t, log)[before:], err
 		}
 		if out, calls, err := upgrade(env); err != nil ||
-			!regexp.MustCompile(`(?s) stop -t 60 gateway\n.* gateway init .* up -d gateway\n`).MatchString(calls) ||
+			!regexp.MustCompile(`(?s) gateway init --check\n.* stop -t 60 gateway\n.* gateway init --json .* up -d gateway\n`).MatchString(calls) ||
 			!strings.Contains(out, "the only way back is a backup") || strings.Contains(out, stopped) {
 			t.Errorf("an upgrade didn't stop, migrate and start the gateway, in this order: %v\n%s\n%s", err, out, calls)
 		}
+		// What can't be converted is named while the old gateway still runs, or its owner couldn't change it.
+		if out, calls, err := upgrade(append(slices.Clone(env), "FAKE_CHECK_FAILS=1")); err == nil || !strings.Contains(out, "rules[0]: write connection.id") ||
+			!strings.Contains(out, "nothing was migrated") || strings.Contains(calls, " stop ") || strings.Contains(calls, "gateway init --json") {
+			t.Errorf("an upgrade whose policies can't be converted: %v\n%s\n%s", err, out, calls)
+		}
 		if out, calls, err := upgrade(append(slices.Clone(env), "FAKE_STOP_FAILS=1")); err == nil ||
-			!strings.Contains(out, "nothing was migrated") || strings.Contains(calls, "gateway init") || strings.Contains(out, stopped) {
+			!strings.Contains(out, "nothing was migrated") || strings.Contains(calls, "gateway init --json") || strings.Contains(out, stopped) {
 			t.Errorf("a gateway that can't be stopped: %v\n%s\n%s", err, out, calls)
 		}
 		if out, calls, err := upgrade(append(slices.Clone(env), "FAKE_INIT_FAILS=1")); err == nil || !strings.Contains(out, stopped) ||

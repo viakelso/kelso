@@ -9,6 +9,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, C
 import { type Api, ApiError, type Schemas } from "@kelso/sdk-ts";
 import { type ReactNode, useState } from "react";
 
+import { allConnections } from "../lib/connection-names";
 import { serviceName } from "../lib/actions";
 import { connPageText } from "../lib/connections-i18n";
 import { pageLang } from "../lib/connstate";
@@ -34,18 +35,6 @@ export const roleWords: Record<string, string> = {
   auditor: "Reads the whole audit log; personal connections' entries as metadata only.",
 };
 const managerRoles = new Set(["owner", "admin"]);
-
-/** allConnections reads every page of the connections the caller sees, so nothing is left out of a list or count. */
-export async function allConnections(api: Api): Promise<Schemas["Connection"][]> {
-  const out: Schemas["Connection"][] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await api.listConnections(cursor ? { cursor } : {});
-    out.push(...page.items);
-    if (page.complete || !page.next || page.next === cursor) return out;
-    cursor = page.next;
-  }
-}
 
 /** allUsers reads every page of the workspace's members (the gateway pages the list; the page shows all of it). */
 export async function allUsers(api: Api): Promise<User[]> {

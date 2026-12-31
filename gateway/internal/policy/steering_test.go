@@ -14,41 +14,41 @@ import (
 // per service.
 
 func TestSteeringWrittenOut(t *testing.T) {
-	doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\n"))
+	doc, err := documentNamed([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if doc.Permissions.Steering != SteeringOff {
 		t.Fatalf("default steering: %q", doc.Permissions.Steering)
 	}
-	doc, err = ParseDocument([]byte(`version: 1
+	doc, err = documentNamed([]byte(`version: 1
 connections: { github-org: {}, slack: {} }
 permissions: { shortcut: trusted-writes, steering: ask, services: { slack: { steering: off } } }
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Permissions.Steering != SteeringAsk || doc.Permissions.Services["slack"].Steering != SteeringOff {
+	if doc.Permissions.Steering != SteeringAsk || doc.Permissions.Services[string(conID("slack"))].Steering != SteeringOff {
 		t.Fatalf("steering: %+v", doc.Permissions)
 	}
 	for name, src := range map[string]string{
 		"workspace": "permissions: { shortcut: trusted-writes, steering: maybe }",
 		"service":   "permissions: { shortcut: trusted-writes, services: { slack: { steering: block } } }",
 	} {
-		_, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\n" + src + "\n"))
+		_, err := documentNamed([]byte("version: 1\nconnections: { github-org: {}, slack: {} }\n" + src + "\n"))
 		if err == nil || !strings.Contains(err.Error(), "must be off or ask") {
 			t.Errorf("%s: invalid steering accepted: %v", name, err)
 		}
 	}
 	// A service entry that only sets steering is kept.
-	doc, err = ParseDocument([]byte(`version: 1
+	doc, err = documentNamed([]byte(`version: 1
 connections: { github-org: {}, slack: {} }
 permissions: { shortcut: trusted-writes, services: { slack: { steering: ask } } }
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Permissions.Services["slack"].Steering != SteeringAsk {
+	if doc.Permissions.Services[string(conID("slack"))].Steering != SteeringAsk {
 		t.Fatalf("service steering dropped: %+v", doc.Permissions.Services)
 	}
 }
@@ -64,7 +64,7 @@ func TestSteeringDecides(t *testing.T) {
 	on := pol("{ shortcut: full-access, steering: ask }")
 	onForGithub := pol("{ shortcut: full-access, services: { github-org: { steering: ask } } }")
 	offForGithub := pol("{ shortcut: full-access, steering: ask, services: { github-org: { steering: off } } }")
-	onSlack := func(d *core.Descriptor) { d.Connection.Label = "slack" }
+	onSlack := conn("slack")
 	for _, c := range []struct {
 		name string
 		p    *Policy
@@ -196,12 +196,12 @@ permissions:
 			return strings.Replace(s, "mail: {} }", "mail: {}, slack: { shortcut: read-only } }", 1)
 		}, true}, // a new connection is widening anyway (its read permission)
 	}
-	prev, err := ParseDocument([]byte(base))
+	prev, err := documentNamed([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		next, err := ParseDocument([]byte(c.edit(base)))
+		next, err := documentNamed([]byte(c.edit(base)))
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -210,11 +210,11 @@ permissions:
 		}
 	}
 	// Turning it on is never widening.
-	off, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes }\n"))
+	off, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	on, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes, steering: ask }\n"))
+	on, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes, steering: ask }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,11 +225,11 @@ permissions:
 		t.Fatalf("turning it off: %v", r)
 	}
 	// Only for one service: the reason names it.
-	oneOff, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes, steering: ask, services: { github-org: { steering: off } } }\n"))
+	oneOff, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: approve-writes, steering: ask, services: { github-org: { steering: off } } }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := WideningReasons(on, oneOff); len(r) != 1 || !strings.Contains(r[0], "github-org") {
+	if r := WideningReasons(on, oneOff); len(r) != 1 || !strings.Contains(byLabel(r[0]), "github-org") {
 		t.Fatalf("one service off: %v", r)
 	}
 }
@@ -237,8 +237,8 @@ permissions:
 // A version stored before the setting existed has no steering in its canonical JSON; it still loads (its hash
 // matches) and is off. Turning the protection on changes the hash; writing off out changes nothing.
 func TestSteeringKeepsStoredHashes(t *testing.T) {
-	src := []byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"github-org":{}},"permissions":{"read":"allow","write":"allow","outward":"allow","high_risk":"allow","high_risk_touch":"each"}}`)
-	p, err := parseStored(src, sha256.Sum256(src))
+	src := byID([]byte(`{"version":1,"defaults":{"unmatched":"deny"},"connections":{"github-org":{}},"permissions":{"read":"allow","write":"allow","outward":"allow","high_risk":"allow","high_risk_touch":"each"}}`))
+	p, err := parseStored(src, sha256.Sum256(src), formatCurrent)
 	if err != nil {
 		t.Fatalf("a version stored before the setting: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestSteeringKeepsStoredHashes(t *testing.T) {
 		t.Fatalf("steering: %q", p.perms.Steering)
 	}
 	hash := func(s string) [32]byte {
-		doc, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
+		doc, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow" + s + " }\n"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -5605,7 +5605,9 @@ type ChangeSetFollowUpKind string
 
 // ChangeSetItem defines model for ChangeSetItem.
 type ChangeSetItem struct {
-	At   *Time           `json:"at,omitempty"`
+	At *Time `json:"at,omitempty"`
+
+	// Body What the item sends. A policy source holds connection ids. An item that creates a connection has the id the connection will have in connection_id, given by the gateway; a policy version earlier in the set may name it.
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
@@ -5630,7 +5632,7 @@ type ChangeSetItem struct {
 	Route  string              `json:"route"`
 	Status ChangeSetItemStatus `json:"status"`
 
-	// Undo How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back; a rename moves the policy, so undoing either a rename or a policy item undoes both), or manual (listed for the person).
+	// Undo How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back), or manual (listed for the person).
 	Undo ChangeSetItemUndo `json:"undo"`
 }
 
@@ -5640,7 +5642,7 @@ type ChangeSetItemKind string
 // ChangeSetItemStatus defines model for ChangeSetItem.Status.
 type ChangeSetItemStatus string
 
-// ChangeSetItemUndo How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back; a rename moves the policy, so undoing either a rename or a policy item undoes both), or manual (listed for the person).
+// ChangeSetItemUndo How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back), or manual (listed for the person).
 type ChangeSetItemUndo string
 
 // ChangeSetItemInput defines model for ChangeSetItemInput.
@@ -7016,7 +7018,7 @@ type ExplainRequest struct {
 	// Principal Explain the call as if a caller with these attributes made it (a what-if): each one given replaces the caller's own in the descriptor the policy reads (principal.kind, .level, .app, .roles); the rest, and the call's description, stay the caller's. A consented app's calls are kind user with app set; an app's agents are kind agent with app set.
 	Principal *ExplainPrincipal `json:"principal,omitempty"`
 
-	// Source Draft policy YAML instead of the active version.
+	// Source Draft policy YAML instead of the active version. Connections by id; also by name with admin:policy.
 	Source *string `json:"source,omitempty"`
 }
 
@@ -8247,8 +8249,10 @@ type PermissionService struct {
 	// ConfirmBy Who may confirm an ask, per category.
 	ConfirmBy map[string][]string `json:"confirm_by"`
 
-	// Connection The connection's label.
-	Connection   string  `json:"connection"`
+	// Connection The connection's label; its id when the caller can't see the connection.
+	Connection string `json:"connection"`
+
+	// ConnectionId The connection's id, the key of its entry in settings.services.
 	ConnectionId *string `json:"connection_id,omitempty"`
 	Connector    *string `json:"connector,omitempty"`
 
@@ -8286,11 +8290,15 @@ type PermissionService struct {
 
 // PermissionServicePreview defines model for PermissionServicePreview.
 type PermissionServicePreview struct {
-	Categories   []PermissionCategory `json:"categories"`
-	Connection   string               `json:"connection"`
-	ConnectionId *string              `json:"connection_id,omitempty"`
-	Connector    *string              `json:"connector,omitempty"`
-	Own          bool                 `json:"own"`
+	Categories []PermissionCategory `json:"categories"`
+
+	// Connection The connection's label; its id when the caller can't see the connection.
+	Connection string `json:"connection"`
+
+	// ConnectionId The connection's id, the key of its entry in settings.services.
+	ConnectionId *string `json:"connection_id,omitempty"`
+	Connector    *string `json:"connector,omitempty"`
+	Own          bool    `json:"own"`
 
 	// SendAsYou allow (Allowed), ask (Ask me) or deny (Forbidden).
 	SendAsYou Permission `json:"send_as_you"`
@@ -9890,6 +9898,9 @@ type ManagedUserPath = ManagedExternalId
 // ManagedWorkspacePath defines model for ManagedWorkspacePath.
 type ManagedWorkspacePath = string
 
+// PolicyNamesQuery defines model for PolicyNamesQuery.
+type PolicyNamesQuery = bool
+
 // StepUpHeader defines model for StepUpHeader.
 type StepUpHeader = string
 
@@ -10266,6 +10277,12 @@ type CreatePolicyVersionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// GetActivePolicyParams defines parameters for GetActivePolicy.
+type GetActivePolicyParams struct {
+	// Names Write the connections in source by their present names instead of their ids, to read it or to use it in another installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name doesn't lead back to it. hash and document are always those of the stored version, with ids.
+	Names *PolicyNamesQuery `form:"names,omitempty" json:"names,omitempty"`
+}
+
 // CheckPolicyJSONBody defines body for CheckPolicy for application/json ContentType.
 type CheckPolicyJSONBody struct {
 	// Fixtures Optional YAML test fixtures
@@ -10285,6 +10302,12 @@ type PolicyCoverageJSONBody struct {
 
 	// Source A draft to evaluate instead of the active version.
 	Source *string `json:"source,omitempty"`
+}
+
+// GetPolicyVersionParams defines parameters for GetPolicyVersion.
+type GetPolicyVersionParams struct {
+	// Names Write the connections in source by their present names instead of their ids, to read it or to use it in another installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name doesn't lead back to it. hash and document are always those of the stored version, with ids.
+	Names *PolicyNamesQuery `form:"names,omitempty" json:"names,omitempty"`
 }
 
 // ActivatePolicyVersionParams defines parameters for ActivatePolicyVersion.

@@ -171,8 +171,8 @@ func (s *Store) DefaultSource() (string, error) {
 // DraftSettings is the permission settings document storing and activating source would make active, as Permissions
 // shows them (for a change set: a permissions item after a version replaces that version's settings). A draft that
 // doesn't parse is invalid_input.
-func (s *Store) DraftSettings(_ context.Context, _ core.WorkspaceID, source string) (json.RawMessage, error) {
-	doc, _, err := parse([]byte(source), s.opts...)
+func (s *Store) DraftSettings(ctx context.Context, wsp core.WorkspaceID, source string) (json.RawMessage, error) {
+	_, doc, _, err := s.parseSource(ctx, wsp, source)
 	if err != nil {
 		return nil, invalid(err)
 	}
@@ -336,11 +336,11 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 	cats := opCategoriesOf(cons)
 	for _, label := range sortedLabels(doc) {
 		svc, own := perms.Services[label]
-		ps := core.PermissionService{Connection: label, Own: own, Steering: perms.steering(label), SendAsYou: perms.sendAsYou(label),
+		ps := core.PermissionService{Connection: label, ConnectionID: label, Own: own, Steering: perms.steering(label), SendAsYou: perms.sendAsYou(label),
 			PermissionReach: perms.reach(label), Permissions: map[string]core.Outcome{},
 			ConfirmBy: confirmByMap(perms.confirmBy(label)), Overrides: []core.PermissionOverride{}}
 		if c, ok := byLabel[label]; ok {
-			ps.ConnectionID, ps.Connector = string(c.Connection.ID), c.Connection.Connector
+			ps.Connection, ps.Connector = c.Connection.Label, c.Connection.Connector
 		}
 		ps.SensitiveHeldByRule = heldByRule(doc, core.ConnectionRef{ID: core.ConnectionID(ps.ConnectionID), Label: label})
 		var eff CategoryPermissions
@@ -430,8 +430,8 @@ func sortedLabels(doc *Document) []string {
 func documentRules(doc *Document) []core.PermissionRule {
 	out := []core.PermissionRule{}
 	add := func(r Rule, scope []string) {
-		if scope == nil && r.Match.Connection != nil && len(r.Match.Connection.Label) > 0 {
-			scope = slices.Clone(r.Match.Connection.Label)
+		if scope == nil && r.Match.Connection != nil && len(r.Match.Connection.ID) > 0 {
+			scope = slices.Clone(r.Match.Connection.ID)
 		}
 		out = append(out, core.PermissionRule{ID: r.ID, Outcome: r.Outcome, Connections: scope, Reason: r.Reason})
 	}
@@ -478,12 +478,12 @@ func permissionsPreview(prev, doc *Document, p *Policy, cons []core.PermissionCo
 		for _, c := range manifest.Categories {
 			*eff.ptr(c) = perms.effective(label, c)
 		}
-		sp := core.PermissionServicePreview{Connection: label, Own: isOwn,
+		sp := core.PermissionServicePreview{Connection: label, ConnectionID: label, Own: isOwn,
 			Shortcut: shortcutOrCustom(eff, perms.confirmBy(label), perms.reach(label), perms.sendAsYou(label)), Steering: perms.steering(label),
 			SendAsYou: perms.sendAsYou(label)}
 		con, known := byLabel[label]
 		if known {
-			sp.ConnectionID, sp.Connector = string(con.Connection.ID), con.Connection.Connector
+			sp.Connection, sp.Connector = con.Connection.Label, con.Connection.Connector
 		}
 		idx := map[string]int{}
 		for _, c := range manifest.Categories {

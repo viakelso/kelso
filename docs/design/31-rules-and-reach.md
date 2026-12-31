@@ -61,7 +61,7 @@ engine:
 
 | Matcher | Meaning | Stages |
 |---|---|---|
-| `connection` (label, connector, env, scope) | which account | all |
+| `connection` (written by name, stored by [id](07-policy-model.md#connections-by-id); connector, env, scope) | which account | all |
 | `op` (id glob, kind, category, `known`) | the classified action | decide, shape |
 | `http.method`, `http.path` (glob, `**`) | REST and raw HTTP | classify, decide |
 | `graphql.type`, `graphql.roots` | GraphQL operation type and root fields | classify, decide |
@@ -207,7 +207,7 @@ the connection.
   `principal.group`.
 - The categories reach every known action: an op, a pattern, a classified MCP tool. A raw request matched to an op
   still takes the stricter of the op's and the raw rule's decision.
-- Per-action overrides name ops and patterns alike (`permissions.services.<label>.ops.<id>`) and record the class, as
+- Per-action overrides name ops and patterns alike (`permissions.services.<connection>.ops.<id>`) and record the class, as
   for an op ([30](30-agent-permissions.md#advanced-settings)): if the pattern is made stricter, the override stops
   applying.
 - Evaluation order is unchanged ([07](07-policy-model.md#outcomes-and-evaluation)).
@@ -278,7 +278,7 @@ masking:
 
 ### Masking guard (opt-in)
 
-`masking: { require: [<connection label or env>] }`: a read on a listed connection is refused `masking_required`
+`masking: { require: [<connection or env>] }`: a read on a listed connection is refused `masking_required`
 unless a data rule matches it (its `visible` then says who sees what, so a rule visible to every group is the
 recorded decision to show everything). It is a setting the person turns on, never implied by `env: prod`.
 
@@ -354,7 +354,7 @@ Tier 2 (sandboxed) and 2r (vendor remote) use the same definition and the same t
 
 **Vendor MCP servers as built.** Until API definitions exist at the broker the import is the live `tools/list` and
 the review is a **pin**: the owner pins a tool's definition hash in the permission settings
-(`permissions.services.<label>.tools`), in one step when the credential is set (admin and CLI) and in the same bulk
+(`permissions.services.<connection>.tools`), in one step when the credential is set (admin and CLI) and in the same bulk
 review later. A tool is known only on its pinned definition, and its class comes from the manifest's tool patterns,
 then the owner's (`match.mcp.tool`, write classes only until then); an unpinned tool, or a pinned one no pattern
 classifies, is an unknown write. A pin added or changed is a loosening. The broker is the MCP client: it lists the

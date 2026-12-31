@@ -12,10 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/system"
@@ -88,6 +90,36 @@ func printable(s string) string {
 	}, s)
 }
 
+// conversions are what the migrations leave to code.
+func conversions() []store.Conversion {
+	log := audit.AppendOnly(time.Now)
+	return []store.Conversion{{After: policy.UpgradeMigration, Run: func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		return policy.Upgrade(ctx, q, core.WorkspaceID(wsp), log, time.Now().UTC())
+	}}}
+}
+
+// checkUpgrade is init --check.
+func checkUpgrade(ctx context.Context, stdout io.Writer) error {
+	dsn, err := secretEnv("KELSO_MIGRATE_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	if dsn == "" {
+		return errors.New("--check needs KELSO_MIGRATE_DATABASE_URL or KELSO_MIGRATE_DATABASE_URL_FILE (the owner's role)")
+	}
+	opts, err := dbOptions()
+	if err != nil {
+		return err
+	}
+	if err := store.EachWorkspace(ctx, dsn, opts, func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		return policy.CheckUpgrade(ctx, q, core.WorkspaceID(wsp))
+	}); err != nil {
+		return fmt.Errorf("the update would stop, and change nothing: %w", err)
+	}
+	_, err = fmt.Fprintln(stdout, "The policy of every workspace can be converted.")
+	return err
+}
+
 // cmdInit sets a gateway up. Each step is idempotent: the identity key is created only when there is none, the
 // workspace is bootstrapped only when gateway.json names none, and migrations that ran are skipped.
 func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -97,6 +129,8 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	origin := fs.String("origin", env("KELSO_ORIGIN", ""), "the gateway's public origin, https://host[:port]")
 	workspaceName := fs.String("workspace-name", "Kelso", "the workspace's display name")
 	owner := fs.String("owner-handle", "owner", "the owner's handle")
+	check := fs.Bool("check", false, "only check, before an update, that the policy of every workspace can be converted: read what "+
+		"KELSO_MIGRATE_DATABASE_URL names, change nothing, and name everything that must be written differently first")
 	verbose := fs.Bool("verbose", false, "also print the SQL of each migration applied")
 	asJSON := fs.Bool("json", false, "print the result as one line of JSON (for the installer and scripts); progress goes to stderr")
 	tunnelOrigin := fs.String("tunnel-origin", env("KELSO_TUNNEL_ORIGIN", ""),
@@ -104,6 +138,9 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	upf := addUpstreamFlags(fs, "upstream-")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *check {
+		return checkUpgrade(ctx, stdout)
 	}
 	upf.set = flagsGiven(fs)
 	withUpstream := *upf.issuer != ""
@@ -162,9 +199,9 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		if err != nil {
 			return err
 		}
-		mres, err := store.MigrateDSN(ctx, dsn, opts, migrations.FS)
+		mres, err := store.MigrateDSN(ctx, dsn, opts, migrations.FS, conversions()...)
 		if err != nil {
-			return fmt.Errorf("migrate: %w", err)
+			return fmt.Errorf("migrate: nothing was changed: %w", err)
 		}
 		printMigrations(&migLog, mres, *verbose)
 	}

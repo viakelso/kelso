@@ -16,7 +16,8 @@ func download(deliver, typ string, size int64) func(*core.Descriptor) {
 	return func(d *core.Descriptor) {
 		d.Op = &core.OpRef{ID: "slack.file.download", Version: 1, Kind: "read", Risk: 1, Effects: []string{},
 			Wire: "multi", Transfer: "download"}
-		d.Connection.Label, d.Connection.Connector = "slack", "slack"
+		conn("slack")(d)
+		d.Connection.Connector = "slack"
 		class := FileClassOf(FileFamily(typ))
 		f := &core.FileDescriptor{Deliver: deliver, Class: class, Type: typ}
 		if size >= 0 {
@@ -157,23 +158,23 @@ func TestFilesSectionValidation(t *testing.T) {
 	}
 	for name, src := range bad {
 		t.Run(name, func(t *testing.T) {
-			if _, err := ParseDocument([]byte("version: 1\n" + src + "\n")); err == nil {
+			if _, err := documentNamed([]byte("version: 1\n" + src + "\n")); err == nil {
 				t.Fatal("accepted")
 			}
 		})
 	}
-	doc, err := ParseDocument([]byte("version: 1\nfiles: { types: { allow: [Images, text, text, application/PDF] }, max_bytes: 1, binary: ask }\n"))
+	doc, err := documentNamed([]byte("version: 1\nfiles: { types: { allow: [Images, text, text, application/PDF] }, max_bytes: 1, binary: ask }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := doc.Files.Types.Allow; !slices.Equal(got, List{"application/pdf", "images", "text"}) {
 		t.Fatalf("allow not normalised: %v", got)
 	}
-	empty, err := ParseDocument([]byte("version: 1\nfiles: {}\n"))
+	empty, err := documentNamed([]byte("version: 1\nfiles: {}\n"))
 	if err != nil || empty.Files != nil {
 		t.Fatalf("an empty section must be dropped: %v %v", err, empty.Files)
 	}
-	plain, err := ParseDocument([]byte("version: 1\n"))
+	plain, err := documentNamed([]byte("version: 1\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestFileFamily(t *testing.T) {
 			t.Errorf("FileFamily(%q) = %q, want %q", typ, got, want)
 		}
 	}
-	r := fileRules(nil, core.ConnectionRef{Label: "x"})
+	r := fileRules(nil, core.ConnectionRef{ID: conID("x"), Label: "x"})
 	if r.Allows(FamilyOther, "image/tiff") || !r.Allows(FamilyImages, "image/png") || r.Binary != BinaryAllow {
 		t.Fatal("defaults")
 	}
@@ -213,12 +214,13 @@ func TestFileFamily(t *testing.T) {
 func TestFilesWidening(t *testing.T) {
 	parse := func(src string) *Document {
 		t.Helper()
-		d, err := ParseDocument([]byte("version: 1\n" + src + "\n"))
+		d, err := documentNamed([]byte("version: 1\n" + src + "\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
+	mailID := string(conID("mail"))
 	tests := []struct {
 		name, prev, next string
 		widens           bool
@@ -242,10 +244,10 @@ func TestFilesWidening(t *testing.T) {
 			"masking:\n  locks:\n    - { connection: mail, never_pass: [otp] }",
 			"masking:\n  locks:\n    - { connection: mail, never_pass: [otp] }\nfiles: { binary: allow }", true},
 		{"binary allow over a lock naming the connection by id",
-			"masking:\n  locks:\n    - { connection: con_01hmail, never_pass: [otp] }\nconnections:\n  mail: { shortcut: read-only }",
-			"masking:\n  locks:\n    - { connection: con_01hmail, never_pass: [otp] }\nconnections:\n  mail: { shortcut: read-only, files: { binary: allow } }", true},
-		{"binary ask kept over an id-named lock", "masking:\n  locks:\n    - { connection: con_01hmail, never_pass: [otp] }",
-			"masking:\n  locks:\n    - { connection: con_01hmail, never_pass: [otp] }\nfiles: { binary: ask }", false},
+			"masking:\n  locks:\n    - { connection: " + mailID + ", never_pass: [otp] }\nconnections:\n  mail: { shortcut: read-only }",
+			"masking:\n  locks:\n    - { connection: " + mailID + ", never_pass: [otp] }\nconnections:\n  mail: { shortcut: read-only, files: { binary: allow } }", true},
+		{"binary ask kept over an id-named lock", "masking:\n  locks:\n    - { connection: " + mailID + ", never_pass: [otp] }",
+			"masking:\n  locks:\n    - { connection: " + mailID + ", never_pass: [otp] }\nfiles: { binary: ask }", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -273,7 +275,8 @@ func upload(size int64, types ...string) func(*core.Descriptor) {
 	return func(d *core.Descriptor) {
 		d.Op = &core.OpRef{ID: "slack.files.upload", Version: 1, Kind: "write", Risk: 2, Effects: []string{},
 			Wire: "multi", Transfer: core.TransferUpload}
-		d.Connection.Label, d.Connection.Connector = "slack", "slack"
+		conn("slack")(d)
+		d.Connection.Connector = "slack"
 		var facts []*core.StageFacts
 		for _, t := range types {
 			facts = append(facts, &core.StageFacts{Type: t, Size: size, Class: core.FileClass(FileClassOf(FileFamily(t)))})

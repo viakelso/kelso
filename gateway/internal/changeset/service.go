@@ -96,9 +96,8 @@ type Item struct {
 	Prior string `json:"-"`
 }
 
-// MovesPolicy reports an item whose undo moves the policy: a policy item (rolled back), or a rename (the rename moved the
-// policy to the new label).
-func (it Item) MovesPolicy() bool { return it.Undo == UndoPolicy || it.Undo == UndoRenameBack }
+// MovesPolicy reports an item whose undo moves the policy: a policy item, which is rolled back.
+func (it Item) MovesPolicy() bool { return it.Undo == UndoPolicy }
 
 // FollowUp is a step the person takes themself after the set: a sign-in or credential, a command on a broker host.
 type FollowUp struct {

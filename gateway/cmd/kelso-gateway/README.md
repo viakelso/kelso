@@ -153,6 +153,10 @@ alone, only to a terminal; `recovery-key show` prints the fingerprint to compare
 offline, apart from backups: `keys export --to-recovery-key` seals the keyring to it, and only it opens that export
 (`keys restore`, which also accepts the downloaded file as it is).
 
+`init --check` changes nothing. Before an update, the new release's binary says with it whether the policy of every
+workspace can be converted, and names each place that must be written differently first (with
+`KELSO_MIGRATE_DATABASE_URL`; the old gateway may run).
+
 `init` prints only the identity once the workspace is bootstrapped, and every step of `init` is idempotent.
 `kelso-gateway admin join-token` mints another join token on the host.
 
@@ -298,5 +302,5 @@ are not a readiness check: `kelso brokers list` shows them
   listen stream within 30 s.
 - **Narrowing waits for the broker.** A connection created at the gateway can be narrowed only after its broker
   reported the stored record; until then the gateway answers `conflict`.
-- **Removed labels stay reserved.** Policy entries and token constraints name connections by label, so a removed
-  connection's label can't be given to a new connection.
+- **Removed labels stay reserved.** Agent configurations name connections by label, so a removed connection's
+  label can't be given to a new connection.
