@@ -950,14 +950,24 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
 - **Lost outcomes.** For a change applied as proposed the broker reports no record, only the new digest. If the outcome
   is lost (the tunnel dropped, the gateway could not store it), the gateway has a digest without its record, and
   refuses to narrow or refresh the connection (`conflict`). It then asks for the record with
-  `RecordRequest{connection_id}`.
+  `RecordRequest{connection_id}`. It also asks when a report names a connection that it doesn't have at all: the broker
+  tells of a connection its host added only once, and that report was lost. A connection the gateway removed keeps its
+  row, so it isn't asked for again.
   - **When.** After a report, once per session for each such digest, and each time someone tries to change the
     connection. Reading a connection asks for nothing. If storing the answer fails, the session asks again, at most
     three times. A session keeps one place per connection with something left to settle, for at most 4096 of them.
   - **The answer**, `RecordAnswer{connection_id, object, record_revision, no_connection}`, is stored only if the session
     asked for that connection, and the record is from after what the gateway knows (*Order*) or its digest is the one the broker
     reported last. An older one is dropped: the report of the newer change asks again. Every answer that changes the
-    record is audited ([12](12-audit-log.md)).
+    record is audited ([12](12-audit-log.md)). A connection the gateway didn't have becomes pending, as one a report adds,
+    with its id as the label: the answer has no label, and an admin picks one at adoption. One whose owner is no user of
+    the workspace is refused, and that session doesn't ask for the same record again.
+  - **What an answer lacks.** It is the record alone. The scopes come with the next report. The account's label, kind and
+    context, and the mark that its token administers the service, come back when the broker probes the account again: with
+    a new credential or sign-in, or with **Check now** once the connection is adopted. Until then the kind counts as
+    unknown, and the adoption says, on the page and in what the passkey signs, that the account's details are not known: a
+    missing warning doesn't mean that it is no administrator. The client id of the OAuth app comes back when an admin
+    stores the app again. The preset hint doesn't come back; the admin picks a shortcut at adoption.
   - **The broker** sends no more than it does after a change on its host, and a record holds no secret. A broker before
     this frame is refused (*Order*).
   - **Known gap.** If another report comes after a caller got the outcome of a change and before the gateway stored it,
@@ -1041,7 +1051,8 @@ group ([07](07-policy-model.md#rules)). The flow:
 2. The broker reports it in its next `StateReport` as `applied_locally`, with the label and preset hint.
 3. The gateway creates a **pending** `connections` row for that broker's group. An admin adopts it in the web UI or
    with `kelso connections adopt <id>` (step-up), confirming label, scope, owner and preset. Adoption creates the
-   connection's policy entry. Until then, the gateway refuses calls to it (`connection_pending`).
+   connection's policy entry. Until then, the gateway refuses calls to it (`connection_pending`). If the report was lost,
+   the account's details can be missing ([Lost outcomes](#change-proposals)).
 4. The gateway never changes the record's ceiling or fence by adopting it.
 
 A connection created over the tunnel is the reverse: the gateway row exists first, and the broker reports the stored

@@ -55,6 +55,46 @@ func TestCreateStepUpNamesTheFence(t *testing.T) {
 	}
 }
 
+// An adoption says that the account's details are not known when the report that had them was lost: without them there is no
+// warning about an administrator's token either.
+func TestAdoptStepUpSaysTheAccountIsUnknown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		account string
+		outcome *brokerv1.ChangeOutcome
+		want    bool
+	}{
+		"no account yet":      {"", &brokerv1.ChangeOutcome{}, false},
+		"an account alone":    {"1234", &brokerv1.ChangeOutcome{}, true},
+		"a described account": {"1234", &brokerv1.ChangeOutcome{AccountLabel: "octocat"}, false},
+		"an administrator":    {"1234", &brokerv1.ChangeOutcome{AccountAdmin: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			con := ids.New(ids.PrefixConnection)
+			obj, err := brokerlocal.Marshal(brokerlocal.ConnectionRecord{V: 1, ID: con, Connector: "github", Major: 1, Config: map[string]string{},
+				Fence: map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: "api.github.com", PathPrefix: "/"}}},
+				Slots: []string{"default"}, Scope: "shared", Account: tc.account, Ceiling: brokerlocal.DefaultCreationCap(), Status: "active"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := tc.outcome
+			o.Status, o.Kind, o.Id, o.Object, o.Label = "applied_locally", brokerv1.ChangeProposal_CREATE, con, obj, "local-gh"
+			if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1,
+				&brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{o}}); err != nil {
+				t.Fatal(err)
+			}
+			lines, err := w.connDetails("/v1/admin/connections/{connection}/adopt", map[string]string{"connection": "local-gh"},
+				map[string]any{"label": "gh", "scope": "shared", "record": w.recordDigest("local-gh")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mentions(lines, "administers the service"); got != tc.want {
+				t.Errorf("said %v, want %v: %q", got, tc.want, lines)
+			}
+		})
+	}
+}
+
 // Adopting a connection its broker host created names where its credentials go, from the record the broker reported.
 func TestAdoptStepUpNamesTheFence(t *testing.T) {
 	w := newWorld(t)

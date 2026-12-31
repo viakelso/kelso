@@ -142,7 +142,10 @@ CREATE POLICY workspace_isolation ON connections
   before them (`BrokerGroupHold`, `UserHoldAll`). Two transactions with different orders can wait for each other, and
   Postgres then ends one of them. A state report is stored again then, and also when another transaction took the label of
   one of its new connections, because the broker names a connection that its host added only once. After five tries that
-  all failed, the connection is missing at the gateway until its host changes it again.
+  all failed, or another error, the gateway asks for the connection when a later report names it
+  ([06](06-broker-protocol-and-grants.md#change-proposals)). The answer is the record alone: `account_label`,
+  `account_kind`, `account_context`, `account_admin`, `app_client_id` and `preset_hint` stay unset, and 06 says what
+  brings each back.
   A workspace's mark (Deletion and crypto-shredding) is changed in a transaction of its own that has locked no row before,
   and locks none after it but the mark's.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction

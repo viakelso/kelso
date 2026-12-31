@@ -2,6 +2,7 @@ package routing_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -424,5 +425,36 @@ func TestASecondTryDoesNotUndoANewerReport(t *testing.T) {
 	w.wantRecord("after the second try", narrow)
 	if n := w.row().RecordRevision; n != 7 {
 		t.Errorf("revision %d, want 7", n)
+	}
+}
+
+// Only what another transaction can have caused is tried again, and not for ever: a tunnel handles one frame at a time, so
+// a collision that lasted would hold up everything its broker sends.
+func TestHowOftenAReportIsStored(t *testing.T) {
+	con := ids.New(ids.PrefixConnection)
+	obj := record(t, con)
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"deadlock":         {storetest.PostgresError("40P01"), 5},
+		"unique violation": {storetest.PostgresError("23505"), 5},
+		"check violation":  {storetest.PostgresError("23514"), 1},
+		"another error":    {errors.New("the database is away"), 1},
+	} {
+		tries := 0
+		st := routing.NewState(func(context.Context, core.WorkspaceID, func(*store.Queries) error) error {
+			if tries++; tries > 100 {
+				t.Fatalf("%s: no end", name)
+			}
+			return tc.err
+		}, nil)
+		if _, err := st.BrokerState(t.Context(), "wsp_a", "brk_a", 1, change("applied_locally", con, obj)); !errors.Is(err, tc.err) || tries != tc.want {
+			t.Errorf("%s: a report has %d tries, want %d: %v", name, tries, tc.want, err)
+		}
+		tries = 0
+		if _, err := st.BrokerRecord(t.Context(), "wsp_a", "brk_a", con, obj, core.PlaceOf(1, 1)); !errors.Is(err, tc.err) || tries != tc.want {
+			t.Errorf("%s: an answer has %d tries, want %d: %v", name, tries, tc.want, err)
+		}
 	}
 }

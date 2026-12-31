@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"time"
@@ -1102,6 +1103,9 @@ func PlaceOf(run, revision int64) RecordPlace {
 	}
 	return RecordPlace{run, revision}
 }
+
+// ErrRecordRefused marks a record that the gateway can't store however often the broker sends it.
+var ErrRecordRefused = errors.New("core: the broker's record can't be stored")
 
 // RecordFollowUp is what is left to do at a broker after its report, or the record it answered with, was stored.
 type RecordFollowUp struct {

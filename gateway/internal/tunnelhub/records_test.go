@@ -1,6 +1,7 @@
 package tunnelhub_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type recordSink struct {
 	confirms  atomic.Int64           // the last one the hub said the broker made
 	looked    chan struct{}          // if set, takes one each time the hub has looked for a disabling
 	failures  int
+	failure   error // of the failures, nil for a database that is away
 
 	answeredAt atomic.Pointer[core.RecordPlace] // of the last answer
 	made       atomic.Pointer[core.Disabled]    // the last disabling the hub said the broker made
@@ -56,7 +58,7 @@ func (n *recordSink) BrokerRecord(_ context.Context, wsp core.WorkspaceID, _ cor
 	n.answered <- string(wsp) + " " + con + " " + string(object)
 	if n.failures > 0 {
 		n.failures--
-		return core.RecordFollowUp{}, errors.New("the database is away")
+		return core.RecordFollowUp{}, cmp.Or(n.failure, errors.New("the database is away"))
 	}
 	return n.todo, nil
 }
@@ -259,6 +261,24 @@ func TestAFailedAnswerIsAskedForAgain(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	r.report("con_b", "one")
 	r.asked("con_b")
+}
+
+// A record the gateway can't store is not asked for again, however often the broker reports it, until it changes.
+func TestARefusedRecordIsNotAskedForAgain(t *testing.T) {
+	sink := newRecordSink()
+	sink.failures, sink.failure = 1, fmt.Errorf("%w: its owner", core.ErrRecordRefused)
+	w := newWorld(t, func(c *tunnelhub.Config) { c.State, c.AskAgain = sink, 10*time.Millisecond })
+	r := w.recordBroker()
+	r.report("con_a", "one")
+	r.asked("con_a")
+	r.answer("con_a", "record")
+	take(t, sink.answered, string(w.wsp)+" con_a record")
+	time.Sleep(100 * time.Millisecond)
+	r.report("con_a", "one")
+	r.report("con_b", "one")
+	r.asked("con_b")
+	r.report("con_a", "two")
+	r.asked("con_a")
 }
 
 // disablingWorld is a connected broker that holds connections the gateway disabled while it couldn't tell the broker.
