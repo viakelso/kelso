@@ -98,9 +98,12 @@ Constraints:
 9. **The same channel says that accesses end soon** ([05](../design/05-identity-and-tokens.md#the-clock)). It is the one
    way to reach a person whose agent works alone while they open neither the web nor the CLI. One message covers all
    that end soon: `kelso: 2 of your agents, apps or devices stop working soon`, when the first one does, and a link to
-   the home page. Their names come only at the `names` level. Each end is told once, recorded after the delivery. There
-   is no switch for it: it follows the channel. It neither waits for the minimum interval of approvals nor starts one,
-   and it leaves the follow-up of an approval message alone.
+   the home page. Their names come only at the `names` level. There is no switch for it: it follows the
+   channel. At most one such message goes out a day, unless an end comes before the next one. Each end is told at least
+   once: a message that was delivered but not recorded, for example because kelso stopped in between, is sent again, to a
+   webhook under the same `webhook-id`. Its interval, failures and retries (5 s to 1 h) are its own. It never delays or
+   stops a message about an approval, also where a receiver refuses only this kind. Such a refusal is in the gateway's
+   log, not in the settings.
 
 ## Consequences
 

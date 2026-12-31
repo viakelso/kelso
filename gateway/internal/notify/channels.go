@@ -281,11 +281,14 @@ func SignWebhook(secret, msgID string, ts int64, body []byte) (string, error) {
 }
 
 func (c *Channels) webhookSend(ctx context.Context, w *Webhook, n Notification, replaces DeliveryID) (DeliveryID, error) {
-	var rnd [12]byte
-	if _, err := rand.Read(rnd[:]); err != nil {
-		return "", err
+	id := n.ID
+	if id == "" {
+		var rnd [12]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return "", err
+		}
+		id = "msg_" + hex.EncodeToString(rnd[:])
 	}
-	id := "msg_" + hex.EncodeToString(rnd[:])
 	ts := n.Time
 	if ts.IsZero() {
 		ts = time.Now()

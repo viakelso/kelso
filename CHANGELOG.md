@@ -323,7 +323,8 @@ This will be the first public release. **There is no upgrade path from an instal
   most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
   chosen for less than a day gives no notice.
 - Whoever set up notifications (Telegram, ntfy or a webhook) hears there too that accesses end soon: how many, when the first
-  does and a link; the names only at the `names` level. A webhook gets the new type `kelso.accesses.ending`.
+  does and a link; the names only at the `names` level. A webhook gets the new type `kelso.accesses.ending`,
+  which may come twice with the same `webhook-id`.
 - What ended by itself is named with the reason and the way to give it again: on the home page until dismissed, and once by the
   CLI (`ended` in `GET /v1/me`, for the person only). Accesses that ended before the update aren't named.
 - When an app's work session ends, after a day without use or after 7 days, the next

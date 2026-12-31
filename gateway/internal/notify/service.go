@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -587,9 +586,7 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 	st := recordOf(row)
 	sent, err := s.decide(ctx, wsp, u, roles, row, &st, ps, now)
 	if err == nil {
-		var n int
-		n, err = s.tellEnds(ctx, wsp, u, row, &st, ps, now)
-		sent += n
+		sent += s.tellEnds(ctx, wsp, u, row, &st, ps, now)
 	}
 	if rerr := s.tx(ctx, wsp, func(q *store.Queries) error {
 		st.WorkspaceID, st.UserID, st.Lease, st.DestEnc = string(wsp), string(u), *row.LeaseUntil, row.DestEnc
@@ -609,7 +606,7 @@ func (s *Service) dispatchUser(ctx context.Context, wsp core.WorkspaceID, u core
 func recordOf(r store.NotifySetting) store.NotifyRecordParams {
 	return store.NotifyRecordParams{NotifiedIds: r.NotifiedIds, Receipt: r.Receipt, LastSentAt: r.LastSentAt,
 		ReminderDue: r.ReminderDue, LastOkAt: r.LastOkAt, LastError: r.LastError, Failures: r.Failures, RetryAt: r.RetryAt,
-		Failing: r.Failing}
+		Failing: r.Failing, EndsSentAt: r.EndsSentAt, EndsFailures: r.EndsFailures, EndsRetryAt: r.EndsRetryAt}
 }
 
 func ptr(t time.Time) *time.Time { return &t }
@@ -720,38 +717,6 @@ func (s *Service) decide(ctx context.Context, wsp core.WorkspaceID, u core.UserI
 	return 1, nil
 }
 
-// tellEnds tells u which of their accesses end soon, once for each end. One message names all of them, so accesses that were
-// given on one day don't make a row of messages. It leaves LastSentAt and the receipt alone: those are about approvals, which
-// no other message may delay.
-func (s *Service) tellEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID, row store.NotifySetting, st *store.NotifyRecordParams, ps *pass, now time.Time) (int, error) {
-	if s.cfg.Accesses == nil {
-		return 0, nil
-	}
-	ends, err := s.cfg.Accesses.NearEnds(ctx, wsp, u)
-	if err != nil || !slices.ContainsFunc(ends, func(e core.NearEnd) bool { return !e.Told }) {
-		return 0, err
-	}
-	dest, err := s.open(ctx, wsp, u, row)
-	if err != nil {
-		return 0, s.failed(st, ps, now, err)
-	}
-	n := Notification{Workspace: wsp, User: u, Kind: KindEnding, Count: len(ends), Ends: ends[0].End.At, Link: s.cfg.Origin + "/",
-		Time: now, Dest: dest}
-	if row.Detail == DetailNames {
-		for _, e := range ends[:min(len(ends), MaxLines)] {
-			n.Lines = append(n.Lines, Line{Who: cmp.Or(CleanName(e.Name), CleanName(e.Holder)), Ends: e.End.At})
-		}
-		n.Others = len(ends) - len(n.Lines)
-	}
-	sctx, cancel := context.WithTimeout(ctx, SendTimeout)
-	defer cancel()
-	if _, err := s.cfg.Notifier.Notify(sctx, n); err != nil {
-		return 0, s.failed(st, ps, now, err)
-	}
-	st.LastOkAt, st.LastError, st.Failures = ptr(now), "", 0
-	return 1, s.cfg.Accesses.ToldEnds(ctx, wsp, ends)
-}
-
 // failed records a failed delivery with its backoff; the error is logged by the caller, never shown with a cause.
 // The same refusal twice in a row (unauthorized: the token was revoked; not_found: the bot, chat or topic is gone)
 // won't heal by retrying: the destination is failing, and the dispatcher stops sending to it until the user changes
@@ -762,17 +727,21 @@ func (s *Service) failed(st *store.NotifyRecordParams, ps *pass, now time.Time, 
 		st.Failing = true
 	}
 	st.Failures++
-	back := minBackoff << min(st.Failures-1, 20)
-	if back > maxBackoff || back <= 0 {
-		back = maxBackoff
-	}
-	st.RetryAt, st.LastError = ptr(now.Add(back)), code
+	st.RetryAt, st.LastError = ptr(now.Add(backoff(st.Failures, maxBackoff))), code
 	if st.Failing {
 		st.RetryAt = nil // nothing is retried until the user changes the destination or a test gets through
 	} else {
 		ps.due(*st.RetryAt)
 	}
 	return &Error{Code: code, err: err}
+}
+
+// backoff is the pause after a number of failures in a row, at most most.
+func backoff(failures int32, most time.Duration) time.Duration {
+	if back := minBackoff << min(failures-1, 20); back > 0 && back < most {
+		return back
+	}
+	return most
 }
 
 // lines builds the names-level lines: who asked (the app's name when an app asked, else the requester's), the

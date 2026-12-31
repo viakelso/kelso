@@ -52,6 +52,9 @@ type recorder struct {
 	got  []notify.Notification
 	ret  []notify.DeliveryID
 	fail error
+	// refuse is a kind that the receiver doesn't take, refused the ids of what it didn't.
+	refuse  notify.Kind
+	refused []string
 	// during, when set, runs inside Notify before it returns (something that happens while a message is in flight).
 	during func()
 }
@@ -66,6 +69,10 @@ func (r *recorder) Notify(_ context.Context, n notify.Notification) (notify.Deli
 	defer r.mu.Unlock()
 	if r.fail != nil {
 		return "", r.fail
+	}
+	if n.Kind == r.refuse {
+		r.refused = append(r.refused, n.ID)
+		return "", &notify.Error{Code: notify.CodeNotFound}
 	}
 	r.got = append(r.got, n)
 	return notify.DeliveryID(fmt.Sprint(len(r.got))), nil

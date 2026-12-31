@@ -145,9 +145,12 @@ func TestWebhookOfAnEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := &notify.Channels{Client: srv.Client()}
-	if _, err := ch.Notify(context.Background(), notify.Notification{Kind: notify.KindEnding, Count: 2, Ends: &at, Link: link,
+	if _, err := ch.Notify(context.Background(), notify.Notification{Kind: notify.KindEnding, ID: "msg_same", Count: 2, Ends: &at, Link: link,
 		Dest: notify.Destination{Kind: notify.ChannelWebhook, Webhook: &notify.Webhook{URL: srv.URL + "/hook", Secret: secret}}}); err != nil {
 		t.Fatal(err)
+	}
+	if id := srv.Requests()[0].Header.Get("webhook-id"); id != "msg_same" {
+		t.Errorf("webhook-id %q", id)
 	}
 	body := srv.Requests()[0].JSON()
 	data := body["data"].(map[string]any)

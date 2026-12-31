@@ -47,6 +47,8 @@ var notDue = map[string]string{
 	"kept_items.acts_at":                        "the service acts then; next_try comes before it and stays due while the item waits",
 	"kept_items.renew_at":                       "next_try follows it",
 	"managed_workspaces.restorable_until":       "identity side; only shown so far; whoever lets a deletion end adds its job",
+	"notify_settings.ends_sent_at":              "a day later the next message about ends may go; the dispatch says so, and runs each hour",
+	"notify_settings.ends_retry_at":             "as ends_sent_at",
 	"notify_staged.expires_at":                  "not found once over; removed with the next one",
 	"oauth_client_jtis.expires_at":              "a used assertion's id; its own exp refuses it later; pruned with the next one",
 	"owner_offers.expires_at":                   "refused when accepted",

@@ -15,10 +15,11 @@ import (
 
 // nearEnds are the accesses of one person that end soon.
 type nearEnds struct {
-	mu   sync.Mutex
-	user core.UserID
-	ends []core.NearEnd
-	fail error
+	mu         sync.Mutex
+	user       core.UserID
+	ends       []core.NearEnd
+	fail       error
+	unrecorded error
 }
 
 func (n *nearEnds) NearEnds(_ context.Context, _ core.WorkspaceID, u core.UserID) ([]core.NearEnd, error) {
@@ -33,6 +34,9 @@ func (n *nearEnds) NearEnds(_ context.Context, _ core.WorkspaceID, u core.UserID
 func (n *nearEnds) ToldEnds(_ context.Context, _ core.WorkspaceID, ends []core.NearEnd) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.unrecorded != nil {
+		return n.unrecorded
+	}
 	for _, e := range ends {
 		for i := range n.ends {
 			if n.ends[i].Family == e.Family {
@@ -58,7 +62,8 @@ func newEndsEnv(t *testing.T) (*env, *nearEnds) {
 }
 
 // A person with a channel is told before accesses of theirs end: how many, when the first does, and where to keep them. Who they
-// are stays out of a message that others may read, unless the person chose names. One message names all, and each end is told once.
+// are stays out of a message that others may read, unless the person chose names. One message a day names all; only an end that
+// comes before the next one is told at once.
 func TestAPersonIsToldBeforeAccessesEnd(t *testing.T) {
 	e, n := newEndsEnv(t)
 	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
@@ -83,7 +88,15 @@ func TestAPersonIsToldBeforeAccessesEnd(t *testing.T) {
 	e.put(notify.Update{Detail: ptr(notify.DetailNames)})
 	for range notify.MaxLines {
 		n.add("helper", at.Add(2*time.Hour))
+		e.clock.Advance(time.Hour)
+		if e.dispatch() != 0 {
+			t.Fatal("a second message on one day")
+		}
 	}
+	if next := e.clock.Now().Add(19 * time.Hour); !e.next.Equal(next) {
+		t.Fatalf("comes back at %v, want %v", e.next, next)
+	}
+	e.clock.Advance(19 * time.Hour)
 	if e.dispatch() != 1 {
 		t.Fatal("nothing for further ends")
 	}
@@ -92,40 +105,74 @@ func TestAPersonIsToldBeforeAccessesEnd(t *testing.T) {
 		!strings.Contains(got.Text(), "• quarterly report: 15 December 2026, 10:30 UTC\n• evil-example: ") {
 		t.Fatalf("with names: %q", got.Text())
 	}
+	n.add("tomorrow", e.clock.Now().Add(20*time.Hour))
+	if e.dispatch() != 1 || e.dispatch() != 0 {
+		t.Fatal("an end before the next message isn't told")
+	}
 }
 
-// Such a message doesn't delay one about approvals, nor replace it. One that couldn't be delivered counts as not told and is
-// sent again; one whose list can't be read holds no approval back.
+// What happens to such a message is nothing to those about approvals: while it waits for its next try, and at a receiver that
+// refuses only this one for good, an approval is told as ever, the round doesn't fail, and the settings show no failure.
 func TestAnEndLeavesApprovalsAlone(t *testing.T) {
 	e, n := newEndsEnv(t)
 	e.put(notify.Update{Dest: e.telegram(), FollowUp: ptr(true)})
-	n.add("worker", time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC))
-	e.rec.fail = &notify.Error{Code: notify.CodeUnavailable}
-	if _, _, err := e.svc.Dispatch(e.ctx, e.wsp); notify.CodeOf(err) != notify.CodeUnavailable {
-		t.Fatalf("dispatch: %v", err)
+	n.add("worker", time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
+	e.rec.refuse = notify.KindEnding
+	refused := func() int { e.rec.mu.Lock(); defer e.rec.mu.Unlock(); return len(e.rec.refused) }
+	for i := range 6 {
+		if e.dispatch() != 0 || refused() != i+1 {
+			t.Fatalf("try %d: refused %d times", i, refused())
+		}
+		e.pend.set(e.approval(time.Minute))
+		if e.dispatch() != 1 || refused() != i+1 {
+			t.Fatalf("after %d refusals the approval isn't told, or the message about an end didn't wait", i+1)
+		}
+		e.pend.set()
+		if e.dispatch() != 1 {
+			t.Fatal("no follow-up")
+		}
+		e.clock.Advance(time.Hour)
 	}
-	e.rec.fail = nil
-	e.clock.Advance(time.Minute)
+	if s, _, err := e.svc.Get(e.ctx, e.wsp, e.owner); err != nil || s.Failing || s.LastError != "" {
+		t.Fatalf("settings %+v %v", s, err)
+	}
+	for _, id := range e.rec.refused {
+		if id == "" || id != e.rec.refused[0] {
+			t.Fatalf("one message under several ids: %v", e.rec.refused)
+		}
+	}
+	e.rec.refuse = ""
 	if e.dispatch() != 1 {
-		t.Fatal("an end that wasn't delivered isn't sent again")
-	}
-	e.pend.set(e.approval(time.Minute))
-	if e.dispatch() != 1 {
-		t.Fatal("the approval waits for the message about an end")
-	}
-	n.add("other", time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC))
-	if e.dispatch() != 1 {
-		t.Fatal("nothing for another end")
-	}
-	e.pend.set()
-	if e.dispatch() != 1 || len(e.rec.ret) != 1 || e.rec.ret[0] != "2" {
-		t.Fatalf("the follow-up edits message %v, not that of the approval", e.rec.ret)
+		t.Fatal("not sent once it is taken")
 	}
 	n.fail = errors.New("no database")
-	e.clock.Advance(time.Hour)
 	e.pend.set(e.approval(time.Minute))
-	if sent, _, err := e.svc.Dispatch(e.ctx, e.wsp); sent != 1 || err == nil {
-		t.Fatalf("sent %d, %v", sent, err)
+	if e.dispatch() != 1 {
+		t.Fatal("the approval waits for the list of ends")
+	}
+}
+
+// It is told at least once: delivered but not recorded, it comes again under the same id, by which a receiver knows it.
+func TestAnEndIsToldAgainWhenItWasntRecorded(t *testing.T) {
+	e, n := newEndsEnv(t)
+	e.put(notify.Update{Dest: e.telegram()})
+	n.add("worker", time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC))
+	n.unrecorded = errors.New("no database")
+	if e.dispatch() != 1 {
+		t.Fatal("not sent")
+	}
+	n.unrecorded = nil
+	e.clock.Advance(24 * time.Hour)
+	if e.dispatch() != 1 {
+		t.Fatal("not sent again")
+	}
+	if got := e.rec.all(); got[0].ID == "" || got[0].ID != got[1].ID {
+		t.Fatalf("ids %q and %q", got[0].ID, got[1].ID)
+	}
+	n.add("other", time.Date(2026, 12, 16, 10, 30, 0, 0, time.UTC))
+	e.clock.Advance(24 * time.Hour)
+	if got := e.rec.all(); e.dispatch() != 1 || e.rec.all()[2].ID == got[0].ID {
+		t.Fatal("another message has the same id")
 	}
 }
 

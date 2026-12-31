@@ -1016,6 +1016,9 @@ type NotifySetting struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	Failing      bool
+	EndsSentAt   *time.Time
+	EndsFailures int32
+	EndsRetryAt  *time.Time
 }
 
 type NotifyStaged struct {
