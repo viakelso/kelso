@@ -57,3 +57,13 @@ func TestProblemChoices(t *testing.T) {
 		t.Fatalf("not_found with choices %+v", *p.Choices)
 	}
 }
+
+// The caller of a refused request is told that the limit is their own only where it is.
+func TestProblemSaysWhetherTheCallerSetTheLimit(t *testing.T) {
+	for _, caller := range []bool{true, false} {
+		by := problemOf(&kelso.Error{Code: problem.PolicyDenied, Rule: "r1", Detail: "r1", Layer: kelso.LayerConnection, Caller: caller}).DecidedBy
+		if by == nil || (by.Caller != nil) != caller || caller && !*by.Caller {
+			t.Errorf("caller %v: %+v", caller, by)
+		}
+	}
+}

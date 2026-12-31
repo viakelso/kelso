@@ -641,23 +641,18 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 	return nil
 }
 
-// widerThanCap reports whether a connection's ceiling allows more than the broker's creation cap in any field (or
-// the settings can't be read). Only what the ceiling allows counts: how its ops are written, root_principals the
-// cap doesn't restrict, and record fields outside the ceiling (allow_shared_account) don't. A ceiling that allows
-// downloads without max_file_bytes (absent files is read) is compared at the cap in effect, the manifest's
-// max_bytes: otherwise every connection added locally with the default ceiling would be wider than the join cap's
-// 25 MiB however small the manifest's cap.
+// widerThanCap reports whether a connection's ceiling allows more than the broker's creation cap (or the settings can't be
+// read). Record fields outside the ceiling (allow_shared_account) don't count.
 func (e *Executor) widerThanCap(ck *checked) bool {
 	st, err := e.c.State.Settings()
 	if err != nil {
 		return true
 	}
-	c := ck.rec.Ceiling
-	if c.MaxFileBytes == nil && brokerlocal.FilesAllowRead(c) && ck.m != nil {
-		n := brokerlocal.EffectiveFileBytes(c, ck.m.Manifest.FileMaxBytes())
-		c.MaxFileBytes = &n
+	most := uint64(brokerlocal.MaxFileBytes)
+	if ck.m != nil {
+		most = ck.m.Manifest.FileMaxBytes()
 	}
-	return !brokerlocal.WithinCap(st.CreationCap, c) // file fields count only when files are on
+	return brokerlocal.WiderThanCap(st.CreationCap, ck.rec.Ceiling, most) // file fields count only when files are on
 }
 
 // matchRoute is step 8 for http actions: the manifest, not the gateway, says which route this is and how it is

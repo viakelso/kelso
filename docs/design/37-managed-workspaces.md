@@ -1013,7 +1013,9 @@ So the limit belongs to the account, not to the credential:
    connections that already work. A new connection to the account starts under it, and nobody has to confirm anything.
    Where the limits have no person in common, the connection does nothing, because a ceiling can't say "nobody".
 3. A limit widens only as the connection's own would have: on the pool host, or through the tunnel once
-   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed. A lock
+   [ADR-0043](../adr/0043-remote-widening-up-to-the-cap.md) is built and only for what the tunnel had narrowed.
+   `ceiling apply --allow-changes` names changes, uploads, raw requests and the service's own tools, so it widens only these
+   and leaves the account's other limits as they are; a whole ceiling replaces them. A lock
    goes with the account too: the next connection gets it, no other connection to the account widens past it, and
    while everything is locked, a sign-in through the gateway is refused (`ceiling_locked`, which the gateway sees as
    `local_only`). [A lock ends only on the host's order](#when-an-accounts-lock-ends).

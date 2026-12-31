@@ -119,6 +119,10 @@ func TestHealthReport(t *testing.T) {
 		{"floor", failed("floor_denied", "", ""), "attention", []string{"floor_denied/none"}},
 		{"taint", failed("taint_denied", "", ""), "attention", []string{"taint_denied/none"}},
 		{"ceiling", failed("broker_refused", "ceiling_denied", "ceiling_denied"), "attention", []string{"ceiling_denied/widen_ceiling"}},
+		{"ceiling without the action", func(in *healthInput) {
+			failed("broker_refused", "ceiling_denied", "ceiling_denied")(in)
+			in.conn.StoredCeiling = []byte(`{"access":"read_write","ops":["github.issue.*"]}`)
+		}, "attention", []string{"ceiling_denied/widen_ceiling"}},
 		{"rate limit over", failed("rate_limited", "", ""), "ok", nil},
 		{"the broker's in-flight limit", func(in *healthInput) {
 			failed("rate_limited", tunnelhub.InflightLimitDetail, "")(in)
@@ -172,6 +176,15 @@ func TestHealthReport(t *testing.T) {
 				got = append(got, string(i.Code)+"/"+string(i.Fix.Action))
 				if i.Fix.Command != nil && !shellSafe(*i.Fix.Command) {
 					t.Errorf("fix command %q isn't safe to paste", *i.Fix.Command)
+				}
+				if i.Fix.Action == gen.ConnectionHealthFixActionWidenCeiling {
+					want := " --allow-changes"
+					if tc.name == "ceiling without the action" { // the flag leaves the list of actions as it is
+						want = " --file FILE"
+					}
+					if i.Fix.Command == nil || !strings.HasSuffix(*i.Fix.Command, want) {
+						t.Errorf("the ceiling's fix doesn't end in%s: %+v", want, i.Fix)
+					}
 				}
 			}
 			if string(r.State) != string(tc.state) || !slices.Equal(got, tc.want) {

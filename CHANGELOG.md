@@ -293,8 +293,12 @@ This will be the first public release. **There is no upgrade path from an instal
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
-- A connection added in the admin, except a read-only one, now asks its broker for raw requests and the service's own
-  tools too. It gets them only where the broker's host has allowed that for new connections.
+- A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
+  and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
+  one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.
+- `kelso-broker ceiling apply --connection … --allow-changes` opens one connection for changes, uploads, requests kelso
+  doesn't recognise and the service's own tools. Its other limits stay. The admin page shows this command now; the one
+  it showed before waited for JSON. Update the broker before you use it.
 - A broker comes back by itself after it was switched off for more than a day, alone or with the whole installation, with
   its connections and credentials. Before, its certificate had expired and nothing brought it back: neither a restart nor
   a new join token, and revoking it lost its credentials. If you have such a broker, don't revoke it: update the gateway and

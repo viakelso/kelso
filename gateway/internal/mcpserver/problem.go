@@ -110,7 +110,8 @@ func choices(cs []Choice) string {
 // write that is done in part.
 const checkFirst = "The service may have received the request: if it was a write, check its effect before calling again."
 
-// heldBack says whose limit refused a call and who can change it, for the agent to pass on.
+// heldBack says whose limit refused a call and who can change it, for the agent to pass on. An agent reads it, also where the
+// caller is the owner of the connection, so it never says "you".
 func heldBack(d *DecidedBy) string {
 	if d != nil {
 		switch kelso.Layer(d.Layer) {
@@ -129,9 +130,6 @@ func heldBack(d *DecidedBy) string {
 			}
 			return s + "."
 		case kelso.LayerConnection:
-			if d.Caller {
-				return "Don't retry; you set this yourself, on the connection, and can change it there."
-			}
 			return "Don't retry; the connection's owner set this for it and can change it there. Ask the user."
 		case kelso.LayerWorkspace:
 			return "Don't retry; the workspace's permissions refuse it, and an admin can change them. Ask the user whether this should be allowed."

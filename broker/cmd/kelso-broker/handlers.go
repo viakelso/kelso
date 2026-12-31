@@ -315,14 +315,23 @@ func ceilingShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 }
 
 type ceilingApplyArgs struct {
-	Connection string      `json:"connection"`
-	Ceiling    ceilingJSON `json:"ceiling"`
+	Connection   string      `json:"connection"`
+	Ceiling      ceilingJSON `json:"ceiling"`
+	AllowChanges bool        `json:"allow_changes,omitempty"` // opens the stored ceiling; Ceiling is empty then
 }
 
 func ceilingApply(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
 	var in ceilingApplyArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
+	}
+	if in.AllowChanges {
+		rec, err := a.state.LocalEditConnection(ctx, in.Connection, state.LocalEdit{AllowChanges: true})
+		if err != nil {
+			return nil, err
+		}
+		a.notify()
+		return changesAllowed(a, rec), nil // files.go
 	}
 	c := in.Ceiling.ceiling()
 	noMax, err := prepareFilesCeiling(a, c) // files.go
