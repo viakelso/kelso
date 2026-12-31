@@ -93,8 +93,9 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): each round asks the
-  [live check](05-identity-and-tokens.md#the-live-check) about the access that the watch came from, instead of the owner stored
-  with it. Then every narrowing counts, not only these.)
+  [live check](05-identity-and-tokens.md#the-live-check) about the access that the watch came from, instead of the owner
+  stored with it. Then every narrowing counts, not only these. When that access ends, another living one of the same owner
+  that uses the subscription takes the watch over.)
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner

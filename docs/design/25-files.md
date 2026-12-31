@@ -489,8 +489,8 @@ metadata step's **fingerprint**, and nothing else.
 
 - `GET /v1/files/{handle}` with a token of the **same chain** (the same root and leaf, a DPoP proof where the token is
   DPoP-bound). Any other caller gets `not_found`, like an invisible connection. (Proposed in
-  [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): the handle belongs to the
-  [access](05-identity-and-tokens.md#the-live-check) it came from, not to every token of the chain.)
+  [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): besides the same chain and key, a handle needs the
+  [access](05-identity-and-tokens.md#the-live-check) it came from, not reset since.)
 - **Lifetime** 10 minutes, and for a handle created under an approval never past the statement's `exp`
   ([Approvals](#approvals)); **one** successful transfer; at most 3 attempts in all, so at most 3 file steps. A handle
   used up or expired answers `file_handle_gone` (410). At most one attempt is open at a time: a fetch while another is

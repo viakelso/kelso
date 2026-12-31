@@ -70,7 +70,8 @@ Rules:
    current constraints. An app's session that ended by time [goes on](05-identity-and-tokens.md#an-apps-session-goes-on)
    in another one, but its approvals don't: they fail as `unauthenticated` ("session ended"), and the app asks again.
    (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): an approval
-   [survives](05-identity-and-tokens.md#going-on-with-a-session) if nothing it was given for has changed.) The
+   [survives](05-identity-and-tokens.md#going-on-with-a-session) if the policy still allows it, and running it starts the
+   next session if need be.) The
    **current** session taint is used, not the taint at request time. A revoked requester, a narrowed policy, raised taint
    or a broker ceiling refusal fails the
    approval, and nothing is sent. An approval decided but not executed within 10 minutes needs one more passkey
