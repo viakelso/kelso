@@ -590,13 +590,19 @@ mcp:
 ```
 
 - **kelso counts what it sends** to such a server: every call of a tool, by an operation or as such, with its weight, by
-  connection, day and [consumer](40-oauth-app-use.md#the-consumer). A failed call counts, and so does one whose answer was lost. What
-  the broker refused doesn't, and neither does the list of tools. Counts are kept for 35 days.
-- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A count
-  that couldn't be written is lost; it never stops a call.
-- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the sum
-  over all of the workspace's connections to the service, since they often use one app. Of the other connections only the sum is
-  shown. From 80 percent of the sum on, the health has the warning `daily_limit_near`.
+  connection, day and [consumer](40-oauth-app-use.md#the-consumer). The day is that on which the gateway hands the call to the
+  broker, so a call around midnight can count for the day before its request. The broker says how often it sent the tool's own
+  request (`calls_sent`): a failed call counts, one whose answer was lost or too long too, and one repeated after a renewed
+  sign-in counts twice. What was refused before that request doesn't count, and neither do the session's other requests or the
+  list of tools. Counts are kept for 35 days.
+- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A
+  count is written after the call, which doesn't wait for it; one that can't be written in time is lost and logged. What still
+  waits when the gateway stops is written for two more seconds, and the rest is lost without a word. So a day without a count
+  isn't shown as zero, but as one for which kelso has counted no calls.
+- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the
+  sum over all of the workspace's connections to the service, since they often use one app. Of the other connections only the
+  sum is shown; with few connections it tells how much the others used. From 80 percent of the sum on, the health has the
+  warning `daily_limit_near`.
 - **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
 
 Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app

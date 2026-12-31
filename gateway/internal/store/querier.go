@@ -1089,8 +1089,10 @@ type Querier interface {
 	LockWorkspaceKeyPurpose(ctx context.Context, workspaceID string, purpose string) error
 	// Calls to MCP servers with a daily limit (09 A daily limit). Every query runs inside store.WithWorkspace and also filters by
 	// @workspace_id.
-	// One call of a tool that counts @weight times. The first of a day removes the connection's days before @keep_from.
+	// Calls of tools that count @weight times together.
 	MCPUsageAdd(ctx context.Context, arg MCPUsageAddParams) error
+	// The days before @keep_from of every connection, a removed one too.
+	MCPUsagePrune(ctx context.Context, workspaceID string, keepFrom string) error
 	// Every connection's counts from the day @since on, with the connector: a limit may be one for several connections.
 	MCPUsageSince(ctx context.Context, workspaceID string, since string) ([]MCPUsageSinceRow, error)
 	// Claims the delivery of an identity-side audit outbox entry to this workspace's log, in the transaction that appends

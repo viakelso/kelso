@@ -6525,11 +6525,11 @@ type ConnectionHealthUsage struct {
 	// Source Where the service names the limit.
 	Source string `json:"source"`
 
-	// Used This connection's calls today, each as often as the service counts it.
-	Used int `json:"used"`
+	// Used This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost.
+	Used *int `json:"used,omitempty"`
 
-	// UsedByAll The same for all connections of the workspace to this service together.
-	UsedByAll int `json:"used_by_all"`
+	// UsedByAll The same for all connections of the workspace to this service together. With few connections it tells how much the others used.
+	UsedByAll *int `json:"used_by_all,omitempty"`
 }
 
 // ConnectionHealthWatches defines model for ConnectionHealthWatches.

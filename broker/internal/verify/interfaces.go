@@ -97,6 +97,8 @@ type Response struct {
 	Injected [][]byte
 	// Account is the account the credential belongs to, where the outbound knows it (receipt acct).
 	Account string
+	// Repeated reports whether this answers the call's second request, after a 401 and a renewal.
+	Repeated bool
 }
 
 // OutboundError is a failure of steps 10 or 11.

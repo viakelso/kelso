@@ -115,6 +115,9 @@ var allWork = []work{
 		left: `SELECT 2 - count(*) FROM audit_entries WHERE workspace_id = $1 AND (id = 'aud_old' AND salt IS NULL OR id = 'aud_young' AND salt IS NOT NULL)`},
 	{job: "delivery markers", seed: `INSERT INTO audit_outbox_delivered (workspace_id, outbox_id, delivered_at) VALUES ('@w', -1, now() - interval '1 year')`,
 		left: `SELECT count(*) FROM audit_outbox_delivered WHERE workspace_id = $1 AND outbox_id = -1`},
+	{job: "MCP usage", seed: `INSERT INTO mcp_usage (workspace_id, connection_id, server, day, consumer, used) SELECT '@w', con, '', to_char(now() - n * interval '1 day', 'YYYY-MM-DD'), '', 1
+			FROM unnest('{con_live,con_gone}'::text[]) con, unnest('{34,37}'::int[]) n`, // no call is made any more, and one connection is gone
+		left: `SELECT count(*) - 2 FROM mcp_usage WHERE workspace_id = $1`},
 }
 
 // Every job does its work in a second workspace, there only, and says when the rest is due. A workspace that may not be used

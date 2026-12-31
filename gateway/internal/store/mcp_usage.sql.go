@@ -11,20 +11,14 @@ import (
 
 const mCPUsageAdd = `-- name: MCPUsageAdd :exec
 
-WITH added AS (
-  INSERT INTO mcp_usage (workspace_id, connection_id, server, day, consumer, used)
-  VALUES ($1, $2, $4, $5, $6, $7::bigint)
-  ON CONFLICT (workspace_id, connection_id, server, day, consumer) DO UPDATE SET used = mcp_usage.used + excluded.used
-  RETURNING (xmax = 0) AS first
-)
-DELETE FROM mcp_usage m WHERE m.workspace_id = $1 AND m.connection_id = $2 AND m.day < $3
-  AND EXISTS (SELECT 1 FROM added WHERE first)
+INSERT INTO mcp_usage (workspace_id, connection_id, server, day, consumer, used)
+VALUES ($1, $2, $3, $4, $5, $6::bigint)
+ON CONFLICT (workspace_id, connection_id, server, day, consumer) DO UPDATE SET used = mcp_usage.used + excluded.used
 `
 
 type MCPUsageAddParams struct {
 	WorkspaceID  string
 	ConnectionID string
-	KeepFrom     string
 	Server       string
 	Day          string
 	Consumer     string
@@ -33,17 +27,26 @@ type MCPUsageAddParams struct {
 
 // Calls to MCP servers with a daily limit (09 A daily limit). Every query runs inside store.WithWorkspace and also filters by
 // @workspace_id.
-// One call of a tool that counts @weight times. The first of a day removes the connection's days before @keep_from.
+// Calls of tools that count @weight times together.
 func (q *Queries) MCPUsageAdd(ctx context.Context, arg MCPUsageAddParams) error {
 	_, err := q.db.Exec(ctx, mCPUsageAdd,
 		arg.WorkspaceID,
 		arg.ConnectionID,
-		arg.KeepFrom,
 		arg.Server,
 		arg.Day,
 		arg.Consumer,
 		arg.Weight,
 	)
+	return err
+}
+
+const mCPUsagePrune = `-- name: MCPUsagePrune :exec
+DELETE FROM mcp_usage WHERE workspace_id = $1 AND day < $2
+`
+
+// The days before @keep_from of every connection, a removed one too.
+func (q *Queries) MCPUsagePrune(ctx context.Context, workspaceID string, keepFrom string) error {
+	_, err := q.db.Exec(ctx, mCPUsagePrune, workspaceID, keepFrom)
 	return err
 }
 

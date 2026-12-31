@@ -2,15 +2,14 @@
 -- @workspace_id.
 
 -- name: MCPUsageAdd :exec
--- One call of a tool that counts @weight times. The first of a day removes the connection's days before @keep_from.
-WITH added AS (
-  INSERT INTO mcp_usage (workspace_id, connection_id, server, day, consumer, used)
-  VALUES (@workspace_id, @connection_id, @server, @day, @consumer, @weight::bigint)
-  ON CONFLICT (workspace_id, connection_id, server, day, consumer) DO UPDATE SET used = mcp_usage.used + excluded.used
-  RETURNING (xmax = 0) AS first
-)
-DELETE FROM mcp_usage m WHERE m.workspace_id = @workspace_id AND m.connection_id = @connection_id AND m.day < @keep_from
-  AND EXISTS (SELECT 1 FROM added WHERE first);
+-- Calls of tools that count @weight times together.
+INSERT INTO mcp_usage (workspace_id, connection_id, server, day, consumer, used)
+VALUES (@workspace_id, @connection_id, @server, @day, @consumer, @weight::bigint)
+ON CONFLICT (workspace_id, connection_id, server, day, consumer) DO UPDATE SET used = mcp_usage.used + excluded.used;
+
+-- name: MCPUsagePrune :exec
+-- The days before @keep_from of every connection, a removed one too.
+DELETE FROM mcp_usage WHERE workspace_id = @workspace_id AND day < @keep_from;
 
 -- name: MCPUsageSince :many
 -- Every connection's counts from the day @since on, with the connector: a limit may be one for several connections.

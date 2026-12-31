@@ -133,7 +133,15 @@ func writeHealth(w io.Writer, h api.ConnectionHealthReport) {
 	}
 	if h.Usage != nil {
 		for _, u := range *h.Usage {
-			v := fmt.Sprintf("about %d of %d calls today by this connection, %d by all to this service; until %s", u.Used, u.Limit, u.UsedByAll, stamp(&u.ResetsAt))
+			v := "kelso has counted no calls today"
+			if u.Used != nil {
+				v = fmt.Sprintf("about %d calls today", *u.Used)
+			}
+			v += " by this connection"
+			if u.UsedByAll != nil {
+				v += fmt.Sprintf(", about %d by all to this service", *u.UsedByAll)
+			}
+			v += fmt.Sprintf("; the limit is %d until %s", u.Limit, stamp(&u.ResetsAt))
 			if u.Server != "" {
 				v = c(u.Server) + ": " + v
 			}

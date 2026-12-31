@@ -38,7 +38,8 @@ const en = {
     dailyLimit: (server: string) => (server ? `Daily limit of the service (${server})` : "Daily limit of the service"),
   },
   usage: {
-    estimate: (used: number, all: number, limit: number) => `about ${used} of ${limit} calls today${all > used ? `, ${all} with the workspace's other connections to this service` : ""}`,
+    estimate: (used: number | undefined, all: number | undefined, limit: number) =>
+      `${used === undefined ? `kelso has counted no calls today; the limit is ${limit}` : `about ${used} of ${limit} calls today`}${(all ?? 0) > (used ?? 0) ? `, about ${all} with the workspace's other connections to this service` : ""}`,
     resets: (rel: string) => ` · starts again ${rel}`,
     caller: (who: string, n: number) => `${({ kelso: "kelso's pages", programs: "people's programs", "": "not known" } as Record<string, string>)[who] ?? who}: ${n}`,
     source: "The service names its limit at",

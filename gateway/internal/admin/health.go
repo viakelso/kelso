@@ -519,7 +519,7 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		r.Usage = &in.usage
 		if u := fullest(in.usage); nearLimit(u) {
 			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeDailyLimitNear, gen.Warning,
-				t.dailyLimit(u.Server, u.UsedByAll, u.Limit), gen.ConnectionHealthFixActionWait, t.untilDayEnds(u.ResetsAt), ""))
+				t.dailyLimit(u.Server, usedByAll(u), u.Limit), gen.ConnectionHealthFixActionWait, t.untilDayEnds(u.ResetsAt), ""))
 		}
 	}
 

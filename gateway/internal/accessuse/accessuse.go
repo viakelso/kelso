@@ -105,7 +105,7 @@ var Jobs = map[string]Kind{
 	"audit log": Never, "sources": Never, "notifications": Never, "interrupted calls": Never, "approvals": Never,
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
 	"kept items": Never, "orders to destroy": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
-	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "workspace deletion": Never,
+	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "MCP usage": Never, "workspace deletion": Never,
 	"unreachable accounts": Never,
 }
 

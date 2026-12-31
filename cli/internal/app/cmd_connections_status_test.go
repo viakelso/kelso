@@ -39,6 +39,7 @@ func TestConnectionsStatus(t *testing.T) {
 	at := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
 	cmd, detail, op := "kelso connections credential work --rotate", "auth_invalid", "github.issue.get@1"
 	acct := "octo\x1b[31mcat"
+	mine, all := 39, 79
 	failing := gen.ConnectionHealthReport{Connection: conID, Label: "work", Connector: "github", Status: gen.ConnectionStatusActive,
 		State: gen.ConnectionHealthReportStateFailing,
 		Probe: gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealthOk, CheckedAt: &at},
@@ -55,8 +56,8 @@ func TestConnectionsStatus(t *testing.T) {
 		Probe:      gen.ConnectionHealthProbe{Health: gen.ConnectionHealthProbeHealthOk},
 		Credential: gen.ConnectionHealthCredential{State: gen.ConnectionHealthCredentialStateOk, Source: gen.ConnectionHealthCredentialSourceOauth},
 		Broker:     gen.ConnectionHealthBroker{Online: true}, Issues: []gen.ConnectionHealthIssue{},
-		Usage: &[]gen.ConnectionHealthUsage{{Server: "docs", Limit: 100, Used: 39, UsedByAll: 79, ResetsAt: at,
-			Callers: []gen.ConnectionHealthCaller{{Consumer: "programs", Used: 39}}}}}
+		Usage: &[]gen.ConnectionHealthUsage{{Server: "docs", Limit: 100, Used: &mine, UsedByAll: &all, ResetsAt: at,
+			Callers: []gen.ConnectionHealthCaller{{Consumer: "programs", Used: 39}}}, {Server: "files", Limit: 50, ResetsAt: at}}}
 	why := "this kelso-broker is too old\x1b[2J"
 	refused := gen.ConnectionHealthReport{Connection: "con_dddddddddddddddddddddddddd", Label: "wiki", Connector: "notion",
 		Status: gen.ConnectionStatusActive, State: gen.ConnectionHealthReportStateFailing,
@@ -111,7 +112,8 @@ func TestConnectionsStatus(t *testing.T) {
 		t.Fatalf("show: %d\n%q%s", r.code, r.out, r.err)
 	}
 	r = h.run("connections", "status", "chat")
-	if !strings.Contains(r.out, "docs: about 39 of 100 calls today by this connection, 79 by all to this service") || !strings.Contains(r.out, "programs 39") {
+	if !strings.Contains(r.out, "docs: about 39 calls today by this connection, about 79 by all to this service; the limit is 100 until") ||
+		!strings.Contains(r.out, "files: kelso has counted no calls today by this connection; the limit is 50") || !strings.Contains(r.out, "programs 39") {
 		t.Fatalf("no daily limit:\n%s", r.out)
 	}
 	h.tty = false

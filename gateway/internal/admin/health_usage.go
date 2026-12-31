@@ -24,9 +24,9 @@ func usageOf(servers manifest.MCPServers, c store.Connection, rows []store.MCPUs
 			if r.Connector != c.Connector || r.Server != s.ID || r.Day != day {
 				continue
 			}
-			u.UsedByAll += int(r.Used)
+			u.UsedByAll = plus(u.UsedByAll, r.Used)
 			if r.ConnectionID == c.ID {
-				u.Used += int(r.Used)
+				u.Used = plus(u.Used, r.Used)
 				u.Callers = append(u.Callers, gen.ConnectionHealthCaller{Consumer: r.Consumer, Used: int(r.Used)})
 			}
 		}
@@ -35,11 +35,27 @@ func usageOf(servers manifest.MCPServers, c store.Connection, rows []store.MCPUs
 	return out
 }
 
+// plus adds n to a sum that is nil until something was counted: no count isn't a count of zero, since one can get lost.
+func plus(sum *int, n int64) *int {
+	t := int(n)
+	if sum != nil {
+		t += *sum
+	}
+	return &t
+}
+
+func usedByAll(u gen.ConnectionHealthUsage) int {
+	if u.UsedByAll == nil {
+		return 0
+	}
+	return *u.UsedByAll
+}
+
 // fullest is the limit of which the largest part is used.
 func fullest(us []gen.ConnectionHealthUsage) gen.ConnectionHealthUsage {
 	f := us[0]
 	for _, u := range us[1:] {
-		if u.UsedByAll*f.Limit > f.UsedByAll*u.Limit {
+		if usedByAll(u)*f.Limit > usedByAll(f)*u.Limit {
 			f = u
 		}
 	}
@@ -47,4 +63,4 @@ func fullest(us []gen.ConnectionHealthUsage) gen.ConnectionHealthUsage {
 }
 
 // nearLimit: from 80 percent on.
-func nearLimit(u gen.ConnectionHealthUsage) bool { return u.UsedByAll*100 >= u.Limit*80 }
+func nearLimit(u gen.ConnectionHealthUsage) bool { return usedByAll(u)*100 >= u.Limit*80 }

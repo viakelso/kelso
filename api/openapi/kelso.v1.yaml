@@ -8241,12 +8241,12 @@ components:
       description: >-
         An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other
         software may use the same app there, and the workspace's connections may use one app or several.
-      required: [server, limit, used, used_by_all, resets_at, source, callers]
+      required: [server, limit, resets_at, source, callers]
       properties:
         server: { type: string, description: "The server's id, empty for the connector's only one." }
         limit: { type: integer, description: The calls a day that the service allows. }
-        used: { type: integer, description: "This connection's calls today, each as often as the service counts it." }
-        used_by_all: { type: integer, description: "The same for all connections of the workspace to this service together." }
+        used: { type: integer, description: "This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost." }
+        used_by_all: { type: integer, description: "The same for all connections of the workspace to this service together. With few connections it tells how much the others used." }
         resets_at:
           $ref: "#/components/schemas/Time"
           description: When the day of the limit ends.

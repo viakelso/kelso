@@ -28,7 +28,7 @@ func TestHealthUsage(t *testing.T) {
 	}
 	c := store.Connection{ID: "con_a", Label: "work", Connector: "demo", Status: "active", Health: "ok"}
 	us := usageOf(servers, c, rows, now)
-	if len(us) != 2 || us[0].Used != 39 || us[0].UsedByAll != 79 || us[0].Limit != 100 ||
+	if len(us) != 2 || us[0].Used == nil || *us[0].Used != 39 || usedByAll(us[0]) != 79 || us[0].Limit != 100 ||
 		!us[0].ResetsAt.Equal(time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC)) ||
 		!slices.Equal(us[0].Callers, []gen.ConnectionHealthCaller{{Consumer: "programs", Used: 30}, {Consumer: "app_01", Used: 9}}) {
 		t.Fatalf("%+v", us)
@@ -41,6 +41,13 @@ func TestHealthUsage(t *testing.T) {
 	}
 	if near(us) {
 		t.Error("a warning at 79 percent")
+	}
+	// Nothing counted isn't zero: the number is left out, for this connection and for all.
+	if us := usageOf(servers, store.Connection{ID: "con_d", Connector: "demo"}, rows, now); us[0].Used != nil || usedByAll(us[0]) != 79 || len(us[0].Callers) != 0 {
+		t.Errorf("a connection without a count: %+v", us[0])
+	}
+	if us := usageOf(servers, c, rows, now.AddDate(0, 0, 1)); us[0].Used != nil || us[0].UsedByAll != nil || near(us) {
+		t.Errorf("a day without a count: %+v", us[0])
 	}
 	rows[2].Used++
 	if !near(usageOf(servers, c, rows, now)) {

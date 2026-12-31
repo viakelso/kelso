@@ -5489,10 +5489,10 @@ export interface components {
             server: string;
             /** @description The calls a day that the service allows. */
             limit: number;
-            /** @description This connection's calls today, each as often as the service counts it. */
-            used: number;
-            /** @description The same for all connections of the workspace to this service together. */
-            used_by_all: number;
+            /** @description This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost. */
+            used?: number;
+            /** @description The same for all connections of the workspace to this service together. With few connections it tells how much the others used. */
+            used_by_all?: number;
             /** @description When the day of the limit ends. */
             resets_at: components["schemas"]["Time"];
             /** @description Where the service names the limit. */
