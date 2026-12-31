@@ -104,6 +104,17 @@ func TestBindingAndRotationVerifyForAPinningClient(t *testing.T) {
 	if id.WellKnown().TLSBinding == b1 {
 		t.Fatal("binding not refreshed")
 	}
+	// Signed while the clock was ahead: once the clock is right, a client wouldn't take it until that date.
+	const ahead = 40 * 24 * time.Hour
+	clock.Advance(ahead)
+	_ = id.Bind(ctx, [][]byte{spki("current")})
+	clock.Advance(-ahead)
+	if err := id.Bind(ctx, [][]byte{spki("current")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(gid, spki("current")); err != nil {
+		t.Fatalf("after the clock was put right: %v", err)
+	}
 	// Rotation: a client pinning the first key follows the chain to the new one.
 	next, err := system.RotateIdentity(ctx, kr, chain, clock.Now())
 	if err != nil {

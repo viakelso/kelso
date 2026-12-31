@@ -2473,7 +2473,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a broker (step-up); its tunnel is closed and it must re-join. */
+        /** Revoke a broker (step-up); its tunnel is closed, and it stays revoked. */
         post: operations["revokeBroker"];
         delete?: never;
         options?: never;

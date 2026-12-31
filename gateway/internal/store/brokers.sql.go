@@ -1139,3 +1139,28 @@ func (q *Queries) KeysetLatest(ctx context.Context, workspaceID string) ([]Broke
 	}
 	return items, nil
 }
+
+const keysetsAfter = `-- name: KeysetsAfter :many
+SELECT document FROM broker_keysets WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT 64
+`
+
+// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
+func (q *Queries) KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, keysetsAfter, workspaceID, seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var document []byte
+		if err := rows.Scan(&document); err != nil {
+			return nil, err
+		}
+		items = append(items, document)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

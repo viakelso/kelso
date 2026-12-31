@@ -1,10 +1,12 @@
 package tunnelhub_test
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
@@ -104,5 +106,84 @@ func TestTheKeysetAfterTheInstallationWasOff(t *testing.T) {
 				t.Errorf("the broker doesn't know the key that signs now")
 			}
 		})
+	}
+}
+
+// The broker was away for longer than the grant key before last lives. The gateway sends it every keyset it missed, oldest
+// first, so each one is signed by a key that the one before brought.
+func TestABrokerThatWasAwayFollowsTheGrantKeys(t *testing.T) {
+	clock := fakes.NewClock(time.Now())
+	w := newWorld(t, func(c *tunnelhub.Config) { c.Clock = clock })
+	b := newBroker(t)
+	w.join(b)
+	doc, err := w.hub.Keyset(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := grant.DecodeKeyset(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	km := keys.New(w.st, w.kw, keys.WithClock(clock.Now))
+	w.start(func(c *tunnelhub.Config) { c.Clock, c.Data, c.Grant = clock, km, km })
+	for range 100 { // days, on each of which the gateway's own job runs (serve.go, rotateDueSigningKeys)
+		clock.Advance(24 * time.Hour)
+		if _, err := km.ExpireRetired(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := km.RotateSigning(w.ctx, w.wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{IfDue: true}); err != nil && !errors.Is(err, keys.ErrNotDue) {
+			t.Fatal(err)
+		}
+		if _, err := w.hub.Keyset(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, err := km.Current(w.ctx, w.wsp, keywrap.PurposeGrantSign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.cert, err = w.renew(b.tlsCert(), b.csr(t)); err != nil {
+		t.Fatal(err)
+	}
+	s := w.session(b)
+	ask := func(pinnedSeq uint64) {
+		t.Helper()
+		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_KeysetRequest{
+			KeysetRequest: &brokerv1.KeysetRequest{UnknownKid: active.ID, PinnedSeq: pinnedSeq}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() []byte {
+		t.Helper()
+		for {
+			f, err := receive(t, s, "a keyset")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if k := f.GetKeyset(); k != nil {
+				return k.GetDocument()
+			}
+		}
+	}
+	latest, err := w.hub.Keyset(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ask(pinned.Seq)
+	for pinned.Keys[0].Kid != active.ID {
+		if pinned, err = grant.VerifyKeyset(next(), pinned, clock.Now()); err != nil {
+			t.Fatalf("the broker refuses a step of the way: %v", err)
+		}
+	}
+	// A broker from before says no number, and gets the current keyset alone, as before.
+	ask(0)
+	if doc := next(); !bytes.Equal(doc, latest) {
+		t.Error("without a number the answer isn't the current keyset")
+	}
+	// So does one that has the newest: silence would leave it waiting.
+	ask(pinned.Seq)
+	if doc := next(); !bytes.Equal(doc, latest) {
+		t.Error("to a broker that is up to date the answer isn't the current keyset")
 	}
 }

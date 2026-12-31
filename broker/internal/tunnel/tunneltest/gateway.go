@@ -58,6 +58,8 @@ type Gateway struct {
 	GrantKey        cose.Ed25519Signer
 	// CertLife is the life of issued broker certificates (default 24 h).
 	CertLife time.Duration
+	// Ahead is how far the gateway's clock is ahead when it signs a certificate.
+	Ahead time.Duration
 	// Group is the group a join puts the broker in (default the constant).
 	Group string
 	// FileProtocol is the Welcome.file_protocol the gateway announces (default 0, a gateway before file support).
@@ -311,7 +313,7 @@ func (g *Gateway) issue(csrDER []byte) ([]byte, string, error) {
 	g.serial++
 	serial := g.serial
 	g.mu.Unlock()
-	now := time.Now()
+	now := time.Now().Add(g.Ahead)
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(serial),
 		Subject: pkix.Name{CommonName: brk}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(g.CertLife),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
@@ -410,8 +412,14 @@ func (s *service) RenewCertificate(ctx context.Context, req *connect.Request[bro
 
 func (s *service) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) error {
 	p := peer(ctx)
-	if p == nil || time.Now().After(p.NotAfter) {
+	if p == nil || time.Now().After(p.NotAfter) || time.Now().Before(p.NotBefore) {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
+	}
+	s.g.mu.Lock()
+	revoked := s.g.revoked[p.Subject.CommonName]
+	s.g.mu.Unlock()
+	if revoked {
+		return connect.NewError(connect.CodePermissionDenied, errors.New("broker revoked"))
 	}
 	f, err := stream.Receive()
 	if err != nil {

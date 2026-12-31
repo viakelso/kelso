@@ -103,7 +103,7 @@ old keys open nothing new; step 6 rotates the secrets themselves at their source
 - [ ] Brokers: every broker must re-pin. Its pinned identity and its keyset are both the attacker's to use now.
       On each broker host, first run `kelso-broker trust revoke-key <kid>` for each grant kid step 3 revoked, so
       neither the re-join nor a later keyset can bring one back. Then, for each broker group, get a join command
-      (`kelso-gateway admin join-token` for the default group; the web admin for others) and run it on the broker
+      (`kelso-gateway admin join-token` for the default group; the web admin for others), stop the broker and run it on the broker
       host with `--rejoin` added: the broker keeps its identity and state and pins the new identity and keyset.
 - [ ] A broker that ran on the compromised host: revoke it in the web admin, wipe its state, join a new broker on a
       clean host, and re-enter its connections' credentials (step 6).

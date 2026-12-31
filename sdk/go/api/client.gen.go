@@ -406,7 +406,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/rename (the `RenameBroker` operationId).
 	RenameBroker(ctx context.Context, broker string, params *RenameBrokerParams, body RenameBrokerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	//
 	// Corresponds with POST /v1/admin/brokers/{broker}/revoke (the `RevokeBroker` operationId).
 	RevokeBroker(ctx context.Context, broker string, params *RevokeBrokerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3642,7 +3642,7 @@ func (c *Client) RenameBroker(ctx context.Context, broker string, params *Rename
 	return c.Client.Do(req)
 }
 
-// RevokeBroker Revoke a broker (step-up); its tunnel is closed and it must re-join.
+// RevokeBroker Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 //
 // Corresponds with POST /v1/admin/brokers/{broker}/revoke (the `RevokeBroker` operationId).
 func (c *Client) RevokeBroker(ctx context.Context, broker string, params *RevokeBrokerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19378,7 +19378,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/rename (the `RenameBroker` operationId).
 	RenameBrokerWithResponse(ctx context.Context, broker string, params *RenameBrokerParams, body RenameBrokerJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameBrokerResponse, error)
 
-	// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed and it must re-join.
+	// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -32786,7 +32786,7 @@ func (c *ClientWithResponses) RenameBrokerWithResponse(ctx context.Context, brok
 	return ParseRenameBrokerResponse(rsp)
 }
 
-// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed and it must re-join.
+// RevokeBrokerWithResponse Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -156,6 +156,10 @@ var (
 // ErrMismatch reports a target that failed verification. Errors never carry key bytes or secrets.
 var ErrMismatch = errors.New("seal: seal target failed verification")
 
+// ErrJoinedAgain reports a pinned broker with the pinned keys that has joined again since: the pin is of its first join. The
+// operator compares the short authentication string its host printed this time, and Verify with it gives the new pin.
+var ErrJoinedAgain = errors.New("seal: the broker joined again since it was pinned; compare the string that join printed this time")
+
 // BrokerID derives the broker id from its identity key.
 func BrokerID(identityPub []byte) string {
 	sum := sha256.Sum256(identityPub)
@@ -165,7 +169,8 @@ func BrokerID(identityPub []byte) string {
 // Verify checks a gateway-supplied target. gw is the client's own pinned gateway identity and the identity chain it
 // verified itself (never values from the same response). wantConnection is the connection id the user named
 // (resolved by the caller); the target must be for exactly that connection. At least one of wantSAS (what
-// `kelso-broker join` printed, compared with sas.Equal) and pin must be given; with both, both must match.
+// `kelso-broker join` printed, compared with sas.Equal) and pin must be given; with both, both must match, except that the pin of a broker that joined again
+// may name another join than wantSAS proves. Without wantSAS such a broker is ErrJoinedAgain.
 func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS string, pin *Pin) (*Target, error) {
 	if t.Suite != Suite {
 		return nil, fmt.Errorf("%w: unsupported suite", ErrMismatch)
@@ -197,14 +202,19 @@ func (f Funcs) Verify(t api.SealTarget, gw Gateway, wantConnection, wantSAS stri
 		return nil, errSAS
 	}
 	if pin != nil {
-		if pin.Broker != t.Broker || pin.IdentityPub != t.IdentityPub || pin.SealingPub != t.SealingPub ||
-			(pin.JoinTokenID != "" && pin.JoinTokenID != t.JoinTokenId) {
+		if pin.Broker != t.Broker || pin.IdentityPub != t.IdentityPub || pin.SealingPub != t.SealingPub {
 			return nil, errPin
 		}
+		again := pin.JoinTokenID != "" && pin.JoinTokenID != t.JoinTokenId
 		if pin.JoinGID != "" {
-			if pg, err := b64.DecodeString(pin.JoinGID); err != nil || !bytes.Equal(pg, joinGID) {
+			pg, err := b64.DecodeString(pin.JoinGID)
+			if err != nil {
 				return nil, errPin
 			}
+			again = again || !bytes.Equal(pg, joinGID)
+		}
+		if again && wantSAS == "" {
+			return nil, ErrJoinedAgain
 		}
 	}
 	return &Target{

@@ -135,6 +135,10 @@ ON CONFLICT (workspace_id) DO NOTHING;
 -- name: KeysetLatest :many
 SELECT * FROM broker_keysets WHERE workspace_id = @workspace_id ORDER BY seq DESC LIMIT 1;
 
+-- name: KeysetsAfter :many
+-- The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
+SELECT document FROM broker_keysets WHERE workspace_id = @workspace_id AND seq > @seq ORDER BY seq LIMIT 64;
+
 -- name: KeysetInsert :exec
 INSERT INTO broker_keysets (workspace_id, seq, document, doc_hash, created_at)
 VALUES (@workspace_id, @seq, @document, @doc_hash, @now);

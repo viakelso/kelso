@@ -3556,7 +3556,7 @@ paths:
       operationId: revokeBroker
       x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers]
-      summary: Revoke a broker (step-up); its tunnel is closed and it must re-join.
+      summary: Revoke a broker (step-up); its tunnel is closed, and it stays revoked.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Revoke broker {broker}"

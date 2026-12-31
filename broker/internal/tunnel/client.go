@@ -260,6 +260,9 @@ func (cl *Client) Run(ctx context.Context) error {
 	for {
 		start := time.Now()
 		welcomed, err := cl.session(ctx)
+		if Revoked(err) {
+			err = ErrRevoked
+		}
 		cl.setConnected(false)
 		if ctx.Err() != nil {
 			return ctx.Err()

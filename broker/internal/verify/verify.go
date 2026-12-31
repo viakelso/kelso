@@ -72,9 +72,12 @@ type Config struct {
 	Workspace string
 	Boot      time.Time // process start; grants issued earlier are refused (step 3)
 	Now       func() time.Time
-	Keys      Keys
-	State     *state.State
-	Limiter   *ceiling.Limiter
+	// Uptime is how long the process has run. Optional: Now less Boot, which the monotonic clock measures when both are from
+	// time.Now. Boot alone is wrong for good if the host's clock was wrong at the start.
+	Uptime  func() time.Duration
+	Keys    Keys
+	State   *state.State
+	Limiter *ceiling.Limiter
 	// Groups, when set, is the rate group budget calls share with polls (ceiling.Groups): every request of a typed
 	// op, and a raw request that matches an op's route, takes one request of its route's rate group
 	// (manifest.CallRateGroup); a raw request that matches none takes one of the raw tier's group
@@ -152,6 +155,9 @@ func New(c Config) (*Executor, error) {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Uptime == nil {
+		c.Uptime = func() time.Duration { return c.Now().Sub(c.Boot) }
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -300,7 +306,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	}
 	// Steps 2 and 3.
 	now := e.c.Now()
-	boot := e.c.Boot.Add(time.Duration(e.ahead.Load()) * time.Second)
+	boot := now.Add(time.Duration(e.ahead.Load())*time.Second - e.c.Uptime())
 	if err := grant.CheckClaims(g, grant.Expect{Audience: e.c.BrokerID, Workspace: e.c.Workspace, Now: now, Boot: boot}); err != nil {
 		if grant.RefusalCode(err) == grant.RefusalWrongAudience {
 			return nil, refused(2, err)

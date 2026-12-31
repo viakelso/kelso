@@ -303,7 +303,7 @@ func (i *Identity) GID() []byte { return gatewayid.GID(i.pub) }
 func (i *Identity) Pub() ed25519.PublicKey { return slices.Clone(i.pub) }
 
 // Bind signs a binding for these TLS keys when they differ from the bound ones or the binding is due (older than
-// RefreshAfter). An empty set leaves the gateway without a binding (plain-http development on loopback).
+// RefreshAfter, or signed while the clock was ahead). An empty set leaves the gateway without a binding (plain-http development on loopback).
 func (i *Identity) Bind(ctx context.Context, spki [][]byte) error {
 	if err := validSPKI(spki); err != nil {
 		return err
@@ -312,7 +312,9 @@ func (i *Identity) Bind(ctx context.Context, spki [][]byte) error {
 	now := i.now()
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if sameSet(spki, i.spki) && i.binding != nil && now.Sub(i.signedAt) < RefreshAfter {
+	// By the wall clock, whose times the binding carries: after the clock was put right, one from before may begin later, or be over.
+	age := now.Round(0).Sub(i.signedAt.Round(0))
+	if sameSet(spki, i.spki) && i.binding != nil && age >= 0 && age < RefreshAfter {
 		return nil
 	}
 	if len(spki) == 0 {
