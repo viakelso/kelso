@@ -66,6 +66,7 @@ test("full access is explained, lists what will run without asking, and saves wi
   await open(page);
   await page.getByRole("radio", { name: /Full access/ }).click();
   await expect(page.getByTestId("full-access-warning")).toContainText("it can't undo what an agent did");
+  await expect(page.getByTestId("full-access-warning")).toContainText("A new connection can still only read unless changes were allowed on its broker. Unless you allow them too, requests kelso doesn't recognise are refused");
   await expect(row(page, "Risky actions").getByRole("radio", { name: "Allowed" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByText("kelso can't undo what an agent deletes, pays or shares.")).toBeVisible();
   const changes = page.getByTestId("what-changes");
@@ -79,6 +80,7 @@ test("full access is explained, lists what will run without asking, and saves wi
   await expect(dialog).toContainText("Risky actions");
   await expect(dialog).toContainText("Ask me → Allowed");
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
+  await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker. Unless you allow them too, requests kelso doesn't recognise are refused");
   // What the passkey signs: the gateway's every reason, under the page's own account.
   await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- permissions.high_risk is looser", "- permissions for work-github: github.repo.delete is looser"]);
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
@@ -126,7 +128,8 @@ test("the protection against steering: on saves at once, off again takes a passk
   await expect(page.getByText("Saved as policy version 6.")).toBeVisible();
 });
 
-test("before the first connection (no policy yet) the page shows the defaults, and what is chosen is saved", async ({ signedIn: page }) => {
+/** fresh makes the page see a workspace without a policy version, and returns the If-Match of each save. */
+async function fresh(page: Page) {
   // The gateway answers version 0 with the ETag "none" until the first version, and takes that one back.
   let real = "";
   const sent: (string | undefined)[] = [];
@@ -140,8 +143,13 @@ test("before the first connection (no policy yet) the page shows the defaults, a
     const body = { ...(await res.json()), version: 0, services: [], rules: [] };
     await r.fulfill({ status: 200, headers: { ...res.headers(), etag: '"none"' }, body: JSON.stringify(body) });
   });
+  return sent;
+}
+
+test("before the first connection (no policy yet) the page shows the defaults, and what is chosen is saved", async ({ signedIn: page }) => {
+  const sent = await fresh(page);
   await open(page);
-  await expect(page.getByTestId("permissions-no-policy")).toContainText("These are the defaults.");
+  await expect(page.getByTestId("permissions-no-policy")).toContainText("Nobody has chosen yet, so the defaults apply.");
   await page.getByTestId("permissions-no-policy").getByRole("link", { name: "Add a connection" }).click();
   await expect(page).toHaveURL(/\/connections\/new$/);
   await page.goBack();
@@ -153,6 +161,33 @@ test("before the first connection (no policy yet) the page shows the defaults, a
   await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
   await expect(page.getByTestId("permissions-no-policy")).toHaveCount(0);
   expect(sent).toEqual(['"none"']);
+});
+
+test("before the first connection the defaults can be chosen as they are", async ({ signedIn: page, mockLog }) => {
+  const sent = await fresh(page);
+  await open(page);
+  const bar = page.getByTestId("save-bar");
+  await expect(bar).toContainText("Nobody has chosen yet");
+  await expect(bar.getByRole("button", { name: "Discard" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Keep these" }).click();
+  await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
+  await expect(bar).toHaveCount(0);
+  expect(sent).toEqual(['"none"']);
+  const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"));
+  expect(JSON.parse(put[0]!.requestBody)).toMatchObject({ read: "allow", write: "allow", outward: "ask", high_risk: "ask" });
+});
+
+test("a save that somebody else was faster than says so beside the button", async ({ signedIn: page }) => {
+  await page.route((u) => u.pathname === "/v1/admin/permissions", (r) =>
+    r.request().method() === "PUT" ? r.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ code: "conflict", status: 409, title: "Conflict", detail: "If-Match does not match the active policy version" }) }) : r.continue(),
+  );
+  await open(page);
+  await page.getByRole("radio", { name: /Read only/ }).click();
+  const bar = page.getByTestId("save-bar");
+  await bar.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(bar.getByRole("alert")).toHaveText("Someone changed this in the meantime. Reload and try again.");
+  await expect(bar.getByRole("alert")).toBeInViewport();
+  await expect(page.getByText("If-Match")).toHaveCount(0);
 });
 
 test("keyboard: the segmented controls move with the arrow keys", async ({ signedIn: page }) => {

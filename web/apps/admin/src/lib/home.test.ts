@@ -202,9 +202,9 @@ describe("setupSteps", () => {
     expect(s.done).toBe(false);
     expect(s.steps.map((x) => [x.id, x.state, x.to])).toEqual([
       ["broker", "todo", "/brokers"],
+      ["permissions", "todo", "/settings/permissions"],
       ["connection", "todo", "/connections/new"],
       ["credential", "todo", "/connections"],
-      ["permissions", "todo", "/settings/permissions"],
     ]);
     expect(s.core).toBe(false);
   });
@@ -213,9 +213,9 @@ describe("setupSteps", () => {
     expect(s.steps.map((x) => [x.id, x.state, x.to])).toEqual([
       ["recovery", "todo", "/account#recovery-key"],
       ["broker", "todo", "/brokers"],
+      ["permissions", "todo", "/settings/permissions"],
       ["connection", "todo", "/connections/new"],
       ["credential", "todo", "/connections"],
-      ["permissions", "todo", "/settings/permissions"],
       ["agent", "todo", "/connect"],
     ]);
     const all = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { recoveryKey: true, clients: 1 });
@@ -244,8 +244,8 @@ describe("setupSteps", () => {
   });
   it("a connection without a working credential links to that connection", () => {
     const s = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("off", "missing", "inactive"), withCred("mine", "missing")]);
-    expect(s.steps.map((x) => x.state)).toEqual(["done", "done", "todo", "done"]);
-    expect(s.steps[2]!.to).toBe("/connections/con_mine");
+    expect(s.steps.map((x) => x.state)).toEqual(["done", "done", "done", "todo"]);
+    expect(s.steps[3]!.to).toBe("/connections/con_mine");
   });
   it("is done once a broker is approved and a connection has a credential", () => {
     expect(setupSteps(brokerSummary([broker("off", "active", false)]), [withCred("mine", "ok", "attention")]).done).toBe(true);

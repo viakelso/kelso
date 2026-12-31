@@ -150,6 +150,8 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   // Every step, from the gateway's state: the recovery key leads, and the banner that otherwise asks for it stays away.
   for (const id of ["recovery", "broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "todo");
   await expect(setup.getByTestId("setup-recovery")).toHaveAttribute("aria-current", "step");
+  // The choice comes before the first connection, which would complete it.
+  expect(await setup.getByRole("listitem").evaluateAll((xs) => xs.map((x) => x.getAttribute("data-testid")))).toEqual(["recovery", "broker", "permissions", "connection", "credential", "agent"].map((id) => `setup-${id}`));
   await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
   await expect(setup).toContainText("0 of 6 steps done");
   await axe(page, "home with the setup steps");

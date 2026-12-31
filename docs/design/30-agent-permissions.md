@@ -241,7 +241,9 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   dialog lists what changes, category by category).
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,
   including deleting and sending, without asking. kelso still keeps your credentials away from them, screens
-  content and logs every call, but it can't undo what an agent did."
+  content and logs every call, but it can't undo what an agent did." Below it, the page and the dialog say what still
+  stops an agent: the broker's cap for new connections, requests kelso doesn't recognise, explicit
+  ops and tools nobody reviewed.
 
 ### What never relaxes: changes to kelso
 

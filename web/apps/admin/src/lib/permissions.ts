@@ -334,6 +334,12 @@ export const text = {
     } as Record<Shortcut, string>,
     fullAccess:
       "Agents can do anything your connected accounts can, including deleting and sending, without asking. kelso still keeps your credentials away from them, screens content and logs every call, but it can't undo what an agent did.",
+    // What full access leaves in place (30 Shortcuts). The page doesn't know what the broker and the other settings allow
+    // already, so both sentences are conditions: true either way.
+    fullAccessStill: "A new connection can still only read unless changes were allowed on its broker.",
+    fullAccessHeld:
+      "Unless you allow them too, requests kelso doesn't recognise are refused, and a few actions, such as GitHub's search, and tools you haven't reviewed need a choice of their own.",
+    fullAccessStillLabel: "Still stopped",
     perm: { allow: "Allowed", ask: "Ask me", deny: "Forbidden" } as Record<Perm, string>,
     permShort: { allow: "Allowed", ask: "Ask me", deny: "Forbid" } as Record<Perm, string>,
     permMeans: {
@@ -405,7 +411,10 @@ export const text = {
     saving: "Saving…",
     saved: (v: number) => `Saved as policy version ${v}.`,
     readOnly: "You can see these settings; changing them needs the Change policy permission.",
-    noPolicy: "These are the defaults. What you choose here holds for every connection you add, unless you give one settings of its own.",
+    noPolicy: "Nobody has chosen yet, so the defaults apply. What you choose here holds for every connection you add, unless you give one settings of its own.",
+    notChosen: "Nobody has chosen yet",
+    keepDefaults: "Keep these",
+    conflict: "Someone changed this in the meantime. Reload and try again.",
     addConnection: "Add a connection",
     stepUpTitle: "Change what agents may do",
     summaryLabel: "After the change",
@@ -431,7 +440,8 @@ export function stepUpLines(t: Text, names: Record<string, string>, before: Sett
     if (xs.length) lines.push({ label: t.becomes[p], value: xs.slice(0, 6).map((x) => `${x.label} (${x.service})`).join(", ") + (xs.length > 6 ? `, ${t.more(xs.length - 6)}` : "") });
   }
   for (const x of settingChanges(t, before, after)) lines.push({ label: x.label, value: x.value });
-  if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access") lines.push({ label: t.shortcut["full-access"], value: t.fullAccess });
+  if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access")
+    lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: `${t.fullAccessStill} ${t.fullAccessHeld}` });
   if (summary) lines.push({ label: t.summaryLabel, value: summary });
   return lines;
 }

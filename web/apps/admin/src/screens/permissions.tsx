@@ -193,7 +193,8 @@ export function Permissions() {
         <ShortcutPicker t={t} value={current} onChange={(sc) => edit((s) => applyShortcut(s, sc))} disabled={!canEdit} labelledBy="perm-shortcuts" />
         {current === "full-access" ? (
           <Alert variant="warning" data-testid="full-access-warning">
-            {t.fullAccess}
+            <p>{t.fullAccess}</p>
+            <p className="mt-2">{t.fullAccessStill} {t.fullAccessHeld}</p>
           </Alert>
         ) : null}
       </section>
@@ -274,18 +275,24 @@ export function Permissions() {
         <p className="mt-1 text-sm text-muted-foreground">{t.alwaysYoursText}</p>
       </section>
 
-      <ErrorAlert error={saveError} />
       {saved !== undefined && !dirty ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t.saved(saved)}
         </p>
       ) : null}
 
-      {canEdit && dirty ? (
+      {/* While nobody has chosen, the defaults can be saved as they are: from then on they are the workspace's choice. */}
+      {canEdit && (dirty || noPolicy) ? (
         <div className="sticky bottom-0 z-30 -mx-3 border-t bg-background/95 px-3 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6" data-testid="save-bar">
+          {/* Here and not below: at the end of a long page somebody who chose at the top wouldn't see why nothing was saved. */}
+          {saveError ? (
+            <div className="mb-2">
+              <ErrorAlert error={(saveError as ApiError).code === "conflict" ? new Error(t.conflict) : saveError} />
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm">
-              <span className="font-medium">{t.unsaved}</span>
+              <span className="font-medium">{dirty ? t.unsaved : t.notChosen}</span>
               {changes.length ? (
                 <>
                   {" · "}
@@ -296,11 +303,13 @@ export function Permissions() {
               ) : null}
             </span>
             <div className="flex grow justify-end gap-2 sm:grow-0">
-              <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
-                {t.discard}
-              </Button>
+              {dirty ? (
+                <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
+                  {t.discard}
+                </Button>
+              ) : null}
               <Button onClick={() => void save()} disabled={saving || after.pending || before.pending || !after.data} className="grow sm:grow-0">
-                {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : t.save}
+                {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : dirty ? t.save : t.keepDefaults}
               </Button>
             </div>
           </div>
