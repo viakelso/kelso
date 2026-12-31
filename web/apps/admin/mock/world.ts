@@ -1613,7 +1613,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker">> & { access?: S["Ceiling"]["access"]; owner?: string; drafts_tried?: boolean };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1621,7 +1621,7 @@ export function handlers(w: World) {
       else delete x.health_code;
       if (b.account_label) x.account_label = b.account_label;
       // Chat actors and an adopted, widened connection, for the connection page's tests.
-      for (const k of ["status", "account_kind", "account_context", "preset_hint"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
+      for (const k of ["status", "account_id", "account_kind", "account_context", "preset_hint"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
       // A connector whose MCP server takes its own sign-in.
       // The broker reports the connection's own credential and an empty MCP slot.
       if (b.mcp_sign_in_slot) Object.assign(x, { mcp_sign_in_slot: b.mcp_sign_in_slot, credential_slots: [...(x.credential_slots ?? ["default"]), b.mcp_sign_in_slot], credentials: [{ slot: "default", kind: "token", stored_at: iso(Date.now()) }] });

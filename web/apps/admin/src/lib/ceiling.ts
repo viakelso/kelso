@@ -34,19 +34,29 @@ const normal = (c: Ceiling) => ({ ...c, ops: [...c.ops].sort(), root_principals:
 export type Reach = "writes" | "uploads" | "raw" | "tools";
 
 /**
- * notOpen lists what a connection was made to use and its broker doesn't allow, in the order the page names it. One made on
- * the broker's host asked for nothing: there only changes are named. Nothing is named for a connection that somebody set to
- * read only: its access is below what its other levels are open for, which no new connection gets.
+ * notOpen lists what of a connection's use its broker keeps shut, in the order the page names it: what the connection asked
+ * for and doesn't have. One made on the broker's host asked for nothing, and one made read only for no more than reading:
+ * there only changes are named. It can't tell who shut it.
  */
-export function notOpen({ requested_ceiling: asked, stored_ceiling: stored }: Pick<Schemas["Connection"], "requested_ceiling" | "stored_ceiling">): Reach[] {
+export function notOpen({ requested_ceiling, stored_ceiling: stored }: Pick<Schemas["Connection"], "requested_ceiling" | "stored_ceiling">): Reach[] {
   if (!stored) return [];
-  const files = (c: Ceiling) => tierRank[c.files ?? "read"];
-  if (stored.access === "read" && [stored.files, stored.raw, stored.mcp].includes("allow")) return [];
+  const asked = requested_ceiling?.access === "read" ? undefined : requested_ceiling;
   if (!asked) return stored.access === "read" ? ["writes"] : [];
+  const files = (c: Ceiling) => tierRank[c.files ?? "read"];
   const out: Reach[] = [];
   if (accessRank[stored.access] < accessRank[asked.access]) out.push("writes");
   if (files(stored) < files(asked)) out.push("uploads");
   if (tierRank[stored.raw] < tierRank[asked.raw]) out.push("raw");
   if (tierRank[stored.mcp] < tierRank[asked.mcp]) out.push("tools");
   return out;
+}
+
+/**
+ * noChanges reports whether the permission settings let an agent change nothing on a connection, so that its broker needn't
+ * either. s is the connection in the workspace's settings, shortcut the one a personal connection's owner set.
+ */
+export function noChanges(s: Pick<Schemas["PermissionService"], "own" | "permissions" | "overrides"> | undefined, shortcut?: string): boolean {
+  if (shortcut === "read-only") return true;
+  if (!s || (shortcut && !s.own)) return false; // unknown, or the owner's shortcut stands in for the workspace's settings
+  return ["write", "outward", "high_risk"].every((k) => s.permissions[k] === "deny") && s.overrides.every((o) => o.permission === "deny");
 }

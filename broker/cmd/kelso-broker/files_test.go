@@ -533,8 +533,13 @@ func TestCeilingApplyAllowChanges(t *testing.T) {
 	want := set(`{"access":"read","ops":["filesvc.file.*"],"raw":"deny","mcp":"deny","rate":{"rps":2,"burst":3,"concurrency":2},
 		"root_principals":["usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"],"files":"read","max_file_bytes":1048576}`)
 	want.Access, want.Raw, want.MCP, want.Files = "read_write", "allow", "allow", "allow"
-	if got := open(); !reflect.DeepEqual(got.ceilingJSON, want) {
+	got := open()
+	if !reflect.DeepEqual(got.ceilingJSON, want) {
 		t.Fatalf("opened: %+v\nwant %+v", got.ceilingJSON, want)
+	}
+	// It has no account yet, so it can't be signed in in the browser any more: the answer says so and what to run.
+	if !strings.Contains(got.Notice, "no account is connected yet") || !strings.Contains(got.Notice, "credential set --connection "+con) {
+		t.Fatalf("no account yet: %q", got.Notice)
 	}
 
 	// While files are off the gateway can store any size: the one of this host's cap counts then.

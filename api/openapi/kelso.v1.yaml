@@ -7434,7 +7434,11 @@ components:
         local_delete_command: { type: string }
         local_ceiling_command:
           type: string
-          description: What the broker host runs to open the stored ceiling for changes. Its other limits stay. Widening is local only.
+          description: >-
+            What the broker host runs to open the stored ceiling for changes, file uploads, requests kelso doesn't recognise
+            and the service's own tools. Its actions, rates, people and file size stay. Widening is local only. Connect the
+            account first: a connection without one that is opened beyond the broker's limit for new connections gets its
+            first account on that host only.
         local_credential_command:
           type: string
           description: |

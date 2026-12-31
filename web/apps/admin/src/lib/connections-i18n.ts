@@ -248,7 +248,6 @@ const en = {
     tierNames: { deny: "Off", read: "Reads only", allow: "Allowed" } as Record<Ceiling["raw"], string>,
     rateNames: { rps: "Calls per second", burst: "Burst", concurrency: "Calls at once" },
     widens: "This would widen the ceiling. Only the broker's operator can do that.",
-    widenCommand: "To open it for changes, run on the broker host (its other limits stay):",
     narrow: "Narrow ceiling",
     reset: "Reset",
   },
@@ -338,7 +337,7 @@ const en = {
   create: {
     title: "New connection",
     description:
-      "Pick a service and the policy its agents' calls start under; next, its page takes the credential (a sign-in or a token). The broker caps a new connection at its creation cap, read-only unless you raised it.",
+      "Pick a service and the policy its agents' calls start under; next, its page takes the credential (a sign-in or a token). The broker lets a new connection only read, unless changes were allowed on its computer.",
     loading: "the services your brokers offer",
     brokerGroup: "Broker group",
     brokerGroupHint: "The brokers that will hold this connection's credential.",

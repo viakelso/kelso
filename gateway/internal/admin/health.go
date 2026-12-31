@@ -521,6 +521,16 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	return r
 }
 
+// changesHelp reports whether opening connection c for changes can let op through: the command leaves the ceiling's list of
+// actions as it is.
+func changesHelp(c store.Connection, op string) bool {
+	stored := apiCeiling(c.StoredCeiling)
+	if stored == nil || op == "" || slices.Contains([]string{manifest.OpHTTPRaw, manifest.OpGraphQLRaw, manifest.ToolOp}, op) {
+		return true
+	}
+	return brokerlocal.OpsAllow(stored.Ops, op)
+}
+
 // callIssue is the issue a failed call raises, if any (false for benignErrors).
 func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *healthWords) (gen.ConnectionHealthIssue, bool) {
 	op := ""
@@ -549,9 +559,13 @@ func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *h
 			t.taintDenied(op),
 			gen.ConnectionHealthFixActionNone, t.newSession, ""), true
 	case refusal == grant.RefusalCeilingDenied:
+		cmd := allowChangesCommand(c.ID)
+		if !changesHelp(c, op) {
+			cmd = ceilingFileCommand(c.ID)
+		}
 		return issue(gen.ConnectionHealthIssueCodeCeilingDenied, gen.Warning,
 			t.ceilingDenied(op),
-			gen.ConnectionHealthFixActionWidenCeiling, t.widenCeiling, allowChangesCommand(c.ID)), true
+			gen.ConnectionHealthFixActionWidenCeiling, t.widenCeiling, cmd), true
 	case e.Code == gen.ErrorCode(problem.RateLimited) && e.Detail != nil && *e.Detail == tunnelhub.InflightLimitDetail:
 		if !limited {
 			return gen.ConnectionHealthIssue{}, false

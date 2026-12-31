@@ -8,7 +8,7 @@ import { ApiError, brokerkey, connstatement, hpke, type Schemas, b64url, webauth
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
-import { accessBelow, looksNarrowing, notOpen, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
+import { accessBelow, looksNarrowing, noChanges, notOpen, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
@@ -20,7 +20,7 @@ import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice,
 import { text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
-import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, shellSafe, when } from "../lib/ui";
+import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { isWizard } from "../lib/oauth-wizard";
 import { OAuthAppWizard, ServiceLink } from "./oauth-wizard";
@@ -678,7 +678,8 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   const lang = useMemo(() => pageLang(), []);
   const t = connText[lang];
   const g = glanceText[lang];
-  const shut = notOpen(c);
+  const nothing = useNoChanges(c);
+  const shut = nothing === undefined ? [] : notOpen(c);
   const st = connState(c);
   const access = c.status === "active" || c.status === "disabled" ? accessOf(c) : undefined;
   const ref = connRef(c);
@@ -720,14 +721,10 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
                 </span>
                 {shut.length ? (
                   <span className="text-xs text-muted-foreground" data-testid="glance-not-open">
-                    {g.notOpen(shut)}
+                    {nothing ? g.nothingToOpen : g.notOpen(shut)}
                   </span>
                 ) : null}
-                {shut.length && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
-                  <Code className="w-fit text-xs" data-testid="glance-widen">
-                    {c.local_ceiling_command}
-                  </Code>
-                ) : null}
+                {shut.length && !nothing && !c.deleted_at_broker ? <OpenOnHost c={c} shut={shut} testid="glance-widen" /> : null}
               </dd>
             </div>
           ) : null}
@@ -760,6 +757,73 @@ function AtAGlance({ c, credentialHere }: { c: Connection; credentialHere: boole
   );
 }
 
+/** useNoChanges is noChanges for connection c by the settings in force; undefined while they load. Who can't read them goes by
+ * the shortcut the connection was made with. */
+function useNoChanges(c: Connection): boolean | undefined {
+  const { api, me } = useSession();
+  const reads = mayRead(me?.scopes, "policy");
+  const own = c.scope === "personal";
+  const settings = useLoad(async () => {
+    const [view, entry] = await Promise.all([reads ? api.getPermissions() : undefined, own ? api.getPersonalPolicy(c.id) : undefined]);
+    return { service: view?.data.services.find((s) => s.connection_id === c.id), shortcut: entry?.data.shortcut };
+  }, [api, c.id, reads, own]);
+  if (settings.loading && !settings.data) return undefined;
+  if (!settings.data?.service && !settings.data?.shortcut) return c.preset_hint === "read-only";
+  return noChanges(settings.data.service, settings.data.shortcut);
+}
+
+/**
+ * OpenOnHost is how a connection is opened for changes: the command for its broker's host, why it is there, and the rest
+ * behind a detail. Not before it has an account: opened first, the broker would refuse to connect one from here (06 Local
+ * connections and the gateway). shut is what the page has just named as closed.
+ */
+function OpenOnHost({ c, shut, testid }: { c: Connection; shut?: readonly Reach[]; testid: string }) {
+  const t = openText[pageLang()];
+  if (!c.account_id) {
+    return (
+      <p className="text-xs text-muted-foreground" data-testid={`${testid}-later`}>
+        {t.accountFirst}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5" data-testid={testid}>
+      <Command label={shut?.length === Object.keys(reach).length ? t.runThem : t.run} command={c.local_ceiling_command} />
+      <p className="text-xs text-muted-foreground">{t.why}</p>
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer">{t.more}</summary>
+        <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-4">
+          <li>{t.stays}</li>
+          <li>{t.where}</li>
+          <li>
+            {t.compose[0]}
+            <Code>docker compose exec broker /usr/local/bin/kelso</Code>
+            {t.compose[1]}
+            <Code>kelso-broker</Code>.
+          </li>
+          <li>{t.older}</li>
+          <li>{t.next}</li>
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+const openText = {
+  en: {
+    accountFirst: "Connect the account first; then this page shows how to open it for changes.",
+    run: "This opens changes, file uploads, requests kelso doesn't recognise and the service's own tools. Run it on the computer where kelso's broker runs:",
+    runThem: "To open them, run this on the computer where kelso's broker runs:",
+    why: "It only works there, so that somebody who breaks into the gateway can't open it.",
+    more: "More about this command",
+    stays: "The connection's list of actions, its rates, people and file size stay, and your permission settings still decide each call.",
+    where: "The broker runs where kelso was installed, unless you added another.",
+    compose: ["With Docker Compose, run it in the install directory, with ", " in place of "],
+    older: "If the broker doesn't know --allow-changes, update it first.",
+    next: "A broker joined with --allow-changes opens new connections by itself, so later ones don't need this.",
+  },
+} satisfies Record<Lang, unknown>;
+
 const reach: Record<Reach, string> = { writes: "changes", uploads: "file uploads", raw: "requests kelso doesn't recognise", tools: "the service's own tools" };
 
 const glanceText = {
@@ -769,8 +833,8 @@ const glanceText = {
     openBroker: "Open the broker",
     adopt: "Adopt it",
     access: "The broker allows",
-    notOpen: (shut: readonly Reach[]) =>
-      `Not open yet for this connection: ${shut.map((r) => reach[r]).join(", ")}. This is done on the computer where the broker of kelso runs (where kelso was installed, unless you added another):`,
+    notOpen: (shut: readonly Reach[]) => `Closed for this connection: ${shut.map((r) => reach[r]).join(", ")}.`,
+    nothingToOpen: "The permissions allow no changes, so nothing needs opening.",
     refHint: (svc: string) => `In kelso call, the CLI and MCP, with --account. A CLI profile can add an alias of its own, such as ${svc}@work.`,
   },
 } satisfies Record<Lang, unknown>;
@@ -1230,11 +1294,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
               <span className="text-xs text-muted-foreground">
                 {ct.accessHint[access]} {shut.length ? g.notOpen(shut) : null}
               </span>
-              {shut.length && c.local_ceiling_command && shellSafe(c.local_ceiling_command) ? (
-                <Code className="w-fit text-xs" data-testid="adopt-widen">
-                  {c.local_ceiling_command}
-                </Code>
-              ) : null}
+              {shut.length ? <OpenOnHost c={c} shut={shut} testid="adopt-widen" /> : null}
             </div>
           ) : null}
           <PresetField id="ad-preset" value={preset} onChange={setPreset} connector={c.connector} ops={catalog.data?.items.find((x) => x.broker_group === c.broker_group && x.connector === c.connector)?.ops} workspace={catalog.data?.workspace_permissions} />
@@ -1997,7 +2057,7 @@ function CeilingCard({ c, etag, onDone }: { c: Connection; etag: string | undefi
         </div>
         {changed ? <JsonDiff before={stored} after={draft} /> : null}
         {changed && !narrowing ? <Alert variant="warning">{t.widens}</Alert> : null}
-        {c.deleted_at_broker ? null : <Command label={t.widenCommand} command={c.local_ceiling_command} />}
+        {c.deleted_at_broker ? null : <OpenOnHost c={c} testid="ceiling-widen" />}
         <ErrorAlert error={apply.error} />
       </CardContent>
       <CardFooter>

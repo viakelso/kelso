@@ -712,8 +712,10 @@ both per connection and **unique per broker**:
   leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
   connections made after it: ceilings and locks that exist don't change. For a new connection whose shortcut isn't
   `read-only` the gateway proposes all four, each only where the connector has it, so the cap decides. The gateway keeps
-  the proposal beside the ceiling the broker stored, and the connection's page names what isn't open yet, with the command
-  for it: `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
+  the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
+  for it once an account is connected (before that the wider connection would take its first account on the host only,
+  [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
   cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
   ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 

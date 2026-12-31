@@ -212,6 +212,11 @@ func (a *Admin) ownMCPSlot(c store.Connection) string {
 	return ""
 }
 
+// ceilingFileCommand sets the whole ceiling of connection id on its broker's host, from a file.
+func ceilingFileCommand(id string) string {
+	return "kelso-broker ceiling apply --connection " + id + " --file FILE"
+}
+
 // allowChangesCommand opens connection id for changes on its broker's host. It needs no input.
 func allowChangesCommand(id string) string {
 	return "kelso-broker ceiling apply --connection " + id + " --allow-changes"
@@ -1435,7 +1440,7 @@ func (a *Admin) NarrowConnectionCeiling(ctx context.Context, req gen.NarrowConne
 	if ok, field := brokerlocal.CeilingNarrowing(rec.Ceiling, next); !ok {
 		command := allowChangesCommand(c.ID)
 		if !slices.Contains([]string{"access", "raw", "mcp", "files"}, field) { // the flag opens only these
-			command = "kelso-broker ceiling apply --connection " + c.ID + " --file FILE"
+			command = ceilingFileCommand(c.ID)
 		}
 		return nil, &kelso.Error{Code: problem.InvalidInput, Refusal: brokerlocal.CodeWideningRequiresLocal,
 			Detail: "ceiling." + field + " widens; widening is local: " + command}

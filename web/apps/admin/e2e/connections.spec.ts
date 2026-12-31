@@ -123,17 +123,47 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   const glance = page.getByTestId("at-a-glance");
   await expect(glance.getByTestId("connection-state")).toHaveText("No credential");
   await expect(glance.getByRole("link", { name: "Set up the credential" })).toHaveAttribute("href", "#credential");
-  // The broker made it read only: say so, with the command that widens it, and no "Runs" beside writes it blocks.
+  // The broker made it read only: say so, and no "Runs" beside writes it blocks. The command that widens it comes once there is
+  // an account: run before, the broker would refuse the sign-in on this page.
   await expect(glance.getByTestId("glance-access")).toContainText("Read only");
   await expect(glance.getByTestId("glance-not-open")).toHaveText(
-    "Not open yet for this connection: changes, file uploads, requests kelso doesn't recognise, the service's own tools. This is done on the computer where the broker of kelso runs (where kelso was installed, unless you added another):",
+    "Closed for this connection: changes, file uploads, requests kelso doesn't recognise, the service's own tools.",
   );
-  await expect(glance.getByTestId("glance-widen")).toHaveText(/^kelso-broker ceiling apply --connection con_\w+ --allow-changes$/);
+  await expect(glance.getByTestId("glance-widen-later")).toHaveText("Connect the account first; then this page shows how to open it for changes.");
+  await expect(page.getByTestId("ceiling-widen-later")).toBeVisible();
+  await expect(page.getByText(/kelso-broker ceiling apply/)).toHaveCount(0);
   const may = page.getByTestId("agents-may-do");
   await expect(may.getByTestId("may-write").getByTestId("blocked-by-ceiling")).toBeVisible();
   await expect(may.getByTestId("may-write")).not.toContainText("Runs");
   await expect(may.getByTestId("may-write")).toContainText("None while the connection is read only");
   await axe(page, "a fresh read-only connection");
+  const fresh = page.url().match(/con_\w+/)![0];
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", account_id: "7", account_label: "octocat" }) });
+  }, fresh);
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  const widen = glance.getByTestId("glance-widen");
+  await expect(widen).toContainText("To open them, run this on the computer where kelso's broker runs:");
+  await expect(widen.locator("[data-command]")).toHaveText(`kelso-broker ceiling apply --connection ${fresh} --allow-changes`);
+  await expect(widen.getByRole("button", { name: "Copy" })).toBeVisible();
+  await expect(widen).toContainText("so that somebody who breaks into the gateway can't open it");
+  await expect(page.getByTestId("ceiling-widen")).toContainText("This opens changes, file uploads, requests kelso doesn't recognise and the service's own tools.");
+  await widen.getByText("More about this command").click();
+  await expect(widen.getByText("docker compose exec broker /usr/local/bin/kelso")).toBeVisible();
+  await axe(page, "how to open a connection");
+  // Settings that allow no changes need nothing opened.
+  await page.route("**/v1/admin/permissions*", async (r) => {
+    const res = await r.fetch();
+    const view = (await res.json()) as { services: { permissions: Record<string, string> }[] };
+    for (const s of view.services) Object.assign(s.permissions, { write: "deny", outward: "deny", high_risk: "deny" });
+    await r.fulfill({ response: res, json: view });
+  });
+  await go(page, "/connections");
+  await go(page, `/connections/${fresh}`);
+  await expect(glance.getByTestId("glance-not-open")).toHaveText("The permissions allow no changes, so nothing needs opening.");
+  await expect(widen).toHaveCount(0);
+  await page.unroute("**/v1/admin/permissions*");
 
   // The service refuses the stored credential: the state says reconnect, and the credential form is open.
   await go(page, `/connections/${github}`);
@@ -748,7 +778,8 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
   // It starts as the workspace, and says the broker keeps it read only until widened there.
   await expect(page.getByLabel("Permission shortcut")).toHaveValue("");
   await expect(page.getByTestId("adopt-access")).toContainText("Read only");
-  await expect(page.getByTestId("adopt-widen")).toHaveText("kelso-broker ceiling apply --connection con_slackslackslackslackslack --allow-changes");
+  await expect(page.getByTestId("adopt-widen-later")).toHaveText("Connect the account first; then this page shows how to open it for changes.");
+  await expect(page.getByTestId("adopt-widen")).toHaveCount(0);
   await axe(page, "adopt");
   // Shared or personal, the choice the passkey confirms, is in the dialog and in what the passkey signs.
   await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");

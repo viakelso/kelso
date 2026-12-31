@@ -311,7 +311,7 @@ does the admin, unless this host allowed changes for new connections (the instal
 kelso-broker ceiling apply --connection con_… --allow-changes
 ```
 
-This opens the connection for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its
+Connect the account first. This opens the connection for changes, file uploads, requests kelso doesn't recognise and the service's own tools. Its
 other limits stay, and your permission settings still decide each call. The admin shows this command, with the
 connection's id, beside what isn't open yet. For anything in between, change the JSON that `kelso-broker ceiling show
 --connection con_…` prints and give it to `kelso-broker ceiling apply --connection con_…` on standard input.

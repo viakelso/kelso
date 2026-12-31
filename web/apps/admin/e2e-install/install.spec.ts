@@ -535,10 +535,15 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(r.out).toContain(`running as ${BR_USER}, the owner of ${DIR}/broker`);
       expect(r.code, `${credential}:\n${r.out}`).toBe(0);
       expect(await githubSeen()).toContain("GET /user");
-      const ceiling = await shownCommand(page, /^kelso-broker ceiling apply /);
       // The OAuth app's host command is in the setup wizard's step 2, which opens once step 1 (the app at the service) is done.
       await page.getByTestId("wizard-create").getByRole("button", { name: "I've created the app: continue" }).click();
       appCommand = await shownCommand(page, /^kelso-broker credential set .*--slot app/);
+      // The command that opens the connection is there once the broker has reported the account.
+      await expect(async () => {
+        await page.reload();
+        await expect(page.getByTestId("glance-widen")).toBeVisible({ timeout: 3000 });
+      }).toPass({ timeout: 60_000 });
+      const ceiling = await shownCommand(page, /^kelso-broker ceiling apply /);
       expect(ceiling).toBe(`kelso-broker ceiling apply --connection ${con} --allow-changes`);
       // The broker's creation cap made it read-only; the operator widens it on the host, as the page says.
       const shown = await asRootJSON(`kelso-broker ceiling show --connection ${con}`);
