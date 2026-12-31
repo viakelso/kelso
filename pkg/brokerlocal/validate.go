@@ -228,7 +228,7 @@ func ValidateRecord(r ConnectionRecord) error {
 	}
 	for slot := range r.Fence {
 		switch {
-		case slot == SlotApp:
+		case IsAppSlot(slot):
 			return invalid("fence", "the app slot has no fence")
 		case !slices.Contains(r.Slots, slot):
 			return invalid("fence", "fence slot not listed in slots")

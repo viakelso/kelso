@@ -38,6 +38,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
   service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
   missing.
+- A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
+  connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

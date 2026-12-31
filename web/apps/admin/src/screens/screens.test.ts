@@ -107,6 +107,7 @@ describe("screen helpers", () => {
     expect(credentialCommand(c, "x;id")).toBeUndefined();
     expect(credentialCommand({}, "app")).toBeUndefined();
     expect(appCredentialCommand(c)).toBe("kelso-broker credential set --connection con_a --slot app --kind app --client-id CLIENT_ID");
+    expect(appCredentialCommand(c, "mcp_app")).toBe("kelso-broker credential set --connection con_a --slot mcp_app --kind app --client-id CLIENT_ID");
   });
   it("entryFields shows an audit entry's own members readably", () => {
     const e = { v: 1, kind: "call", event: "call.completed", time: "t", tenant: "wsp_x", op: "github.issue.get@1", result: { status: "ok" }, connection: "con_a" };

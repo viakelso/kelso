@@ -137,7 +137,7 @@ func (s *Store) Standing() (Standing, error) {
 		out.Highest = t.number(keyGiven)
 		return t.tx.Bucket(bucketGenerations).ForEach(func(k, _ []byte) error {
 			con, slot, _ := strings.Cut(string(k), "\x00")
-			if slot == otherSlots || slot == brokerlocal.SlotApp {
+			if slot == otherSlots || brokerlocal.IsAppSlot(slot) {
 				return nil // no sign-in was ever stored there, or no order can name it
 			}
 			r, err := t.slotRow(con, slot)

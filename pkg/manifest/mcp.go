@@ -99,6 +99,10 @@ type MCP struct {
 	// Client "app" says the server's sign-in uses the connection's app client (the app slot, the owner's own OAuth
 	// app, which the connection's OAuth variants use too) instead of registering one: for a server whose
 	// authorization server offers no dynamic client registration (Slack's). Empty: the sign-in registers a client.
+	// "own" says the sign-in is one of the connector's own OAuth variants with a second client, in the slot
+	// brokerlocal.SlotMCPApp: for a service whose MCP servers take only a client of a special kind. Its credential is the
+	// account's as the connection's own is, so the identity probe runs when it is entered, not at a renewal. Several servers
+	// can share that sign-in.
 	Client string `json:"client,omitempty"`
 	// Scopes are the scopes the server's sign-in asks for when the owner names none; empty asks for every scope the
 	// server lists. The server must list each one (the broker checks at sign-in).
@@ -109,8 +113,11 @@ type MCP struct {
 	Actor string `json:"actor,omitempty"`
 }
 
-// MCPClientApp is MCP.Client for a sign-in with the connection's app client.
-const MCPClientApp = "app"
+// MCP.Client: the sign-in uses the connection's app client, or one of its own that somebody enters.
+const (
+	MCPClientApp = "app"
+	MCPClientOwn = "own"
+)
 
 // MCPAsPerson reports whether tool calls on the manifest's MCP servers speak as a person (MCP.Actor).
 func (m *Manifest) MCPAsPerson() bool {
@@ -215,7 +222,7 @@ func (s *MCP) Accepts(variant string) bool {
 
 // MCPSignIn is the name of the slot a sign-in to an MCP server on the default slot fills, when the manifest's
 // fence gives the server that slot.
-const MCPSignIn = "mcp"
+const MCPSignIn = brokerlocal.SlotMCP
 
 // SignInSlot returns the slot a sign-in to server s fills, separate from the connection's own credential: the
 // server's own slot (mcp.slot), or, for a server on the default slot, MCPSignIn when the fence has it (the slot then
@@ -232,7 +239,8 @@ func (m *Manifest) SignInSlot(s *MCP) string {
 	return ""
 }
 
-// MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows one.
+// MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows more than one only if
+// they share it (MCPClientOwn).
 func (m *Manifest) MCPSignInServer() *MCP {
 	for i := range m.MCP {
 		if m.SignInSlot(&m.MCP[i]) != "" {
@@ -246,6 +254,18 @@ func (m *Manifest) MCPSignInServer() *MCP {
 func (m *Manifest) MCPSignInSlot() string {
 	if s := m.MCPSignInServer(); s != nil {
 		return m.SignInSlot(s)
+	}
+	return ""
+}
+
+// MCPTokenSlot returns MCPSignInSlot if the credential there is one that only the MCP server takes, else "". With a client
+// of its own (MCPClientOwn) the sign-in is one of the connector's, so its slot is like the default one: it has the
+// connector's kinds of sign-in, and an identity probe checks the account when one is entered.
+func (m *Manifest) MCPTokenSlot() string {
+	if s := m.MCPSignInServer(); s != nil && s.Client != MCPClientOwn {
+		if slot := m.SignInSlot(s); slot != brokerlocal.SlotDefault {
+			return slot
+		}
 	}
 	return ""
 }
@@ -430,8 +450,8 @@ func (l *linter) mcp() {
 		}
 		seen[s.ID] = true
 		if l.m.SignInSlot(s) != "" {
-			if signIns++; signIns > 1 {
-				l.add(at+".slot", "mcp_slot", "only one server of a connector can have a sign-in of its own")
+			if signIns++; signIns > 1 && (s.Client != MCPClientOwn || servers[0].Client != MCPClientOwn) {
+				l.add(at+".slot", "mcp_slot", "several servers share a sign-in of their own only with client %s", MCPClientOwn)
 			}
 		}
 		if s.Actor != servers[0].Actor {
@@ -444,7 +464,7 @@ func (l *linter) mcp() {
 // mcpServer lints one server: an https URL inside the fence of its slot, known variants and a valid header.
 func (l *linter) mcpServer(at string, s *MCP) {
 	slot, own := s.CredentialSlot(), l.m.SignInSlot(s)
-	if !validIdent(slot) || slot == brokerlocal.SlotApp {
+	if !validIdent(slot) || brokerlocal.IsAppSlot(slot) {
 		l.add(at+".slot", "mcp_slot", "a slot name other than app")
 	}
 	if !strings.HasPrefix(s.URL, "https://") {
@@ -476,6 +496,25 @@ func (l *linter) mcpServer(at string, s *MCP) {
 	l.mcpSignIn(at, s, own)
 }
 
+// probeReaches lints that the account can be checked with a credential in slot: without it a sign-in there could be
+// anybody's.
+func (l *linter) probeReaches(at, slot string) {
+	a := l.m.Account
+	if a == nil {
+		l.add(at, "mcp_client", "the connector has no identity probe, so nothing says whose sign-in it is")
+		return
+	}
+	probes := []Probe{a.Probe}
+	if a.Alt != nil {
+		probes = append(probes, a.Alt.Probe)
+	}
+	for _, p := range probes {
+		if t, err := netguard.ParseURL(p.URL); err != nil || !l.inFence(slot, t) {
+			l.add(at, "mcp_client", "the identity probe needs an absolute url inside the fence of slot %q", slot)
+		}
+	}
+}
+
 // inFence reports whether t lies inside the fence of slot, with any value for the connection's config.
 func (l *linter) inFence(slot string, t netguard.Target) bool {
 	return slices.ContainsFunc(l.m.Fence[slot], func(tpl string) bool {
@@ -489,12 +528,19 @@ func (l *linter) inFence(slot string, t netguard.Target) bool {
 // actor (person, or empty).
 func (l *linter) mcpSignIn(at string, s *MCP, own string) {
 	switch {
-	case s.Client != "" && s.Client != MCPClientApp:
-		l.add(at+".client", "mcp_client", "empty or %s", MCPClientApp)
+	case s.Client != "" && s.Client != MCPClientApp && s.Client != MCPClientOwn:
+		l.add(at+".client", "mcp_client", "empty, %s or %s", MCPClientApp, MCPClientOwn)
 	case s.Client != "" && own == "":
 		l.add(at+".client", "mcp_client", "the server has no sign-in slot")
 	case s.Client != "" && !slices.ContainsFunc(l.m.Auth.Variants, func(a AuthVariant) bool { return a.OAuth != nil }):
 		l.add(at+".client", "mcp_client", "the app client belongs to an OAuth variant, and the connector has none")
+	}
+	if s.Client == MCPClientOwn && (s.Slot != "" || own != MCPSignIn || s.Account != "" || len(s.Identity) > 0 || len(s.Scopes) > 0) {
+		l.add(at+".client", "mcp_client", "%s is for a server on the default slot, with a fence for slot %s, and without account, "+
+			"identity and scopes: the connector's OAuth variants say what to ask for", MCPClientOwn, MCPSignIn)
+	}
+	if s.Client == MCPClientOwn {
+		l.probeReaches(at+".client", own)
 	}
 	if len(s.Scopes) > 0 && own == "" {
 		l.add(at+".scopes", "mcp_scopes", "the server has no sign-in slot")

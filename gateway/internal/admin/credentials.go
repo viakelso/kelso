@@ -223,6 +223,8 @@ func firstAccountOnHost(con, op, slot string) string {
 	switch {
 	case slot == brokerlocal.SlotApp:
 		host = set + " --client-id CLIENT_ID, then kelso-broker oauth start --connection " + con
+	case slot == brokerlocal.SlotMCPApp:
+		host = set + " --client-id CLIENT_ID, then kelso-broker oauth start --connection " + con + " --slot " + brokerlocal.SlotMCP
 	case op == "oauth.begin":
 		host = "kelso-broker oauth start --connection " + con
 		if slot != brokerlocal.SlotDefault {
@@ -345,7 +347,7 @@ func (a *Admin) managedHere(brk core.BrokerID, c store.Connection, slot string) 
 	}
 	if mf, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); !ok || !manifest.PinChecked(*mf, slot) {
 		cmd := "kelso-broker credential set --connection " + c.ID + " --slot " + slot
-		if slot == brokerlocal.SlotApp {
+		if brokerlocal.IsAppSlot(slot) {
 			cmd += " --kind app --client-id <client id>"
 		}
 		return modeLocal("this broker's host sets the " + slot + " credential, which names no account: " + cmd)
@@ -417,10 +419,11 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 	if err != nil {
 		return nil, a.explainPinned(ctx, p, c, explainSealed(err))
 	}
-	if body.Slot == brokerlocal.SlotApp {
+	switch {
+	case body.Slot == brokerlocal.SlotApp:
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
-	} else {
-		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, ex.run, r)
+	case !brokerlocal.IsAppSlot(body.Slot):
+		a.recordSignIn(ctx, p.ID, c.ID, c, body.Slot, ex.run, r)
 		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
 		a.forgetSlotCheck(c.ID, body.Slot)
 	}
@@ -465,7 +468,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	if req.Body != nil && req.Body.Slot != nil {
 		slot = *req.Body.Slot
 	}
-	if !validSlot(slot) || slot == brokerlocal.SlotApp {
+	if !validSlot(slot) || brokerlocal.IsAppSlot(slot) {
 		return nil, kelso.New(problem.InvalidInput, "slot: the app slot holds the OAuth app's secret, which is never probed")
 	}
 	if slots := a.credentialSlots(c); slots != nil && !slices.Contains(slots, slot) {
@@ -585,7 +588,10 @@ func (a *Admin) slotApart(c store.Connection, slot string) (apart bool, works ge
 	if _, socket := manifest.SocketSlot(*m, slot); socket {
 		return true, gen.ConnectionSlotCheckStateAccepted, true
 	}
-	return slot == a.ownMCPSlot(c), gen.ConnectionSlotCheckStateStored, false
+	if works = gen.ConnectionSlotCheckStateStored; manifest.PinChecked(*m, slot) {
+		works, calls = gen.ConnectionSlotCheckStateAccepted, true
+	}
+	return slot == a.ownMCPSlot(c), works, calls
 }
 
 func slotKey(con, slot string) string { return con + "/" + slot }
@@ -828,6 +834,16 @@ func (a *Admin) pinnedHint(ctx context.Context, p core.Principal, c store.Connec
 	return strings.Join(parts, ". ") + "."
 }
 
+// recordSignIn is recordAccount for a new credential in slot. One in a slot apart says nothing about the health of the
+// connection's own, so once the connection has its account there is nothing to store. before is connection con from before
+// the action, empty when it couldn't be read.
+func (a *Admin) recordSignIn(ctx context.Context, by core.PrincipalID, con string, before store.Connection, slot string, run int64,
+	r *brokerv1.CredentialResult) {
+	if apart, _, _ := a.slotApart(before, slot); !apart || before.AccountID == nil {
+		a.recordAccount(ctx, by, con, before.RecordDigest, run, r)
+	}
+}
+
 // recordAccount stores the account a credential action pinned, so the connection shows it (and the catalog serves
 // it) before the broker's next report carries the record. The credential is in place either way: a failure here is
 // logged, not returned.
@@ -1055,7 +1071,7 @@ func (a *Admin) signedIn(c store.Connection, slot string) (tunnelhub.CredentialS
 func (a *Admin) unknownKind(c store.Connection, slot string) []string {
 	s, ok := a.signedIn(c, slot)
 	m, known := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
-	if !ok || !known || s.Variant != "" || slot == m.MCPSignInSlot() {
+	if !ok || !known || s.Variant != "" || slot == m.MCPTokenSlot() {
 		return nil
 	}
 	return m.OAuthKinds()
@@ -1066,7 +1082,7 @@ func (a *Admin) unknownKind(c store.Connection, slot string) []string {
 // lists when the caller names none. A server lists scopes its consent may not grant (one per product, of which the
 // account has some), so only the scopes the caller named are checked there.
 func (a *Admin) checkedScopes(c store.Connection, slot string, requested, asked []string) []string {
-	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && slot == m.MCPSignInSlot() {
+	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && slot == m.MCPTokenSlot() {
 		return requested
 	}
 	return asked
@@ -1208,7 +1224,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		done(httpapi.OAuthError, string(kelso.CodeOf(err)))
 		return nil, err
 	}
-	a.recordAccount(ctx, f.who.id, f.con, before.RecordDigest, ex.run, r)
+	a.recordSignIn(ctx, f.who.id, f.con, before, f.slot, ex.run, r)
 	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
 	a.forgetSlotCheck(f.con, f.slot)
 	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {

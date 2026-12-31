@@ -2185,8 +2185,8 @@ export interface paths {
          *     (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
          *     A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
          *     last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-         *     (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-         *     server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+         *     (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+         *     credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
          *     connect call.
          *     A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
          *     is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -2418,7 +2418,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+         * Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
          * @description The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
          *     each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
          *     it can't open it. The broker opens it only while the connection has that destination: after a change of its
@@ -2428,9 +2428,9 @@ export interface paths {
          *     refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
          *     person to confirm again, if the target is otherwise the one shown.
          *
-         *     For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+         *     For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
          *     (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-         *     the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+         *     the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
          *     --slot app) is stricter: the secret then never passes through a page or client the gateway serves
          *     (06 OAuth apps).
          */
@@ -5152,9 +5152,9 @@ export interface components {
              *     (for example the OAuth app's client secret, slot app, which is never entered in the web admin).
              */
             local_credential_command?: string;
-            /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret, which is set only on the broker host). Absent when the gateway doesn't know the connector's manifest. */
+            /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest. */
             credential_slots?: string[];
-            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise. */
+            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
             mcp_sign_in_slot?: string;
             slot_check?: components["schemas"]["ConnectionSlotCheck"];
             /** @description What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none. */

@@ -684,7 +684,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Refresh a connection to its connector's current default fence and slots, same major ([09 Connector updates](09-connectors.md#connector-updates)) | yes (`REFRESH`: the broker derives the fence and slots itself and refuses any other change; remote mode with the gateway's owner step-up, confirmed mode with an owner confirmation; not in local mode or under a full lock) | `connection upgrade --major <same>` |
 | Move a connection to a new connector **major** | no | `connection upgrade`, with `--account` if its server changes |
 | `credential.put`, `credential.rotate` (HPKE-sealed blob) | yes, subject to the account pin and account index | `credential set` |
-| OAuth app client id and secret (slot `app`) | yes, as an HPKE-sealed app-credential `{client_id, secret}` (put, rotate), unless the current app was set on the host; no action over the tunnel reads, probes or signs in with it | `credential set --slot app` (stricter: the secret never leaves the host) |
+| OAuth app client id and secret (slots `app` and `mcp_app`) | yes, as an HPKE-sealed app-credential `{client_id, secret}` (put, rotate), unless the current app was set on the host; no action over the tunnel reads, probes or signs in with it | `credential set --slot app` (stricter: the secret never leaves the host) |
 | `oauth.begin` | yes, subject to the account pin and account index | `oauth start` |
 | `oauth.complete`, `check`, refresh | yes (a grant) | — |
 | Move the account pin, or pin an account already pinned to another connection | no | `connection set --account`, `connection add --allow-shared-account` |
@@ -1157,6 +1157,10 @@ names no way to narrow the connection until the broker accepts the sign-in.
   (planned) holds each app once, for a managing app or for the host
   ([37 OAuth apps](37-managed-workspaces.md#oauth-apps)).
   The client id is not secret and is reported to the gateway for display (`ChangeOutcome.app_client_id`).
+
+  A connection can hold a second app, in the slot `mcp_app`, where the connector's MCP servers have a sign-in with an app
+  of its own ([31](31-rules-and-reach.md), `client: own`). Everything said here of the slot `app` holds for it too, but it
+  signs in to the slot `mcp` only, and the gateway shows that it is there and not its client id.
 - **Why the secret matters.** The code reaches the gateway's callback, and with silent re-consent a gateway can make
   the provider issue a code for an account that already authorised the app. Only a party that holds the app secret
   can exchange that code. So the account index holds against a compromised gateway only while the app secret is known

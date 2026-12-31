@@ -716,8 +716,8 @@ type ClientInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -739,8 +739,8 @@ type ClientInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -755,7 +755,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
 	CheckConnection(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -766,9 +766,9 @@ type ClientInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -777,7 +777,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
 	PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -788,9 +788,9 @@ type ClientInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -4296,8 +4296,8 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -4329,8 +4329,8 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -4355,7 +4355,7 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 	return c.Client.Do(req)
 }
 
-// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -4366,9 +4366,9 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -4387,7 +4387,7 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 	return c.Client.Do(req)
 }
 
-// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -4398,9 +4398,9 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -20302,8 +20302,8 @@ type ClientWithResponsesInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -20325,8 +20325,8 @@ type ClientWithResponsesInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -20341,7 +20341,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
 	CheckConnectionWithResponse(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
 
-	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -20352,9 +20352,9 @@ type ClientWithResponsesInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -20363,7 +20363,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
 	PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
 
-	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -20374,9 +20374,9 @@ type ClientWithResponsesInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -34279,8 +34279,8 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -34308,8 +34308,8 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -34330,7 +34330,7 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 	return ParseCheckConnectionResponse(rsp)
 }
 
-// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -34341,9 +34341,9 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -34358,7 +34358,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 	return ParsePutConnectionCredentialResponse(rsp)
 }
 
-// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -34369,9 +34369,9 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //

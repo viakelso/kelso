@@ -350,7 +350,8 @@ func RecordNarrowing(m Manifest, prev, next brokerlocal.ConnectionRecord) (bool,
 }
 
 // Slots returns the credential slots of a connection of this connector (06 Derived fields): the fence slots, plus
-// brokerlocal.SlotApp when an auth variant is OAuth 2 (the app's client id and secret). Sorted.
+// brokerlocal.SlotApp when an auth variant is OAuth 2 (the app's client id and secret), and brokerlocal.SlotMCPApp when
+// the MCP servers' sign-in has a client of its own. Sorted.
 func Slots(m Manifest) []string {
 	var out []string
 	for slot := range m.Fence {
@@ -361,6 +362,9 @@ func Slots(m Manifest) []string {
 			out = append(out, brokerlocal.SlotApp)
 			break
 		}
+	}
+	if s := m.MCPSignInServer(); s != nil && s.Client == MCPClientOwn {
+		out = append(out, brokerlocal.SlotMCPApp)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -388,12 +392,11 @@ func PinChecked(m Manifest, slot string) bool {
 	if slot == "" {
 		slot = brokerlocal.SlotDefault
 	}
-	if slot == brokerlocal.SlotApp || m.Account == nil {
+	if brokerlocal.IsAppSlot(slot) || m.Account == nil {
 		return false
 	}
 	_, socket := SocketSlot(m, slot)
 	// An MCP server's own slot (its sign-in, or a token only it takes) binds no account pin: the service's API, whose
 	// identity probe checks the pin, doesn't take that credential.
-	own := m.MCPSignInSlot() == slot && slot != brokerlocal.SlotDefault
-	return !socket && !own
+	return !socket && m.MCPTokenSlot() != slot
 }
