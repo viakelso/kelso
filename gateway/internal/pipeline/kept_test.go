@@ -252,7 +252,7 @@ func TestAPersonReadsWhatTheirAgentGot(t *testing.T) {
 		"their own right":                       {},
 		"the device has limits":                 {ops: []string{"github.issue.list"}, read: problem.PolicyDenied, write: withheld},
 		"the device lacks a scope":              {scope: core.ScopeOpsRead, read: problem.InsufficientScope},
-		"limits without the read in the answer": {ops: []string{"github.issue.close", "github.repo.get"}, write: withheld},
+		"limits without the read in the answer": {ops: []string{"github.issue.close", "github.repo.get"}},
 	} {
 		for op, in := range map[string]string{"github.repo.get": `{"owner":"acme","name":"api"}`,
 			"github.issue.close": `{"owner":"acme","name":"api","number":3,"reason":"completed"}`} {

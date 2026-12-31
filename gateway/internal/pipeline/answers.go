@@ -104,9 +104,14 @@ func (r *run) leaveOut(ctx context.Context, out json.RawMessage, raw *core.RawRe
 	return b, left
 }
 
-// asRead is the call d as read, one of the reads that its answer holds.
+// asRead is the call d as read, one of the reads that its answer holds. The token's list of operations says what may be called,
+// and the caller has called one that is on it, so it doesn't count for what the answer shows. For GraphQL it does: there the
+// caller chooses what the answer shows, and it can be anything that the changed item leads to.
 func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
 	d.Op = &read
+	if d.Tier != core.TierGraphQL {
+		d.Principal.Constraints.Ops = nil
+	}
 	if d.MCP != nil {
 		ref := *d.MCP
 		ref.Class = manifest.KindRead
