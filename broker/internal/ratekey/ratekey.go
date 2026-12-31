@@ -35,11 +35,17 @@ type signIn struct {
 	app         string
 }
 
-// named is the app a stream named, and the credential the connection had then.
+// Token is the stored credential a stream connected with: its slot and store.CredentialMeta.Fingerprint.
+type Token struct {
+	Slot        string
+	Fingerprint [32]byte
+}
+
+// named is the app a stream named.
 type named struct {
-	kind        string
-	fingerprint [32]byte
-	app         string
+	app  string
+	by   Token  // the stream's token, which the app belongs to
+	kind string // of the credential the connection's calls carried then
 }
 
 // New returns the keys of st's connections.
@@ -47,19 +53,20 @@ func New(st *state.State) *Keys {
 	return &Keys{st: st, apps: map[string]signIn{}, told: map[string]named{}}
 }
 
-// StreamApp notes the app that a connection's stream named. It holds until the connection gets another credential.
-func (k *Keys) StreamApp(con, app string) {
-	meta, _ := k.credential(con)
+// StreamApp notes the app that a connection's stream named when it connected with the token by. It holds as long as that
+// token is stored: only another one makes the stream name an app again.
+func (k *Keys) StreamApp(con string, by Token, app string) {
+	meta, _ := k.credential(con, brokerlocal.SlotDefault)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.told[con] = named{kind: meta.Kind, fingerprint: meta.Fingerprint, app: app}
+	k.told[con] = named{app: app, by: by, kind: meta.Kind}
 }
 
-func (k *Keys) credential(con string) (store.CredentialMeta, bool) {
+func (k *Keys) credential(con, slot string) (store.CredentialMeta, bool) {
 	var meta store.CredentialMeta
 	var ok bool
 	if err := k.st.Store().View(func(tx *store.Tx) (err error) {
-		meta, ok, err = tx.CredentialMeta(con, brokerlocal.SlotDefault)
+		meta, ok, err = tx.CredentialMeta(con, slot)
 		return err
 	}); err != nil {
 		return store.CredentialMeta{}, false
@@ -95,15 +102,16 @@ func (k *Keys) Of(ctx context.Context, con string) Key {
 // sign-in, else what the connection's stream named, else "". The sign-in's is in the sealed credential, so it is read once
 // for each stored credential.
 func (k *Keys) app(ctx context.Context, con string) string {
-	meta, ok := k.credential(con)
+	meta, ok := k.credential(con, brokerlocal.SlotDefault)
 	k.mu.Lock()
 	seen, have := k.apps[con]
-	by := k.told[con]
+	stream := k.told[con]
 	k.mu.Unlock()
 	told := ""
-	// Each renewal of a sign-in writes it anew, so only a pasted token goes by its fingerprint.
-	if by.kind == meta.Kind && (meta.Kind == store.KindOAuth2 || by.fingerprint == meta.Fingerprint) {
-		told = by.app
+	if stream.app != "" && stream.kind == meta.Kind {
+		if now, ok := k.credential(con, stream.by.Slot); ok && now.Fingerprint == stream.by.Fingerprint {
+			told = stream.app
+		}
 	}
 	if !ok || meta.Kind != store.KindOAuth2 {
 		return told

@@ -545,7 +545,9 @@ the event in the subscriber's queue while the source is healthy.
   A connection whose app isn't known shares no polls. When the service answers with a rate limit, only the connection that
   got the answer waits for it. What the connection's own buckets had spent is carried into the shared ones when it joins, so
   start-up isn't reserved twice: a new shared bucket starts full (one poll of every source on it) less that shortfall, an
-  existing one is charged it. A connection that leaves the app (another token) goes by its own budget alone. The broker tells the gateway (`BudgetShare`,
+  existing one is charged it. A connection that leaves the app goes by its own budget alone. The app that a stream named is
+  that of the stream's token: it holds when only the token for the calls is replaced, and with a new stream token the
+  connection has left the app until the new stream names one. The broker tells the gateway (`BudgetShare`,
   [Batches over the tunnel](#batches-over-the-tunnel)) with an opaque key, so the gateway admits and reports against
   the same budget.
 - **Admission, so caps hold.** A rate group declares its rate and the assumption behind it (the service's documented
