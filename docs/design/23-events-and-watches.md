@@ -1281,8 +1281,9 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
     event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery. The
     policy is read from the database for it, with the owners' entries and the way of confirming. The 15 s count from
-    before the read of the queue, so events that took longer to prepare are prepared again. A long poll does the same; if
-    its wait is over by then, it answers no events and `more: true`. The next event is taken from the queue only when the
+    before the read of the queue, so events that took longer to prepare are prepared again, for one source at a time. So a
+    source whose lookup always takes too long holds up its own events and those queued after them, for an ack is cumulative,
+    but none queued before. A long poll does the same; if its wait is over by then, it answers no events and `more: true`. The next event is taken from the queue only when the
     connection has taken the one before.
   - The 15 s are the interval with a healthy database. A check of the access without an answer after 5 s ends the stream
     with `transient`, and the client opens it again. While the queue or the policy can't be read, it hands out nothing. Bytes already written can't be called back.

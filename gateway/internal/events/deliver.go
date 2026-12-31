@@ -63,6 +63,9 @@ type readFrom struct {
 	// begun is when the reader began to prepare this delivery. Past Recheck it ends with errOutdated and has changed nothing,
 	// so what isn't handed out counts as no delivery. Zero: however long it takes.
 	begun time.Time
+	// few ends the delivery before the second source that the policy has to be asked about. After a preparation that took too
+	// long or failed, the next one is made so: a source that always takes long holds up no event queued before its own.
+	few bool
 }
 
 // errOutdated ends a delivery that took too long to prepare: the policy's first answers in it are too old to go by.
@@ -118,6 +121,9 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 		var ask *undecided
 		if !errors.As(err, &ask) {
 			break
+		}
+		if from.few {
+			ask.sources = ask.sources[:1]
 		}
 		for _, src := range ask.sources {
 			ok, err := s.cfg.Delivery.Deliverable(ctx, p, src)
@@ -188,7 +194,7 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		case from.pos != nil:
 			start = *from.pos
 		}
-		if err := s.deliverRows(ctx, q, p, r, ck, epoch, start, from.counted, limit, may, &items, &more, &raise); err != nil {
+		if err := s.deliverRows(ctx, q, p, r, ck, epoch, start, from, limit, may, &items, &more, &raise); err != nil {
 			return err
 		}
 		if !from.begun.IsZero() && s.outdated(from.begun) {
@@ -226,7 +232,7 @@ func (s *Queue) takeBack(ctx context.Context, wsp core.WorkspaceID, id core.Subs
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
 func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Principal, r store.Subscription,
-	ck *cursorKeys, epoch int64, start, counted uint64, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
+	ck *cursorKeys, epoch int64, start uint64, from readFrom, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
 	wsp, id := p.Workspace, core.SubscriptionID(r.ID)
 	now := s.now()
 	var (
@@ -241,6 +247,7 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 	budget := 4*limit + 16      // rows looked at per call, dropped ones included
 	bytes := s.lim.MaxPageBytes // plaintext bytes per call: the first event comes however large
 	exhausted := false
+	counted := from.counted
 scanLoop:
 	for len(*items) < limit && budget > 0 && bytes > 0 {
 		want := limit - len(*items) + 1
@@ -278,6 +285,10 @@ scanLoop:
 				}
 				v, seen := may[core.SourceID(*e.SourceID)]
 				if !seen {
+					if from.few && len(*items)+len(dropped)+len(dead) > 0 {
+						*more = true
+						break scanLoop
+					}
 					return &undecided{sources: s.undecidedIn(p, page[i:], counted, may)}
 				}
 				if v.err != nil {
@@ -442,8 +453,9 @@ func (s *Queue) deadLetter(ctx context.Context, q *store.Queries, wsp core.Works
 // Read implements core.SubscriptionStore. limit is clamped to 1..MaxReadLimit (0: DefaultReadLimit) and wait to
 // MaxWait. A waiting read holds a long-poll slot of the caller's owner and workspace (limit_exceeded long_polls) but
 // no database connection while it waits. A waiting read is checked like a stream: before each further read of the queue,
-// and before it answers events. Events that took longer than Recheck to prepare are prepared again; when the wait is over
-// by then, the answer has none and says that there are more. What isn't answered counts as no delivery.
+// and before it answers events. Events that took longer than Recheck to prepare are prepared again, fewer at a time; if
+// even those took too long and the wait is over, the answer has none and says that there are more. What isn't answered counts
+// as no delivery.
 func (s *Queue) Read(ctx context.Context, p core.Principal, id core.SubscriptionID, after string, limit int,
 	wait time.Duration) (core.EventPage, error) {
 	switch {
@@ -473,9 +485,9 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 	}
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
-	deadline, wsp := time.Now().Add(wait), p.Workspace
+	deadline, wsp, few := time.Now().Add(wait), p.Workspace, false
 	for {
-		ch, from := w.c(), readFrom{cursor: after}
+		ch, from := w.c(), readFrom{cursor: after, few: few}
 		if rd != nil {
 			from.begun = time.Now()
 		}
@@ -495,7 +507,8 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		}
 		left := time.Until(deadline)
 		if old {
-			if left > 0 {
+			if left > 0 || !few {
+				few = true
 				continue
 			}
 			items, more = nil, true
@@ -510,8 +523,10 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			}
 			return page, nil
 		}
-		if err := rd.Wait(ctx, ch, left); err != nil {
-			return core.EventPage{}, err
+		if !more { // else the events before were all dropped
+			if err := rd.Wait(ctx, ch, left); err != nil {
+				return core.EventPage{}, err
+			}
 		}
 		if p, sess, err = rd.allowed(ctx); err != nil {
 			return core.EventPage{}, err

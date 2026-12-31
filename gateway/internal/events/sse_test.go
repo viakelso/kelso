@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -432,11 +433,12 @@ func TestEventsPreparedTooLongAgoArePreparedAgain(t *testing.T) {
 		}, 1},
 		{"long-poll whose wait is over", func(w *world, sub core.SubscriptionID) ([]string, error) {
 			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, time.Millisecond)
-			if err == nil && !p.More {
-				err = errors.New("the answer doesn't say that there are more")
+			if err != nil || len(p.Events) > 0 || !p.More {
+				return nil, fmt.Errorf("%d events, more %v, %w", len(p.Events), p.More, err)
 			}
+			p, err = w.q.Read(w.ctx, w.appX, sub, "", 10, 20*time.Second) // as a client does that is told of more
 			return rawStrings(p.Events), err
-		}, 0},
+		}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			first, slow := newSource(), newSource()
@@ -573,6 +575,88 @@ func TestAStreamThatEndsBeforeItsEventIsNoDelivery(t *testing.T) {
 		}
 		_ = s.Close()
 	}
+}
+
+// lateSource is a DeliveryPolicy whose answer about one source always comes too late.
+type lateSource struct {
+	denyPolicy
+	late core.SourceID
+	by   time.Duration
+}
+
+func (p *lateSource) Deliverable(ctx context.Context, pr core.Principal, src core.SourceID) (bool, error) {
+	if src == p.late {
+		select {
+		case <-time.After(p.by):
+		case <-ctx.Done(): // as a lookup at a service ends with its caller
+			return false, ctx.Err()
+		}
+	}
+	return p.denyPolicy.Deliverable(ctx, pr, src)
+}
+
+// A source whose lookup always takes too long holds up its own events and not those queued before them, also where the
+// caller gives up before the lookup does, as the stream's heartbeat makes it. Nothing is skipped: an ack is cumulative.
+func TestASlowSourceHoldsUpOnlyWhatComesAfterIt(t *testing.T) {
+	const recheck = 200 * time.Millisecond
+	setup := func(t *testing.T) (w *world, sub core.SubscriptionID, early []core.QueuedEvent) {
+		denied, quick, other, late := newSource(), newSource(), newSource(), newSource()
+		w = newWorld(t, func(cfg *events.QueueConfig) {
+			pol := &lateSource{late: late, by: recheck * 3 / 2}
+			pol.set(denied, true)
+			cfg.Recheck, cfg.Delivery = recheck, pol
+		})
+		sub = w.create(w.appX, core.SubscriptionRequest{}).ID
+		no := w.event(denied, "0", "v1", "a", core.TaintNone)
+		early = []core.QueuedEvent{w.event(quick, "1", "v1", "a", core.TaintNone), w.event(other, "2", "v1", "a", core.TaintNone)}
+		w.enqueue(sub, no, early[0], early[1], w.event(late, "3", "v1", "a", core.TaintNone), w.event(quick, "4", "v1", "a", core.TaintNone))
+		return w, sub, early
+	}
+	for name, heartbeat := range map[string]time.Duration{"stream": 20 * time.Second, "stream, heartbeat first": recheck} {
+		t.Run(name, func(t *testing.T) {
+			w, sub, early := setup(t)
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			var got []core.Delivery
+			for end := time.Now().Add(20 * time.Second); len(got) < len(early) && time.Now().Before(end); {
+				ctx, cancel := context.WithTimeout(w.ctx, heartbeat)
+				d, err := s.Next(ctx)
+				cancel()
+				switch {
+				case err == nil:
+					got = append(got, d)
+				case !errors.Is(err, context.DeadlineExceeded):
+					t.Fatal(err)
+				}
+			}
+			if ids := deliveryIDs(t, got); !slices.Equal(ids, fmtIDs(early...)) {
+				t.Fatalf("handed out %v, want %v", ids, fmtIDs(early...))
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, 3*recheck)
+			defer cancel()
+			if d, err := s.Next(ctx); err == nil {
+				t.Fatalf("handed out past the slow source: %s", d.Event)
+			}
+		})
+	}
+	t.Run("long-poll", func(t *testing.T) {
+		w, sub, early := setup(t)
+		var got []string
+		after := ""
+		for range early {
+			page, err := w.q.Read(w.ctx, w.appX, sub, after, 10, 10*time.Second)
+			if err != nil || !page.More {
+				t.Fatalf("more %v, %v", page.More, err)
+			}
+			got, after = append(got, pageIDs(t, page)...), page.Cursor
+		}
+		if !slices.Equal(got, fmtIDs(early...)) {
+			t.Fatalf("answered %v, want %v", got, fmtIDs(early...))
+		}
+	})
 }
 
 func rawStrings(evs []json.RawMessage) []string {

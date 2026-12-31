@@ -105,6 +105,7 @@ type eventStream struct {
 	buf     []item
 	bufCh   <-chan struct{} // the wake channel when buf was filled: once it fires, buf is served only if still current
 	bufAt   time.Time       // before buf was read: a later check of the access doesn't make what the policy said any newer
+	few     bool            // the last preparation failed: readFrom.few
 	closed  bool
 }
 
@@ -141,7 +142,10 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		if err != nil {
 			return core.Delivery{}, err
 		}
-		items, _, err := e.s.deliver(ctx, p, sess, e.id, readFrom{pos: &e.pos, counted: e.counted, begun: at}, streamBatch, e.epoch)
+		few := e.few
+		e.few = true
+		items, more, err := e.s.deliver(ctx, p, sess, e.id,
+			readFrom{pos: &e.pos, counted: e.counted, begun: at, few: few}, streamBatch, e.epoch)
 		switch {
 		case errors.Is(err, errOutdated):
 			continue
@@ -152,6 +156,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		case err != nil:
 			return core.Delivery{}, err
 		}
+		e.few = few && more // until the queue was read to its end
 		if len(items) > 0 {
 			// Again: access may have ended before the last of them was queued. What is refused here comes again.
 			if _, _, err := e.rd.allowed(ctx); err != nil {
@@ -161,6 +166,9 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			}
 			e.counted = max(e.counted, items[len(items)-1].pos)
 			e.buf, e.bufCh, e.bufAt = items, ch, at
+			continue
+		}
+		if more { // the events before were all dropped
 			continue
 		}
 		if err := e.rd.Wait(ctx, ch, e.s.cfg.Recheck); err != nil {
