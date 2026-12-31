@@ -12,7 +12,7 @@ type Approval = Schemas["Approval"];
 export const decidedStatuses: Schemas["ApprovalStatus"][] = ["approved", "executing", "executed", "denied", "expired", "cancelled", "failed", "unknown"];
 
 /** MaxBatch is the most approvals one passkey touch approves (30 Approving in bulk). */
-export const maxBatch = 100;
+export const maxBatch = 20;
 
 /**
  * groupable reports whether a may be approved together with others: pending, the caller may decide it, and the
@@ -91,7 +91,7 @@ export function groupsOf(items: Approval[]): { groups: InboxGroup[]; single: App
   return { groups, single };
 }
 
-/** batchHref is the review page for up to maxBatch of ids; of is how many there were, for "the first 100 of 140". */
+/** batchHref is the review page for up to maxBatch of ids; of is how many there were, for "the first 20 of 140". */
 export function batchHref(ids: string[]): string {
   const q = new URLSearchParams({ ids: ids.slice(0, maxBatch).join(",") });
   if (ids.length > maxBatch) q.set("of", String(ids.length));

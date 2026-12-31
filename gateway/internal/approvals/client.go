@@ -460,7 +460,7 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 			return internal("retouch", errorOr(err, "no row"))
 		}
 	}
-	return s.cfg.Audit.Append(ctx, q, clientDecidedEntry(rec, dec.User, verdict, row.Statement, cd, now))
+	return s.appendDecision(ctx, q, clientDecidedEntry(rec, dec.User, verdict, row.Statement, cd, now))
 }
 
 // clientStatement finds the statement of rec whose SHA-256 is hash: built by app for user (ClientStatement; never one

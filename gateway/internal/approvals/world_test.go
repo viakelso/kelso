@@ -156,7 +156,10 @@ func notRecording(core.WorkspaceID, core.ApprovalID) bool { return false }
 func (w *world) service(cfg approvals.Config) *approvals.Service {
 	w.t.Helper()
 	cfg.Store, cfg.Keys, cfg.Passkeys, cfg.Policy, cfg.Tokens = w.store, w.keys, w.authn, w.policy, w.tokens
-	cfg.Brokers, cfg.Audit, cfg.Clock = w.broker, w.audit, w.clock
+	cfg.Brokers, cfg.Clock = w.broker, w.clock
+	if cfg.Audit == nil {
+		cfg.Audit = w.audit
+	}
 	if cfg.Sessions == nil {
 		cfg.Sessions = w.sessions
 	}

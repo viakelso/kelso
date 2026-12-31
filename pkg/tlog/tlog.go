@@ -39,8 +39,8 @@ const SaltSize = 16
 const ChainTag = "kelso-chain-v1"
 
 // MaxEntryBytes caps the canonical JSON of one entry. Entries hold ids, summaries and hashes, never content
-// bodies (12 What is logged); a larger entry is a bug in the caller.
-const MaxEntryBytes = 16 << 10
+// bodies (12 What is logged). The largest is an approval's decision, whose evidence holds every statement of a batch.
+const MaxEntryBytes = 64 << 10
 
 // Hash is a SHA-256 value.
 type Hash = [HashSize]byte

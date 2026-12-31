@@ -91,6 +91,13 @@ func TestVerifyApprovalBundle(t *testing.T) {
 	forged := l.append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr,
 		"decider": "usr_alice", "decision": "approve", "statement": st, "evidence": mallory.assert(t, st, "usr_alice"),
 		"credential_id": cred(mallory.cred)})
+	// As the gateway writes it: the statement only inside the evidence. One that names another beside it is refused.
+	once := l.append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr,
+		"decider": "usr_alice", "decision": "approve", "evidence": alice.assert(t, st, "usr_alice"),
+		"credential_id": cred(alice.cred)})
+	twoStatements := l.append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr,
+		"decider": "usr_alice", "decision": "approve", "statement": statement(t, "apr_02"),
+		"evidence": alice.assert(t, st, "usr_alice"), "credential_id": cred(alice.cred)})
 	other := l.append(map[string]any{"summary": "unrelated"})
 	cp := l.checkpoint()
 	size := uint64(len(l.recs))
@@ -115,7 +122,15 @@ func TestVerifyApprovalBundle(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Seq != dec.Seq || got[0].Passkey != pk.Seq || got[0].Decider != "usr_alice" {
 		t.Fatalf("%+v %v", got, err)
 	}
+	b := bundle()
+	b.Decisions = append(b.Decisions, tlog.IncludedRecord{Record: once, Proof: prove(once)})
+	if got, err := tlog.VerifyApprovalBundle(b, keys); err != nil || len(got) != 2 || got[1].Verified.Statement.Aid != apr {
+		t.Fatalf("the statement only in the evidence: %+v %v", got, err)
+	}
 	cases := map[string]func(b *tlog.ApprovalBundle){
+		"another statement beside the evidence": func(b *tlog.ApprovalBundle) {
+			b.Decisions[0] = tlog.IncludedRecord{Record: twoStatements, Proof: prove(twoStatements)}
+		},
 		"statement swapped": func(b *tlog.ApprovalBundle) {
 			b.Decisions[0].Record.Entry = bytes.Replace(b.Decisions[0].Record.Entry, []byte("approve"), []byte("Approve"), 1)
 		},

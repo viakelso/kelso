@@ -1227,7 +1227,7 @@ export interface paths {
         /**
          * Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
          * @description The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-         *     statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 100, from
+         *     statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
          *     any groups) form an approval-batch of exactly those requests; one that must be approved on its own
          *     (single_reason) refuses the whole statement with not_groupable, naming it.
          */

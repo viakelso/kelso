@@ -94,6 +94,9 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 	if err != nil {
 		return core.StatementToSign{}, internal("encode statement", err)
 	}
+	if len(items) > 1 && len(st) > maxBatchBytes {
+		return core.StatementToSign{}, invalid("these requests are too large to approve together: choose fewer")
+	}
 	challenge := [32]byte(evidence.Challenge(st))
 	aids := make([]string, len(items))
 	for i, it := range items {

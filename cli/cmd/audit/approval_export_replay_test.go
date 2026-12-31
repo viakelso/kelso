@@ -196,7 +196,7 @@ func TestVerifyApprovalExportChallengeReused(t *testing.T) {
 }
 
 // A batch is one confirmation of one challenge, logged as one decision entry per approval: its entries share the
-// challenge and the token, and each verifies.
+// challenge and the token, name the statement only inside the evidence, and each verifies.
 func TestVerifyApprovalExportBatchSiblings(t *testing.T) {
 	f := newUpstreamFixture(t, fixtureOpts{})
 	now := f.created
@@ -208,7 +208,7 @@ func TestVerifyApprovalExportBatchSiblings(t *testing.T) {
 		u := audittest.UpstreamEvidence(st, alice, cid, aSub, idt)
 		idx := uint(i) // #nosec G115 -- 0 or 1
 		u.I = &idx
-		audittest.DecideUpstream(f.l, apr, alice, st, audittest.EncodeSet(t, evidence.DecisionEvidence{{Upstream: &u}}),
+		audittest.DecideUpstream(f.l, apr, alice, nil, audittest.EncodeSet(t, evidence.DecisionEvidence{{Upstream: &u}}),
 			audittest.UpstreamDecision{Challenge: cid, Created: now.Add(time.Second)})
 	}
 	for _, apr := range []string{a, b} {

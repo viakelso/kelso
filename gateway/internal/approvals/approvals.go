@@ -61,6 +61,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Limits and defaults (08 State machine, Approval fatigue; 06 Approval statement).
@@ -72,8 +73,14 @@ const (
 	// StatementLifetime bounds exp - iat of a statement, and the time between a decision and execution.
 	StatementLifetime = 10 * time.Minute
 	// MaxBatch is the number of approvals one statement may cover (the OpenAPI maxItems): one touch approves at
-	// most this many listed requests (30 Approving in bulk).
-	MaxBatch = 100
+	// most this many listed requests (30 Approving in bulk). Every item's log entry holds the whole statement, so a
+	// touch writes the square of this.
+	MaxBatch = 20
+	// maxBatchBytes bounds the statement of a batch, so that a decision's entry has room for it twice (a floor action's
+	// two evidences) beside an ID token.
+	maxBatchBytes = 18 << 10
+	// The compiler refuses a negative one: what base64 leaves of an entry for the ID token and the other members.
+	_ uint = tlog.MaxEntryBytes - 2*maxBatchBytes*4/3 - 16<<10
 	// MaxInputBytes bounds a held op input; a larger one is refused rather than held.
 	MaxInputBytes = 1 << 20
 	// MaxCommentChars bounds a decision comment in characters (code points), the OpenAPI maxLength.

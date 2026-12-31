@@ -116,6 +116,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - Content filters that remove secrets, one-time codes and sign-in links, and hold back sign-in mail; data rules for
   what else to mask; release of a withheld value as an approval.
 - Taint: after reading untrusted content, an agent's outward writes can be held for approval.
+- One touch approves at most 20 requests. The page offered 100 before, but couldn't confirm more than 20. Each
+  decision's entry in the audit log now always holds its evidence whole; a decision whose evidence doesn't fit is
+  refused. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without the
+  evidence. They stay as they are, and `kelso audit verify-approval` can't prove those decisions. An entry can now have
+  64 KiB, and names a decision's statement only inside its evidence, so update the CLI together with the gateway: an
+  older one can't verify new entries.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep

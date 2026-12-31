@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/transparency-dev/merkle/proof"
@@ -14,6 +16,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/evidence"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -23,7 +27,8 @@ func TestApprovalEvidence(t *testing.T) {
 	cred := []byte{0xfb, 0xff, 1, 2, 3}
 	other := []byte{9, 9}
 	apr := ids.ApprovalID(ids.New(ids.PrefixApproval))
-	st, ev := []byte("statement-dcbor"), []byte("evidence-dcbor")
+	st := []byte("statement-dcbor")
+	ev := passkeyEvidence(t, st, cred)
 	e.append(t,
 		audit.PasskeyRegistered(e.wsp, "usr_alice", cred, []byte("cose-key"), -8, "kelso.test", "https://kelso.test", e.clock.Now()),
 		audit.PasskeyRegistered(e.wsp, "usr_bob", other, []byte("cose-key-2"), -7, "kelso.test", "https://kelso.test", e.clock.Now()),
@@ -67,10 +72,10 @@ func TestApprovalEvidence(t *testing.T) {
 			t.Fatalf("entry %d: %v", ir.Record.Seq, err)
 		}
 	}
-	// The statement the decision names is the one in the proven body.
-	var body struct{ Statement []byte }
-	if err := json.Unmarshal(d.Entry.Entry, &body); err != nil || !bytes.Equal(body.Statement, st) {
-		t.Fatalf("statement not in the proven entry: %v", err)
+	// The statement the decision names is the one in the proven body, where only the evidence holds it.
+	var body struct{ Statement, Evidence []byte }
+	if err := json.Unmarshal(d.Entry.Entry, &body); err != nil || body.Statement != nil || !bytes.Equal(body.Evidence, ev) {
+		t.Fatalf("the evidence isn't in the proven entry, or the statement is there twice: %v", err)
 	}
 	// A statement paired with another entry's proof doesn't check.
 	b.Decisions[0].Record = b.Passkeys[0].Record
@@ -83,6 +88,48 @@ func TestApprovalEvidence(t *testing.T) {
 	}
 	if _, err := e.log.ApprovalEvidence(ctx, e.wsp, "apr_'; DROP TABLE x"); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Fatal(err)
+	}
+}
+
+// passkeyEvidence is an encoded passkey evidence over st; its signature is none.
+func passkeyEvidence(t *testing.T, st, cred []byte) []byte {
+	t.Helper()
+	b, err := evidence.Evidence{ST: st, Who: "usr_alice", Cred: cred,
+		WA: evidence.Assertion{AD: []byte{1}, CDJ: []byte("{}"), Sig: []byte{2}}}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A decision is logged with its evidence whole or not at all: up to the size of an entry nothing in it is cut, and over
+// it Append fails, so that the decision's transaction does. Any other entry is cut far below that size.
+func TestDecisionEvidenceIsNeverCut(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	decide := func(st []byte) (core.ApprovalID, []byte, error) {
+		apr, ev := ids.ApprovalID(ids.New(ids.PrefixApproval)), passkeyEvidence(t, st, []byte{1})
+		return apr, ev, e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+			return e.log.Append(ctx, q, audit.ApprovalDecided(e.wsp, apr, "usr_alice", "approve", st, ev, []byte{1}, e.clock.Now(), nil))
+		})
+	}
+	apr, ev, err := decide(bytes.Repeat([]byte{7}, 47<<10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := decide(bytes.Repeat([]byte{7}, 49<<10)); !errors.Is(err, tlog.ErrEntryTooLarge) {
+		t.Fatalf("an entry over the limit: %v", err)
+	}
+	e.append(t, core.AuditEntry{Workspace: e.wsp, Kind: core.AuditCall, Event: "call.completed",
+		Fields: map[string]any{"evidence": strings.Repeat("x", 17<<10)}})
+	e.settle(t)
+	got, err := e.log.ApprovalEvidence(ctx, e.wsp, apr)
+	if err != nil || len(got.Decisions) != 1 || !bytes.Equal(got.Decisions[0].Evidence, ev) {
+		t.Fatalf("the evidence isn't whole: %v", err)
+	}
+	pg, err := e.log.List(ctx, e.wsp, core.AuditQuery{Limit: 10})
+	if err != nil || len(pg.Items) != 2 || !strings.Contains(string(pg.Items[0].Entry)+string(pg.Items[1].Entry), "‹truncated:") {
+		t.Fatalf("%d entries, or the call's wasn't cut: %v", len(pg.Items), err)
 	}
 }
 

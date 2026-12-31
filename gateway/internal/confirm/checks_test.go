@@ -14,12 +14,15 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/upstream"
+	"viakelso.com/kelso/pkg/evidence"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Regression tests of the confirmation's security checks: each covers one way a check could be missing or bypassed.
@@ -218,10 +221,84 @@ func TestUpstreamDecisionVerifiesWithTheCLI(t *testing.T) {
 	if err := w.callback(w.confirmAs(w.owner, st.ChallengeID, fakes.OIDCLogin{Subject: "owner", AMR: []string{"hwk"}})); err != nil {
 		t.Fatal(err)
 	}
+	d, stderr := w.verifyWithCLI(buildCLI(t), w.exportLog(), a.ID)
+	if d.Method != "upstream" || !strings.Contains(stderr, "provider key") {
+		t.Fatalf("%+v %s", d, stderr)
+	}
+}
+
+// The largest batch one touch may approve is in the log whole: every decision of it verifies with the CLI from an
+// export and, decided with a passkey, from what the gateway serves. A passkey alone makes the smallest evidence; a floor
+// action's holds the batch twice, beside an ID token.
+func TestLargestBatchVerifiesWithTheCLI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the CLI")
+	}
+	bin := buildCLI(t)
+	fill := func(w *world, hold func(string) core.Approval) []core.ApprovalID {
+		w.exec(fmt.Sprintf(`UPDATE workspaces SET pending_approvals_per_principal = %d WHERE workspace_id = '%s'`, approvals.MaxBatch, w.wsp))
+		list := make([]core.ApprovalID, approvals.MaxBatch)
+		for i := range list {
+			list[i] = hold(fmt.Sprintf("request %d", i)).ID
+		}
+		return list
+	}
+	check := func(w *world, list []core.ApprovalID, method string) {
+		export := w.exportLog()
+		for _, id := range list {
+			if d, _ := w.verifyWithCLI(bin, export, id); d.Method != method || !d.InBatch {
+				w.t.Fatalf("%s: %+v", id, d)
+			}
+		}
+	}
+	t.Run("passkey", func(t *testing.T) {
+		w := newWorld(t, opts{realAudit: true})
+		key := newKey()
+		w.enrolPasskey(w.ownerID, key)
+		list := fill(w, w.hold)
+		if err := w.approvePasskey(w.owner, key, list...); err != nil {
+			t.Fatal(err)
+		}
+		check(w, list, "passkey")
+		pins, err := w.log.LogKeys(w.ctx, w.wsp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range list {
+			ev, err := w.log.ApprovalEvidence(w.ctx, w.wsp, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := tlog.VerifyApprovalBundle(audit.ApprovalBundle(w.wsp, ev), pins)
+			if err != nil || len(got) != 1 || len(got[0].Verified.Batch.Items) != approvals.MaxBatch {
+				t.Fatalf("%s: %+v %v", id, got, err)
+			}
+			if st, err := evidence.DecodeBatch(ev.Decisions[0].Statement); err != nil || len(st.Items) != approvals.MaxBatch {
+				t.Fatalf("%s: the statement served: %v", id, err)
+			}
+		}
+	})
+	t.Run("floor", func(t *testing.T) {
+		w, key := floorWorldWith(t, opts{realAudit: true})
+		list := fill(w, w.holdFloor)
+		sts := w.statement(list...)
+		if err := w.upstreamHalf(w.owner, sts.ChallengeID, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.passkeyHalf(w.owner, key, sts.ChallengeID, sts.Challenge[:]); err != nil {
+			t.Fatal(err)
+		}
+		check(w, list, "upstream+passkey")
+	})
+}
+
+// exportLog sequences and signs the real audit log and returns a file with its export.
+func (w *world) exportLog() string {
+	w.t.Helper()
 	for {
 		n, err := w.log.Sequence(w.ctx, w.wsp)
 		if err != nil {
-			t.Fatal(err)
+			w.t.Fatal(err)
 		}
 		if n == 0 {
 			break
@@ -229,41 +306,49 @@ func TestUpstreamDecisionVerifiesWithTheCLI(t *testing.T) {
 	}
 	w.clock.Advance(time.Second)
 	if _, err := w.log.CheckpointNow(w.ctx, w.wsp); err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
 	var buf bytes.Buffer
 	if _, err := w.log.Export(w.ctx, w.wsp, &buf, 0); err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	dir := t.TempDir()
-	export := filepath.Join(dir, "audit.jsonl")
+	export := filepath.Join(w.t.TempDir(), "audit.jsonl")
 	if err := os.WriteFile(export, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
+	return export
+}
+
+// cliDecision is a decision as kelso audit verify-approval prints it.
+type cliDecision struct {
+	Method  string `json:"method"`
+	InBatch bool   `json:"in_batch"`
+}
+
+// verifyWithCLI runs kelso audit verify-approval on an export and returns the one decision it verified, and its stderr.
+func (w *world) verifyWithCLI(bin, export string, id core.ApprovalID) (cliDecision, string) {
+	w.t.Helper()
 	pins, err := w.log.PinnedKeys(w.ctx, w.wsp)
 	if err != nil || len(pins) == 0 {
-		t.Fatalf("pins %v %v", pins, err)
+		w.t.Fatalf("pins %v %v", pins, err)
 	}
-	bin := buildCLI(t)
-	//nolint:gosec // G204: the CLI built above, with test arguments
-	cmd := exec.CommandContext(t.Context(), bin, "audit", "verify-approval", string(a.ID), "--export", export,
+	//nolint:gosec // G204: the CLI buildCLI built, with test arguments
+	cmd := exec.CommandContext(w.t.Context(), bin, "audit", "verify-approval", string(id), "--export", export,
 		"--vkey", pins[0].VKey)
-	cmd.Env = append(os.Environ(), "KELSO_CONFIG_DIR="+filepath.Join(dir, "cli"), "KELSO_KEYSTORE=file")
+	cmd.Env = append(os.Environ(), "KELSO_CONFIG_DIR="+filepath.Join(w.t.TempDir(), "cli"), "KELSO_KEYSTORE=file")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("verify-approval: %v\n%s\n%s", err, stdout.String(), stderr.String())
+		w.t.Fatalf("verify-approval: %v\n%s\n%s", err, stdout.String(), stderr.String())
 	}
 	var out struct {
-		OK        bool `json:"ok"`
-		Decisions []struct {
-			Method string `json:"method"`
-		} `json:"decisions"`
+		OK        bool          `json:"ok"`
+		Decisions []cliDecision `json:"decisions"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || !out.OK || len(out.Decisions) != 1 ||
-		out.Decisions[0].Method != "upstream" || !strings.Contains(stderr.String(), "provider key") {
-		t.Fatalf("%v %s %s", err, stdout.String(), stderr.String())
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || !out.OK || len(out.Decisions) != 1 {
+		w.t.Fatalf("%v %s %s", err, stdout.String(), stderr.String())
 	}
+	return out.Decisions[0], stderr.String()
 }
 
 // buildCLI builds the kelso CLI from this workspace.

@@ -433,8 +433,8 @@ saw.
 - **"Approve all"** at the top of the inbox opens the same review for every groupable pending request, grouped as
   above, and approves them with one touch over one statement that lists them all. Like a group, it covers only the
   requests on the page.
-- **At most 100 requests per touch.** A larger group or "approve all" is approved in parts; the page says "Approving
-  the first 100 of 140". A statement lives 10 minutes ([08](08-approvals.md#record)), so the page builds it when the
+- **At most 20 requests per touch.** A larger group or "approve all" is approved in parts; the page says "Approving
+  the first 20 of 140". A statement lives 10 minutes ([08](08-approvals.md#record)), so the page builds it when the
   person presses the button, not when it opens.
 - **Never in a group** (`single_reason`), each its own touch on its own page:
   - approvals of other members' requests (`not_own`), a kelso change above;
@@ -524,7 +524,7 @@ kelso was pre-release when the permissions replaced the presets, so there is **n
 | `POST /v1/admin/change-sets/{id}/confirm`, `…/deny` | confirms the whole set with one touch bound to its digest (`step_up_required` first), or denies it |
 | `POST /v1/admin/setup-mode`, `POST /v1/admin/setup-mode/end` | opens setup mode for one named agent family with a touch in the browser, or ends it; `GET` shows the open one |
 | `GET /v1/approvals` | each item gains `categories`, `group` (account, service and action, for the inbox) and, for one that can't be grouped, `single_reason` |
-| `POST /v1/approvals/statements`, `POST /v1/approvals/decisions` | unchanged routes: several ids build one `approval-batch` of exactly those requests, at most 100, refused with `not_groupable` if any has a `single_reason`; the decision takes one assertion over it |
+| `POST /v1/approvals/statements`, `POST /v1/approvals/decisions` | unchanged routes: several ids build one `approval-batch` of exactly those requests, at most 20, refused with `not_groupable` if any has a `single_reason`; the decision takes one assertion over it |
 
 - `PUT` takes the whole section (a `shortcut` sets the categories an entry leaves out and is written out) and
   requires `If-Match`, the ETag of `GET` (the active policy version's). A loosening answers `step_up_required`,
@@ -579,7 +579,7 @@ an agent can take and record what it did; they don't stop a high-risk action the
 choice, and the page states it next to the control. What no setting can do is let an agent get more than the person
 gave: that is the list of kelso changes.
 
-**What a group costs.** One touch over 100 requests is one look at a list, and a long list invites a quick touch.
+**What a group costs.** One touch over 20 requests is one look at a list, and a long list invites a quick touch.
 The page shows every request and counts what isn't included; it can't make the person read. A person who approves
 every group of an action unread is better served by `allow` for that action, and the inbox's "approved without
 opening" rates ([08](08-approvals.md#approval-fatigue)) say so.

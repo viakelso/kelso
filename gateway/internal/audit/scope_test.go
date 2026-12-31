@@ -70,7 +70,8 @@ func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
 func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t)
-	st, ev, cred := statement(t, "github.issue.comment.create@1", "apr_x", nil), []byte{0xa0}, []byte{7, 7}
+	st, cred := statement(t, "github.issue.comment.create@1", "apr_x", nil), []byte{7, 7}
+	ev := passkeyEvidence(t, st, cred)
 	e.append(t, audit.PasskeyRegistered(e.wsp, "usr_alice", cred, []byte{1}, -7, "kelso.test", "https://kelso.test", e.clock.Now()))
 	decided := func(con string) core.ApprovalID {
 		apr := ids.ApprovalID(ids.New(ids.PrefixApproval))
@@ -140,9 +141,10 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 	const token = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJl"
 	ctx := context.Background()
 	e := setup(t)
+	st := statement(t, "github.issue.comment.create@1", "apr_x", nil)
 	up := evidence.EvidenceItem{Upstream: &evidence.UpstreamEvidence{V: evidence.UpstreamVersion, Kind: evidence.KindUpstream,
-		ST: []byte{0xa0}, Who: "usr_alice", CID: "cch_1", Iss: "https://idp.test", Sub: "owner", IDT: token}}
-	passkey := evidence.EvidenceItem{WebAuthn: &evidence.Evidence{ST: []byte{0xa0}, Who: "usr_alice", Cred: []byte{1},
+		ST: st, Who: "usr_alice", CID: "cch_1", Iss: "https://idp.test", Sub: "owner", IDT: token}}
+	passkey := evidence.EvidenceItem{WebAuthn: &evidence.Evidence{ST: st, Who: "usr_alice", Cred: []byte{1},
 		WA: evidence.Assertion{AD: []byte{2}, CDJ: []byte("{}"), Sig: []byte{3}}}}
 	encode := func(set ...evidence.EvidenceItem) []byte {
 		b, err := evidence.DecisionEvidence(set).Encode()
@@ -164,8 +166,12 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 		{"deny", nil, false},
 	}
 	for _, c := range cases {
-		e.append(t, audit.ApprovalDecided(e.wsp, ids.ApprovalID(ids.New(ids.PrefixApproval)), "usr_alice", "approve",
-			statement(t, "github.issue.comment.create@1", "apr_x", nil), c.evidence, nil, e.clock.Now(), map[string]any{"op": "github.issue.comment.create@1"}))
+		entry := audit.ApprovalDecided(e.wsp, ids.ApprovalID(ids.New(ids.PrefixApproval)), "usr_alice", "approve",
+			st, c.evidence, nil, e.clock.Now(), map[string]any{"op": "github.issue.comment.create@1"})
+		if c.name == "not decodable" {
+			entry.Fields["statement"] = st // only an old entry can name one that its evidence doesn't give
+		}
+		e.append(t, entry)
 	}
 	e.settle(t)
 	logged, err := e.log.List(ctx, e.wsp, core.AuditQuery{})
@@ -208,7 +214,7 @@ func TestAuditViewDropsTheIDToken(t *testing.T) {
 		if !r.Redacted || r.Salt != nil || !bytes.Equal(r.Commit, was.Commit) || !bytes.Equal(r.Leaf, was.Leaf) {
 			t.Errorf("%s: not marked redacted, or not the log's hashes: %+v", c.name, r)
 		}
-		if tlog.EntryField(r.Entry, "decider") != "usr_alice" || tlog.EntryField(r.Entry, "statement") == "" {
+		if tlog.EntryField(r.Entry, "decider") != "usr_alice" || tlog.EntryField(r.Entry, "statement") != base64.StdEncoding.EncodeToString(st) {
 			t.Errorf("%s: more than the evidence is gone: %s", c.name, r.Entry)
 		}
 	}
@@ -332,14 +338,16 @@ func TestStatementIsForDeciders(t *testing.T) {
 		name          string
 		st            []byte
 		agent, decide bool // whether the requester, and an app that may decide apr_mine alone, see it
+		inBoth        bool // an old entry, which names the statement beside the evidence too
 	}{
-		{"a file", encode(file.Encode()), false, true},
-		{"a file, in an old entry", encode(old.Encode()), false, true},
-		{"a batch with a file", batch(merge, file), false, true},
-		{"a batch with a file of another approval", batch(merge, theirs), false, false},
-		{"a merge", encode(merge.Encode()), true, true},
-		{"a batch of merges", batch(merge, merge), true, true},
-		{"not readable", []byte{0xa0}, false, false},
+		{"a file", encode(file.Encode()), false, true, false},
+		{"a file, named twice", encode(file.Encode()), false, true, true},
+		{"a file, in an old entry", encode(old.Encode()), false, true, true},
+		{"a batch with a file", batch(merge, file), false, true, false},
+		{"a batch with a file of another approval", batch(merge, theirs), false, false, false},
+		{"a merge", encode(merge.Encode()), true, true, false},
+		{"a batch of merges", batch(merge, merge), true, true, false},
+		{"not readable", []byte{0xa0}, false, false, false},
 	}
 	person := func(kind core.PrincipalKind, id core.PrincipalID, app string, scopes ...string) core.Principal {
 		return core.Principal{Workspace: "wsp_x", ID: id, Kind: kind, App: app, Scopes: scopes, Chain: core.Chain{IDs: []core.PrincipalID{id}}}
@@ -365,6 +373,9 @@ func TestStatementIsForDeciders(t *testing.T) {
 			WA: evidence.Assertion{AD: []byte{2}, CDJ: []byte("{}"), Sig: []byte{3}}}}}.Encode())
 		fields := audit.ApprovalDecided("wsp_x", mine, "usr_alice", "approve", c.st, signed, []byte{1}, time.Unix(1, 0),
 			map[string]any{"op": "x", "client_decision": "a.b.c"}).Fields
+		if c.inBoth {
+			fields["statement"] = c.st
+		}
 		entry := encode(json.Marshal(fields))
 		rec := core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}, Commit: []byte{2}}
 		view := audit.Scoped(oneEntry{r: rec, ev: core.ApprovalDecisionEvidence{Seq: 1, Statement: c.st, Evidence: signed,

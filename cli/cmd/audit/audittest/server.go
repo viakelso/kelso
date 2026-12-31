@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/pkg/evidence"
 	"viakelso.com/kelso/pkg/tlog"
 	kelso "viakelso.com/kelso/sdk/go"
 )
@@ -273,6 +274,9 @@ func Evidence(l *Log, latest, approval string) (map[string]any, bool) {
 			Evidence  []byte `json:"evidence"`
 		}
 		_ = json.Unmarshal(r.Entry, &f)
+		if set, err := evidence.DecodeDecisionEvidence(f.Evidence); err == nil && len(f.Statement) == 0 {
+			f.Statement = set.Statement()
+		}
 		cred := tlog.EntryField(r.Entry, "credential_id")
 		creds[cred] = true
 		w := Wire(r, proof(r.Seq), size)

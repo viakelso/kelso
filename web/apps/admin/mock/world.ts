@@ -471,7 +471,7 @@ export class World {
       if (a.status !== "pending") throw new MockError(409, "approval_closed");
       return a;
     });
-    if (items.length > 100) throw new MockError(400, "invalid_input", "approvals");
+    if (items.length > 20) throw new MockError(400, "invalid_input", "approvals");
     const alone = items.length > 1 ? items.find((a) => a.single_reason) : undefined;
     if (alone) throw new MockError(409, "not_groupable", `${alone.id}: ${alone.single_reason}`);
     const now = Math.floor(Date.now() / 1000);
