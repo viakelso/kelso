@@ -34,6 +34,23 @@ func (q *Queries) FenceHold(ctx context.Context, workspaceID string) error {
 	return err
 }
 
+const fenceLogAfter = `-- name: FenceLogAfter :one
+SELECT log_after, clock_timestamp()::timestamptz AS now FROM workspace_fences WHERE workspace_id = $1
+`
+
+type FenceLogAfterRow struct {
+	LogAfter time.Time
+	Now      time.Time
+}
+
+// Until when this side keeps the audit log, and the time by which that counts.
+func (q *Queries) FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error) {
+	row := q.db.QueryRow(ctx, fenceLogAfter, workspaceID)
+	var i FenceLogAfterRow
+	err := row.Scan(&i.LogAfter, &i.Now)
+	return i, err
+}
+
 const removalRevokeFamilies = `-- name: RemovalRevokeFamilies :execrows
 UPDATE token_families SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
 WHERE workspace_id = $2 AND revoked_at IS NULL

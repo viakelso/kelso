@@ -1,6 +1,7 @@
 package removal_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
@@ -84,6 +86,9 @@ func TestBegin(t *testing.T) {
 	if len(w.withdrawn) != 1 || w.withdrawn[0] != a {
 		t.Errorf("approvals withdrawn in %v", w.withdrawn)
 	}
+	if w.woken != 1 {
+		t.Errorf("the job was woken %d times", w.woken)
+	}
 	if got := w.events(a); got != removal.EventBegun {
 		t.Errorf("told the home workspace's log %q", got)
 	}
@@ -119,8 +124,9 @@ func TestBegin(t *testing.T) {
 	}
 }
 
-// Ordered again, a deletion keeps its times, unless the app may and does skip the rest of the grace period. An operator's order
-// makes an app's deletion theirs, and not the other way round.
+// Ordered again, a deletion keeps its times, unless the order skips the rest of the grace period. An operator's order makes an
+// app's deletion theirs, which the home workspace's log says once, and not the other way round: the app can't end the grace
+// period of that one. Its own it can.
 func TestBeginAgain(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
@@ -131,11 +137,16 @@ func TestBeginAgain(t *testing.T) {
 	first := until()
 	w.order(removal.Order{Workspace: a, By: "app_one"})
 	w.order(removal.Order{Workspace: a, By: "Olga"})
+	w.order(removal.Order{Workspace: a, By: "Oleg"})
 	w.order(removal.Order{Workspace: a, By: "app_one"})
+	var ke *kelso.Error
+	if err := w.remover().Begin(t.Context(), removal.Order{Workspace: a, By: "app_one", NoGrace: true}); !errors.As(err, &ke) || ke.Code != problem.WorkspaceDeleting || ke.Detail != "by_operator" || ke.Final {
+		t.Errorf("the app ends the operator's grace period: %v", err)
+	}
 	if got := w.says(a); got != "closed/1 closed/1 deleting/by_operator/1/restorable" || until() != first {
 		t.Errorf("ordered again: %s, %v, first %v", got, until(), first)
 	}
-	w.order(removal.Order{Workspace: a, By: "app_one", NoGrace: true})
+	w.order(removal.Order{Workspace: a, By: "Olga", NoGrace: true})
 	if got := w.says(a); got != "closed/1 closed/1 deleting/by_operator/1" {
 		t.Errorf("without the rest of the grace period: %s", got)
 	}
@@ -145,8 +156,17 @@ func TestBeginAgain(t *testing.T) {
 			t.Errorf("%s: the rows may not go yet, or the log goes too soon", table)
 		}
 	}
-	if got := w.events(a); got != removal.EventBegun+" "+removal.EventBegun {
+	if got := w.events(a); got != strings.Join([]string{removal.EventBegun, removal.EventTakenOver, removal.EventBegun}, " ") {
 		t.Errorf("told the home workspace's log %q", got)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("audit_outbox")+` WHERE entry ->> 'event' = $1 AND entry -> 'fields' ->> 'asked_by' = 'Olga'`, removal.EventTakenOver); n != 1 {
+		t.Errorf("%d entries name who took the deletion over", n)
+	}
+	b := w.workspace("bob")
+	w.order(removal.Order{Workspace: b, By: "app_one"})
+	w.order(removal.Order{Workspace: b, By: "app_one", NoGrace: true})
+	if got := w.says(b); got != "closed/1 closed/1 deleting/by_app/1" {
+		t.Errorf("the app's own without the rest of the grace period: %s", got)
 	}
 	if err := w.remover().Restore(t.Context(), a, "Olga"); !final(err) {
 		t.Errorf("restored without a grace period: %v", err)
@@ -205,9 +225,10 @@ func TestRestore(t *testing.T) {
 	}
 	w.order(removal.Order{Workspace: a, By: "app_one"})
 	w.round(removal.Grace-time.Minute, removal.Grace)
+	w.woken = 0
 	w.must(w.remover().Restore(t.Context(), a, "app_one"))
-	if got := w.says(a); got != "open/2 open/2 creating/1" {
-		t.Errorf("restored: %s", got)
+	if got := w.says(a); got != "open/2 open/2 creating/1" || w.woken != 1 {
+		t.Errorf("restored: %s, the job was woken %d times", got, w.woken)
 	}
 	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("managed_workspaces")+` WHERE workspace_id = $1 AND suspended_by_app`, string(a)); n != 1 {
 		t.Error("the app's suspension is gone")
@@ -300,7 +321,11 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 		t.Fatalf("deletions: %+v", list)
 	}
 	w.must(w.remover().Restore(t.Context(), b, "app_one"))
-	for name, step := range map[string]error{"closing": w.remover().CloseAndStop(t.Context(), list[0]), "stopping connections": w.remover().Settle(t.Context(), list[0])} {
+	for name, step := range map[string]error{
+		"closing":              w.remover().CloseAndStop(t.Context(), list[0]),
+		"ending sign-ins":      w.remover().EndSignIns(t.Context(), list[0]),
+		"stopping connections": w.remover().Settle(t.Context(), list[0]),
+	} {
 		if step == nil {
 			t.Errorf("%s after the restore went through", name)
 		}
@@ -311,8 +336,130 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	if got := w.connections(b); !strings.HasPrefix(got, "active active 0 -1") {
 		t.Errorf("its connections: %s", got)
 	}
-	if n := w.fix.Count(`SELECT count(*) FROM token_families WHERE workspace_id = $1 AND revoked_at IS NULL`, string(b)); n != 1 {
-		t.Error("its tokens were revoked")
+	w.works(b, 1)
+}
+
+// A restore stops right after its record, and before it goes on the operator orders the deletion again. It must not open the
+// workspace's own side at the number of that deletion, which could never close it then. The deletion goes on, and the operator
+// can restore it.
+func TestARestoreMeetsANewOrder(t *testing.T) {
+	w := newWorld(t)
+	for i, wsp := range []core.WorkspaceID{w.workspace("alice"), w.workspace("bob")} {
+		w.used(wsp)
+		w.order(removal.Order{Workspace: wsp, By: "app_one"})
+		w.must(w.idn.UndoRemoval(t.Context(), wsp, 2, true, store.HomeEntry{}))
+		w.round(0, removal.Grace) // finished here, but the restoring gateway doesn't know it
+		w.must(w.idn.BeginRemoval(t.Context(), wsp, 3, removal.Grace, 0, "Olga", store.HomeEntry{}))
+		list, err := w.idn.Removals(t.Context())
+		w.must(err)
+		for _, d := range list {
+			if d.WorkspaceID == string(wsp) && w.remover().Reopen(t.Context(), d) == nil {
+				t.Error("the restore went on in the new deletion")
+			}
+		}
+		if i == 0 {
+			w.round(removal.Grace-time.Minute, removal.Grace)
+			if got := w.says(wsp); got != "closed/3 closed/3 deleting/by_operator/2/restorable" {
+				t.Errorf("the deletion goes on: %s", got)
+			}
+			continue
+		}
+		w.must(w.remover().Restore(t.Context(), wsp, "Olga"))
+		if got := w.says(wsp); !strings.HasPrefix(got, "open/4 open/4 active/") {
+			t.Errorf("restored: %s", got)
+		}
+	}
+}
+
+// Who ordered a deletion is a fact of that deletion. What an earlier one left in the managed workspace's row, because its
+// restore ended half way, neither lets the app take back the operator's nor keeps it from taking back its own.
+func TestAnUnfinishedRestoreSaysNothingOfTheNextDeletion(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.workspace("alice"), w.workspace("bob")
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2, true, store.HomeEntry{}))
+	w.must(w.idn.BeginRemoval(t.Context(), a, 3, removal.Grace, 0, "Olga", store.HomeEntry{})) // and that gateway ends here too
+	var ke *kelso.Error
+	if err := w.remover().Restore(t.Context(), a, "app_one"); !errors.As(err, &ke) || ke.Detail != "by_operator" {
+		t.Errorf("the app restores the operator's deletion: %v", err)
+	}
+	if got := w.says(a); !strings.HasPrefix(got, "closed/3") {
+		t.Errorf("after it: %s", got)
+	}
+
+	w.order(removal.Order{Workspace: b, By: "Olga"})
+	w.must(w.idn.UndoRemoval(t.Context(), b, 2, false, store.HomeEntry{}))
+	w.order(removal.Order{Workspace: b, By: "app_one"})
+	if got := w.says(b); got != "closed/3 closed/3 deleting/by_app/2/restorable" {
+		t.Errorf("the app's own deletion: %s", got)
+	}
+	w.must(w.remover().Restore(t.Context(), b, "app_one"))
+
+	// One that can't be finished stops the next order before anything of it is written.
+	w.order(removal.Order{Workspace: b, By: "app_one"})
+	w.must(w.idn.UndoRemoval(t.Context(), b, 6, true, store.HomeEntry{}))
+	w.fix.Exec(`UPDATE workspace_fences SET generation = 9 WHERE workspace_id = $1`, string(b))
+	if err := w.remover().Begin(t.Context(), removal.Order{Workspace: b, By: "Olga"}); err == nil {
+		t.Error("a deletion began before the restore had ended")
+	}
+	if got := w.says(b); !strings.HasPrefix(got, "open/6") {
+		t.Errorf("after it: %s", got)
+	}
+}
+
+// The workspace is restored and used again while a gateway is still on its way to cancel the approvals that waited in the
+// deletion. It cancels only those.
+func TestALateStepSparesNewApprovals(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	hold := func(id string) {
+		w.fix.Exec(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
+			summary, policy_version, approvers, expires_at) VALUES ($1, $2, 'c_' || $2, 'usr_a', 'usr_a', '{usr_a}', '\x00', 'fam_a', 'con_active', 'x.y@1', 'op', '\x00', 's', '\x00', '{}',
+			now() + interval '1 h')`, string(a), id)
+	}
+	hold("apr_old")
+	var cancelled []string
+	w.cfg.Withdraw = func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
+		w.must(w.remover().Restore(ctx, wsp, "app_one"))
+		hold("apr_new")
+		cancelled = ids
+		return nil
+	}
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+	if len(cancelled) != 1 || cancelled[0] != "apr_old" {
+		t.Errorf("cancelled: %v", cancelled)
+	}
+}
+
+// A restore is asked for in time, and waits for the mark until the grace period is over. It is refused then.
+func TestARestoreThatWaitsTooLong(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+	var restored error
+	done := make(chan struct{})
+	w.must(w.idn.WithIdentityFor(t.Context(), a, func(q *identitydb.Queries) error {
+		if err := q.RemovalHold(t.Context(), string(a)); err != nil {
+			return err
+		}
+		go func() { defer close(done); restored = w.remover().Restore(t.Context(), a, "app_one") }()
+		for w.fix.Count(`SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`) == 0 {
+			select {
+			case <-done:
+				return errors.New("the restore didn't wait")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		w.due(a, "rows")
+		return nil
+	}))
+	<-done
+	if !final(restored) {
+		t.Errorf("the restore: %v", restored)
+	}
+	if got := w.says(a); !strings.HasPrefix(got, "closed/1") {
+		t.Errorf("after it: %s", got)
 	}
 }
 

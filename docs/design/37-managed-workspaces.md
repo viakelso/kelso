@@ -1439,7 +1439,8 @@ allow is refused with that state's code:
   credentials at once, and starts a grace period of 7 days. Within it the workspace can be restored, without
   credentials. Then its rows, keys and stores are removed. If the operator allows it, the product can skip the grace
   period (`grace=none`), for one that already gave its customer time to reconsider. A repeated delete carries the
-  destruction out again and never starts a new grace period; with `grace=none` it ends a running one.
+  destruction out again and never starts a new grace period; with `grace=none` it ends a running one, unless
+  the operator ordered the deletion too.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
@@ -1457,10 +1458,12 @@ allow is refused with that state's code:
   the workspace it makes is in the list of all the app's workspaces, with an id the product doesn't know. A customer who
   comes back best gets a new `external_id`: then no late request for the old one can be taken for theirs. An empty search
   ends no person's access either: that takes `workspace_deleted`.
-- **The log's retention** is the operator's setting per managing app. The product can't shorten it, because a thief with
+- **The log's retention** will be the operator's setting per managing app (planned). Until then the log of every deleted
+  workspace stays 7 days from the beginning of the deletion ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)).
+  The product can't shorten it, because a thief with
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
-  suspended or deleted itself.
+  suspended or deleted itself, and can't end the grace period of a deletion that the operator ordered too.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving) and destroys the credentials of
   their personal connections. Removing them again repeats the destruction. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens.

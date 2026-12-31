@@ -39,7 +39,7 @@ func (q *Queries) EndWorkspaceGrants(ctx context.Context, now time.Time, workspa
 }
 
 const getWorkspaceRemoval = `-- name: GetWorkspaceRemoval :one
-SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, stopped_in, settled_in, drafts_in, reopened_in FROM workspace_removals WHERE workspace_id = $1
+SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in FROM workspace_removals WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error) {
@@ -63,6 +63,7 @@ func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (
 		&i.LogCheckpoint,
 		&i.LogKeys,
 		&i.LogKeptAt,
+		&i.OperatorsIn,
 		&i.StoppedIn,
 		&i.SettledIn,
 		&i.DraftsIn,
@@ -168,18 +169,18 @@ func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRem
 const managedDeleting = `-- name: ManagedDeleting :execrows
 UPDATE managed_workspaces w SET
   state_before = CASE WHEN w.state = 'deleting' THEN w.state_before ELSE w.state END, state = 'deleting',
-  deleted_by = CASE WHEN w.deleted_by = 'by_operator' OR $1::boolean OR r.asked_by <> w.app_id THEN 'by_operator' ELSE 'by_app' END,
+  deleted_by = CASE WHEN r.operators_in = r.generation OR r.asked_by <> w.app_id THEN 'by_operator' ELSE 'by_app' END,
   restorable_until = CASE WHEN r.rows_after > clock_timestamp() THEN r.rows_after END,
   stops = CASE WHEN w.state = 'deleting' THEN w.stops ELSE w.stops + 1 END, changed_at = clock_timestamp()
 FROM workspace_removals r
-WHERE w.workspace_id = $2 AND w.state <> 'deleted' AND r.workspace_id = w.workspace_id
-  AND r.generation = $3 AND r.state = 'closed'
+WHERE w.workspace_id = $1 AND w.state <> 'deleted' AND r.workspace_id = w.workspace_id
+  AND r.generation = $2 AND r.state = 'closed'
 `
 
 // A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
-// never the other way round: only the operator then restores it.
-func (q *Queries) ManagedDeleting(ctx context.Context, byOperator bool, workspaceID string, generation int64) (int64, error) {
-	result, err := q.db.Exec(ctx, managedDeleting, byOperator, workspaceID, generation)
+// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
+func (q *Queries) ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error) {
+	result, err := q.db.Exec(ctx, managedDeleting, workspaceID, generation)
 	if err != nil {
 		return 0, err
 	}
@@ -200,6 +201,18 @@ func (q *Queries) ManagedRestored(ctx context.Context, workspaceID string, gener
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const removalClosedAt = `-- name: RemovalClosedAt :one
+SELECT EXISTS (SELECT 1 FROM workspace_removals WHERE workspace_id = $1 AND generation = $2 AND state = 'closed')
+`
+
+// Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
+func (q *Queries) RemovalClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error) {
+	row := q.db.QueryRow(ctx, removalClosedAt, workspaceID, generation)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const removalHold = `-- name: RemovalHold :exec
@@ -227,9 +240,10 @@ func (q *Queries) RemovalSealed(ctx context.Context, workspaceID string, generat
 
 const removalStanding = `-- name: RemovalStanding :one
 SELECT coalesce(r.generation, 0)::bigint AS generation, coalesce(r.state, 'open')::text AS state,
-       coalesce(w.deleted_by = 'by_operator', r.asked_by <> w.app_id, false)::boolean AS by_operator,
+       coalesce(r.operators_in = r.generation OR r.asked_by <> w.app_id, false)::boolean AS by_operator,
        coalesce(r.state = 'closed' AND r.final_at IS NULL AND r.rows_after > clock_timestamp(), false)::boolean AS restorable,
-       coalesce(w.app_id, '')::text AS app_id, coalesce(w.state, '')::text AS managed_state, coalesce(w.deleted_by, '')::text AS deleted_by
+       coalesce(r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation, false)::boolean AS reopening,
+       coalesce(w.app_id, '')::text AS app_id, coalesce(w.state, '')::text AS managed_state
 FROM (SELECT $1::text AS id) asked
 LEFT JOIN workspace_removals r ON r.workspace_id = asked.id
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id
@@ -240,13 +254,14 @@ type RemovalStandingRow struct {
 	State        string
 	ByOperator   bool
 	Restorable   bool
+	Reopening    bool
 	AppID        string
 	ManagedState string
-	DeletedBy    string
 }
 
 // What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
-// empty when no app runs the workspace. by_operator: the operator ordered the deletion, first or later.
+// empty when no app runs the workspace. by_operator: the operator ordered this deletion, first or later. The record says so and
+// not the managed workspace's row, which can still be as an earlier deletion left it. reopening: a restore isn't finished.
 func (q *Queries) RemovalStanding(ctx context.Context, workspaceID string) (RemovalStandingRow, error) {
 	row := q.db.QueryRow(ctx, removalStanding, workspaceID)
 	var i RemovalStandingRow
@@ -255,9 +270,9 @@ func (q *Queries) RemovalStanding(ctx context.Context, workspaceID string) (Remo
 		&i.State,
 		&i.ByOperator,
 		&i.Restorable,
+		&i.Reopening,
 		&i.AppID,
 		&i.ManagedState,
-		&i.DeletedBy,
 	)
 	return i, err
 }

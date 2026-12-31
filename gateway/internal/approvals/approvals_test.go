@@ -1083,7 +1083,7 @@ func TestWithdrawAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 { // the second time nothing waits
-		if err := w.svc.WithdrawAll(w.ctx, w.wsp, "system", "the workspace is being deleted"); err != nil {
+		if err := w.svc.WithdrawAll(w.ctx, w.wsp, []string{string(a.ID), string(b.ID), string(c.ID)}, "system", "the workspace is being deleted"); err != nil {
 			t.Fatal(err)
 		}
 	}

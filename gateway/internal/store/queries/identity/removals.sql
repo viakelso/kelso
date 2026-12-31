@@ -15,11 +15,13 @@ SELECT * FROM workspace_removals WHERE workspace_id = @workspace_id;
 
 -- name: RemovalStanding :one
 -- What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
--- empty when no app runs the workspace. by_operator: the operator ordered the deletion, first or later.
+-- empty when no app runs the workspace. by_operator: the operator ordered this deletion, first or later. The record says so and
+-- not the managed workspace's row, which can still be as an earlier deletion left it. reopening: a restore isn't finished.
 SELECT coalesce(r.generation, 0)::bigint AS generation, coalesce(r.state, 'open')::text AS state,
-       coalesce(w.deleted_by = 'by_operator', r.asked_by <> w.app_id, false)::boolean AS by_operator,
+       coalesce(r.operators_in = r.generation OR r.asked_by <> w.app_id, false)::boolean AS by_operator,
        coalesce(r.state = 'closed' AND r.final_at IS NULL AND r.rows_after > clock_timestamp(), false)::boolean AS restorable,
-       coalesce(w.app_id, '')::text AS app_id, coalesce(w.state, '')::text AS managed_state, coalesce(w.deleted_by, '')::text AS deleted_by
+       coalesce(r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation, false)::boolean AS reopening,
+       coalesce(w.app_id, '')::text AS app_id, coalesce(w.state, '')::text AS managed_state
 FROM (SELECT @workspace_id::text AS id) asked
 LEFT JOIN workspace_removals r ON r.workspace_id = asked.id
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id;
@@ -31,10 +33,10 @@ SELECT pg_advisory_xact_lock_shared(hashtextextended('kelso_fence_identity:' || 
 
 -- name: ManagedDeleting :execrows
 -- A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
--- never the other way round: only the operator then restores it.
+-- never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
 UPDATE managed_workspaces w SET
   state_before = CASE WHEN w.state = 'deleting' THEN w.state_before ELSE w.state END, state = 'deleting',
-  deleted_by = CASE WHEN w.deleted_by = 'by_operator' OR @by_operator::boolean OR r.asked_by <> w.app_id THEN 'by_operator' ELSE 'by_app' END,
+  deleted_by = CASE WHEN r.operators_in = r.generation OR r.asked_by <> w.app_id THEN 'by_operator' ELSE 'by_app' END,
   restorable_until = CASE WHEN r.rows_after > clock_timestamp() THEN r.rows_after END,
   stops = CASE WHEN w.state = 'deleting' THEN w.stops ELSE w.stops + 1 END, changed_at = clock_timestamp()
 FROM workspace_removals r
@@ -47,6 +49,10 @@ UPDATE managed_workspaces w SET state = coalesce(w.state_before, 'active'), stat
 FROM workspace_removals r
 WHERE w.workspace_id = @workspace_id AND w.state = 'deleting' AND r.workspace_id = w.workspace_id
   AND r.generation = @generation AND r.state = 'open';
+
+-- name: RemovalClosedAt :one
+-- Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
+SELECT EXISTS (SELECT 1 FROM workspace_removals WHERE workspace_id = @workspace_id AND generation = @generation AND state = 'closed');
 
 -- name: EndWorkspaceGrants :execrows
 -- Ends every sign-in to the workspace.

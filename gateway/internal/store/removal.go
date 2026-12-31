@@ -141,6 +141,8 @@ const (
 	StepSettled  RemovalStep = "settled"  // no call runs any more, or the open ones were named; the connections are stopped
 	StepDrafts   RemovalStep = "drafts"   // what kelso kept at services is ended, or given up and named
 	StepReopened RemovalStep = "reopened" // the workspace side is open again too
+
+	stepOperators RemovalStep = "operators" // the operator ordered it too, after the app
 )
 
 // The steps, in their order. The database refuses one whose predecessor isn't recorded; only StepCredentials may be missing.
@@ -178,17 +180,61 @@ func (e HomeEntry) write(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good.
+// BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good. Called
+// again for the same gen it can only end the grace period sooner, and for the app that runs the workspace only while the
+// deletion is its own.
 func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT kelso_removal_begin($1, $2, $3, $4, $5)`, string(wsp), gen, grace, logStays, askedBy); err != nil {
 			return err
 		}
+		// Read under the lock, which every change of the record needs.
+		if r, err := identitydb.New(tx).RemovalStanding(ctx, string(wsp)); err != nil {
+			return err
+		} else if askedBy == r.AppID && r.ByOperator {
+			return ErrOperatorsDeletion
+		}
 		return e.write(ctx, tx) // a new row, so nobody waits for it while this has the lock alone
 	})
 }
 
-// ErrOperatorsDeletion is that an app may not restore what the operator deleted.
+// MarkDeleting sets a managed workspace to "deleting", as its record says. With byOperator an app's deletion becomes the
+// operator's, and takenOver is written when this call made it so.
+func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen int64, byOperator bool, takenOver HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		now, err := q.RemovalStanding(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if now.State != "closed" || now.Generation != gen {
+			return errors.New("the deletion was taken back meanwhile")
+		}
+		if now.AppID == "" {
+			return nil
+		}
+		if byOperator && !now.ByOperator {
+			var first bool // two operators can order it at once
+			if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(stepOperators)).Scan(&first); err != nil {
+				return err
+			}
+			if first {
+				if err := takenOver.write(ctx, tx); err != nil {
+					return err
+				}
+			}
+		}
+		// A store of the workspace at a broker pool is marked here, in this transaction: from "deleting" on it takes no
+		// credential any more (37 Destroying a credential). No pool can be used yet.
+		_, err = q.ManagedDeleting(ctx, string(wsp), gen)
+		return err
+	})
+}
+
+// ErrOperatorsDeletion is that an app may neither restore what the operator deleted nor end its grace period.
 var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
 
 // UndoRemoval lifts BeginRemoval, under a higher gen. With asApp it doesn't when the operator ordered the deletion too, up to

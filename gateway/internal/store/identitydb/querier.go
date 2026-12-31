@@ -138,8 +138,8 @@ type Querier interface {
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
-	// never the other way round: only the operator then restores it.
-	ManagedDeleting(ctx context.Context, byOperator bool, workspaceID string, generation int64) (int64, error)
+	// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
+	ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	// An app's workspaces that still have rows, by id, after a cursor.
 	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
@@ -158,13 +158,16 @@ type Querier interface {
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)
 	// A delivery that failed; it is tried again later.
 	RecordAuditOutboxFailure(ctx context.Context, lastError *string, iD int64) error
+	// Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
+	RemovalClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and
 	// its table has no trigger that would do this.
 	RemovalHold(ctx context.Context, workspaceID string) error
 	// Whether the workspace is sealed at the generation, which it then stays.
 	RemovalSealed(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
-	// empty when no app runs the workspace. by_operator: the operator ordered the deletion, first or later.
+	// empty when no app runs the workspace. by_operator: the operator ordered this deletion, first or later. The record says so and
+	// not the managed workspace's row, which can still be as an earlier deletion left it. reopening: a restore isn't finished.
 	RemovalStanding(ctx context.Context, workspaceID string) (RemovalStandingRow, error)
 	RemoveAccountPasskey(ctx context.Context, now time.Time, iD string, accountID string) (int64, error)
 	// Recovery: every passkey of the account stops working.

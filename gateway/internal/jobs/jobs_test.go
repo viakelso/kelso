@@ -285,6 +285,51 @@ func TestFailureStaysInItsWorkspace(t *testing.T) {
 	})
 }
 
+// Only a part of a round's work fails. The rest goes on as it asked for and when it is woken, while the failure is logged and
+// counted with the growing pauses of any other, until it has ended.
+func TestPartlyFailedRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{}
+		var logs strings.Builder
+		var broken atomic.Bool
+		broken.Store(true)
+		next := time.Second
+		w := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) {
+			if broken.Load() {
+				return 0, &jobs.Partly{Next: next, Err: errors.New("boom")}
+			}
+			return time.Hour, nil
+		}}
+		r := start(t, d, slog.New(slog.NewTextHandler(&logs, nil)), jobs.Job{Name: "a", Run: w.run})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := w.of(home); n < 55 {
+			t.Errorf("%d rounds in a minute, want about 60", n)
+		}
+		if n := strings.Count(logs.String(), "background work failed"); n < 5 || n > 7 { // at 0, 1, 3, 7, 15, 31 s
+			t.Errorf("the failure was logged %d times", n)
+		}
+		if fs := r.Failing(); len(fs) != 1 || fs[0].Times < 5 || r.Health(t.Context()) == nil || r.Ready(home) == nil {
+			t.Errorf("failing: %+v", fs)
+		}
+		next = time.Hour
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		n := w.of(home)
+		r.Wake("a", home)
+		synctest.Wait()
+		if w.of(home) != n+1 {
+			t.Errorf("%d rounds after it was woken", w.of(home)-n)
+		}
+		broken.Store(false)
+		time.Sleep(6 * time.Minute) // the longest pause: the failed part is tried again
+		synctest.Wait()
+		if err := errors.Join(r.Health(t.Context()), r.Ready(home)); err != nil || len(r.Failing()) != 0 {
+			t.Errorf("after the repair: %v, %+v", err, r.Failing())
+		}
+	})
+}
+
 // A round that hangs is ended after the job's time, so it doesn't keep the others from their turn.
 func TestHangingRoundIsEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

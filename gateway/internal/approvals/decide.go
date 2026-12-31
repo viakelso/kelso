@@ -453,18 +453,11 @@ func (s *Service) Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 	return s.Get(ctx, wsp, id)
 }
 
-// WithdrawAll cancels every approval of the workspace that still waits, on the gateway's own account. One that fails doesn't
-// keep the others.
-func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, by, reason string) error {
-	var pending []string
-	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
-		pending, err = q.ApprovalPendingIDs(ctx, string(wsp))
-		return err
-	}); err != nil {
-		return internal("pending", err)
-	}
+// WithdrawAll cancels those of the approvals ids that still wait, on the gateway's own account. One that fails doesn't keep the
+// others.
+func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, ids []string, by, reason string) error {
 	var errs []error
-	for _, id := range pending {
+	for _, id := range ids {
 		if err := s.cancel(ctx, wsp, core.ApprovalID(id), by, "", reason); err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
 			errs = append(errs, err)
 		}

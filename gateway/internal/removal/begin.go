@@ -17,11 +17,12 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
-// Audit events, of kind admin. EventBegun and EventRestored are also in the home workspace's log.
+// Audit events, of kind admin. EventBegun and EventRestored are also in the home workspace's log, EventTakenOver only there.
 const (
-	EventBegun    = "workspace.deletion_began"      // asked_by, restorable_until; at home also workspace
-	EventStopped  = "workspace.connections_stopped" // connections, open_calls, oldest_open_call
-	EventRestored = "workspace.restored"            // nothing; at home by and workspace
+	EventBegun     = "workspace.deletion_began"      // asked_by, restorable_until; at home also workspace
+	EventTakenOver = "workspace.deletion_taken_over" // workspace, asked_by: the operator ordered an app's deletion too
+	EventStopped   = "workspace.connections_stopped" // connections, open_calls, oldest_open_call
+	EventRestored  = "workspace.restored"            // nothing; at home by and workspace
 )
 
 const (
@@ -46,8 +47,9 @@ type Order struct {
 }
 
 // Begin begins the deletion of a workspace: from here on nothing may be used there but the ending of drafts. Ordered again, it
-// carries on with the running one; that never gives it a new grace period, but NoGrace ends the one it has. The deletion has
-// begun when the answer is nil, and Round finishes whatever of it fails here.
+// carries on with the running one; that never gives it a new grace period, but NoGrace ends the one it has, unless an app asks
+// for it and the operator ordered the deletion too. A restore that isn't finished is finished first. The deletion has begun
+// when the answer is nil, and Round finishes whatever of it fails here.
 func (r *Remover) Begin(ctx context.Context, o Order) error {
 	was, err := r.cfg.Identity.Removing(ctx, o.Workspace)
 	if err != nil {
@@ -60,6 +62,11 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 	if was.AppID == "" && o.NoGrace {
 		return kelso.New(problem.InvalidInput, "only a workspace that an app runs can be deleted without a grace period")
 	}
+	if was.Reopening {
+		if err := r.carryOn(ctx, o.Workspace, r.reopen); err != nil {
+			return fmt.Errorf("removal: finishing the restore before this deletion: %w", err)
+		}
+	}
 	grace, gen := Grace, was.Generation
 	if o.NoGrace {
 		grace = 0
@@ -68,6 +75,7 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 	if !running {
 		gen++
 	}
+	defer r.cfg.Wake() // also when a step fails after the order was written down
 	if !running || o.NoGrace && was.Restorable {
 		fields := map[string]any{"asked_by": o.By}
 		if grace > 0 {
@@ -77,12 +85,18 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 		if err != nil {
 			return err
 		}
-		if err := r.cfg.Identity.BeginRemoval(ctx, o.Workspace, gen, grace, logStays, o.By, e); err != nil {
+		if err := r.cfg.Identity.BeginRemoval(ctx, o.Workspace, gen, grace, logStays, o.By, e); errors.Is(err, store.ErrOperatorsDeletion) {
+			return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: "by_operator"}
+		} else if err != nil {
 			return fmt.Errorf("removal: %w", err)
 		}
 	}
 	// The order stands. An operator's makes the deletion theirs, so that has to be known before the answer.
-	if err := r.markDeleting(ctx, o.Workspace, gen, !asApp); err != nil {
+	e, err := r.homeEntry(o.Workspace, EventTakenOver, map[string]any{"asked_by": o.By})
+	if err != nil {
+		return err
+	}
+	if err := r.cfg.Identity.MarkDeleting(ctx, o.Workspace, gen, !asApp, e); err != nil {
 		return fmt.Errorf("removal: %w", err)
 	}
 	if err := r.carryOn(ctx, o.Workspace, r.closeAndStop); err != nil {
@@ -106,8 +120,9 @@ func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) 
 	case was.State == "open":
 		return kelso.New(problem.Conflict, "the workspace isn't being deleted")
 	case !was.Restorable:
-		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: was.DeletedBy, Final: true}
+		return tooLate(was)
 	}
+	defer r.cfg.Wake()
 	e, err := r.homeEntry(wsp, EventRestored, map[string]any{"by": by})
 	if err != nil {
 		return err
@@ -117,12 +132,26 @@ func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) 
 		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: "by_operator"}
 	}
 	if err != nil {
+		if now, nerr := r.cfg.Identity.Removing(ctx, wsp); nerr == nil && now.State != "open" && !now.Restorable { // it ended meanwhile
+			return tooLate(now)
+		}
 		return fmt.Errorf("removal: %w", err)
 	}
 	if err := r.carryOn(ctx, wsp, r.reopen); err != nil {
 		r.cfg.Log.ErrorContext(ctx, "a workspace is restored, and its job goes on with what failed", "workspace", string(wsp), "err", err.Error())
 	}
 	return nil
+}
+
+// tooLate is the refusal of a restore after the grace period.
+func tooLate(is store.RemovalStanding) error {
+	e := &kelso.Error{Code: problem.WorkspaceDeleting, Final: true}
+	if is.AppID != "" {
+		if e.Detail = "by_app"; is.ByOperator {
+			e.Detail = "by_operator"
+		}
+	}
+	return e
 }
 
 // standing refuses who may not order anything here, and says whether by is the app that runs the workspace.
@@ -154,31 +183,6 @@ func (r *Remover) carryOn(ctx context.Context, wsp core.WorkspaceID, step func(c
 	return nil
 }
 
-// markDeleting sets a managed workspace to "deleting", as its record says.
-func (r *Remover) markDeleting(ctx context.Context, wsp core.WorkspaceID, gen int64, byOperator bool) error {
-	return r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
-		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
-			return err
-		}
-		n, err := q.ManagedDeleting(ctx, byOperator, string(wsp), gen)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			now, err := q.RemovalStanding(ctx, string(wsp))
-			if err != nil {
-				return err
-			}
-			if now.AppID != "" || now.State != "closed" || now.Generation != gen {
-				return errors.New("the deletion was taken back meanwhile")
-			}
-		}
-		// A store of the workspace at a broker pool is marked here, in this transaction: from "deleting" on it takes no
-		// credential any more (37 Destroying a credential). No pool can be used yet.
-		return nil
-	})
-}
-
 // closeAndStop closes the workspace on its own side too, and ends everything that could ask for a call: tokens, sign-ins and
 // approvals. Watches end with the tokens of their owners (events.Watches.Enforce). Connections stay until the calls that run
 // have ended (settle).
@@ -190,25 +194,24 @@ func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d stor
 		}
 		return r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, 0, stays) // the rest of the grace period may have been skipped
 	}
-	if err := r.markDeleting(ctx, wsp, d.Generation, false); err != nil {
+	if err := r.cfg.Identity.MarkDeleting(ctx, wsp, d.Generation, false, store.HomeEntry{}); err != nil {
 		return err
 	}
-	err := r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays)
-	if err != nil && d.Generation > 2 { // the restore before this deletion didn't get as far as this side
-		if r.cfg.Store.ReopenWorkspace(ctx, wsp, d.Generation-1) == nil {
-			err = r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays)
-		}
-	}
-	if err != nil {
+	if err := r.cfg.Store.CloseWorkspace(ctx, wsp, d.Generation, grace, stays); err != nil {
 		return err
 	}
 	now := time.Now()
+	var pending []string
 	if err := r.closed(ctx, wsp, d, func(q *store.Queries) error {
 		families, err := q.RemovalRevokeFamilies(ctx, now, string(wsp))
 		if err != nil {
 			return err
 		}
 		if _, err := q.RemovalRevokePATs(ctx, now, string(wsp)); err != nil {
+			return err
+		}
+		// Only these are cancelled: when that runs, the workspace may be restored and have new ones.
+		if pending, err = q.ApprovalPendingIDs(ctx, string(wsp)); err != nil {
 			return err
 		}
 		fields := map[string]any{"asked_by": d.AskedBy, "families_revoked": families}
@@ -219,16 +222,29 @@ func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d stor
 	}); err != nil {
 		return err
 	}
-	if err := r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
-		_, err := q.EndWorkspaceGrants(ctx, now, string(wsp))
-		return err
-	}); err != nil {
+	if err := r.endSignIns(ctx, wsp, d); err != nil {
 		return err
 	}
-	if err := r.cfg.Withdraw(ctx, wsp); err != nil {
+	if err := r.cfg.Withdraw(ctx, wsp, pending); err != nil {
 		return fmt.Errorf("withdrawing approvals: %w", err)
 	}
 	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepStopped)
+}
+
+// endSignIns ends every sign-in to the workspace, only while that is closed for this deletion, as closed does on the other side.
+func (r *Remover) endSignIns(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	return r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		if is, err := q.RemovalClosedAt(ctx, string(wsp), d.Generation); err != nil {
+			return err
+		} else if !is {
+			return errNotClosed
+		}
+		_, err := q.EndWorkspaceGrants(ctx, time.Now(), string(wsp))
+		return err
+	})
 }
 
 // settle waits until the calls that ran when the deletion began have ended, and then stops the connections. A call that makes
@@ -294,6 +310,9 @@ func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 
 // reopen finishes a restore. The identity side comes first (store.ReopenWorkspace), and has.
 func (r *Remover) reopen(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	if d.State != "open" { // deleted again meanwhile: opened at that deletion's number, this side could never be closed for it
+		return errors.New("the workspace is being deleted again")
+	}
 	if err := r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
 			return err
@@ -321,6 +340,9 @@ func (r *Remover) reopen(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepReopened)
 }
 
+// errNotClosed is that the workspace was restored since the step read of the deletion.
+var errNotClosed = errors.New("the workspace isn't closed for this deletion")
+
 // closed runs fn in a transaction on the workspace's own side, only while that is closed for this deletion: d can be from before
 // a restore, which nothing of the deletion may reach.
 func (r *Remover) closed(ctx context.Context, wsp core.WorkspaceID, d store.Removal, fn func(q *store.Queries) error) error {
@@ -331,7 +353,7 @@ func (r *Remover) closed(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		if is, err := q.FenceClosedAt(ctx, string(wsp), d.Generation); err != nil {
 			return err
 		} else if !is {
-			return errors.New("the workspace isn't closed for this deletion")
+			return errNotClosed
 		}
 		return fn(q)
 	})

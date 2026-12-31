@@ -664,6 +664,8 @@ type Querier interface {
 	// repeated.
 	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
 	FenceHold(ctx context.Context, workspaceID string) error
+	// Until when this side keeps the audit log, and the time by which that counts.
+	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)

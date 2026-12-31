@@ -648,6 +648,13 @@ INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, 
 	if err := home.removal.Begin(ctx, removal.Order{Workspace: other.cfg.Workspace, By: string(other.ownerID)}); err != nil {
 		t.Fatal(err)
 	}
+	for _, j := range home.backgroundJobs(home.audit) { // a command in another process may have ordered it
+		if j.Name == deletionJob {
+			if found, err := j.Find(ctx, nil); err != nil || !slices.Equal(found, []core.WorkspaceID{home.cfg.Workspace}) {
+				t.Errorf("the job's search finds %v %v", found, err)
+			}
+		}
+	}
 	if next, err := home.removal.Round(ctx); err != nil || next < removal.Grace-time.Minute {
 		t.Errorf("the round after it goes on in %v, %v", next, err)
 	}

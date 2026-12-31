@@ -16,11 +16,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/tlog"
@@ -41,6 +44,8 @@ const (
 	// less than the time after which the round itself is ended (jobs.Job.Timeout).
 	roundTime = 3 * time.Minute
 	turnTime  = time.Minute
+	// failurePause is the longest pause of a deletion that keeps failing.
+	failurePause = 5 * time.Minute
 )
 
 // Config configures a Remover. All but Outside and Log are required.
@@ -56,8 +61,10 @@ type Config struct {
 	// gets past its grace period. It must not answer while the workspace has a connection that can be used: closing refuses
 	// no call, so until then a token that is still valid can record one, and the seal would wait for it. It ends with ctx.
 	Outside func(ctx context.Context, wsp core.WorkspaceID) (by string, err error)
-	// Withdraw cancels the approvals that wait in the workspace.
-	Withdraw func(ctx context.Context, wsp core.WorkspaceID) error
+	// Withdraw cancels those of the approvals ids that still wait.
+	Withdraw func(ctx context.Context, wsp core.WorkspaceID, ids []string) error
+	// Wake makes Round run soon. Begin and Restore call it, for what is left to do.
+	Wake func()
 	// Drafts ends what kelso keeps at services with the workspace's stopped connections, and returns how much is still to be
 	// ended. last: it is asked no more, so what can't be ended is given up and named.
 	Drafts func(ctx context.Context, wsp core.WorkspaceID, last bool) (open int, err error)
@@ -68,21 +75,41 @@ type Config struct {
 type Remover struct {
 	cfg         Config
 	round, turn time.Duration
+	failed      map[core.WorkspaceID]*failure
 	turns       int64                      // the turns that ran out so far
 	behind      map[core.WorkspaceID]int64 // whose last turn ran out, with the number of it
 	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a confirmation
+
+	mu   sync.Mutex
+	seen map[string]mark // what the last round knew of, by workspace
+}
+
+// mark is what tells an order from the one before it.
+type mark struct {
+	generation int64
+	state      string
+	rowsAfter  int64
+}
+
+func markOf(d store.Removal) mark { return mark{d.Generation, d.State, d.RowsAfter.UnixMicro()} }
+
+// failure is a deletion that failed the last times in a row. It is left alone until its pause is over, and is still told of.
+type failure struct {
+	times int
+	until time.Time
+	err   error
 }
 
 // New checks cfg and returns a Remover.
 func New(cfg Config) (*Remover, error) {
 	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil ||
-		cfg.Withdraw == nil || cfg.Drafts == nil {
+		cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
 		return nil, errors.New("removal: all of the configuration but Outside and Log is required")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{}}, nil
+	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, failed: map[core.WorkspaceID]*failure{}, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{}}, nil
 }
 
 // waits is how a deletion that can't go on by itself says when to look again; 0 is with the pauses of something overdue.
@@ -92,19 +119,31 @@ func (w waits) Error() string { return fmt.Sprintf("removal: goes on in %v", w.i
 
 // Round takes every deletion as far as it goes now, and returns how long until one goes on, as jobs.Job.Run does. It belongs
 // to no single workspace: a workspace that is being deleted leaves the directory before its deletion has ended. One that
-// fails or hangs doesn't hold up the others: each has a time of its own, and one that used it up goes behind them the next
-// time. The error names the workspace and the step. A Remover runs one round at a time.
+// fails or hangs doesn't hold up the others: each has a time of its own, one that used it up goes behind them the next time,
+// and one that failed is left alone for a pause that grows. The error, a jobs.Partly, names the workspace and the step. A
+// Remover runs one round at a time.
 func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 	began := time.Now()
 	list, err := r.cfg.Identity.Removals(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("removal: %w", err)
 	}
+	r.sees(list)
 	r.order(list)
 	overdue := false
 	var errs []error
+	sooner := func(in time.Duration) {
+		if next == 0 || in < next {
+			next = in
+		}
+	}
 	for i, d := range list {
 		wsp := core.WorkspaceID(d.WorkspaceID)
+		if f := r.failed[wsp]; f != nil && time.Until(f.until) > 0 {
+			sooner(time.Until(f.until))
+			errs = append(errs, f.err)
+			continue
+		}
 		if i > 0 && time.Since(began) >= r.round {
 			overdue = true
 			break
@@ -130,21 +169,59 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 		case unconfirmed:
 			overdue = true
 		case errors.As(err, &w):
-			if next == 0 || w.in < next {
-				next = w.in
-			}
+			sooner(w.in)
 		default:
-			errs = append(errs, fmt.Errorf("removal: %s: %w", d.WorkspaceID, err))
+			f := r.failed[wsp]
+			if f == nil {
+				f = &failure{}
+				r.failed[wsp] = f
+			}
+			f.err = fmt.Errorf("removal: %s: %w", d.WorkspaceID, err)
+			pause := min(time.Second<<min(f.times, 20), failurePause)
+			f.times, f.until = f.times+1, time.Now().Add(pause)
+			sooner(pause)
+			errs = append(errs, f.err)
+			continue
 		}
+		delete(r.failed, wsp)
 	}
-	errs = append(errs, r.cfg.Pins.Sweep(ctx, r.cfg.Identity.Keyless))
-	if err := errors.Join(errs...); err != nil {
-		return 0, err
+	if err := r.cfg.Pins.Sweep(ctx, r.cfg.Identity.Keyless); err != nil {
+		return 0, errors.Join(append(errs, err)...)
 	}
 	if overdue && (next == 0 || next > time.Second) { // what is overdue is looked at sooner than what isn't due yet
-		return -1, nil
+		next = -1
+	}
+	if err := errors.Join(errs...); err != nil {
+		return 0, &jobs.Partly{Next: next, Err: err}
 	}
 	return next, nil
+}
+
+// sees remembers what this round knows of, and forgets the failures of what isn't there any more or was ordered anew.
+func (r *Remover) sees(list []store.Removal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := map[string]mark{}
+	for _, d := range list {
+		now[d.WorkspaceID] = markOf(d)
+	}
+	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
+	r.seen = now
+}
+
+// Waiting returns the home workspace when there is an order that no round of this process knows of, as jobs.Job.Find does: a
+// command in another process may have given it. It may run beside a round.
+func (r *Remover) Waiting(ctx context.Context, _ []core.WorkspaceID) ([]core.WorkspaceID, error) {
+	list, err := r.cfg.Identity.Removals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("removal: %w", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.ContainsFunc(list, func(d store.Removal) bool { return r.seen[d.WorkspaceID] != markOf(d) }) {
+		return []core.WorkspaceID{r.cfg.Home}, nil
+	}
+	return nil, nil
 }
 
 // order puts those whose last turn ran out behind the others, the one that has waited longest first.
@@ -348,6 +425,17 @@ func (r *Remover) rows(ctx context.Context, until time.Time, wsp core.WorkspaceI
 
 // log removes the audit log and what is left of the workspace with it.
 func (r *Remover) log(ctx context.Context, until time.Time, wsp core.WorkspaceID, d store.Removal) error {
+	// This side counts the shortest time of the log from its own closing, which can be later than the record.
+	var side store.FenceLogAfterRow
+	if err := r.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		side, err = q.FenceLogAfter(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return err
+	}
+	if in := side.LogAfter.Sub(side.Now); in > 0 {
+		return waits{in}
+	}
 	if err := r.empty(ctx, until, wsp, d.Generation, store.LogRemovalOrder); err != nil {
 		return err
 	}
