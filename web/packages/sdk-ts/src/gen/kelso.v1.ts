@@ -2025,7 +2025,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching. */
+        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on. */
         post: operations["renameConnection"];
         delete?: never;
         options?: never;

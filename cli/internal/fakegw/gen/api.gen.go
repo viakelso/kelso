@@ -11639,7 +11639,7 @@ type ServerInterface interface {
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RemoveConnectionParams)
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	// (POST /v1/admin/connections/{connection}/rename)
 	RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RenameConnectionParams)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
@@ -29125,7 +29125,7 @@ type StrictServerInterface interface {
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
 	RemoveConnection(ctx context.Context, request RemoveConnectionRequestObject) (RemoveConnectionResponseObject, error)
-	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+	// RenameConnection Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	// (POST /v1/admin/connections/{connection}/rename)
 	RenameConnection(ctx context.Context, request RenameConnectionRequestObject) (RenameConnectionResponseObject, error)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).

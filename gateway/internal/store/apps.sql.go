@@ -11,40 +11,6 @@ import (
 	"time"
 )
 
-const appConsentConnections = `-- name: AppConsentConnections :many
-SELECT id, label, connector FROM connections
-WHERE workspace_id = $1 AND status = 'active' AND (scope = 'shared' OR owner_user_id = $2::text)
-ORDER BY label, id
-`
-
-type AppConsentConnectionsRow struct {
-	ID        string
-	Label     string
-	Connector string
-}
-
-// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
-// ones, in label order.
-func (q *Queries) AppConsentConnections(ctx context.Context, workspaceID string, userID string) ([]AppConsentConnectionsRow, error) {
-	rows, err := q.db.Query(ctx, appConsentConnections, workspaceID, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AppConsentConnectionsRow{}
-	for rows.Next() {
-		var i AppConsentConnectionsRow
-		if err := rows.Scan(&i.ID, &i.Label, &i.Connector); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const appConsentsForConnection = `-- name: AppConsentsForConnection :many
 SELECT user_id, app_id FROM app_consents WHERE workspace_id = $1 AND $2::text = ANY(connections)
 `
