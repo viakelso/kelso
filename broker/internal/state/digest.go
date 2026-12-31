@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // metaTrustBundle is the store meta key of the pinned trust bundle (encoded, as the join token's hash covers it).
@@ -237,8 +238,16 @@ func (s *State) CredentialStates() []*brokerv1.CredentialSlotState {
 		}
 		for _, r := range recs {
 			for _, m := range tx.Credentials(r.ID) {
+				scopes := m.Scopes
+				if m.Kind == store.KindOAuth2 { // a row from before may hold what the service wrote
+					var mf manifest.Manifest
+					if known, ok := s.ms.Get(r.Connector, r.Major); ok {
+						mf = known.Manifest
+					}
+					scopes = mf.ShownScopes(scopes)
+				}
 				st := &brokerv1.CredentialSlotState{ConnectionId: r.ID, Slot: m.Slot, Kind: m.Kind, StoredAtUnix: m.StoredAt.Unix(),
-					Scopes: m.Scopes, NoScopes: brokerlocal.NoScopes(m.Scopes), Revision: m.Revision}
+					Scopes: scopes, NoScopes: brokerlocal.NoScopes(scopes), Revision: m.Revision}
 				if m.Slot == brokerlocal.SlotDefault {
 					if st.AccountIdSteady = s.accountIDSteady(tx, r); st.AccountIdSteady != nil {
 						st.AccountId = r.Account

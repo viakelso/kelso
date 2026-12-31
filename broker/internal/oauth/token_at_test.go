@@ -190,7 +190,7 @@ func TestChooseVariant(t *testing.T) {
 
 func TestOnlyTheConnectorsOwnScopesAreNamed(t *testing.T) {
 	m := manifest.Manifest{Auth: manifest.Auth{Variants: []manifest.AuthVariant{{}, {OAuth: &manifest.OAuth{Scopes: []string{"chat:write"}}}}}}
-	if got := ownNames(m, []string{"chat:write", "text-of-the-service"}); !slices.Equal(got, []string{"chat:write", "others"}) {
+	if got := m.ShownScopes([]string{"chat:write", "text-of-the-service"}); !slices.Equal(got, []string{"chat:write", "others"}) {
 		t.Fatalf("%q", got)
 	}
 }

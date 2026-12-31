@@ -117,7 +117,12 @@ other kind of account: not listed, not counted in the account choice, refused wi
 the account. The refusal names the missing scope. The scopes are the ones the service's answer names. Without a `scope`
 field in it, or with `null` there, they are the requested ones at a sign-in and the previous ones at a renewal; an empty
 field grants none, which is not the same as unknown and holds back every op that names a scope. A `scope` of another
-type is a malformed answer. The broker renews on its own, and its next state report (`CredentialSlotState`, within a
+type is a malformed answer. A service can write anything there, so the broker stores and shows only names that the
+connector's manifest has, and `others` in the place of the rest. Google's long names for `email` and `profile` count as
+these. The rest isn't stored: when a later version of the connector has an op for a scope that was granted beyond the
+request, it is offered after a new sign-in, or a renewal that names the scope. An MCP server's own sign-in has no such list:
+there a name stays if it was asked for, or has the form of one and isn't part of a secret that was sent or received. A
+renewed token is kept whatever its scopes say. The broker renews on its own, and its next state report (`CredentialSlotState`, within a
 heartbeat) carries the renewed token's scopes. Answers and reports carry the credential's `revision`, which rises with
 every credential the broker stores. The broker also gives itself a random id at every start and names it when it opens a
 tunnel (`Hello.run`); the gateway numbers these runs in the order in which they first connected (`broker_runs`) and

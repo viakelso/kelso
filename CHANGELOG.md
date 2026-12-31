@@ -29,6 +29,7 @@ This will be the first public release. **There is no upgrade path from an instal
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
+- Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
 - An operation the connection's sign-in lacks the scope for (a write on a read-only sign-in) isn't offered to agents.
 - Google has two narrower sign-ins beside the full one: calendar and sending mail, without a scope Google restricts, and
   mail and files.

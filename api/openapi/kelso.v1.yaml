@@ -7769,7 +7769,12 @@ components:
         slot: { type: string }
         account_id: { type: string }
         account_label: { type: string }
-        scopes: { type: array, items: { type: string } }
+        scopes:
+          description: >-
+            The scopes the service granted, as far as the connector knows them. "others" stands for the rest, whose names
+            are not shown.
+          type: array
+          items: { type: string }
         expires_at: { $ref: "#/components/schemas/Time" }
         client_id: { type: string }
     ConnectionHealthReportList:
