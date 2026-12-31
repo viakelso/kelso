@@ -103,6 +103,9 @@ type Shim struct {
 	// stageFields names each tool's staged-file fields (stage.go): learned from tools/list, and per op from
 	// FileDelivery.StageFields.
 	stageFields map[string]map[string]bool
+	// listens ends the client's open subscriptions/listen streams, by request id.
+	listens                map[string]*context.CancelFunc
+	listenEvery, listenMax time.Duration // 0: the constants
 	// accountsTried is when LoadAccounts last failed; loading clears LoadAccounts.
 	accountsTried time.Time
 }
@@ -113,6 +116,8 @@ type envelope struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	file    *pathCall       // a deliver "path" call (files.go)
+	// listening is the stream a subscriptions/listen request is answered with (listen.go).
+	listening *listening
 }
 
 // kelsoView is the view header (sdk/go/view.Header).
@@ -189,6 +194,8 @@ func (s *Shim) Run(ctx context.Context) error {
 	sem := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	listenCtx, endListening := context.WithCancel(ctx) // with the client gone, nothing else ends a stream
+	defer endListening()
 	for {
 		line, err := readLine(r)
 		if msg := bytes.TrimSpace(line); errors.Is(err, errTooLong) {
@@ -200,6 +207,7 @@ func (s *Shim) Run(ctx context.Context) error {
 				s.writeError(nil, CodeParseError, "parse error", nil)
 			case msg[0] != '{' || json.Unmarshal(msg, &env) != nil || env.JSONRPC != "2.0":
 				s.writeError(idOf(msg), CodeInvalidRequest, "invalid request", nil)
+			case env.Method == methodCancelled && s.cancelListening(env):
 			default:
 				select {
 				case sem <- struct{}{}:
@@ -214,16 +222,26 @@ func (s *Shim) Run(ctx context.Context) error {
 					s.handshake = handshake
 					s.mu.Unlock()
 				}
+				rctx, end := ctx, func() {}
+				isListen := env.Method == methodListen && len(env.ID) > 0
+				if isListen {
+					rctx, end = s.startListening(listenCtx, env)
+				}
 				wg.Add(1)
 				go func(msg []byte, env envelope) {
 					defer wg.Done()
 					defer func() { <-sem }()
+					defer end()
 					if handshake != nil {
 						defer close(handshake)
 					} else {
-						s.awaitHandshake(ctx, env)
+						s.awaitHandshake(rctx, env)
 					}
-					s.forward(ctx, msg, env)
+					if isListen {
+						s.listen(rctx, msg, env)
+						return
+					}
+					s.forward(rctx, msg, env)
 				}(bytes.Clone(msg), env)
 			}
 		}
@@ -342,9 +360,14 @@ func (s *Shim) forward(ctx context.Context, msg []byte, env envelope) {
 		req.Header.Set("Mcp-Session-Id", s.session)
 	}
 	s.mu.Unlock()
-	resp, err := s.HTTP.Do(req)
+	resp, err := s.httpClient(env).Do(req)
 	if err != nil {
 		code, msg := transportError(err)
+		oe := &kelso.OAuthError{} // stays so for any other failure
+		errors.As(err, &oe)
+		if env.listening.interrupted(oe.Status, code, oe.RetryAfter) {
+			return
+		}
 		if code == "unavailable" && clierr.MaybeSent(err) {
 			msg += checkFirst(env)
 		}
@@ -372,7 +395,10 @@ func (s *Shim) forward(ctx context.Context, msg []byte, env envelope) {
 	body := io.LimitReader(resp.Body, limit+1)
 	switch ct {
 	case "text/event-stream":
-		answered, why := s.relayEvents(body, env, int(limit))
+		answered, lost, why := s.relayEvents(body, env, int(limit))
+		if lost && env.listening.interrupted(0, "unavailable", nil) {
+			return
+		}
 		if isRequest && !answered {
 			s.fail(env, isRequest, "upstream_error", why+checkFirst(env), nil)
 		}
@@ -406,6 +432,9 @@ func (s *Shim) refused(resp *http.Response, env envelope, isRequest bool) {
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	p := kelso.ParseProblem(resp)
+	if env.listening.interrupted(p.Status, p.Code, p.RetryAfter) {
+		return
+	}
 	s.fail(env, isRequest, p.Code, describe(p.Code), p)
 }
 
@@ -425,12 +454,11 @@ func compact(b []byte) []byte {
 }
 
 // relayEvents writes the data of each server-sent event as one message. It reports whether the response to env's
-// request was among them, and if not, why.
-func (s *Shim) relayEvents(r io.Reader, env envelope, maxEvent int) (bool, string) {
+// request was among them, and if not, whether the connection was lost before it, and why.
+func (s *Shim) relayEvents(r io.Reader, env envelope, maxEvent int) (answered, lost bool, why string) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxEvent)
 	var data []string
-	answered := false
 	flush := func() {
 		if len(data) > 0 && s.emit([]byte(strings.Join(data, "\n")), env) {
 			answered = true
@@ -446,12 +474,17 @@ func (s *Shim) relayEvents(r io.Reader, env envelope, maxEvent int) (bool, strin
 			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
 	}
-	if err := sc.Err(); err != nil {
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
 		s.logf("kelso mcp: the gateway's event stream broke off: an event is too large")
-		return answered, "the gateway's event stream broke off"
+		return answered, false, "the gateway's event stream broke off"
+	} else if err != nil {
+		if env.listening == nil { // a stream says it once (listen), and one that the client ended is no fault
+			s.logf("kelso mcp: the gateway's event stream broke off: the connection was lost")
+		}
+		return answered, !answered, "the gateway's event stream broke off"
 	}
 	flush()
-	return answered, "the gateway's event stream ended without a response"
+	return answered, !answered, "the gateway's event stream ended without a response"
 }
 
 // emit writes one message from the gateway: compacted to a single line; a body that is not JSON is dropped. It
@@ -464,6 +497,7 @@ func (s *Shim) emit(b []byte, env envelope) bool {
 	}
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
@@ -482,6 +516,11 @@ func (s *Shim) emit(b []byte, env envelope) bool {
 		}
 	}
 	line := out.Bytes()
+	if env.listening != nil {
+		if line = env.listening.take(msg.Method, line, isResponse && msg.Error == nil); line == nil || env.listening.isOver() {
+			return isResponse
+		}
+	}
 	if isResponse && s.Files != nil {
 		line = s.fileResponse(env, line)
 	}
@@ -498,6 +537,9 @@ func sameID(a, b json.RawMessage) bool {
 }
 
 func (s *Shim) fail(env envelope, isRequest bool, code, msg string, p *kelso.Problem) {
+	if env.listening.isOver() {
+		return // cancelled by the client, which expects no answer
+	}
 	if !isRequest {
 		s.logf("kelso mcp: %s (%s)", msg, code)
 		return

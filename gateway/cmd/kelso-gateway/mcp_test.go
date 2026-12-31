@@ -218,7 +218,7 @@ func TestKelsoMCPAgainstTheGateway(t *testing.T) {
 	cli(t, "tls", "bind", "--cert", cert)
 
 	ctx := t.Context()
-	f := serveFlags{dir: dir, listen: ln.Addr().String(), cert: cert, key: key}
+	f := serveFlags{dir: dir, listen: ln.Addr().String(), cert: cert, key: key, accessTTL: 3 * time.Second}
 	g, err := assemble(ctx, f, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -316,6 +316,44 @@ func TestKelsoMCPAgainstTheGateway(t *testing.T) {
 			}
 		})
 	}
+	// The gateway ends a listen stream with its access token. The client only learns that its tools may have changed.
+	t.Run("a stream outlives its token", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "mcp")
+		cmd.Env = []string{"KELSO_CONFIG_DIR=" + cfgDir, "KELSO_KEYSTORE=file", "HOME=" + t.TempDir(), "PATH=/usr/bin:/bin"}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(in, `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{`+mcpMeta+
+			`,"notifications":{"toolsListChanged":true}}}`+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		lines := bufio.NewScanner(stdout)
+		for _, want := range []string{"notifications/subscriptions/acknowledged", "notifications/tools/list_changed"} {
+			if !lines.Scan() {
+				t.Fatalf("ended before %s: %v", want, lines.Err())
+			}
+			if !strings.Contains(lines.Text(), `"method":"`+want+`"`) || !strings.Contains(lines.Text(), `"io.modelcontextprotocol/subscriptionId":1`) {
+				t.Fatalf("%s, want %s", lines.Text(), want)
+			}
+		}
+		_ = in.Close()
+		if lines.Scan() {
+			t.Errorf("also sent: %s", lines.Text())
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 const mcpMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
