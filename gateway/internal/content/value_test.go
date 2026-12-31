@@ -78,6 +78,10 @@ func TestStricter(t *testing.T) {
 	if got.Mode != "enforce" || len(got.Locks) != 1 || got.ID != "con_x" {
 		t.Errorf("stricter %+v", got)
 	}
+	hold, mark := screen.Connection{ID: "con_x"}, screen.Connection{ID: "con_x", Sensitive: screen.SensitiveMark}
+	if content.Stricter(hold, mark).Sensitive != "" || content.Stricter(mark, hold).Sensitive != "" || content.Stricter(mark, mark).Sensitive != screen.SensitiveMark {
+		t.Error("sensitive text that one of the two holds back is let through")
+	}
 }
 
 func FuzzValidID(f *testing.F) {

@@ -388,7 +388,7 @@ func (a *Admin) connectionByID(ctx context.Context, q *store.Queries, id string)
 // the token's connection constraints (an app's consent, a narrowed token) apply as in the catalog
 // (tokens.ConnectionAllowed). Callers of an app chain also check the live consent (consented).
 func visible(p core.Principal, c store.Connection) bool {
-	if !tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(c.ID), c.Label) {
+	if !tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(c.ID)) {
 		return false
 	}
 	if c.Scope != "personal" || slices.Contains(p.Roles, "admin") || slices.Contains(p.Roles, "owner") {
@@ -1308,8 +1308,7 @@ func (a *Admin) AdoptConnection(ctx context.Context, req gen.AdoptConnectionRequ
 // row's rename are one transaction (core.PolicyStore.RenameConnection runs the rename inside its own): the
 // connection never runs under a label its policy doesn't know, and a refusal (a rule's condition reads
 // connection.label) or a failure leaves both as they were. The old label is kept in former_labels, reserved to this
-// connection: token constraints and agent configs that name it stop matching, and no other connection inherits
-// them. The broker's record is not involved: labels are the gateway's.
+// connection: agent configs that name it stop matching, and no other connection inherits them. The broker's record is not involved: labels are the gateway's.
 func (a *Admin) RenameConnection(ctx context.Context, req gen.RenameConnectionRequestObject) (gen.RenameConnectionResponseObject, error) {
 	p, c, err := a.changeableConnection(ctx, req.Connection)
 	if err != nil {

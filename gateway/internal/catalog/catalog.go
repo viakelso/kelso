@@ -141,7 +141,7 @@ func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection
 	if conn.Ref.Scope == "personal" && (conn.Ref.Owner == "" || core.PrincipalID(conn.Ref.Owner) != p.Root()) {
 		return false, nil
 	}
-	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID, conn.Ref.Label) {
+	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID) {
 		return false, nil
 	}
 	if c.members != nil && core.BrowserRole(ctx) == "" { // who may open a browser goes by its profile, not by the provider

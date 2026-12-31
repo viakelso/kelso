@@ -40,10 +40,11 @@ stateDiagram-v2
   pending --> approved: quorum of valid approvals
   pending --> denied: any valid deny
   pending --> expired: expires_at (default 24 h)
-  pending --> cancelled: requester cancels / chain revoked / policy no longer asks
+  pending --> cancelled: requester cancels / chain revoked / policy no longer asks / access stopped or ceiling lowered
   approved --> executing: re-decision passes
   approved --> failed: re-decision refuses (policy changed, token revoked, broker refused)
   approved --> expired: not executed before expires_at
+  approved --> cancelled: access stopped or ceiling lowered
   executing --> executed: broker OK
   executing --> failed: broker refused / upstream error (definite)
   executing --> unknown: timeout or crash after send (at_most_once ops)
@@ -105,10 +106,13 @@ Rules:
 | A **reviewer-level agent** | approvals whose spec has `reviewers: true` | floor ops; approvals requested by its own chain (defined below); approvals already decided |
 | The **judge** | only `ask_judge` outcomes, before they become approvals | anything that became `ask` |
 
+Today no agent decides: the reviewer level isn't built. What is said here about reviewers is the design for it.
+
 "Own chain" means: the requester's chain shares any principal with the decider's chain, other than the workspace
 root user, and the decider is not that root user deciding with a passkey. A user can approve their agents' requests
 with their passkey. Their agents can't approve each other unless a rule enables reviewers, and a reviewer can never
-approve something in its own lineage.
+approve something in its own lineage: among agents, one that it made or whose key it set counts as itself, and so do the
+agent that made it and that one's other agents ([the rule](30-agent-permissions.md#what-never-relaxes-changes-to-kelso)).
 
 **An app's request** ([ADR-0031](../adr/0031-registered-app-clients.md)): a registered app's own token names the
 user as its subject and the app beside it, so its calls have the user as the chain's leaf. Such a request is the
@@ -163,7 +167,8 @@ One user, the default for personal installs:
   time; an optional follow-up when nothing waits any more. The message says how many requests wait and links to the
   approvals page; at the opt-in `names` level, also who asked and the action categories. It never carries a preview,
   an argument, a summary or any text a service supplied, and never a decision token: approving stays on the approval
-  page, with a passkey. Settings: the Account screen and `kelso notify`.
+  page, with a passkey. Settings: the Account screen and `kelso notify`. The same channel says when an access of the
+  person ends soon ([05](05-identity-and-tokens.md#the-clock)).
 - On a phone, the web inbox works as an installable PWA, reachable on the user's own network. Another channel, such as
   mobile push, can be added behind the `Notifier` interface ([15](15-open-vs-cloud.md#the-open-interfaces)).
 
@@ -294,7 +299,7 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   approver's own profile. On approval, the value is returned to that session once. The session stays tainted. Only
   the decision to withhold is lifted: the value is screened as any read is (secrets, codes and sign-in links stay
   removed, a lock still drops), the approver sees what the agent will get, and the agent gets it inside untrusted
-  delimiters. Only a person decides a release, alone (never a reviewer agent, never in a batch), and the gateway
+  delimiters. Today only a person decides a release, alone (no reviewer agent, never in a batch), and the gateway
   runs it, so the statement names no broker. The value is screened again in its reading context: what of the output
   screening it depends on (the path to it, its item, the scope and author fields), under the original op, path,
   scope and authors, so a rule scoped to any of them still applies; lifting removes the withhold rules and adds no

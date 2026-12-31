@@ -53,9 +53,7 @@ func TestARefusedBrokerIsNamedOncePerReason(t *testing.T) {
 		s := w.client(b.tlsCert()).Connect(w.ctx)
 		defer func() { _ = s.CloseRequest(); _ = s.CloseResponse() }()
 		h.BrokerId = string(b.id)
-		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}); err != nil {
-			t.Fatal(err)
-		}
+		sayHello(t, s, h)
 		if _, err := receive(t, s, "the refusal"); err == nil {
 			t.Fatal("not refused")
 		}
@@ -135,10 +133,8 @@ func TestALateRefusalOfAnOldAttemptDoesntCount(t *testing.T) {
 	r.report("con_a", "x")
 	reported(t, sink.reported)
 
-	if err := old.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), ProtocolVersions: []uint32{1}}}}); err != nil {
-		t.Fatal(err)
-	}
+	sayHello(t, old, &brokerv1.Hello{
+		BrokerId: string(b.id), ProtocolVersions: []uint32{1}})
 	if _, err := receive(t, old, "the refusal"); err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Fatalf("%v, want a refusal", err)
 	}

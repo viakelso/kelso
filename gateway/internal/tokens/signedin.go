@@ -3,6 +3,7 @@ package tokens
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -25,7 +26,7 @@ import (
 // A user can also give an agent a login from the web admin, as `kelso agent token` does from the CLI: the page
 // generates the agent's key, registers the agent under the user with its thumbprint, and asks for a login with a
 // passkey step-up. The gateway mints a refreshable family per resource bound to that key, rooted at the user (chain
-// user → agent), within the user's roles and never with an admin or deciding scope.
+// user → agent), within the user's roles and today without admin or deciding scopes.
 
 var _ core.DeviceAdmin = (*Service)(nil)
 
@@ -138,9 +139,40 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			summarise(&v, live, ends, stopped)
 			out = append(out, v)
 		}
-		return nil
+		return nameConnections(ctx, q, p.Workspace, user, out)
 	})
 	return out, asKelso(err)
+}
+
+// nameConnections fills the present labels of the connections of list that user can use. One they can't use any more
+// stays without a label.
+func nameConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user string, list []core.SignedInDevice) error {
+	var all []string
+	for _, v := range list {
+		all = append(all, v.Connections...)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	rows, err := q.ListUsableConnections(ctx, string(wsp), all, user)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	label := map[string]string{}
+	for _, r := range rows {
+		label[r.ID] = r.Label
+	}
+	for i := range list {
+		for _, id := range list[i].Connections {
+			if l, ok := label[id]; ok {
+				if list[i].ConnectionLabels == nil {
+					list[i].ConnectionLabels = map[string]string{}
+				}
+				list[i].ConnectionLabels[id] = l
+			}
+		}
+	}
+	return nil
 }
 
 // appNames are the names of the apps that registered agents, by id.
@@ -187,7 +219,9 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			unrestricted = true
 		}
 		for _, c := range cs.Connections {
-			conns[c] = true
+			if c != emptyMark {
+				conns[c] = true
+			}
 		}
 		if never = never || exp.IsZero(); never {
 			v.ExpiresAt = nil
@@ -200,7 +234,7 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 	}
 	v.Scopes = slices.Sorted(maps.Keys(scopes))
 	if !unrestricted {
-		v.Connections = slices.Sorted(maps.Keys(conns))
+		v.Connections = append([]string{}, slices.Sorted(maps.Keys(conns))...)
 	}
 	v.Families = len(fams)
 	if end, ok := ends[string(v.ID)]; ok {
@@ -390,6 +424,21 @@ func (s *Service) retireSignedOut(ctx context.Context, q *store.Queries, wsp cor
 // lapsedReason is the revocation reason the sweep records for a device it signs out.
 const lapsedReason = "signed out: no live sign-in"
 
+// recordAlive stores that kelso runs, and allows for a pause that no start noticed, as when the machine slept.
+func (s *Service) recordAlive(ctx context.Context, wsp core.WorkspaceID) error {
+	var n int64
+	if err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		n, err = allowForPause(ctx, q, wsp)
+		return err
+	}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if n > 0 {
+		s.log.InfoContext(ctx, "kelso was off for more than a day; that doesn't count as time without use", "workspace", string(wsp), "accesses", n)
+	}
+	return nil
+}
+
 // endAccesses revokes the accesses whose end has passed (05 The clock), each with all that hangs on it and the reason. A
 // request is refused from the end on, before this comes by.
 func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
@@ -428,6 +477,9 @@ func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
 // The candidates are read without locks; each is then checked again, and signed out, in a transaction of its own on
 // locked rows (sweepDevice), so a refresh that renewed a family as the sweep read it keeps the device.
 func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	if err := s.recordAlive(ctx, wsp); err != nil {
+		return 0, err
+	}
 	if err := s.endAccesses(ctx, wsp); err != nil {
 		return 0, err
 	}
@@ -511,17 +563,6 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 	if len(resources) == 0 {
 		resources = map[string]bool{"api": true, "mcp": true}
 	}
-	if req.Connections != nil {
-		if len(req.Connections) == 0 || len(req.Connections) > maxConstraintItems {
-			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "connections")
-		}
-		for _, c := range req.Connections {
-			if !connectionLabel(c) {
-				return core.AgentLogin{}, kelso.New(problem.InvalidInput, "connections")
-			}
-		}
-		req.Connections = slices.Compact(slices.Sorted(slices.Values(req.Connections)))
-	}
 	if req.Scopes != nil {
 		if _, ok := parseScope(strings.Join(req.Scopes, " ")); !ok || len(req.Scopes) == 0 {
 			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "scopes")
@@ -556,6 +597,13 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		}
 		if resources["mcp"] && len(intersectScopes(scopes, core.MCPScopes)) == 0 {
 			return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
+		}
+		if req.Connections, err = connectionIDs(ctx, q, p.Workspace, core.UserID(p.ID), nil, req.Connections); err != nil {
+			var ce connectionsError
+			if errors.As(err, &ce) {
+				return kelso.New(problem.InvalidInput, ce.Error())
+			}
+			return err
 		}
 		cons := constraintSet{Connections: req.Connections}
 		at, err := q.DatabaseClock(ctx, string(p.Workspace))
@@ -629,18 +677,4 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 	}
 	// No access token is returned: the agent refreshes with its own key.
 	return out, nil
-}
-
-// connectionLabel is the connection label rule (a-z, 0-9 and '-', at most 63, starting with a letter or digit).
-func connectionLabel(s string) bool {
-	if s == "" || len(s) > 63 || s[0] == '-' {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-			return false
-		}
-	}
-	return true
 }

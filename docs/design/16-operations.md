@@ -187,6 +187,10 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Backup and restore
 
+**After a restore, look through the devices, agents and apps, and sign out or revoke again what was withdrawn since the
+backup.** The restored database has forgotten it, and the time since the backup [doesn't count as time without
+use](05-identity-and-tokens.md#the-clock).
+
 Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
 because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
 store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
@@ -512,7 +516,7 @@ expires meanwhile, and what brings it back:
 | The gateway's identity binding | 7 days | signed again before the gateway serves |
 | The gateway's own TLS certificate | your certificate's life; 397 days for one the installer made | nothing renews it while kelso is off. Renew yours, or run the installer again ([deploy/README.md](../../deploy/README.md)). A broker that joined with `--binding-only` connects also with an expired one, browsers don't |
 | The workspace's broker CA | 10 years | every broker joins again, stopped; no command replaces the CA yet |
-| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | sign in or connect again; passkeys don't expire |
+| Accesses to kelso: sign-ins in the browser and the CLI, connected apps, agents' own logins | hours to [30 days without use](../adr/0066-every-access-has-a-life-of-its-own.md), if nothing else was chosen | the time in which kelso was off [doesn't count as time without use](05-identity-and-tokens.md#the-clock), if it was more than a day. After an end that was chosen, or the greatest age: sign in or connect again; passkeys don't expire |
 | Open approvals, proposed change sets, invitations and join tokens | minutes to 7 days | make them again |
 | Watches | a day without their broker | the gateway sets them up again when the broker is back |
 | A sign-in at a service | as the service says; some end one that isn't used for months | the connection asks for a new sign-in |
@@ -631,6 +635,9 @@ of keys, the index of memberships, and the removal of whatever has ended.
   workspace gets no other round of it until it returns or the gateway is restarted. It is logged as
   `background work doesn't stop` and counts as failing. Each failure is logged as `background work failed` with the
   job, the workspace and the number of failures in a row, and its end as `background work runs again`.
+- **A managed workspace** ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) is stopped, suspended or given another
+  ceiling outside itself, by the host or the product. Each gateway asks every 15 s, with one query for all of them, which
+  were changed so, and takes that as something that happened there.
 - **Several gateways on one database** each run the jobs. A job takes a lock of the database for what it changes, so
   nothing is done twice; for the audit log that is the lock on the log's head row. Most jobs change a row only from the
   state they read, a notification takes a lease of its user, a kept item is claimed before it is renewed, and a source is
@@ -662,6 +669,8 @@ of keys, the index of memberships, and the removal of whatever has ended.
   on is logged as `background work failed` with the workspace, and doesn't hold up the others. If a recorded call holds it
   back, the message names the oldest one and the gateway that runs it. A call whose gateway is gone is ended by another one;
   one that hangs in a gateway that lives on ends when that gateway is restarted.
+- **Accounts nobody can reach** are removed by a job of the home workspace after 30 days in which a gateway ran
+  ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

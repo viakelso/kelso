@@ -509,6 +509,39 @@ func (q *Queries) TeamLockUser(ctx context.Context, workspaceID string, iD strin
 	return items, nil
 }
 
+const teamMembershipEnds = `-- name: TeamMembershipEnds :many
+SELECT account_id::text AS account_id, bool_or(status <> 'left' OR left_at IS NULL)::bool AS still,
+  coalesce(max(left_at), max(created_at))::timestamptz AS ended_at
+FROM users WHERE workspace_id = $1 AND account_id = ANY($2::text[]) GROUP BY account_id
+`
+
+type TeamMembershipEndsRow struct {
+	AccountID string
+	Still     bool
+	EndedAt   time.Time
+}
+
+// When the last membership of each of the accounts here ended. still: one hasn't (a disabled member's), or its end isn't known.
+func (q *Queries) TeamMembershipEnds(ctx context.Context, workspaceID string, accountIds []string) ([]TeamMembershipEndsRow, error) {
+	rows, err := q.db.Query(ctx, teamMembershipEnds, workspaceID, accountIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TeamMembershipEndsRow{}
+	for rows.Next() {
+		var i TeamMembershipEndsRow
+		if err := rows.Scan(&i.AccountID, &i.Still, &i.EndedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teamPutOwnerOffer = `-- name: TeamPutOwnerOffer :exec
 INSERT INTO owner_offers (workspace_id, user_id, offered_by, expires_at, created_at)
 VALUES ($1, $2, $3, $4, $5)

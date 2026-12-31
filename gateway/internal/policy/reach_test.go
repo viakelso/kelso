@@ -89,13 +89,13 @@ func TestReachIsStoredOnlyWhenSet(t *testing.T) {
 		b, _ := json.Marshal(d.Permissions)
 		return string(b)
 	}
-	if a, b := stored(""), stored(", marked: own_choice, tool_definitions: pinned, unknown: deny"); a != b || strings.Contains(a, "marked") {
+	if a, b := stored(""), stored(", marked: own_choice, tool_definitions: pinned, unknown: deny, sensitive: hold"); a != b || strings.Contains(a, "marked") || strings.Contains(a, "sensitive") {
 		t.Errorf("%s\n%s", a, b)
 	}
 	if s := stored(", marked: follow, services: { gh: { marked: own_choice, tool_definitions: pinned } }"); !strings.Contains(s, `"own_choice"`) || !strings.Contains(s, `"pinned"`) {
 		t.Error(s)
 	}
-	for _, bad := range []string{"marked: maybe", "tool_definitions: all", "services: { gh: { marked: allow } }", "services: { gh: { tool_definitions: 1.0 } }"} {
+	for _, bad := range []string{"marked: maybe", "tool_definitions: all", "sensitive: pass", "services: { gh: { sensitive: drop } }", "services: { gh: { marked: allow } }", "services: { gh: { tool_definitions: 1.0 } }"} {
 		if _, _, err := parse([]byte("version: 1\nconnections: { gh: {} }\npermissions: { shortcut: full-access, " + bad + " }\n")); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
@@ -116,6 +116,8 @@ func TestReachIsALoosening(t *testing.T) {
 		{"marked of one", doc("", ""), doc("", "marked: follow"), "permissions for github-org: actions that reach further", true},
 		{"tools", doc("", ""), doc("tool_definitions: any,", ""), "permissions.tool_definitions lets", false},
 		{"tools of one", doc("", ""), doc("", "tool_definitions: any"), "permissions for github-org: tools run", false},
+		{"sensitive", doc("", ""), doc("sensitive: mark,", ""), "permissions.sensitive lets", false},
+		{"sensitive of one", doc("", ""), doc("", "sensitive: mark"), "permissions for github-org: the setting for sensitive text lets", false},
 		{"unknown", doc("unknown: reads_ask,", ""), doc("unknown: allow,", ""), "permissions.unknown is looser", false},
 		{"unknown of one", doc("", ""), doc("", "unknown: allow"), "unknown requests are looser", false},
 	} {
@@ -414,7 +416,7 @@ func TestReachIsKeptAgain(t *testing.T) {
 	doc := func(v string) *Document {
 		return mustDoc(t, "connections: { mine: {}, team: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow"+v+" }\n")
 	}
-	for name, loose := range map[string]string{keptMarked: ", marked: follow", keptTools: ", tool_definitions: any"} {
+	for name, loose := range map[string]string{keptMarked: ", marked: follow", keptTools: ", tool_definitions: any", keptHold: ", sensitive: mark"} {
 		con, e := withKept(doc(""), doc(loose), mine(nil), nil)
 		if len(e.keep) != 1 {
 			t.Fatalf("%s: %+v", name, e.keep)
@@ -432,7 +434,7 @@ func TestReachIsKeptAgain(t *testing.T) {
 // Full access is written out as values, for the workspace and one connection: whatever is set beside it stays, any other
 // shortcut sets the defaults, and settings that allow all four without the values (older versions) aren't widened.
 func TestFullAccessWritesOutItsReach(t *testing.T) {
-	full, strict := core.PermissionReach{Marked: "follow", Unknown: "allow", ToolDefinitions: "any"}, core.PermissionReach{Marked: "own_choice", Unknown: "deny", ToolDefinitions: "pinned"}
+	full, strict := core.PermissionReach{Marked: "follow", Unknown: "allow", ToolDefinitions: "any", Sensitive: "mark"}, core.PermissionReach{Marked: "own_choice", Unknown: "deny", ToolDefinitions: "pinned", Sensitive: "hold"}
 	search := desc(op("github.search.issues", "read", 1), func(d *core.Descriptor) { d.Op.Explicit = true })
 	for _, c := range []struct {
 		name, src string
@@ -443,8 +445,8 @@ func TestFullAccessWritesOutItsReach(t *testing.T) {
 		{"one connection", "connections: { github-org: {} }\npermissions: { shortcut: trusted-writes, services: { github-org: { shortcut: full-access } } }", strict, full, core.OutcomeAllow},
 		{"a connection as it is added", "connections: { github-org: { shortcut: full-access } }", strict, full, core.OutcomeAllow},
 		{"another shortcut under full access", "connections: { github-org: { shortcut: trusted-writes } }\npermissions: { shortcut: full-access }", full, strict, core.OutcomeDeny},
-		{"a value set beside it", "connections: { github-org: {} }\npermissions: { shortcut: full-access, marked: own_choice, unknown: reads }", core.PermissionReach{Marked: "own_choice", Unknown: "reads", ToolDefinitions: "any"},
-			core.PermissionReach{Marked: "own_choice", Unknown: "reads", ToolDefinitions: "any"}, core.OutcomeDeny},
+		{"a value set beside it", "connections: { github-org: {} }\npermissions: { shortcut: full-access, marked: own_choice, unknown: reads }", core.PermissionReach{Marked: "own_choice", Unknown: "reads", ToolDefinitions: "any", Sensitive: "mark"},
+			core.PermissionReach{Marked: "own_choice", Unknown: "reads", ToolDefinitions: "any", Sensitive: "mark"}, core.OutcomeDeny},
 		{"the four from before", "connections: { github-org: {} }\npermissions: { read: allow, write: allow, outward: allow, high_risk: allow }", strict, strict, core.OutcomeDeny},
 	} {
 		p := mustPolicy(t, "version: 1\n"+c.src+"\n")
@@ -461,33 +463,33 @@ func TestFullAccessWritesOutItsReach(t *testing.T) {
 // An owner's entry holds the shortcut's word, so the word alone means what it did before there were the three values, and
 // the values stand beside it. An admin's setting for the connection caps them like the four.
 func TestPersonalEntryReach(t *testing.T) {
-	const all = `"marked": "follow", "unknown": "allow", "tool_definitions": "any"`
+	const all = `"marked": "follow", "unknown": "allow", "tool_definitions": "any", "sensitive": "mark"`
 	for _, c := range []struct{ name, ws, entry, want string }{
-		{"the word alone", "", `{"shortcut": "full-access"}`, "own_choice deny pinned"},
-		{"with the values", "", `{"shortcut": "full-access", ` + all + `}`, "follow allow any"},
-		{"left out, the workspace's", "marked: follow, unknown: reads,", `{"shortcut": "full-access"}`, "follow reads pinned"},
-		{"stricter than the workspace", "marked: follow, unknown: allow, tool_definitions: any,",
-			`{"shortcut": "trusted-writes", "marked": "own_choice", "unknown": "deny", "tool_definitions": "pinned"}`, "own_choice deny pinned"},
-		{"capped by the admin's for it", "services: { mine: { marked: own_choice, unknown: reads, tool_definitions: pinned } },",
-			`{"shortcut": "full-access", ` + all + `}`, "own_choice reads pinned"},
-		{"stricter than the admin's for it", "services: { mine: { marked: follow, unknown: allow, tool_definitions: any } },",
-			`{"shortcut": "full-access", "unknown": "reads"}`, "follow reads any"},
+		{"the word alone", "", `{"shortcut": "full-access"}`, "own_choice deny pinned hold"},
+		{"with the values", "", `{"shortcut": "full-access", ` + all + `}`, "follow allow any mark"},
+		{"left out, the workspace's", "marked: follow, unknown: reads,", `{"shortcut": "full-access"}`, "follow reads pinned hold"},
+		{"stricter than the workspace", "marked: follow, unknown: allow, tool_definitions: any, sensitive: mark,",
+			`{"shortcut": "trusted-writes", "marked": "own_choice", "unknown": "deny", "tool_definitions": "pinned", "sensitive": "hold"}`, "own_choice deny pinned hold"},
+		{"capped by the admin's for it", "services: { mine: { marked: own_choice, unknown: reads, tool_definitions: pinned, sensitive: hold } },",
+			`{"shortcut": "full-access", ` + all + `}`, "own_choice reads pinned hold"},
+		{"stricter than the admin's for it", "services: { mine: { marked: follow, unknown: allow, tool_definitions: any, sensitive: mark } },",
+			`{"shortcut": "full-access", "unknown": "reads"}`, "follow reads any mark"},
 	} {
 		doc := mustDoc(t, "connections: { mine: {} }\npermissions: { "+c.ws+" read: allow, write: allow, outward: allow, high_risk: allow }\n")
 		e := mustEntry(t, c.entry)
 		r := mergePersonal(doc, []PersonalConnection{mine(e)}).Permissions.reach("mine")
-		if got := r.Marked + " " + r.Unknown + " " + r.ToolDefinitions; got != c.want {
+		if got := r.Marked + " " + r.Unknown + " " + r.ToolDefinitions + " " + r.Sensitive; got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 		b, err := e.Canonical()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if again := mustEntry(t, string(b)); again.Marked != e.Marked || again.Unknown != e.Unknown || again.ToolDefinitions != e.ToolDefinitions {
+		if again := mustEntry(t, string(b)); again.Marked != e.Marked || again.Unknown != e.Unknown || again.ToolDefinitions != e.ToolDefinitions || again.Sensitive != e.Sensitive {
 			t.Errorf("%s: stored as %s", c.name, b)
 		}
 	}
-	for _, bad := range []string{`{"marked": "follow"}`, `{"rules": [], "unknown": "allow"}`, `{"shortcut": "full-access", "tool_definitions": "all"}`,
+	for _, bad := range []string{`{"marked": "follow"}`, `{"rules": [], "unknown": "allow"}`, `{"shortcut": "full-access", "tool_definitions": "all"}`, `{"shortcut": "full-access", "sensitive": "no"}`, `{"sensitive": "mark"}`,
 		`{"shortcut": "full-access", "unknown": "yes"}`} {
 		if _, err := ParsePersonalEntry([]byte(bad)); err == nil {
 			t.Errorf("%s accepted", bad)

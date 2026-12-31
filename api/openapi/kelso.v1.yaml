@@ -863,6 +863,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccessEnd" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/me/accesses/{holder}/end_seen:
+    post:
+      tags: [auth]
+      operationId: seeEndedAccess
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+      description: |
+        Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+        access.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the home page of the web admin; the CLI says each end once)
+      parameters:
+        - $ref: "#/components/parameters/HolderPath"
+      responses:
+        "204": { description: Seen. }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/me/accesses/{holder}/until_ended:
     put:
       tags: [auth]
@@ -1278,8 +1295,12 @@ paths:
               properties:
                 connections:
                   type: array
-                  maxItems: 100
-                  description: Connection labels the agent may use. Absent - every connection the user can use.
+                  minItems: 1
+                  maxItems: 64
+                  description: >-
+                    The connections the agent may use, at least one and at most 64, by id or label. Each has to be one
+                    the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every
+                    connection the user can use.
                   items: { type: string, maxLength: 63 }
                 ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
                 until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
@@ -2306,7 +2327,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Change what agents may do"
-        fields: [shortcut, read, write, outward, high_risk, high_risk_touch, confirm_by, steering, send_as_you, unknown, marked, tool_definitions, services]
+        fields: [shortcut, read, write, outward, high_risk, high_risk_touch, confirm_by, steering, send_as_you, unknown, marked, tool_definitions, sensitive, services]
       x-kelso-cli: kelso permissions set
       parameters:
         - $ref: "#/components/parameters/IfMatch"
@@ -2844,7 +2865,8 @@ paths:
         Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every
         rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher
         already names the new label, refuses the rename. The old
-        label stays reserved to this connection; token constraints and agent configs naming it stop matching.
+        label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds
+        ids and goes on.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Rename connection {connection}"
@@ -4656,7 +4678,8 @@ paths:
         complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
         committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
         within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-        taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+        taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+        with a sign-in code, link or key that kelso recognised and the connection lets through); a client
         that writes the file says so to its user, since the bytes carry no delimiters.
       x-kelso-stability: beta
       x-kelso-cli: kelso files fetch
@@ -4672,7 +4695,7 @@ paths:
             Cache-Control: { schema: { type: string, enum: [no-store] } }
             Kelso-Transformed: { schema: { type: boolean } }
             Kelso-Untrusted:
-              schema: { type: string, enum: [injection, unscreened] }
+              schema: { type: string, enum: [injection, unscreened, sensitive] }
               description: Why the content is untrusted beyond the session's taint; absent when nothing more is known.
             Kelso-File-Size: { schema: { type: integer, minimum: 0 }, description: The exact size in bytes, when known. }
             Trailer: { schema: { type: string, enum: [Repr-Digest] } }
@@ -5549,7 +5572,7 @@ paths:
       x-kelso-cli: kelso connections policy set
       x-kelso-step-up:
         summary: "Change your permissions for {connection}"
-        fields: [shortcut, marked, unknown, tool_definitions, rules]
+        fields: [shortcut, marked, unknown, tool_definitions, sensitive, rules]
       parameters:
         - $ref: "#/components/parameters/ConnectionPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -6430,6 +6453,7 @@ components:
         - client_decision_invalid
         - client_approval_refused
         - assertion_invalid
+        - keys_differ
         - app_stopped
         - workspace_creating
         - workspace_suspended
@@ -6731,7 +6755,7 @@ components:
         client_assertion: { type: string }
         client_assertion_type: { type: string }
         assertion: { type: string, maxLength: 8192, description: "The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet." }
-        kelso_constraints: { type: string, description: JSON constraints (connections, ops, ttl). }
+        kelso_constraints: { type: string, description: "JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused." }
         kelso_session:
           type: string
           description: >-
@@ -7006,6 +7030,13 @@ components:
             person themselves (a web session or one of their devices), never for an agent or an app. Absent when there
             is none.
           items: { $ref: "#/components/schemas/EndingAccess" }
+        ended:
+          type: array
+          description: >-
+            The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest
+            first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the
+            holder has a newer access. Absent when there is none.
+          items: { $ref: "#/components/schemas/EndedAccess" }
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -7127,7 +7158,7 @@ components:
       properties:
         agent: { $ref: "#/components/schemas/Agent" }
         scopes: { type: array, items: { type: string } }
-        connections: { type: array, items: { type: string }, description: Absent - every connection the user can use. }
+        connections: { type: array, items: { type: string }, description: Connection ids. Absent - every connection the user can use. }
         session: { type: string, description: The work session the families share. }
         expires_at:
           description: The chosen end; absent when none was.
@@ -7148,6 +7179,17 @@ components:
         holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
         name: { type: string, description: Its name. Display-escaped. }
         access: { $ref: "#/components/schemas/AccessEnd" }
+    EndedAccess:
+      type: object
+      required: [holder, name, ended_at, reason]
+      properties:
+        holder: { type: string, description: "Who held it - a device (dev_), an agent (agt_) or an app (app_)." }
+        name: { type: string, description: Its name. Display-escaped. }
+        ended_at: { $ref: "#/components/schemas/Time" }
+        reason:
+          type: string
+          enum: [authorization_inactive, authorization_expired]
+          description: It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.
@@ -7178,7 +7220,11 @@ components:
         connections:
           type: array
           items: { type: string }
-          description: The connections its families are limited to; absent when one of them is not limited.
+          description: The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none.
+        connection_labels:
+          type: object
+          additionalProperties: { type: string }
+          description: The present labels of these connections, by id. One the user can no longer use is missing.
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
         without_agent_at:
@@ -8807,8 +8853,9 @@ components:
       description: >-
         A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the
         one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm),
-        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown
-        and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+        full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown,
+        tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults
+        for the others.
     Steering:
       type: string
       enum: [off, ask]
@@ -8865,6 +8912,9 @@ components:
         tool_definitions:
           $ref: "#/components/schemas/ToolDefinitions"
           description: The connection's own setting for tool definitions; left out, the workspace's.
+        sensitive:
+          $ref: "#/components/schemas/SensitiveText"
+          description: The connection's own setting for sensitive text; left out, the workspace's.
         patterns:
           type: array
           maxItems: 200
@@ -8905,6 +8955,14 @@ components:
         The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool
         only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server
         lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+    SensitiveText:
+      type: string
+      enum: [hold, mark]
+      description: >-
+        Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10
+        Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening,
+        and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own
+        tokens and stored credentials are taken out under either. Setting mark is a loosening.
     RequestPattern:
       type: object
       additionalProperties: false
@@ -8949,7 +9007,7 @@ components:
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
     WorkspacePermissions:
       type: object
-      required: [shortcut, read, write, outward, high_risk, marked, unknown, tool_definitions]
+      required: [shortcut, read, write, outward, high_risk, marked, unknown, tool_definitions, sensitive]
       description: >-
         The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
         may still ask for more or refuse.
@@ -8962,16 +9020,18 @@ components:
         marked: { $ref: "#/components/schemas/MarkedActions" }
         unknown: { $ref: "#/components/schemas/UnknownRequests" }
         tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
+        sensitive: { $ref: "#/components/schemas/SensitiveText" }
         confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
     PermissionReach:
       type: object
       readOnly: true
-      required: [marked, unknown, tool_definitions]
+      required: [marked, unknown, tool_definitions, sensitive]
       description: How far an allowed category reaches (design 30 How far allow reaches).
       properties:
         marked: { $ref: "#/components/schemas/MarkedActions" }
         unknown: { $ref: "#/components/schemas/UnknownRequests" }
         tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
+        sensitive: { $ref: "#/components/schemas/SensitiveText" }
     PermissionSettings:
       type: object
       additionalProperties: false
@@ -9006,6 +9066,9 @@ components:
         tool_definitions:
           $ref: "#/components/schemas/ToolDefinitions"
           description: Tool definitions, for every connection without its own setting (pinned when left out).
+        sensitive:
+          $ref: "#/components/schemas/SensitiveText"
+          description: Sensitive text, for every connection without its own setting (hold when left out).
         services:
           type: object
           description: Per connection label.
@@ -9020,7 +9083,7 @@ components:
         reason: { type: string }
     PermissionsView:
       type: object
-      required: [version, settings, shortcut, steering, send_as_you, marked, unknown, tool_definitions, services, rules]
+      required: [version, settings, shortcut, steering, send_as_you, marked, unknown, tool_definitions, sensitive, services, rules]
       properties:
         version: { type: integer, description: "The active policy version; 0 before the first one, with the defaults." }
         settings: { $ref: "#/components/schemas/PermissionSettings" }
@@ -9032,6 +9095,7 @@ components:
         marked: { $ref: "#/components/schemas/MarkedActions" }
         unknown: { $ref: "#/components/schemas/UnknownRequests" }
         tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
+        sensitive: { $ref: "#/components/schemas/SensitiveText" }
         services:
           type: array
           items: { $ref: "#/components/schemas/PermissionService" }
@@ -9050,7 +9114,7 @@ components:
             PUT made, until their owner follows the workspace again (followWorkspacePolicy).
     PermissionService:
       type: object
-      required: [connection, own, shortcut, steering, send_as_you, marked, unknown, tool_definitions, permissions, confirm_by, overrides]
+      required: [connection, own, shortcut, steering, send_as_you, marked, unknown, tool_definitions, sensitive, sensitive_held_by_rule, permissions, confirm_by, overrides]
       properties:
         connection: { type: string, description: The connection's label. }
         connection_id: { type: string }
@@ -9072,6 +9136,13 @@ components:
         tool_definitions:
           $ref: "#/components/schemas/ToolDefinitions"
           description: The connection's setting for tool definitions, its own value or the workspace's.
+        sensitive:
+          $ref: "#/components/schemas/SensitiveText"
+          description: The connection's setting for sensitive text, its own value or the workspace's.
+        sensitive_held_by_rule:
+          type: boolean
+          description: >-
+            Sensitive is mark, and a lock or a data rule of the policy still holds some of that text back here.
         permissions:
           type: object
           description: The resolved permission per category.
@@ -10871,12 +10942,17 @@ components:
         shortcut:
           $ref: "#/components/schemas/Shortcut"
           description: >-
-            Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go
-            with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is
-            follow, allow and any.
+            Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they
+            reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full
+            access is follow, allow, any and mark.
         marked: { $ref: "#/components/schemas/MarkedActions" }
         unknown: { $ref: "#/components/schemas/UnknownRequests" }
         tool_definitions: { $ref: "#/components/schemas/ToolDefinitions" }
+        sensitive: { $ref: "#/components/schemas/SensitiveText" }
+        sensitive_held_by_rule:
+          type: boolean
+          readOnly: true
+          description: Sensitive text is let through, and a lock or a data rule of the workspace's policy still holds some of it back.
         rules:
           type: array
           items: { $ref: "#/components/schemas/JSONObject" }

@@ -385,6 +385,21 @@ type EndingAccess struct {
 	End    AccessEnd
 }
 
+// NearEnd is an end that a person is told of through their own channel, once.
+type NearEnd struct {
+	EndingAccess
+	Family FamilyID
+	Told   bool // of this end
+}
+
+// EndedAccess is an access that ended by itself.
+type EndedAccess struct {
+	Holder string
+	Name   string
+	At     time.Time
+	Reason problem.Code // authorization_inactive or authorization_expired
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Signed-in devices and agents (22 Screens: Account; /v1/me/devices, /v1/agents/{agent}/login)
 // ---------------------------------------------------------------------------------------------------------------
@@ -405,6 +420,11 @@ type DeviceAdmin interface {
 	EndingSoon(ctx context.Context, p Principal) ([]EndingAccess, error)
 	// StateWithoutAgent states of a device of the user that no AI agent or model is behind it, or takes that back.
 	StateWithoutAgent(ctx context.Context, p Principal, device PrincipalID, stated bool) error
+	// Ended lists the accesses of the person p that ended by themselves and that they haven't seen as ended, the latest first.
+	// An agent or an app gets none.
+	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)
+	// EndSeen says that the user has seen that the accesses of a holder ended.
+	EndSeen(ctx context.Context, p Principal, holder string) error
 	// CreateAgentLogin mints login families for an agent the user registered from the web session.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
 }
@@ -431,22 +451,23 @@ type AccessEnd struct {
 
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {
-	ID          PrincipalID
-	Kind        string // "device" | "agent"
-	Name        string
-	Parent      PrincipalID // agents
-	AppName     string      // agents: the app that registered it, "" if none did
-	ClientID    string
-	ClientName  string
-	CreatedAt   time.Time
-	LastUsedAt  *time.Time
-	LastAddress string
-	Level       Level
-	Scopes      []string
-	Connections []string // nil: not limited
-	ExpiresAt   *time.Time
-	Families    int
-	Access      *AccessEnd // nil: it holds none of its own, but was lent one
+	ID               PrincipalID
+	Kind             string // "device" | "agent"
+	Name             string
+	Parent           PrincipalID // agents
+	AppName          string      // agents: the app that registered it, "" if none did
+	ClientID         string
+	ClientName       string
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	LastAddress      string
+	Level            Level
+	Scopes           []string
+	Connections      []string          // ids; nil: not limited, empty: it reaches none
+	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
+	ExpiresAt        *time.Time
+	Families         int
+	Access           *AccessEnd // nil: it holds none of its own, but was lent one
 	// WithoutAgentAt is when the user stated of a device that no AI agent is behind it; nil: not stated.
 	WithoutAgentAt *time.Time
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
@@ -455,7 +476,7 @@ type SignedInDevice struct {
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string      // nil: every connection the user can use
+	Connections []string      // ids or labels; nil: every connection the user can use
 	TTL         time.Duration // 0: no chosen end
 	UntilEnded  bool          // as KeepUntilEnded
 	Scopes      []string      // nil: the default agent scopes within the user's roles

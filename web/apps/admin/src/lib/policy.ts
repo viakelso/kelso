@@ -159,12 +159,12 @@ export function docLocks(doc: Schemas["JSONObject"] | undefined): DocLock[] {
   }));
 }
 
-/** lockText is a lock in one line: "sign-in links, sign-in mail and one-time codes never reach agents (mailbox: every mailbox)". */
+/** lockText is a lock in one line: "sign-in links, sign-in mail and one-time codes that kelso recognises are held back (mailbox: every mailbox)". */
 export function lockText(l: DocLock): string {
   const words = l.neverPass.map((c) => neverPassText[c] ?? c);
   const what = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : (words[0] ?? "nothing");
   const scope = Object.entries(l.scope).map(([k, v]) => `${k}: ${v === "*" ? `every ${k}` : v}`);
-  return `${what} never reach agents${scope.length ? ` (${scope.join(", ")})` : ""}`;
+  return `${what} that kelso recognises are held back${scope.length ? ` (${scope.join(", ")})` : ""}`;
 }
 
 /** matchText is a rule's match as one short line: "op.id: [a, b] · principal.app: [app_x]". */

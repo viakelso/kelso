@@ -53,7 +53,7 @@ func (q *Queries) NotifyDue(ctx context.Context, workspaceID string, now time.Ti
 
 const notifyGet = `-- name: NotifyGet :one
 
-SELECT workspace_id, user_id, kind, enabled, detail, reminder_secs, follow_up, hint, dest_enc, dest_wdek, dest_kref, notified_ids, receipt, last_sent_at, reminder_due, last_ok_at, last_error, failures, retry_at, lease_until, last_test_at, created_at, updated_at, failing FROM notify_settings WHERE workspace_id = $1 AND user_id = $2
+SELECT workspace_id, user_id, kind, enabled, detail, reminder_secs, follow_up, hint, dest_enc, dest_wdek, dest_kref, notified_ids, receipt, last_sent_at, reminder_due, last_ok_at, last_error, failures, retry_at, lease_until, last_test_at, created_at, updated_at, failing, ends_sent_at, ends_failures, ends_retry_at FROM notify_settings WHERE workspace_id = $1 AND user_id = $2
 `
 
 // Approval notifications (ADR-0054; gateway/internal/notify).
@@ -85,6 +85,9 @@ func (q *Queries) NotifyGet(ctx context.Context, workspaceID string, userID stri
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Failing,
+		&i.EndsSentAt,
+		&i.EndsFailures,
+		&i.EndsRetryAt,
 	)
 	return i, err
 }
@@ -93,7 +96,7 @@ const notifyLease = `-- name: NotifyLease :one
 UPDATE notify_settings SET lease_until = $1::timestamptz
 WHERE workspace_id = $2 AND user_id = $3 AND enabled AND NOT failing
   AND (lease_until IS NULL OR lease_until < $4::timestamptz)
-RETURNING workspace_id, user_id, kind, enabled, detail, reminder_secs, follow_up, hint, dest_enc, dest_wdek, dest_kref, notified_ids, receipt, last_sent_at, reminder_due, last_ok_at, last_error, failures, retry_at, lease_until, last_test_at, created_at, updated_at, failing
+RETURNING workspace_id, user_id, kind, enabled, detail, reminder_secs, follow_up, hint, dest_enc, dest_wdek, dest_kref, notified_ids, receipt, last_sent_at, reminder_due, last_ok_at, last_error, failures, retry_at, lease_until, last_test_at, created_at, updated_at, failing, ends_sent_at, ends_failures, ends_retry_at
 `
 
 // Takes the user's dispatch until @until; no row when another instance holds it.
@@ -130,6 +133,9 @@ func (q *Queries) NotifyLease(ctx context.Context, until time.Time, workspaceID 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Failing,
+		&i.EndsSentAt,
+		&i.EndsFailures,
+		&i.EndsRetryAt,
 	)
 	return i, err
 }
@@ -172,7 +178,9 @@ func (q *Queries) NotifyNames(ctx context.Context, workspaceID string, ids []str
 const notifyPrefs = `-- name: NotifyPrefs :execrows
 UPDATE notify_settings SET enabled = $1, detail = $2, reminder_secs = $3,
   follow_up = $4, failures = CASE WHEN $1::boolean THEN failures ELSE 0 END,
-  retry_at = CASE WHEN $1::boolean THEN retry_at ELSE NULL END, updated_at = $5
+  retry_at = CASE WHEN $1::boolean THEN retry_at ELSE NULL END,
+  ends_failures = CASE WHEN $1::boolean THEN ends_failures ELSE 0 END,
+  ends_retry_at = CASE WHEN $1::boolean THEN ends_retry_at ELSE NULL END, updated_at = $5
 WHERE workspace_id = $6 AND user_id = $7
 `
 
@@ -212,7 +220,7 @@ ON CONFLICT (workspace_id, user_id) DO UPDATE SET kind = EXCLUDED.kind, enabled 
   detail = EXCLUDED.detail, reminder_secs = EXCLUDED.reminder_secs, follow_up = EXCLUDED.follow_up,
   hint = EXCLUDED.hint, dest_enc = EXCLUDED.dest_enc, dest_wdek = EXCLUDED.dest_wdek, dest_kref = EXCLUDED.dest_kref,
   notified_ids = '{}', receipt = '', reminder_due = NULL, last_error = '', failures = 0, retry_at = NULL,
-  failing = false, updated_at = EXCLUDED.updated_at
+  failing = false, ends_failures = 0, ends_retry_at = NULL, updated_at = EXCLUDED.updated_at
 `
 
 type NotifyPutParams struct {
@@ -252,25 +260,29 @@ func (q *Queries) NotifyPut(ctx context.Context, arg NotifyPutParams) error {
 const notifyRecord = `-- name: NotifyRecord :execrows
 UPDATE notify_settings SET notified_ids = $1, receipt = $2, last_sent_at = $3,
   reminder_due = $4, last_ok_at = $5, last_error = $6, failures = $7,
-  retry_at = $8, failing = $9, lease_until = NULL
-WHERE workspace_id = $10 AND user_id = $11 AND lease_until = $12::timestamptz
-  AND dest_enc = $13
+  retry_at = $8, failing = $9, ends_sent_at = $10, ends_failures = $11,
+  ends_retry_at = $12, lease_until = NULL
+WHERE workspace_id = $13 AND user_id = $14 AND lease_until = $15::timestamptz
+  AND dest_enc = $16
 `
 
 type NotifyRecordParams struct {
-	NotifiedIds []string
-	Receipt     string
-	LastSentAt  *time.Time
-	ReminderDue *time.Time
-	LastOkAt    *time.Time
-	LastError   string
-	Failures    int32
-	RetryAt     *time.Time
-	Failing     bool
-	WorkspaceID string
-	UserID      string
-	Lease       time.Time
-	DestEnc     []byte
+	NotifiedIds  []string
+	Receipt      string
+	LastSentAt   *time.Time
+	ReminderDue  *time.Time
+	LastOkAt     *time.Time
+	LastError    string
+	Failures     int32
+	RetryAt      *time.Time
+	Failing      bool
+	EndsSentAt   *time.Time
+	EndsFailures int32
+	EndsRetryAt  *time.Time
+	WorkspaceID  string
+	UserID       string
+	Lease        time.Time
+	DestEnc      []byte
 }
 
 // The outcome of one dispatch; ends the lease. Only while the lease is still this dispatch's (@lease, the
@@ -288,6 +300,9 @@ func (q *Queries) NotifyRecord(ctx context.Context, arg NotifyRecordParams) (int
 		arg.Failures,
 		arg.RetryAt,
 		arg.Failing,
+		arg.EndsSentAt,
+		arg.EndsFailures,
+		arg.EndsRetryAt,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.Lease,
@@ -437,7 +452,9 @@ UPDATE notify_settings SET last_ok_at = CASE WHEN $1::boolean THEN $2::timestamp
   last_error = $3,
   failing = failing AND NOT $1::boolean,
   failures = CASE WHEN $1::boolean THEN 0 ELSE failures END,
-  retry_at = CASE WHEN $1::boolean THEN NULL ELSE retry_at END
+  retry_at = CASE WHEN $1::boolean THEN NULL ELSE retry_at END,
+  ends_failures = CASE WHEN $1::boolean THEN 0 ELSE ends_failures END,
+  ends_retry_at = CASE WHEN $1::boolean THEN NULL ELSE ends_retry_at END
 WHERE workspace_id = $4 AND user_id = $5
 `
 

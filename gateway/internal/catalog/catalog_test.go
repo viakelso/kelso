@@ -94,7 +94,7 @@ func TestResolveVisibility(t *testing.T) {
 	}, nil)
 	user := core.Principal{Workspace: "wsp_x", ID: "usr_a", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
 	agent := core.Principal{Workspace: "wsp_x", ID: "agt_1", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a", "agt_1"}},
-		Constraints: core.Constraints{Connections: []string{"shared"}, Ops: []string{"github.repo.*"}}}
+		Constraints: core.Constraints{Connections: []string{"con_shared"}, Ops: []string{"github.repo.*"}}}
 	cases := []struct {
 		name string
 		p    core.Principal

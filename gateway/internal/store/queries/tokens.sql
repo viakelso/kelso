@@ -496,6 +496,22 @@ SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.acces
 FROM workspaces w WHERE w.workspace_id = @workspace_id
 FOR NO KEY UPDATE OF w;
 
+-- name: AllowForPause :execrows
+-- Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+-- then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
+-- anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
+UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
+FROM workspaces w
+WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
+  AND kelso_pause(f, w) > interval '0';
+
+-- name: LockAlive :exec
+SELECT 1 FROM workspaces WHERE workspace_id = @workspace_id FOR NO KEY UPDATE;
+
+-- name: RecordAlive :exec
+-- Never goes back: a machine that starts with an old clock would else count the time in which kelso ran as a pause, at each start.
+UPDATE workspaces SET alive_at = greatest(alive_at, clock_timestamp()) WHERE workspace_id = @workspace_id;
+
 -- name: SetAccessLimits :exec
 UPDATE workspaces SET access_idle_default_s = sqlc.narg(idle_default_s), access_idle_max_s = sqlc.narg(idle_max_s),
   access_age_max_s = sqlc.narg(age_max_s), access_limits_asked = @asked
@@ -507,7 +523,7 @@ WHERE workspace_id = @workspace_id;
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
-       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s,
+       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
        extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -515,6 +531,37 @@ WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_i
   AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
 ORDER BY f.id
 LIMIT 2000;
+
+-- name: ToldAccessEnd :exec
+-- The person was told that this access ends then (seconds since 1970).
+UPDATE token_families SET told_end = to_timestamp(@ends_at::bigint) WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: ListEndedUnseen :many
+-- The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+-- chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
+-- another, and none whose agent or app they removed since.
+SELECT f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.revoked_reason, f.revoked_at
+FROM token_families f
+WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
+  AND f.end_seen_at IS NULL AND f.revoked_reason IN ('authorization_inactive', 'authorization_expired')
+  AND NOT (f.revoked_reason = 'authorization_expired' AND coalesce(f.not_after - f.created_at < interval '1439 minutes', false))
+  AND NOT EXISTS (SELECT 1 FROM token_families n
+    WHERE n.workspace_id = f.workspace_id AND n.principal_id = f.principal_id AND n.root_principal_id = f.root_principal_id
+      AND n.app_id IS NOT DISTINCT FROM f.app_id AND n.parent_family_id IS NULL AND n.refreshable
+      AND (n.created_at > f.created_at OR n.revoked_at IS NULL))
+  AND NOT EXISTS (SELECT 1 FROM agents g
+    WHERE g.workspace_id = f.workspace_id AND g.id = f.principal_id AND g.status <> 'active')
+  AND (f.app_id IS NULL OR EXISTS (SELECT 1 FROM app_consents c
+    WHERE c.workspace_id = f.workspace_id AND c.user_id = f.root_principal_id AND c.app_id = f.app_id))
+ORDER BY f.revoked_at DESC, f.id
+LIMIT 200;
+
+-- name: SeeEndedAccesses :exec
+-- The user has seen that the accesses of this holder ended.
+UPDATE token_families SET end_seen_at = clock_timestamp()
+WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND parent_family_id IS NULL AND end_seen_at IS NULL
+  AND revoked_reason IN ('authorization_inactive', 'authorization_expired')
+  AND CASE WHEN app_id IS NULL THEN principal_id = @holder::text ELSE app_id = @holder::text END;
 
 -- name: LockLivingAccesses :many
 -- The living accesses that a user gave to a holder: a device, an agent or an app.
@@ -550,3 +597,22 @@ WHERE f.workspace_id = @workspace_id AND f.parent_family_id IS NULL AND f.refres
 SELECT * FROM devices
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
 FOR UPDATE SKIP LOCKED;
+
+-- name: ListUsableConnections :many
+-- The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+-- MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+-- role held workspace-wide. A disabled one too, since it may be enabled again.
+SELECT c.id, c.label, c.connector, c.status FROM connections c
+WHERE c.workspace_id = @workspace_id AND c.status <> 'removed'
+  AND (sqlc.narg('refs')::text[] IS NULL OR c.id = ANY(sqlc.narg('refs')::text[]) OR c.label = ANY(sqlc.narg('refs')::text[]))
+  AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
+                                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = @user_id::text AND u.status = 'active')
+          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = @user_id::text
+                   ELSE EXISTS (SELECT 1 FROM connection_members m
+                                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+                                  AND (m.principal_id = @user_id::text
+                                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
+                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
+                                                          AND b.scope = 'workspace'))) END)
+ORDER BY c.label, c.id;

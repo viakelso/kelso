@@ -177,8 +177,8 @@ RETURNING workspace_id, id, label, connector, connector_major, connector_version
 
 // Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 // already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
-// label for good: policy entries and token constraints name connections by label, so a new
-// connection under the same label would inherit them.
+// label for good: policy entries name connections by label, so a new connection under the same
+// label would inherit them.
 func (q *Queries) ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error) {
 	rows, err := q.db.Query(ctx, connectionEnd, now, workspaceID, iD)
 	if err != nil {

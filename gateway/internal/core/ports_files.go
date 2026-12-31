@@ -180,7 +180,8 @@ type FileSent struct {
 	// FileDelivery.Taint. Empty from a deliverer that commits FileDelivery.Taint only.
 	Taint Taint
 	// Untrusted says why the content sent is untrusted beyond the session's taint (the Kelso-Untrusted header):
-	// "injection" for text the injection screen hit, "unscreened" for binary bytes sent as they are; "" otherwise.
+	// "injection" for text the injection screen hit, "unscreened" for binary bytes sent as they are,
+	// "sensitive" for either with a sign-in code, link or key that the connection lets through; "" otherwise.
 	Untrusted string
 	// Withheld: the content was withheld as a whole (a text-like file too large to screen, disguised text the
 	// screen would change, a binary file whose printable runs hold a secret) and a marker was sent instead.

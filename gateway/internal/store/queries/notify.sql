@@ -13,13 +13,15 @@ ON CONFLICT (workspace_id, user_id) DO UPDATE SET kind = EXCLUDED.kind, enabled 
   detail = EXCLUDED.detail, reminder_secs = EXCLUDED.reminder_secs, follow_up = EXCLUDED.follow_up,
   hint = EXCLUDED.hint, dest_enc = EXCLUDED.dest_enc, dest_wdek = EXCLUDED.dest_wdek, dest_kref = EXCLUDED.dest_kref,
   notified_ids = '{}', receipt = '', reminder_due = NULL, last_error = '', failures = 0, retry_at = NULL,
-  failing = false, updated_at = EXCLUDED.updated_at;
+  failing = false, ends_failures = 0, ends_retry_at = NULL, updated_at = EXCLUDED.updated_at;
 
 -- name: NotifyPrefs :execrows
 -- Settings without a new destination: the destination and the dispatch state stay.
 UPDATE notify_settings SET enabled = @enabled, detail = @detail, reminder_secs = @reminder_secs,
   follow_up = @follow_up, failures = CASE WHEN @enabled::boolean THEN failures ELSE 0 END,
-  retry_at = CASE WHEN @enabled::boolean THEN retry_at ELSE NULL END, updated_at = @now
+  retry_at = CASE WHEN @enabled::boolean THEN retry_at ELSE NULL END,
+  ends_failures = CASE WHEN @enabled::boolean THEN ends_failures ELSE 0 END,
+  ends_retry_at = CASE WHEN @enabled::boolean THEN ends_retry_at ELSE NULL END, updated_at = @now
 WHERE workspace_id = @workspace_id AND user_id = @user_id;
 
 -- name: NotifyDelete :execrows
@@ -47,7 +49,8 @@ RETURNING *;
 -- the old one's covered requests, open notification and backoff. No row: NotifyRelease.
 UPDATE notify_settings SET notified_ids = @notified_ids, receipt = @receipt, last_sent_at = @last_sent_at,
   reminder_due = @reminder_due, last_ok_at = @last_ok_at, last_error = @last_error, failures = @failures,
-  retry_at = @retry_at, failing = @failing, lease_until = NULL
+  retry_at = @retry_at, failing = @failing, ends_sent_at = @ends_sent_at, ends_failures = @ends_failures,
+  ends_retry_at = @ends_retry_at, lease_until = NULL
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND lease_until = @lease::timestamptz
   AND dest_enc = @dest_enc;
 
@@ -67,7 +70,9 @@ UPDATE notify_settings SET last_ok_at = CASE WHEN @ok::boolean THEN @now::timest
   last_error = @last_error,
   failing = failing AND NOT @ok::boolean,
   failures = CASE WHEN @ok::boolean THEN 0 ELSE failures END,
-  retry_at = CASE WHEN @ok::boolean THEN NULL ELSE retry_at END
+  retry_at = CASE WHEN @ok::boolean THEN NULL ELSE retry_at END,
+  ends_failures = CASE WHEN @ok::boolean THEN 0 ELSE ends_failures END,
+  ends_retry_at = CASE WHEN @ok::boolean THEN NULL ELSE ends_retry_at END
 WHERE workspace_id = @workspace_id AND user_id = @user_id;
 
 -- name: RewrapNotifyDests :many

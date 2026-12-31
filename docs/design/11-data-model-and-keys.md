@@ -12,7 +12,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 
 | Area | Table | Key columns (beyond `workspace_id`, `id`, timestamps) | Encrypted fields |
 |---|---|---|---|
-| Tenancy | `workspaces` | name, slug, settings, limits, when accesses end (`access_idle_default_s`, `access_idle_max_s`, `access_age_max_s`) and the limits last asked for (`access_limits_asked`), what an unclear browser start does to its profile | — |
+| Tenancy | `workspaces` | name, slug, settings, limits, when accesses end (`access_idle_default_s`, `access_idle_max_s`, `access_age_max_s`) and the limits last asked for (`access_limits_asked`), when kelso last ran (`alive_at`), what an unclear browser start does to its profile | — |
 | Identity | `users` | handle, display name, email (optional), status (`active`, `disabled`, `deleted`): one row per person **per workspace**, which is the membership | — |
 | | `roles` | name, built-in flag, permissions (fixed set in the open build) | — |
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |

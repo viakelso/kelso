@@ -407,6 +407,15 @@ kelso_constraints={"connections":["github-org"],"ops":["github.issue.*","github.
 kelso_session=ws_…                              (the session the device just created: in its lineage, so joinable)
 ```
 
+**A login's connections are ids.** `connections` takes labels and ids; the gateway resolves them when it makes the login
+and keeps and returns only ids. So the login goes on after a rename, and never reaches a connection that takes a name
+later. An entry that names no connection the user can use, or one outside the parent's list, is refused, with the same
+words for both: a limited token doesn't learn which others exist. A shared connection with members
+([14](14-team-mode.md#shared-and-personal-connections)) counts only for them, here, on an app's consent page and in the
+names that Devices shows. Without a list the login reaches every connection the
+user can use, now and later; an empty list is refused, as it can't mean that. A login whose list lost all its entries in
+the update that changed names to ids reaches nothing, and Devices says so. `token.family_created` records the ids.
+
 A single exchange could ask for `kelso_session=new` instead (allowed because the subject is a device; see Work
 sessions), but the session would then be created by that one new family, outside the lineage of the agent's second
 family (`/v1` and `/mcp` are two families), which could not join it. Creating the session as the device first puts
@@ -617,8 +626,8 @@ Four things with four lives:
 ### An agent's own access
 
 **Setting up an agent offers this first,** on the page and in the CLI, with one [confirmation](#confirmations). The
-agent gets a root family: rooted at the person, bound to the agent's key, within the person's roles, and never with an
-admin or deciding scope. The same step shows side by side "ends after 30 days without use" and "keep until I end it",
+agent gets a root family: rooted at the person, bound to the agent's key, within the person's roles, and today without
+admin or deciding scopes. The same step shows side by side "ends after 30 days without use" and "keep until I end it",
 says that the second is for agents that work rarely, and takes a chosen end ([below](#the-clock)). The agent's parent is
 the person and not a device, so signing out the device or signing in again doesn't touch it.
 
@@ -640,7 +649,7 @@ What ends what:
 | "sign out everywhere" | ends | asks; preselected: end them too | the same |
 | one access is ended | – | ends, with what is lent from it | the same |
 | the person is disabled | paused | paused | paused |
-| the person is removed | ends | end | end |
+| the person is removed | ends | end: each of them is the person's | end |
 | kelso has no refresh token from the provider, and the person hasn't signed in there for 7 days | paused until they do, with what is lent from it | go on, unless whoever runs kelso chose otherwise | the same |
 | the provider refuses the person's token | paused until they sign in there again | paused too | paused too |
 | the provider reports the person as removed, or an admin offboards them | ends | end | end |
@@ -760,6 +769,13 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **One clock, the database's,** for recording a use, for the end, also a chosen one, and for a change of limits. It is read
   once the locks are held. So a gateway whose clock is fast can't end an access, neither for the others nor for itself. The
   life of a single token and of a proof is judged by the gateway's own.
+- **Time in which kelso was off is no time without use:** nobody could use an access then. The gateway stores at each start and
+  about once an hour that it runs. If more than a day is missing, the pause is added to the `lag` of every access at the
+  next start or round, before anything is marked as ended. Until that has happened the function adds it itself, so a request
+  that is first when a machine wakes from sleep gets the same answer. The next use sets the `lag` anew, and the last use that is
+  shown stays the true one. A chosen or an absolute end isn't moved, an access that was over before the pause stays over, and
+  a client that sends bearer tokens still has to renew once a day. The stored time never goes back: a start with a clock
+  that is behind counts no pause. A database restored from a backup counts as a pause since the backup.
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.
@@ -783,8 +799,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   with the time and the reason (`authorization_inactive`, `authorization_expired`). Giving the access again makes a new
   one.
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
-  time without use: on the page and in the CLI; *later* also through [their own
-  channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day
+  time without use: on the page, in the CLI and, if they set one up, through [their own
+  channel](../adr/0054-approval-notifications.md), where one message a day covers all that
+  end soon and comes at least once for each end. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
@@ -792,7 +809,12 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   takes a confirmation. It holds for all logins of an agent or an app: for those that live, and for a new one
   that is made while the same person keeps a living one, unless an end is chosen for the new one. A device has no next
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
-  Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
+  Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
+  as the end.
+- **After an end that came by itself** the person learns what ended and why: on the home page until they dismiss it, and
+  once from each of their devices with a CLI. An ended device or agent is no longer in the lists, so without this it would
+  vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing
+  that a person ended.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
   CLI show it. An agent that works moves the idle end by working, so this is mostly a chosen or an absolute end. After
@@ -822,9 +844,9 @@ If a refresh token had an end of its own, an access that says "never" would stil
   access that never ends.
 
 **Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own
-stricter limit, and the notice through the person's own channel and in an agent's answers. *Keep* and *keep until I end
+stricter limit, and the notice in an agent's answers. *Keep* and *keep until I end
 it* are on the Devices and Apps pages, in the API and in the CLI (`kelso devices keep`). `GET /v1/me` names what ends
-soon (`ending_soon`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
+soon (`ending_soon`) and what ended (`ended`), only to the person. One function in the database, `kelso_family_end`, says when a family ends; the
 check of a request, the background work and all that is shown read it, and no table stores a date that it works out. So
 a request that comes before the background work is refused with the same reason as one after it.
 
@@ -1021,7 +1043,6 @@ Done once, in the migration, and not again at a later start:
 |---|---|
 | a stricter limit that applies by itself after 7 days | the command that shows the number and applies it |
 | shortening long lines of sessions | walking along them |
-| the notice through a person's own channels | the page, the CLI and the agent's answers |
 | [the reset](#resetting-an-agents-credentials) and the number it raises, a step of its own | ending the access and authorizing the agent anew |
 
 ### Tests that the build has to bring
@@ -1077,7 +1098,7 @@ Done once, in the migration, and not again at a later start:
 | `approvals:read` | listing approvals the principal may see, for apps that show them |
 | `approvals:read_all` | an app's: reading, with the preview, every approval its person may decide, not only its own requests, and deciding them with `approvals:decide`; only while the app's `signed_approval_decisions` is on ([35](35-client-approvals.md)) |
 | `agents:mint` | token exchange for agents with the app as actor (apps only, [ADR-0031](../adr/0031-registered-app-clients.md)) |
-| `admin:*` (`admin:policy`, `admin:connections`, `admin:personal_connections`, `admin:brokers`, `admin:users`, `admin:apps`, `admin:audit`) | admin API areas; user sessions only, never agents. `admin:connections` (`connections.manage`: admins and owners) covers every connection; `admin:personal_connections` (`connections.personal`: members) only the caller's own personal connections, so a member never creates, shares or changes a shared connection ([14](14-team-mode.md#roles)). Broker changes that alter what policy sees (creating a group with labels, changing group labels and required assurance, moving a broker) need `admin:policy` as well as `admin:brokers` ([03](03-deployment-and-topology.md#broker-groups-and-binding)) |
+| `admin:*` (`admin:policy`, `admin:connections`, `admin:personal_connections`, `admin:brokers`, `admin:users`, `admin:apps`, `admin:audit`) | admin API areas; today for user sessions only, not for agents. `admin:connections` (`connections.manage`: admins and owners) covers every connection; `admin:personal_connections` (`connections.personal`: members) only the caller's own personal connections, so a member never creates, shares or changes a shared connection ([14](14-team-mode.md#roles)). Broker changes that alter what policy sees (creating a group with labels, changing group labels and required assurance, moving a broker) need `admin:policy` as well as `admin:brokers` ([03](03-deployment-and-topology.md#broker-groups-and-binding)) |
 | `audit:read` | reading the workspace audit log and proofs |
 | `workspaces:manage` | planned: the management routes of [managed workspaces](37-managed-workspaces.md#api), and nothing else; only a managing app gets it, by `client_credentials` with a key of its manage set |
 

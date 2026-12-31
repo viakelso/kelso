@@ -34,6 +34,7 @@ type connState struct {
 	slots    callsWaiting         // for a slot
 	polls    map[string]time.Time // refused polls by source: when each is due again
 	took     time.Duration        // how long the last background request ran
+	starved  starved
 }
 
 // NewLimiter returns a limiter with a broker-wide in-flight cap (broker settings max_inflight). now defaults to

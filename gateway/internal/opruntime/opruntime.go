@@ -1119,7 +1119,8 @@ const nothingWasSent = "Nothing was sent: "
 func refusalOf(r *brokerv1.ExecResult) error {
 	if r.GetRefusal() == grant.RefusalRateLimited && r.GetRetryAfterMs() > 0 {
 		return &kelso.Error{Code: problem.RateLimited, Refusal: r.GetRefusal(),
-			RetryAfter: time.Duration(r.GetRetryAfterMs()) * time.Millisecond}
+			RetryAfter: time.Duration(r.GetRetryAfterMs()) * time.Millisecond,
+			Detail:     grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail())}
 	}
 	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" {
 		switch r.GetRefusal() {

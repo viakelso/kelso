@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -78,6 +79,26 @@ func TestAnAppThatOnlyRenewsEnds(t *testing.T) {
 	}
 	if _, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp"); code(err) != problem.AuthorizationInactive {
 		t.Errorf("a request: %v", err)
+	}
+}
+
+// An app that renews first when a machine wakes after weeks goes on: at "invalid_grant" it would throw its tokens away. One that was
+// over before the machine slept has ended.
+func TestAnAppRenewsFirstAfterASleep(t *testing.T) {
+	for used, want := range map[time.Duration]string{10 * 24 * time.Hour: "", 40 * 24 * time.Hour: "invalid_grant"} {
+		e := setup(t)
+		c := e.register(nil)
+		tok := c.connect(e.owner, "ops:read", nil)
+		e.pass(used)
+		storetest.SwitchedOff(t, e.db, 35*24*time.Hour)
+		e.clock.Advance(35 * 24 * time.Hour)
+		r, err := c.refresh(tok.RefreshToken)
+		if oauthCode(err) != want {
+			t.Fatalf("last used %s before: %v, want %q", used, err, want)
+		}
+		if want == "" {
+			e.mustVerify(r.AccessToken)
+		}
 	}
 }
 

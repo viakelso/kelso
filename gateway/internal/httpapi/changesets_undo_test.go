@@ -285,9 +285,9 @@ func TestChangeSetUndoOfTheFirstPolicyWithoutDefaultsIsRefused(t *testing.T) {
 }
 
 // settingsInMode are a shortcut's four categories, which a setup mode may choose. It may not choose how far full access reaches
-// for unknown requests and tools.
+// for unknown requests, tools and sensitive text.
 func settingsInMode(shortcut string) map[string]any {
-	return map[string]any{"shortcut": shortcut, "unknown": "deny", "tool_definitions": "pinned"}
+	return map[string]any{"shortcut": shortcut, "unknown": "deny", "tool_definitions": "pinned", "sensitive": "hold"}
 }
 
 // Undo all of a setup mode goes back to the policy from before the mode's first change. What somebody else chose meanwhile

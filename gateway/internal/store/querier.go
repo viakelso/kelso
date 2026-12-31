@@ -13,9 +13,10 @@ import (
 type Querier interface {
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
-	// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
-	// ones, in label order.
-	AppConsentConnections(ctx context.Context, workspaceID string, userID string) ([]AppConsentConnectionsRow, error)
+	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
+	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
+	AllowForPause(ctx context.Context, workspaceID string) (int64, error)
 	// The (user, app) consents that leave a connection ticked: the apps that may see it (connection.state.changed).
 	AppConsentsForConnection(ctx context.Context, workspaceID string, connection string) ([]AppConsentsForConnectionRow, error)
 	AppDeleteConsent(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
@@ -165,6 +166,9 @@ type Querier interface {
 	// the approver spec, and a requester without a token family must still be an active user. Connection-scoped roles
 	// act through connection membership, not approver specs (as in a web session's principal).
 	ApprovalUserState(ctx context.Context, workspaceID string, userID string) ([]ApprovalUserStateRow, error)
+	// Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
+	// app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+	ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBeforeParams) ([]ApprovalsFromBeforeRow, error)
 	// The readiness checks of /readyz (16 Observability). Reads only.
 	// How long the oldest audit entry of the workspace has waited for the sequencer, in seconds by the database's clock
 	// (the clock created_at was taken from), or 0 when none waits. The partial index audit_entries_unsequenced answers
@@ -479,8 +483,8 @@ type Querier interface {
 	ConnectionDeletedAtBroker(ctx context.Context, arg ConnectionDeletedAtBrokerParams) error
 	// Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
 	// already. One that is ending already (its owner left) and whose broker waits for that isn't stopped anew. It keeps its
-	// label for good: policy entries and token constraints name connections by label, so a new
-	// connection under the same label would inherit them.
+	// label for good: policy entries name connections by label, so a new connection under the same
+	// label would inherit them.
 	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
@@ -948,6 +952,10 @@ type Querier interface {
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
 	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
+	// The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+	// chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
+	// another, and none whose agent or app they removed since.
+	ListEndedUnseen(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListEndedUnseenRow, error)
 	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
@@ -976,6 +984,10 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
+	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
+	// role held workspace-wide. A disabled one too, since it may be enabled again.
+	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------
@@ -994,6 +1006,7 @@ type Querier interface {
 	LockActiveDevice(ctx context.Context, workspaceID string, iD string) (Device, error)
 	// The active key, locked until the end of the transaction, so concurrent rotations serialize.
 	LockActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
+	LockAlive(ctx context.Context, workspaceID string) error
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
 	// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
@@ -1197,6 +1210,8 @@ type Querier interface {
 	// Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
 	// clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
 	RecordAccessUse(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// Never goes back: a machine that starts with an old clock would else count the time in which kelso ran as a pause, at each start.
+	RecordAlive(ctx context.Context, workspaceID string) error
 	// Keeps the taint of references read by or delivered to an owner (chain_hash) until @expires_at, in one statement.
 	// Within its TTL a reference's taint only rises; an expired record is replaced; a new record extends the TTL. The
 	// refs must be distinct (ON CONFLICT can't touch a row twice). Joined through the workspace row so the statement
@@ -1281,6 +1296,8 @@ type Querier interface {
 	RewrapWithheldValueSwap(ctx context.Context, arg RewrapWithheldValueSwapParams) (int64, error)
 	RewrapWithheldValues(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]WithheldItem, error)
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	// The user has seen that the accesses of this holder ended.
+	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)
 	SessionEventInsert(ctx context.Context, workspaceID string, sessionID string, eventID string, expiresAt time.Time) error
 	SessionEventNamed(ctx context.Context, workspaceID string, sessionID string, eventID string, now time.Time) (bool, error)
@@ -1466,6 +1483,8 @@ type Querier interface {
 	// FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose
 	// foreign key holds the row, so that a removal finds and ends what that one added.
 	TeamLockUser(ctx context.Context, workspaceID string, iD string) ([]User, error)
+	// When the last membership of each of the accounts here ended. still: one hasn't (a disabled member's), or its end isn't known.
+	TeamMembershipEnds(ctx context.Context, workspaceID string, accountIds []string) ([]TeamMembershipEndsRow, error)
 	TeamPutOwnerOffer(ctx context.Context, arg TeamPutOwnerOfferParams) error
 	TeamRevokeInvite(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// Revokes the open invites @created_by made, when they can no longer invite (they left, were disabled or are no
@@ -1493,6 +1512,8 @@ type Querier interface {
 	// What an invite's page shows of the workspace: its name, and whether joining needs the workspace's provider (the
 	// confirmation method is upstream, ADR-0027).
 	TeamWorkspaceOffer(ctx context.Context, workspaceID string) (TeamWorkspaceOfferRow, error)
+	// The person was told that this access ends then (seconds since 1970).
+	ToldAccessEnd(ctx context.Context, endsAt int64, workspaceID string, iD string) error
 	TouchAgent(ctx context.Context, arg TouchAgentParams) error
 	// Records a sign-in or refresh by a device, at most once per interval: rows seen after @before are left alone.
 	TouchDevice(ctx context.Context, arg TouchDeviceParams) error

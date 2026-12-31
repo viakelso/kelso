@@ -35,7 +35,7 @@ test("the new-connection form names the reach of a workspace with full access", 
   await expect(page.getByText(/^Saved as policy version/)).toBeVisible();
   await go(page, "/connections/new");
   await page.getByLabel("Service").selectOption("github");
-  await expect(page.getByTestId("workspace-explainer")).toContainText(/How far Allowed reaches: Requests kelso doesn't recognise: .+; A service's own tools: Any version, reviewed or not\./);
+  await expect(page.getByTestId("workspace-explainer")).toContainText(/How far Allowed reaches: Requests kelso doesn't recognise: .+; A service's own tools: Any version, reviewed or not; Sign-in codes, links and keys: Reach the agent, marked\./);
 });
 
 test("list and the new-connection form", async ({ signedIn: page }) => {

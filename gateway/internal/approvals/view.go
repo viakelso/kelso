@@ -297,7 +297,7 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 	if len(f.Op) > 200 || len(f.Requester) > 200 {
 		return nil, "", invalid("filter")
 	}
-	if _, err := s.Sweep(ctx, wsp); err != nil {
+	if _, err := s.sweepExpired(ctx, wsp); err != nil {
 		return nil, "", err
 	}
 	grant := s.clientGrant(ctx, p)

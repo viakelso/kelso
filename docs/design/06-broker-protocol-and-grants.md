@@ -330,6 +330,7 @@ message BrokerFrame {
     WatchBatch watch_batch = 10; // R2: a source's poll or stream result, with cursor_after, epoch, hash, receipt (23)
     PollSummary poll_summary = 11; // R2: receipt range of polls that produced no batch (23)
     RecordAnswer record_answer = 19; // the answer to a RecordRequest: the stored record
+    EntryNumber entry_number = 20;   // the answer to an EntryNumberRequest
   }
 }
 
@@ -342,6 +343,7 @@ message ChangeProposal {
   Kind kind = 6;
   string connection_id = 7;    // target; empty only for SETTINGS
   string slot = 8;             // CREDENTIAL: "default", "app", …
+  bytes number = 9;            // CREDENTIAL: the broker's number that sealed is bound to; empty: none
 }
 
 message ChangeOutcome {
@@ -382,6 +384,7 @@ message GatewayFrame {
     SourceRenew source_renew = 11; // R2: extends a source's exp
     // 12, 13 reserved: PollNow, WebhookVerify (webhook ingress, later; WebhookVerify carries the raw body, capped)
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
+    EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
   }
 }
 
@@ -999,7 +1002,7 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   proposal; the stored record is reported); or `refused` with `widening_requires_local`, `connection_exists`,
   `manifest_unknown`, `fence_requires_local`, `approvers_unpinned`, `confirmation_invalid`, `account_mismatch`,
   `account_pinned_elsewhere`, `account_probe_failed`, `endpoint_unreachable`, `app_secret_local_only`, `invalid_object`,
-  `entry_used`, `connection_unknown` (*Deleted on the host*).
+  `entry_used`, `entry_ended`, `connection_unknown` (*Deleted on the host*).
 - **Digests.** `ObjectDigest{kind, id, sha256(dCBOR(object))}` per connection record and for the settings. The
   `state_digest` is SHA-256 over the dCBOR array of all object digests sorted by `(kind, id)`, followed by the
   manifest digests and the trust-bundle hash.
@@ -1387,7 +1390,7 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 3 | `iat ≤ now + 30 s`, `exp ≥ now - 30 s`, `exp - iat ≤ 60`, `iat ≥ boot_time` | `grant_expired` |
 | 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. The broker reckons its boot time back from now by how long it has run, so a clock that is put right meanwhile moves it too. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
-| 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting) | `ceiling_denied`, `rate_limited` |
+| 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting; once they are kept out for long, that of `rate_limited` says so) | `ceiling_denied`, `rate_limited` |
 | 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
 | 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them); route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
 | 9 | reserved for approval evidence ([later](#approval-statement-and-checks)). A v1 broker refuses a grant that carries `appr`, so a gateway can't believe evidence was checked when it wasn't | `evidence_unsupported` |
@@ -1675,13 +1678,25 @@ entered again is a new entry.
 - **The same bytes under another change** are refused with `entry_used`, and the person enters the credential again. This
   holds also when the first change failed.
 - **The same change again,** after a lost answer or a restart, is the one act it was. If its credential is stored, the
-  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on.
+  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on,
+  one with a number only while it waits for its grant.
 - **The newer one wins.** An entry is refused too once the slot doesn't hold the same credential as when it came, or a
   newer entry has come for it, whether that one was stored or not. Deleting the credential on the host ends the entries
   that aren't stored yet. The person can always enter the credential again.
 - **The digests go with the connection** when the broker deletes it. A store restored from a backup doesn't know the
   newest ones.
-- An entry the gateway never delivered is new to the broker whenever it comes
+- **A number of the broker says from when an entry is.** Before the credential is sealed, the gateway asks the broker for
+  one (`EntryNumberRequest`), and the client binds it into the seal. It is random, so nobody can seal ahead for a later
+  one. The broker keeps the open ones in memory only. One is good for one entry in one slot, for ten minutes at most, and
+  ends earlier with a withdrawal on the connection, another credential in the slot, a deletion on the host or a restart.
+  An entry whose number has ended is refused with `entry_ended`, and the person enters the credential again. An entry that
+  came in time waits two minutes for its grant, and that too is in memory only. So after a restart, or in a restored store,
+  an entry that came and was never stored is refused, and only a stored one is still answered as the act it was. The broker
+  gives no number where it would refuse the entry anyway, and limits how many are open per slot and in all.
+- **The digest of an entry with a number goes after 24 hours,** or when the slot has got many newer ones. The number
+  refuses the entry from then on, also as the same change.
+- *Built* for the broker. The clients don't ask for a number yet, and the broker still takes an entry without one. That
+  ends when they do. Until then, such an entry is new to the broker whenever it comes
   ([04](04-threat-model.md#compromised-gateway)).
 - A credential entered on the broker's host isn't sealed and needs none of this. A broker pool takes no sealed entries.
 

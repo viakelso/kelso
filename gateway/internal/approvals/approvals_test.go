@@ -1417,6 +1417,103 @@ func TestApprovalFromBeforeAStop(t *testing.T) {
 	}
 }
 
+// A round cancels what was asked for before a stop or before the ceiling was lowered, approved or not, also while the app is
+// stopped, and tells the app like any other end. What was asked for since stays, and where the numbers can't be read nothing
+// is cancelled.
+func TestRoundCancelsWhatAStopLeft(t *testing.T) {
+	t.Parallel()
+	why := map[string]string{approvals.CodeStopped: "access was stopped", approvals.CodeNarrowed: "the operator's limit for the app was lowered"}
+	for want, now := range map[string]core.Begun{
+		approvals.CodeStopped:  {Stops: 4, Narrowings: 2},
+		approvals.CodeNarrowed: {Stops: 3, Narrowings: 3},
+	} {
+		t.Run(want, func(t *testing.T) {
+			w := newWorld(t)
+			numbers, broken := core.Begun{Stops: 3, Narrowings: 2}, error(nil)
+			subs := &fakes.Subscriptions{Clock: w.clock}
+			w.svc = w.service(approvals.Config{Events: subs, InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
+				return numbers, false, broken
+			}})
+			sub, err := subs.Create(w.ctx, w.agent, core.SubscriptionRequest{SystemTypes: []string{approvals.SystemCancelled}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(b core.Begun) {
+				w.tokens.Epoch, w.tokens.Lowered = b.Stops, b.Narrowings
+				w.agent.ManagedEpoch, w.agent.ManagedNarrowings = b.Stops, b.Narrowings
+			}
+			sweep := func(when string, n int) {
+				t.Helper()
+				if got, err := w.svc.Sweep(w.ctx, w.wsp); got != n || (err != nil) != (broken != nil) {
+					t.Fatalf("%s: %d ended, %v; want %d", when, got, err, n)
+				}
+			}
+			at(numbers)
+			waiting, approved := w.hold(w.comment("waiting")), w.hold(w.comment("approved"))
+			if _, err := w.approve(w.owner, w.ownerKey, approved.ID); err != nil {
+				t.Fatal(err)
+			}
+			sweep("before", 0)
+			at(now)
+			since := w.hold(w.comment("since"))
+			sweep("a round that read the numbers before the stop", 0)
+			numbers, broken = now, errors.New("away")
+			sweep("the numbers can't be read", 0)
+			if list, _, err := w.svc.List(w.ctx, w.owner, core.ApprovalFilter{}); err != nil || len(list) != 3 {
+				t.Fatalf("the list while the numbers can't be read: %d, %v; want all 3", len(list), err)
+			}
+			broken = nil
+			sweep("after", 2)
+			sweep("again", 0)
+			for _, id := range []core.ApprovalID{waiting.ID, approved.ID} {
+				got, err := w.svc.Get(w.ctx, w.wsp, id)
+				if err != nil || got.Status != core.ApprovalCancelled {
+					t.Errorf("from before: %s %v", got.Status, err)
+				}
+				w.sealedGone(id)
+				if !slices.ContainsFunc(w.audit.Entries(), func(e core.AuditEntry) bool {
+					return e.Event == approvals.EventCancelled && e.Fields["approval"] == string(id) && e.Fields["by"] == "system" && e.Fields["reason"] == why[want]
+				}) {
+					t.Errorf("the log doesn't say that the %s approval ended because %s", want, why[want])
+				}
+			}
+			if got, err := w.svc.Get(w.ctx, w.wsp, since.ID); err != nil || got.Status != core.ApprovalPending {
+				t.Errorf("asked for since: %+v %v", got, err)
+			}
+			page, err := subs.Read(w.ctx, w.agent, sub.ID, "", 10, 0)
+			if err != nil || len(page.Events) != 2 {
+				t.Fatalf("%d events, %v; want one for each", len(page.Events), err)
+			}
+			_, err = w.svc.Claim(w.ctx, w.wsp, approved.ID)
+			wantCode(t, err, problem.ApprovalClosed)
+		})
+	}
+}
+
+// Approvals from before a stop that fall due while the round is on are left to the next one: read again and again, a full
+// batch of them would keep the round going until its time is over.
+func TestRoundEndsWhenWhatAStopLeftFallsDue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.svc = w.service(approvals.Config{InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
+		w.clock.Advance(48 * time.Hour)
+		return core.Begun{Stops: 1}, false, nil
+	}})
+	const batch = 100
+	w.exec(fmt.Sprintf(`UPDATE workspaces SET pending_approvals_per_principal = %d WHERE workspace_id = '%s'`, batch, w.wsp))
+	for i := range batch {
+		w.hold(w.comment(fmt.Sprint("waiting ", i)))
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+	defer cancel()
+	if n, err := w.svc.Sweep(ctx, w.wsp); n != 0 || err != nil {
+		t.Fatalf("the round in which they fall due: %d ended, %v", n, err)
+	}
+	if n, err := w.svc.Sweep(w.ctx, w.wsp); n != batch || err != nil {
+		t.Fatalf("the next round: %d ended, %v; want %d", n, err, batch)
+	}
+}
+
 // An approved call that the ceiling leaves out now says what the operator left out; any other refusal keeps its detail to itself.
 func TestAnApprovedCallOutsideTheCeiling(t *testing.T) {
 	t.Parallel()

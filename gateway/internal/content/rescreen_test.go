@@ -24,7 +24,7 @@ func (w *world) screened(p core.Principal, op screen.Op, fm screen.FieldMap, doc
 	out, _ := json.Marshal(doc)
 	op.PrincipalKind = string(p.Kind)
 	f, sc := filter.New().FilterResponse(w.ctx, screen.Connection{ID: string(w.con.Ref.ID), Label: "github",
-		Connector: "github", Mode: "enforce", Rules: w.rules}, op, fm, out)
+		Connector: "github", Mode: "enforce", Rules: w.rules, Sensitive: w.sensitive, Issuer: w.issuer}, op, fm, out)
 	if len(f.Withheld) == 0 || len(sc.Unscreened) > 0 {
 		w.t.Fatalf("the filter withheld %d values: %s", len(f.Withheld), f.JSON)
 	}

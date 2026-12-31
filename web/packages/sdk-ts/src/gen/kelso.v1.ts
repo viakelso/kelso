@@ -601,6 +601,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/accesses/{holder}/end_seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The user has seen that an access ended, so GET /v1/me doesn't name it any more.
+         * @description Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
+         *     access.
+         */
+        post: operations["seeEndedAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/accesses/{holder}/until_ended": {
         parameters: {
             query?: never;
@@ -2054,7 +2075,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; token constraints and agent configs naming it stop matching. */
+        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on. */
         post: operations["renameConnection"];
         delete?: never;
         options?: never;
@@ -3198,7 +3219,8 @@ export interface paths {
          *     complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
          *     committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
          *     within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-         *     taint: injection (the injection screen hit the text) or unscreened (binary content sent as it is); a client
+         *     taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
+         *     with a sign-in code, link or key that kelso recognised and the connection lets through); a client
          *     that writes the file says so to its user, since the bytes carry no delimiters.
          */
         get: operations["fetchFile"];
@@ -4184,7 +4206,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "keys_differ" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -4389,7 +4411,7 @@ export interface components {
             client_assertion_type?: string;
             /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet. */
             assertion?: string;
-            /** @description JSON constraints (connections */
+            /** @description JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. */
             kelso_constraints?: string;
             /** @description "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
             kelso_session?: string;
@@ -4601,6 +4623,8 @@ export interface components {
             authorization_expires_at?: components["schemas"]["Time"];
             /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
             ending_soon?: components["schemas"]["EndingAccess"][];
+            /** @description The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none. */
+            ended?: components["schemas"]["EndedAccess"][];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -4686,7 +4710,7 @@ export interface components {
         AgentLogin: {
             agent: components["schemas"]["Agent"];
             scopes: string[];
-            /** @description Absent - every connection the user can use. */
+            /** @description Connection ids. Absent - every connection the user can use. */
             connections?: string[];
             /** @description The work session the families share. */
             session?: string;
@@ -4705,6 +4729,18 @@ export interface components {
             /** @description Its name. Display-escaped. */
             name: string;
             access: components["schemas"]["AccessEnd"];
+        };
+        EndedAccess: {
+            /** @description Who held it - a device (dev_), an agent (agt_) or an app (app_). */
+            holder: string;
+            /** @description Its name. Display-escaped. */
+            name: string;
+            ended_at: components["schemas"]["Time"];
+            /**
+             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+             * @enum {string}
+             */
+            reason: "authorization_inactive" | "authorization_expired";
         };
         /** @description When an access ends if nothing more happens. */
         AccessEnd: {
@@ -4738,8 +4774,12 @@ export interface components {
             level: components["schemas"]["Level"];
             /** @description The scopes of its live families */
             scopes: string[];
-            /** @description The connections its families are limited to; absent when one of them is not limited. */
+            /** @description The ids of the connections its families are limited to; absent when one of them is not limited, empty when it reaches none. */
             connections?: string[];
+            /** @description The present labels of these connections, by id. One the user can no longer use is missing. */
+            connection_labels?: {
+                [key: string]: string;
+            };
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
@@ -5977,7 +6017,7 @@ export interface components {
          */
         Permission: "allow" | "ask" | "deny";
         /**
-         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown and tool_definitions where they are left out: follow, allow and any for full-access, the defaults for the others.
+         * @description A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
          * @enum {string}
          */
         Shortcut: "read-only" | "approve-writes" | "trusted-writes" | "reviewer-assisted" | "full-access";
@@ -6019,6 +6059,8 @@ export interface components {
             marked?: components["schemas"]["MarkedActions"];
             /** @description The connection's own setting for tool definitions; left out, the workspace's. */
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            /** @description The connection's own setting for sensitive text; left out, the workspace's. */
+            sensitive?: components["schemas"]["SensitiveText"];
             /** @description The owner's patterns (design 31 Ops, patterns, defaults), tried in order after the manifest's: a request one matches is an action with its class, reached by the categories and the per-action overrides. A read class is accepted only where the broker counts the request as a read too (GET and HEAD, GraphQL queries) until API definitions exist at the broker. Adding or changing one is a loosening. */
             patterns?: components["schemas"]["RequestPattern"][];
             /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
@@ -6041,6 +6083,11 @@ export interface components {
          * @enum {string}
          */
         ToolDefinitions: "pinned" | "any";
+        /**
+         * @description Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
+         * @enum {string}
+         */
+        SensitiveText: "hold" | "mark";
         RequestPattern: {
             id: string;
             label?: string;
@@ -6082,6 +6129,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
             confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description How far an allowed category reaches (design 30 How far allow reaches). */
@@ -6089,6 +6137,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
@@ -6112,6 +6161,8 @@ export interface components {
             marked?: components["schemas"]["MarkedActions"];
             /** @description Tool definitions, for every connection without its own setting (pinned when left out). */
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            /** @description Sensitive text, for every connection without its own setting (hold when left out). */
+            sensitive?: components["schemas"]["SensitiveText"];
             /** @description Per connection label. */
             services?: {
                 [key: string]: components["schemas"]["ServicePermissionSettings"];
@@ -6137,6 +6188,7 @@ export interface components {
             marked: components["schemas"]["MarkedActions"];
             unknown: components["schemas"]["UnknownRequests"];
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            sensitive: components["schemas"]["SensitiveText"];
             services: components["schemas"]["PermissionService"][];
             /** @description The policy's own rules; they combine with the settings, the most restrictive outcome winning. */
             rules: components["schemas"]["PermissionRule"][];
@@ -6167,6 +6219,10 @@ export interface components {
             unknown: components["schemas"]["UnknownRequests"];
             /** @description The connection's setting for tool definitions, its own value or the workspace's. */
             tool_definitions: components["schemas"]["ToolDefinitions"];
+            /** @description The connection's setting for sensitive text, its own value or the workspace's. */
+            sensitive: components["schemas"]["SensitiveText"];
+            /** @description Sensitive is mark, and a lock or a data rule of the policy still holds some of that text back here. */
+            sensitive_held_by_rule: boolean;
             /** @description The resolved permission per category. */
             permissions: {
                 [key: string]: components["schemas"]["Permission"];
@@ -7527,11 +7583,14 @@ export interface components {
             users: string[];
         };
         PersonalPolicy: {
-            /** @description Here it sets the four permissions alone. Marked, unknown and tool_definitions say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow and any. */
+            /** @description Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow, any and mark. */
             shortcut?: components["schemas"]["Shortcut"];
             marked?: components["schemas"]["MarkedActions"];
             unknown?: components["schemas"]["UnknownRequests"];
             tool_definitions?: components["schemas"]["ToolDefinitions"];
+            sensitive?: components["schemas"]["SensitiveText"];
+            /** @description Sensitive text is let through, and a lock or a data rule of the workspace's policy still holds some of it back. */
+            readonly sensitive_held_by_rule?: boolean;
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
@@ -8705,6 +8764,28 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    seeEndedAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seen. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     keepAccessUntilEnded: {
         parameters: {
             query?: never;
@@ -9135,7 +9216,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Connection labels the agent may use. Absent - every connection the user can use. */
+                    /** @description The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use. */
                     connections?: string[];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
@@ -12584,7 +12665,7 @@ export interface operations {
                     "Cache-Control"?: "no-store";
                     "Kelso-Transformed"?: boolean;
                     /** @description Why the content is untrusted beyond the session's taint; absent when nothing more is known. */
-                    "Kelso-Untrusted"?: "injection" | "unscreened";
+                    "Kelso-Untrusted"?: "injection" | "unscreened" | "sensitive";
                     /** @description The exact size in bytes */
                     "Kelso-File-Size"?: number;
                     Trailer?: "Repr-Digest";

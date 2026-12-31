@@ -127,6 +127,7 @@ message BrokerFrame {
     // 1 MiB (25 Grant and broker). Only for executions whose grant is xfer upload.
     BodyCredit upload_credit = 18;
     RecordAnswer record_answer = 19; // the answer to a RecordRequest
+    EntryNumber entry_number = 20; // the answer to an EntryNumberRequest
   }
   reserved 9; // EvidenceReport (broker-verified approvals, later)
   reserved "evidence_report";
@@ -150,6 +151,7 @@ message GatewayFrame {
     BodyCredit body_credit = 14; // more bytes the broker may send for one streamed execution
     ApproverOffer approver_offer = 15; // 26: the answer to an ApproversRequest
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
+    EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
   }
   reserved 9; // ApprovalOffer (broker-verified approvals, later)
   reserved "approval_offer";
@@ -289,6 +291,22 @@ message RecordAnswer {
   // The broker has no such connection as of record_revision. A later record can still come: from a restored store, or by a
   // creation on its way. An empty object without it, from a broker before this field too, says nothing.
   bool no_connection = 4;
+}
+
+// EntryNumberRequest asks for a number to seal a credential with (06 A sealed entry is for one change). A broker that doesn't
+// know the frame ignores it.
+message EntryNumberRequest {
+  string request_id = 1; // echoed in EntryNumber
+  string connection_id = 2;
+  string slot = 3;
+}
+
+// EntryNumber answers an EntryNumberRequest. The number is good for one entry in that slot and for ten minutes, and ends
+// earlier with a withdrawal, a newer credential, a deletion or a restart of the broker.
+message EntryNumber {
+  string request_id = 1;
+  bytes number = 2; // 16 random bytes; empty with a code
+  string code = 3; // why there is none, as ChangeOutcome.code
 }
 
 message Health {
@@ -496,7 +514,8 @@ message ExecResult {
   // host's network". Made by the broker from the connection's config and its own dial, never from a service's
   // answer. With refusal "credential_moved" (the slot goes to a server its pasted credential wasn't entered for): the
   // servers it was entered for and the new ones, from the broker's own records. With refusal "ceiling_denied" of a
-  // background read that the connection's ceiling never leaves room for: the setting. Empty otherwise.
+  // background read that the connection's ceiling never leaves room for: the setting. With refusal "rate_limited" of a
+  // background read, once none of the connection's has got through for long: for how many minutes. Empty otherwise.
   string refusal_detail = 11;
   ReceiptOpening receipt_opening = 12; // beside a receipt v4
 }
@@ -594,6 +613,9 @@ message ChangeProposal {
   Kind kind = 6;
   string connection_id = 7; // target; empty only for SETTINGS
   string slot = 8; // CREDENTIAL: "default", …; "app" seals an app-credential {client_id, secret} (broker-local.cddl)
+  // CREDENTIAL: the broker's number (EntryNumber) that sealed is bound to; the broker refuses one that has ended
+  // (entry_ended). Empty: the blob is sealed without one.
+  bytes number = 9;
 }
 
 message ObjectDigest {
@@ -608,7 +630,7 @@ message ChangeOutcome {
   // Refusal code when status is "refused" (pkg/brokerlocal Code* constants): widening_requires_local,
   // connection_exists, manifest_unknown, fence_requires_local, approvers_unpinned, confirmation_invalid,
   // account_mismatch, account_renamed, account_pinned_elsewhere, account_probe_failed, app_secret_local_only, invalid_object,
-  // seal_mismatch, entry_used, mode_local, ceiling_locked, confirmation_required, connection_unknown.
+  // seal_mismatch, entry_used, entry_ended, mode_local, ceiling_locked, confirmation_required, connection_unknown.
   // connection_unknown for a NARROW: the broker has no such connection (06 Change proposals, Deleted on the host). It comes
   // with record_revision and never for another reason, so the gateway stops asking for the disabling until a later record.
   string code = 3;

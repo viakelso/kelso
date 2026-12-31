@@ -207,6 +207,8 @@ type FileRules struct {
 	allow    map[string]bool // families and media types
 	MaxBytes int64           // 0: no limit beyond the broker's ceiling
 	Binary   FileBinary
+	// LetsSensitiveThrough: a file with a recognised sign-in code, link or key is delivered, marked, not withheld.
+	LetsSensitiveThrough bool
 }
 
 // Allows reports whether a media type of a family passes types.allow: the family or the exact type is listed.
@@ -232,7 +234,9 @@ func (p *Policy) FileRulesFor(con core.ConnectionRef) FileRules {
 	if p != nil {
 		doc = p.doc
 	}
-	return fileRules(doc, con)
+	r := fileRules(doc, con)
+	r.LetsSensitiveThrough = p != nil && p.LetsSensitiveThrough(con)
+	return r
 }
 
 func fileRules(doc *Document, con core.ConnectionRef) FileRules {

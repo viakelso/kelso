@@ -77,6 +77,29 @@ func TestRefuseFilteredItem(t *testing.T) {
 	}
 }
 
+// markedFilters are mailFilters where sensitive text is let through.
+type markedFilters struct{}
+
+func (markedFilters) FilterConnection(context.Context, core.Principal, core.OpDef) (screen.Connection, error) {
+	return screen.Connection{ID: string(mailRef.ID), Label: mailRef.Label, Connector: "google", Mode: "enforce", Sensitive: screen.SensitiveMark}, nil
+}
+
+// Where sensitive text is let through, the attachment of a sign-in mail is no longer refused for being one.
+func TestSignInMailAttachmentLetThrough(t *testing.T) {
+	p, err := pipeline.New(pipeline.Config{Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
+		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailMap{t}, Filters: markedFilters{}, Audit: &fakes.AuditLog{},
+		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range cfakes.GmailFixtures {
+		if err := p.RefuseFilteredItem(context.Background(), core.Principal{Workspace: "wsp_1", ID: "usr_a", Kind: "user"}, mailRef.ID,
+			"google.message.get", 1, cfakes.GmailProjectedGet(m.ID)); err != nil {
+			t.Errorf("%s: %v", m.ID, err)
+		}
+	}
+}
+
 type stubRuntime struct{ core.OpRuntime }
 
 type brokenMap struct{}

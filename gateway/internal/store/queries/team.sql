@@ -161,3 +161,9 @@ SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = @workspace_id AND accoun
 SELECT id, account_id::text AS account_id, display_name, status FROM users
 WHERE workspace_id = @workspace_id AND account_id IS NOT NULL
 ORDER BY id;
+
+-- name: TeamMembershipEnds :many
+-- When the last membership of each of the accounts here ended. still: one hasn't (a disabled member's), or its end isn't known.
+SELECT account_id::text AS account_id, bool_or(status <> 'left' OR left_at IS NULL)::bool AS still,
+  coalesce(max(left_at), max(created_at))::timestamptz AS ended_at
+FROM users WHERE workspace_id = @workspace_id AND account_id = ANY(@account_ids::text[]) GROUP BY account_id;

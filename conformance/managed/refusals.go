@@ -16,6 +16,7 @@ var (
 		"invalid_client":       {&no, "invalid_client", 401, 0},
 		"unauthenticated":      {nil, "", 0, 401},
 		"assertion_invalid":    {&no, "invalid_grant", 400, 0},
+		"keys_differ":          {&no, "invalid_request", 400, 0},
 		"workspace_unknown":    {&no, "invalid_grant", 400, 404},
 		"app_stopped":          {&yes, "unauthorized_client", 400, 403},
 		"workspace_creating":   {&yes, "unauthorized_client", 400, 403},

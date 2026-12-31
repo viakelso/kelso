@@ -115,7 +115,7 @@ function ActiveVersion({ v }: { v: Version }) {
           <section className="flex flex-col gap-1" data-testid="policy-locks">
             <h3 className="text-sm font-medium">Locks</h3>
             <p className="text-sm text-muted-foreground">
-              What never reaches agents from a connection, whatever the other rules say (<code>masking.locks</code>). Removing or narrowing a lock loosens the policy and needs your passkey.
+              What is held back from agents on a connection when kelso recognises it, whatever the other rules say (<code>masking.locks</code>). Removing or narrowing a lock loosens the policy and needs your passkey.
             </p>
             <ul className="flex flex-col divide-y rounded-md border text-sm">
               {locks.map((l, i) => (

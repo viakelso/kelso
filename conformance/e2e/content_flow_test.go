@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -8,10 +10,12 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/conformance/testkit/canary"
 )
 
 // TestContentFlow runs the content flow (10 Data rules), against the real gateway, broker and CLI: a configured value
-// rule, a lock and a withhold change what an agent reads, and one withheld item is released once, by approval.
+// rule, a lock and a withhold change what an agent reads, one withheld item is released once, by approval, and full
+// access lets everything through but kelso's own secrets.
 func TestContentFlow(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -109,6 +113,54 @@ func TestContentFlow(t *testing.T) {
 	if again := callWith(w, ag.c, "POST", "/v1/content/releases", map[string]any{"withheld_id": wm[1]}, nil); again.status/100 == 2 {
 		t.Fatalf("the released value was asked for again: %d %s", again.status, again.body)
 	}
+
+	step("full access lets a code and somebody's key through, marked; the connection's credential and kelso's tokens never")
+	admin.applyPolicy(b, func(doc map[string]any) {
+		delete(doc, "masking")
+		perms, _ := doc["permissions"].(map[string]any)
+		perms["services"] = map[string]any{gh.Label: map[string]any{"shortcut": "full-access"}}
+	})
+	var credential string
+	for _, r := range w.fakes.Requests(fakes.HostGitHubAPI) {
+		if _, tok, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok {
+			credential = tok // what the broker put on the agent's last call
+		}
+	}
+	own := "kelso_pat_pat_" + strings.Repeat("a7", 13) + "_" + strings.Repeat("Zz9", 14) + "A"
+	access := canary.JWT("own", "at+jwt", w.origin)
+	theirs := canary.GitHubPAT("somebody")
+	if credential == "" || credential == theirs {
+		t.Fatal("the fake saw no credential of the connection")
+	}
+	planted := w.plantIssue("The code is " + code + ". Your verification code is " + code + ".\ntheirs " + theirs + "\nbroker " + credential + "\nkelso " + own + "\naccess " + access + "\nend")
+	out = get(planted)
+	if !strings.Contains(out, code) || !strings.Contains(out, theirs) || !strings.Contains(out, `"flag"`) || !strings.Contains(out, "end") {
+		t.Errorf("under full access the code or the key doesn't reach the agent, or isn't marked: %s", out)
+	}
+	if strings.Contains(out, credential) || strings.Contains(out, own) || strings.Contains(out, access) {
+		t.Errorf("a secret of kelso's reaches the agent under full access")
+	}
+}
+
+// plantIssue writes an issue with body at the fake GitHub, past kelso, and returns its number.
+func (w *world) plantIssue(body string) int {
+	w.t.Helper()
+	b, _ := json.Marshal(map[string]any{"title": "Planted", "body": body})
+	req, err := http.NewRequest(http.MethodPost, w.fakes.URL(fakes.HostGitHubAPI)+"/repos/"+fakes.GitHubOrg+"/"+fakes.GitHubRepo+"/issues", bytes.NewReader(b))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+fakes.GitHubToken)
+	res, err := w.fakes.Client().Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var is fakes.GHIssue
+	if err := json.NewDecoder(res.Body).Decode(&is); err != nil || res.StatusCode != http.StatusCreated {
+		w.t.Fatalf("planting an issue: %d %v", res.StatusCode, err)
+	}
+	return is.Number
 }
 
 // masking returns doc's masking section, creating it.

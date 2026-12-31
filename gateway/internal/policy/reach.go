@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/screen"
 )
 
 // How far the four permissions reach, beside the unknown-requests setting (unknown.go): two settings for the workspace
@@ -25,21 +26,29 @@ const (
 	ToolDefinitionsAny = "any"
 )
 
-// shortcutReach is what a shortcut sets the three settings to: Full access the loosest, any other the defaults.
+// What becomes of sign-in codes, sign-in links, sign-in mail and secrets that the content filter recognises in what a
+// service returns (10 Sensitive text).
+const (
+	SensitiveHold = "hold"               // they are taken out, the default
+	SensitiveMark = screen.SensitiveMark // they reach the agent, marked; logs and previews still leave them out
+)
+
+// shortcutReach is what a shortcut sets the four settings to: Full access the loosest, any other the defaults.
 func shortcutReach(name string) core.PermissionReach {
 	if name == ShortcutFullAccess {
-		return core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsAny}
+		return core.PermissionReach{Marked: MarkedFollow, Unknown: UnknownAllow, ToolDefinitions: ToolDefinitionsAny, Sensitive: SensitiveMark}
 	}
-	return core.PermissionReach{Marked: MarkedOwnChoice, Unknown: UnknownDeny, ToolDefinitions: ToolDefinitionsPinned}
+	return core.PermissionReach{Marked: MarkedOwnChoice, Unknown: UnknownDeny, ToolDefinitions: ToolDefinitionsPinned, Sensitive: SensitiveHold}
 }
 
-// fillReach sets those of the three settings that are empty to r's.
-func fillReach(r core.PermissionReach, marked, unknown, tools *string) {
+// fillReach sets those of the four settings that are empty to r's.
+func fillReach(r core.PermissionReach, marked, unknown, tools, sensitive *string) {
 	*marked, *unknown, *tools = firstSet(*marked, r.Marked), firstSet(*unknown, r.Unknown), firstSet(*tools, r.ToolDefinitions)
+	*sensitive = firstSet(*sensitive, r.Sensitive)
 }
 
-// checkReach checks the two settings of the section at path; empty is not set.
-func checkReach(path, marked, tools string) error {
+// checkReach checks the settings of the section at path but unknown (checkUnknown); empty is not set.
+func checkReach(path, marked, tools, sensitive string) error {
 	switch marked {
 	case "", MarkedOwnChoice, MarkedFollow:
 	default:
@@ -49,6 +58,11 @@ func checkReach(path, marked, tools string) error {
 	case "", ToolDefinitionsPinned, ToolDefinitionsAny:
 	default:
 		return perr(fieldPath(path, "tool_definitions"), "must be pinned or any")
+	}
+	switch sensitive {
+	case "", SensitiveHold, SensitiveMark:
+	default:
+		return perr(fieldPath(path, "sensitive"), "must be hold or mark")
 	}
 	return nil
 }
@@ -65,9 +79,14 @@ func (p *Permissions) toolDefinitions(label string) string {
 	return firstSet(p.Services[label].ToolDefinitions, p.ToolDefinitions, ToolDefinitionsPinned)
 }
 
+// sensitive is the setting for recognised sensitive text on connection label ("" for the workspace's).
+func (p *Permissions) sensitive(label string) string {
+	return firstSet(p.Services[label].Sensitive, p.Sensitive, SensitiveHold)
+}
+
 // reach is what the settings view shows of connection label ("" for the workspace).
 func (p *Permissions) reach(label string) core.PermissionReach {
-	return core.PermissionReach{Marked: p.marked(label), Unknown: p.unknown(label), ToolDefinitions: p.toolDefinitions(label)}
+	return core.PermissionReach{Marked: p.marked(label), Unknown: p.unknown(label), ToolDefinitions: p.toolDefinitions(label), Sensitive: p.sensitive(label)}
 }
 
 func firstSet(vs ...string) string {
@@ -79,7 +98,9 @@ func firstSet(vs ...string) string {
 	return ""
 }
 
-// reachWideningReasons lists where next's two settings are looser than prev's. A connection prev had no entry for counts
+const letsSensitiveThrough = "lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too"
+
+// reachWideningReasons lists where next's settings but unknown are looser than prev's. A connection prev had no entry for counts
 // as strict before.
 func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) []string {
 	var out []string
@@ -89,6 +110,9 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 	if np.toolDefinitions("") == ToolDefinitionsAny && pp.toolDefinitions("") != ToolDefinitionsAny {
 		out = append(out, "permissions.tool_definitions lets tools run on any definition, reviewed or not")
 	}
+	if np.sensitive("") == SensitiveMark && pp.sensitive("") != SensitiveMark {
+		out = append(out, "permissions.sensitive "+letsSensitiveThrough)
+	}
 	for _, l := range labels {
 		_, existed := prev.Connections[l]
 		if np.marked(l) == MarkedFollow && (!existed || pp.marked(l) != MarkedFollow) {
@@ -96,6 +120,9 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 		}
 		if np.toolDefinitions(l) == ToolDefinitionsAny && (!existed || pp.toolDefinitions(l) != ToolDefinitionsAny) {
 			out = append(out, fmt.Sprintf("permissions for %s: tools run on any definition, reviewed or not", l))
+		}
+		if np.sensitive(l) == SensitiveMark && (!existed || pp.sensitive(l) != SensitiveMark) {
+			out = append(out, fmt.Sprintf("permissions for %s: the setting for sensitive text %s", l, letsSensitiveThrough))
 		}
 	}
 	return out
@@ -106,25 +133,29 @@ func reachWideningReasons(pp, np *Permissions, prev *Document, labels []string) 
 const (
 	keptMarked = "marked"
 	keptTools  = "tool-definitions"
+	keptHold   = "sensitive"
 	// keptException stands for no exception: a rule of the workspace that allows unknown requests and has its matchers doesn't
 	// count for the connection (setsAside).
 	keptException = "exception"
 )
 
 // reachOf reports which strict values rule r of an owner's entry stands for.
-func reachOf(r Rule) (marked, tools bool) {
-	return strings.HasPrefix(r.ID, keptPrefix+keptMarked), strings.HasPrefix(r.ID, keptPrefix+keptTools)
+func reachOf(r Rule) (marked, tools, hold bool) {
+	return strings.HasPrefix(r.ID, keptPrefix+keptMarked), strings.HasPrefix(r.ID, keptPrefix+keptTools), strings.HasPrefix(r.ID, keptPrefix+keptHold)
 }
 
 // withKeptReach is s with the strict values the kept rules among rules stand for.
 func (s ServicePermissions) withKeptReach(rules []Rule) ServicePermissions {
 	for _, r := range rules {
-		marked, tools := reachOf(r)
+		marked, tools, hold := reachOf(r)
 		if marked {
 			s.Marked = MarkedOwnChoice
 		}
 		if tools {
 			s.ToolDefinitions = ToolDefinitionsPinned
+		}
+		if hold {
+			s.Sensitive = SensitiveHold
 		}
 	}
 	return s

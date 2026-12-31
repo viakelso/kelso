@@ -356,7 +356,7 @@ func (s *Stages) fill(ctx context.Context, wsp core.WorkspaceID, id core.StageID
 	switch {
 	case sn.TextLike && !sc.over:
 		text := DecodeText(sc.text)
-		spans, err := detectors.DetectContext(ctx, text, []string{screen.KindSecret, screen.KindAuthLink})
+		spans, err := detectors.DetectContext(ctx, text, []string{screen.KindSecret, screen.KindAuthLink}, "")
 		if err != nil {
 			return core.StageFacts{}, internal("scan", err)
 		}

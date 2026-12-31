@@ -97,7 +97,7 @@ document: a design change that touches a boundary updates this file in the same 
 | Threat | Example | Mitigation |
 |---|---|---|
 | T | injected instructions in an issue comment steer the agent | taint by provenance → approval for outward writes; screening adds friction; random-keyed delimiters ([10](10-content-pipeline.md)) |
-| I | one-time codes, secrets, personal data reach the agent's context and its model provider | filters: OTP item classification, secret detectors, PII paths and detectors, pseudonyms ([10](10-content-pipeline.md#filters)) |
+| I | one-time codes, secrets, personal data reach the agent's context and its model provider | filters: OTP item classification, secret detectors, PII paths and detectors, pseudonyms ([10](10-content-pipeline.md#filters)). They find what they recognise and can miss some; a person may let codes and secrets through, marked (`sensitive: mark`, [below](#malicious-connector-or-mcp-server)) |
 | T | forged markers (`[PERSON_3]`, `[kelso:…]`) planted in source text | marker look-alikes escaped before markers are inserted; detokeniser accepts only labels issued to this work session |
 | I | text made to look like a MIME message or HTTP response, so that what follows the headers is not read | detectors read such text both decoded and as it is; a part they can't read counts as unscreened, or is withheld under a `never_pass` lock ([10](10-content-pipeline.md#normalisation)) |
 | T | hidden text (zero-width, tag characters, BiDi, HTML comments) | normalisation flags hidden text as a deterministic rule hit |
@@ -122,7 +122,7 @@ document: a design change that touches a boundary updates this file in the same 
   requests (spam).
 - **Cannot:** exceed its token's constraints (intersection of the act chain); approve its own requests; see
   credentials; write outward after reading untrusted content without approval (taint); read OTPs or secrets that
-  filters remove; widen anything by editing policy (needs an admin with passkey step-up).
+  filters recognise, unless a person lets them through (`sensitive: mark`); widen anything by editing policy (needs an admin with passkey step-up).
 - **Detection:** per-session anomaly signals (approval-request rate, denied-call rate) can be derived from the audit
   log.
 - **Residual:** data the agent may read and send to its own model provider; abuse of allowed-without-approval
@@ -258,8 +258,9 @@ workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it,
 the broker has seen to put an old credential back over a newer one, or to end the workspace's withdrawal. **Not
 guaranteed:** that an entry arrives at once. One the gateway held back is new to the broker and counts as entered when
 it comes. And a broker that was restored from a backup doesn't know the entries it took since. A number of the broker
-inside what is sealed is to close both, before consents permit anything that a service ties to its app. Until then,
-whoever suspects the gateway enters credentials on the broker's host and ends the old ones at the service.
+inside what is sealed is to close both, before consents permit anything that a service ties to its app. The broker can
+give out such numbers, but the clients don't use them yet. Until they do, whoever suspects the gateway enters
+credentials on the broker's host and ends the old ones at the service.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
@@ -340,6 +341,13 @@ and no command opens a pool's store yet.
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
   from the server; the broker's ceiling, its check of the class and its fence; the screening of descriptions and answers;
   and the log, which has the hash of the definition that ran. That is a record, not a check.
+- **Codes and keys let through.** Under `sensitive: mark` ([10](10-content-pipeline.md#sensitive-text)), which *Full access*
+  sets, sign-in codes, sign-in links and keys that a service returns reach the agent and its model provider. Whoever steers
+  such an agent can use them, for example to sign in to another account of the person. What holds: the connection's own
+  credential and kelso's own tokens never pass where kelso recognises them (it can't look into archives, unknown encodings
+  or parts beyond the limit); every other find is marked in the answer and in the log, which keeps the mark and not
+  the text; turning it on needs a passkey that names it, is never done in setup mode, and doesn't happen by itself to a connection
+  that exists.
 - **Changes nobody described.** Under `unknown: allow` a raw request or tool call that kelso can't classify runs without a
   person where every write category is allowed, and its login may change things (`ops:write`). Where a single action or a rule on actions is stricter it asks, since it may be
   that action; a rule that allows `op.known: false` lifts that. An unknown read may be one that is refused by name. The broker's ceiling, the fence, the protection against steering where it
@@ -393,7 +401,8 @@ Controls:
   wrote: by default a count and a link to the approvals page; at the opt-in `names` level also registered app and
   agent names (only letters, digits, spaces, `_` and `-`, so never a link or a domain) and action-category codes.
   A lock screen can't be used to show "tap to approve the security fix", and the link carries no approval id or
-  decision token: approving stays on the approval page, with a passkey.
+  decision token: approving stays on the approval page, with a passkey. The message that accesses end soon has a count, a
+  time and a link to the home page, and the same kind of names at the `names` level.
 
 ### Sandbox escape on a broker host
 
@@ -417,9 +426,24 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 - **Ending access** stops kelso from handing out anything more and asks the provider to end the session. An agent that is
   connected directly keeps the browser until the provider has done so. If kelso or the provider is down, only the
   provider's own time limit ends it, where there is one.
-- **A start whose answer was lost** can be carried out after its profile was given to somebody else. Then two browsers run in one
-  profile until the late one is found and ended, and newer sign-ins can be replaced
-  ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
+- **With kelso's own worker** ([38, annex](38-browser-host.md)), the gateway carries the agent's CDP messages, the
+  pictures of the screen and what a person types, as streams in the worker's outbound connection. It doesn't parse,
+  store or log them, but a compromised gateway can read and change them, typed passwords included. The worker's own
+  limits (private addresses, sessions at once, memory and processes) still hold against it; the sites a profile allows
+  don't, because the gateway names them.
+- **A compromised worker** has every profile on it, what people type into it, and the machine's Docker, which on Linux with
+  rootful Docker is root. It can invent events and claim that a browser has ended. Its certificate opens nothing at a broker,
+  another worker or as a person, and a stream names a session, never an address.
+- **A worker enrols as a broker does,** with the workspace's broker CA. The records keep the two apart: a worker's key opens
+  only the link of workers, and a broker's or a pool's key never opens it. A join token for the same machine carries the
+  fingerprint of the key it is for, so a leaked one is worth nothing; one for another machine needs the code typed by a
+  person who read it there. A compromised gateway can let in a worker of its own.
+- **A lease that ran out** ends access to a worker's browser, and frees its profile only when the worker confirms that the
+  browser is gone, or somebody says that the worker doesn't come back.
+- **A start or an end without a clear answer** frees its profile by itself only by a confirmed end or a limit the provider
+  itself enforces. If a person releases the profile after the warning, or a provider breaks its own limit, a browser of it
+  can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
+  sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
 [38](38-browser-sessions.md#threats) has the full table.
 
@@ -460,7 +484,7 @@ Watches make the broker poll on standing authority, and events carry service con
 | a connected app is taken for its user, whose principal it acts with | of the user's agents it sees and removes only those it registered itself, and the audit log names it; the user's passkeys, devices, other apps, what ends soon and the start of a link are for the person only; it holds no admin scope and doesn't count as the person's own session | a check that looks only at the principal takes an app for the person, so each new one has to look at the app as well |
 | a forgotten app keeps its access | the grant ends when nobody has [used](05-identity-and-tokens.md#whose-use-it-is) it for 30 days or the time that whoever runs kelso set, for which a renewal doesn't count, on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on working has no absolute end unless whoever runs kelso sets one (`KELSO_ACCESS_AGE_MAX`); a workspace's or a person's own is proposed ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)). A longer limit, or `never`, keeps a forgotten one for longer |
 | whoever has a stolen refresh token, or an access token that still lives, with its key and, for an app, the app's credentials keeps the access alive: one exchange gives them a token that renews itself, and what they do with it counts as use | each request and renewal reads the whole lineage, so revoking the app's grant or signing out the device ends it at once, and so do disabling the app and closing its session; a call that already runs is judged again before each further order to a broker, so it sends nothing more ([05](05-identity-and-tokens.md#the-live-check)); a disabled user pauses it; two holders of one refresh token meet reuse detection, but not a thief who exchanged once for a token of their own; an exchange never adds rights and is limited in depth; a ceiling (`not_after`) holds | with no ceiling, waiting doesn't end it: a person or an admin has to revoke the login or the app's grant; revoking one exchanged token leaves the others. The device stays in the list of signed-in devices, and the app among the connected ones |
-| an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, unless the person confirmed that they keep it until they end it (a later login of the same agent or app is then kept without another question, and still takes the person's confirmation or consent to be made), with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use, and before the end the person is told on the page and by the CLI, so each of their devices learns the names of what ends soon, and an app or an agent doesn't | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
+| an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, unless the person confirmed that they keep it until they end it (a later login of the same agent or app is then kept without another question, and still takes the person's confirmation or consent to be made), with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use, and before the end the person is told on the page, by the CLI and through their own channel, and afterwards what ended and why, so each of their devices learns the names of what ends soon and what ended, and an app or an agent doesn't | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
 | a person was removed at the sign-in provider, and their agents and apps work on (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | what the provider says stops them all: a refused token, asked for at most once an hour, or a deprovisioning event; so does disabling or removing the person in kelso; whoever runs kelso can demand a fresh sign-in every 7 days for agents and apps too | where kelso has no refresh token from the provider (`--offline-access` is off by default) and gets no events, it hears nothing: by default the agents and apps go on until the person is disabled in kelso as well |
 | whoever has an agent's key goes on after a reset (proposed) | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key carries an older number and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
 | an operation of many requests goes on after its access was taken away (today; the check before each signed order is proposed) | rights are read when a request comes in; grants live 60 seconds | until it is built, the call's further requests are signed from the first decision |
@@ -567,9 +591,10 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | Facts about an item as the service holds it stay visible beside a screened text: sizes (a file's, a draft's, a transfer's in the audit log), and in raw HTTP, GraphQL and MCP answers the service's own hashes and `ETag`s | accepted; typed operations seal such hashes; raw access can be switched off | [10](10-content-pipeline.md), [09](09-connectors.md#switching-raw-requests-off) |
 | Classifier false negatives and positives | accepted; never a boundary | [10](10-content-pipeline.md) |
 | Approval fatigue | medium; measure and tune | [08](08-approvals.md) |
-| Approval notifications tell Telegram, an ntfy server or a webhook receiver (and the phone's lock screen) that and how often approvals wait, and at the `names` level agent names and action categories | accepted, chosen per user; the default is a count and a link; the destination is sealed and changing it takes a step-up | [ADR-0054](../adr/0054-approval-notifications.md) |
+| Approval notifications tell Telegram, an ntfy server or a webhook receiver (and the phone's lock screen) that and how often approvals wait, that agents, apps or devices of the user end soon and when the first does, and at the `names` level their names and action categories | accepted, chosen per user; the default is a count and a link; the destination is sealed and changing it takes a step-up | [ADR-0054](../adr/0054-approval-notifications.md) |
 | Broker host compromise exposes a group's credentials | medium; small groups, short-lived tokens | [06](06-broker-protocol-and-grants.md) |
 | A hosting operator could swap broker images | low-medium; release transparency, later attestation; run your own broker | [this document](#hosting-operator) |
 | Self-hosted gateway operator (admin with host access) can read personal-connection content in transit and act on it within the ceiling | accepted; stated in [14](14-team-mode.md); owner evidence for writes comes later | [14](14-team-mode.md) |
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
+| A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |

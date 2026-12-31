@@ -12,7 +12,7 @@ import (
 )
 
 // A time a column of these names holds has passed when it is written: nothing falls due by it.
-var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at approved_at changed_at closed_at confirmed_at connected_at
+var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at added_at adopted_at alive_at approved_at changed_at closed_at confirmed_at connected_at
 	consented_at consumed_at dead_at decided_at delivered_at denied_at disconnected_at done_at ended_at ending_since erased_at executed_at
 	finished_at first_seen_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
@@ -47,6 +47,8 @@ var notDue = map[string]string{
 	"kept_items.acts_at":                        "the service acts then; next_try comes before it and stays due while the item waits",
 	"kept_items.renew_at":                       "next_try follows it",
 	"managed_workspaces.restorable_until":       "identity side; only shown so far; whoever lets a deletion end adds its job",
+	"notify_settings.ends_sent_at":              "a day later the next message about ends may go; the dispatch says so, and runs each hour",
+	"notify_settings.ends_retry_at":             "as ends_sent_at",
 	"notify_staged.expires_at":                  "not found once over; removed with the next one",
 	"oauth_client_jtis.expires_at":              "a used assertion's id; its own exp refuses it later; pruned with the next one",
 	"owner_offers.expires_at":                   "refused when accepted",
@@ -56,6 +58,9 @@ var notDue = map[string]string{
 	"setup_modes.expires_at":                    "counts as closed when read",
 	"token_families.not_after":                  "part of kelso_family_end, by which token_families.end is due",
 	"token_families.not_before":                 "part of kelso_family_end, by which token_families.end is due",
+	"token_families.told_end":                   "the end that its person was told of, not one itself",
+	"token_families.end_seen_at":                "when its person saw that it ended; nothing is due then",
+	"unreachable_accounts.since":                "never to come, unless a clock was ahead; the job looks every half hour",
 	"upstream_consumed_tokens.expires_at":       "a used token's id; the token's own exp refuses it later; pruned with the next one",
 	"upstream_events.expires_at":                "a used event's id; pruned with the next one",
 	"upstream_requests.expires_at":              "refused when spent; removed with the next one",

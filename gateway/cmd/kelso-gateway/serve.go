@@ -38,6 +38,7 @@ import (
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/connectors/telegram"
+	"viakelso.com/kelso/gateway/internal/accounts"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/apps"
@@ -326,9 +327,10 @@ type gateway struct {
 	keepDays int              // how long the log keeps the content of its entries, 0 for ever
 	jobs     *jobs.Runner     // the background work of every workspace
 	removal  *removal.Remover // the deletions of workspaces
-	inUse    core.InUse       // whether background work may use a workspace, and under which numbers
-	keys     *keys.Manager    // ExpireRetired in the sweep
-	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
+	accounts *accounts.Remover
+	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
+	keys     *keys.Manager  // ExpireRetired in the sweep
+	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
 	approve  *approvals.Service
 	notify   *notify.Service // approval notifications (ADR-0054)
@@ -525,6 +527,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Log:  log}); err != nil {
 		return err
 	}
+	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
+		return err
+	}
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
 		g.backgroundJobs(alog)...); err != nil {
 		return err
@@ -576,6 +581,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pstore.UseFieldMaps(contentcfg.FieldMaps(reg))
 	covers := contentcfg.Covers(reg)
 	pstore.UseCovers(covers)
+	pstore.UseConnectorLocks(contentcfg.Locks(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
@@ -688,7 +694,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
 		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
-		Brokers:       hub, Audit: alog, Clock: clock,
+		Brokers:       hub, Audit: alog, Clock: clock, InUse: inUse,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
 		Confirmer: conf, Verifier: conf,
 		Access:    g.events,
@@ -701,13 +707,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetApprovals(apr) // an app's approval inbox: its events are checked per reader at delivery (35)
 	conf.Wire(apr, an)
 	tp.Use(apr, pstore)
-	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Notifier: f.notifier(), Audit: alog,
+	if g.notify, err = notify.New(notify.Config{Store: st, Keys: km, Pending: apr, Accesses: tok, Notifier: f.notifier(), Audit: alog,
 		Origin: cfg.Origin, Clock: cmp.Or(f.notifyTune.clock, clock), Log: log,
 		Wake: wakeNotify}); err != nil {
 		return err
 	}
 	g.cursors, g.values, g.tags = cursorKeys{km, cursorKeyLabel}, cursorKeys{km, valueKeyLabel}, contentTagKeys{km}
-	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Sessions: an,
+	if g.files, err = files.Wire(files.WireConfig{Tx: st.WithWorkspace, Workspace: cfg.Workspace, Instance: files.InstanceName(), Release: version, Keys: km, Wrapper: kr, Hub: hub, Namer: alog, Sniffer: files.Sniffer{}, Clock: clock, Rules: engine, Issuer: cfg.Origin, Sessions: an,
 		// file.staged and file.stage_deleted (25 Audit); the name only as its length and keyed hash.
 		OnStaged: func(ctx context.Context, p core.Principal, f core.StageFacts) {
 			e := audit.StagedEntry(ctx, alog, p, f, clock.Now())
@@ -774,7 +780,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// The withheld store and content release (kelso.content.release@1).
 	if g.content, err = content.New(content.Config{Tx: st.WithWorkspace, Keys: km, Audit: alog, Approvals: apr,
 		Policy: tg.Policy(engine), Connections: conns, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
-		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
+		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		MaxResponse: g.hub.MaxResponse()}); err != nil { // the largest kept value follows the response size
 		return err
 	}
@@ -798,7 +804,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
 		Outbound:       pipeline.SecretCheck{}, // kelso's own tokens never leave
-		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns}),
+		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		Writes:         marks,
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
 		RawConnections: cat, RawClassifier: rt, Patterns: engine, // Raw requests

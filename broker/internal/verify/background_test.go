@@ -297,3 +297,76 @@ func TestBackgroundReadTakesTheOnlySlotLast(t *testing.T) {
 	h.clock.Advance(time.Minute) // that call gave up
 	runs(backgroundRead, func() {})
 }
+
+// A reader that ordinary calls keep out for long is told so, beside the wait: otherwise it can't tell a busy moment from a
+// connection without room for it. It asks as it is told to.
+func TestBackgroundReadSaysItGotNoRoomForLong(t *testing.T) {
+	group, limit := manifest.RateGroup{RPS: 1, Burst: 4}, brokerlocal.Rate{RPS: 1, Burst: 4, Concurrency: 4}
+	wide := manifest.RateGroup{RPS: 100, Burst: 1000}
+	for name, c := range map[string]struct {
+		group manifest.RateGroup
+		rate  brokerlocal.Rate
+	}{"the group": {group, defaultRate()}, "the connection": {wide, limit}} {
+		t.Run(name, func(t *testing.T) {
+			h, _, send := backgroundHarness(t, c.group, c.rate)
+			// busy lets calls take everything for d and returns what a read is told at the end.
+			busy := func(d time.Duration) string {
+				t.Helper()
+				detail := ""
+				for end := h.clock.Now().Add(d); h.clock.Now().Before(end); h.clock.Advance(time.Second) {
+					res := send(ordinaryCall)
+					for ; res.Frame.GetStatus() == brokerv1.ExecResult_OK; res = send(ordinaryCall) {
+					}
+					if d := res.Frame.GetRefusalDetail(); d != "" {
+						t.Fatalf("a call is told %q", d)
+					}
+					res = send(backgroundRead)
+					expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+					if res.Frame.GetRetryAfterMs() == 0 {
+						t.Fatal("no wait")
+					}
+					detail = res.Frame.GetRefusalDetail()
+				}
+				return detail
+			}
+			if d := busy(55 * time.Second); d != "" {
+				t.Fatalf("within a minute: %q", d)
+			}
+			if d := busy(130 * time.Second); !strings.Contains(d, "no background read of this connection has got through for 3 min") {
+				t.Fatalf("after three minutes: %q", d)
+			}
+			h.clock.Advance(4 * time.Second) // the calls pause
+			expectStatus(t, send(backgroundRead), brokerv1.ExecResult_OK, "")
+			if d := busy(55 * time.Second); d != "" {
+				t.Fatalf("within a minute after one got through: %q", d)
+			}
+			if d := busy(60 * time.Second); d == "" {
+				t.Fatal("nothing said the second time")
+			}
+			// Nobody asks for a while. The next read isn't told that it waited.
+			for range 360 {
+				send(ordinaryCall)
+				h.clock.Advance(time.Second)
+			}
+			if d := busy(55 * time.Second); d != "" {
+				t.Fatalf("after a pause: %q", d)
+			}
+		})
+	}
+}
+
+// A slow service tells a long wait. A read that asks again before it is over is kept out by its own share, not by others.
+func TestBackgroundReadThatComesTooEarlyIsNotToldOfOthers(t *testing.T) {
+	h, _, send := backgroundHarness(t, manifest.RateGroup{RPS: 0.004, Burst: 2}, defaultRate())
+	expectStatus(t, send(backgroundRead), brokerv1.ExecResult_OK, "")
+	for range 48 { // 480 of the 500 s it is told
+		res := send(backgroundRead)
+		expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+		if d := res.Frame.GetRefusalDetail(); d != "" {
+			t.Fatalf("told %q", d)
+		}
+		h.clock.Advance(10 * time.Second)
+	}
+	h.clock.Advance(20 * time.Second)
+	expectStatus(t, send(backgroundRead), brokerv1.ExecResult_OK, "")
+}

@@ -204,10 +204,8 @@ func TestCertificateOfAnotherWorkspace(t *testing.T) {
 	s := w.client(inA.tlsCert()).Connect(w.ctx)
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
 	s.RequestHeader().Set("Kelso-Workspace", string(o.wsp))
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(inB.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
-		t.Fatal(err)
-	}
+	sayHello(t, s, &brokerv1.Hello{
+		BrokerId: string(inB.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8})
 	if err := ends(t, s, 10*time.Second); connect.CodeOf(err) == connect.CodeCanceled {
 		t.Fatalf("A's certificate with B's broker id: %v", err)
 	}

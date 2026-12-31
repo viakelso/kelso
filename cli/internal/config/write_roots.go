@@ -496,7 +496,8 @@ type Saved struct {
 	Type        string // the safe type the gateway sent
 	Transformed bool   // the gateway screened and transformed a text file
 	// Untrusted is the gateway's Kelso-Untrusted value: "injection" (the injection screen hit the text),
-	// "unscreened" (binary content kelso didn't screen), "" when it sent none.
+	// "unscreened" (binary content kelso didn't screen), "sensitive" (either, with a sign-in code, link or key that the
+	// connection lets through), "" when it sent none.
 	Untrusted string
 }
 
@@ -504,12 +505,13 @@ type Saved struct {
 const (
 	UntrustedInjection  = "injection"
 	UntrustedUnscreened = "unscreened"
+	UntrustedSensitive  = "sensitive"
 )
 
 // untrustedOf reads Kelso-Untrusted: a value this client doesn't know still marks the file, as "unscreened".
 func untrustedOf(v string) string {
 	switch v = strings.ToLower(strings.TrimSpace(v)); v {
-	case "", UntrustedInjection, UntrustedUnscreened:
+	case "", UntrustedInjection, UntrustedUnscreened, UntrustedSensitive:
 		return v
 	}
 	return UntrustedUnscreened

@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/screen/detectors"
 )
 
 const loopback = "http://127.0.0.1:53682/callback"
@@ -503,6 +504,19 @@ func TestMetadata(t *testing.T) {
 	}
 }
 
+// The filter finds a token as this service signs it, with and without knowing the issuer: it knows only the compact form, so
+// one that the signing library wrote differently would reach an agent (10 Sensitive text).
+func TestSignedTokenIsFoundByTheFilter(t *testing.T) {
+	e := setup(t)
+	dev, _, _ := e.device("ops:read")
+	text := "Bearer " + dev.AccessToken + ", and more"
+	for _, iss := range []string{issuer, ""} {
+		if got := detectors.KelsoTokens(text, iss); len(got) != 1 || text[got[0].Start:got[0].End] != dev.AccessToken {
+			t.Errorf("issuer %q: %d finds, want the whole token", iss, len(got))
+		}
+	}
+}
+
 // RFC 7009: a refresh or access token revokes its family; unknown tokens succeed silently.
 func TestRevokeEndpoint(t *testing.T) {
 	e := setup(t)
@@ -634,9 +648,10 @@ func TestCheckLineage(t *testing.T) {
 	e := setup(t)
 	dev, _, dp := e.device("ops:read ops:write")
 	a, ak := e.agent(dp, "a")
+	work := e.connection("work")
 	child := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"],"ops":["github.issue.*"]}`, session: "new"})
 	cp := e.mustVerify(child.AccessToken, ak)
-	d := core.Descriptor{Connection: core.ConnectionRef{ID: "con_x", Label: "work"}, Op: &core.OpRef{ID: "github.issue.create", Version: 1}}
+	d := core.Descriptor{Connection: core.ConnectionRef{ID: core.ConnectionID(work), Label: "work"}, Op: &core.OpRef{ID: "github.issue.create", Version: 1}}
 	p, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d)
 	if err != nil || p.ID != cp.ID || p.Session != cp.Session {
 		t.Fatalf("%+v %v", p, err)
@@ -645,11 +660,11 @@ func TestCheckLineage(t *testing.T) {
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
 		t.Fatalf("op outside: %v (%s)", err, layer(err))
 	}
-	d.Op.ID, d.Connection.Label = "github.issue.create", "private"
+	d.Op.ID, d.Connection.ID = "github.issue.create", "con_x" // the same label, another connection
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, cp.Family, d); code(err) != problem.PolicyDenied || layer(err) != kelso.LayerAuthorization {
 		t.Fatalf("connection outside: %v (%s)", err, layer(err))
 	}
-	d.Connection.Label = "work"
+	d.Connection.ID = core.ConnectionID(work)
 	if err := e.svc.RevokeFamily(e.ctx, e.wsp, dp.Family, "gone"); err != nil {
 		t.Fatal(err)
 	}

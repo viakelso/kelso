@@ -209,6 +209,31 @@ test("home: an access that ends soon is named, and keeping it takes it off", asy
   await expect(soon).toHaveCount(0);
 });
 
+test("home: what ended says why and how to go on, until it is dismissed", async ({ signedIn: page }) => {
+  const names = ["quarterly", "one-job", "third", "fourth"];
+  const r = await page.request.post(`${origin()}/__mock/signed-in`, {
+    data: { ended: names.map((name, i) => ({ holder: i === 2 ? "app_third" : `agt_${name}`, name, ended_at: new Date(Date.now() - 3 * 86400e3).toISOString(), reason: i === 1 ? "authorization_expired" : "authorization_inactive" })) },
+    headers: { "Kelso-Client": "web-admin" },
+  });
+  expect(r.ok()).toBe(true);
+  await go(page, "/devices");
+  await go(page, "/");
+  const ended = page.getByTestId("ended");
+  await expect(ended.getByRole("listitem").filter({ hasText: "quarterly" })).toContainText("not used for a while");
+  await expect(ended.getByRole("listitem").filter({ hasText: "one-job" })).toContainText("the longest time this gateway allows");
+  await expect(ended.getByRole("listitem").filter({ hasText: "third" })).toContainText("Connect the app again");
+  await expect(ended.getByText("fourth")).toBeHidden();
+  await ended.getByText("1 more").click();
+  await expect(ended.getByText("fourth")).toBeVisible();
+  await axe(page, "home with accesses that ended");
+  await ended.getByRole("button", { name: "Dismiss" }).click();
+  await expect(ended).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByTestId("ending-soon")).toBeVisible();
+  await expect(ended).toHaveCount(0);
+});
+
 test("home: an end that comes near while the page is open is named, with what to do after a fixed one", async ({ signedIn: page }) => {
   await page.clock.install();
   await go(page, "/devices"); // home is open already, with its timer on the clock from before

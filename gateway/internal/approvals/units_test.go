@@ -55,10 +55,10 @@ func TestCanDecideTable(t *testing.T) {
 	limitedOps := phoneP
 	limitedOps.Constraints.Ops = []string{"github.pull.*"}
 	labelled := phoneP
-	labelled.Constraints = core.Constraints{Connections: []string{"github"}, Ops: []string{"github.issue.*"}}
+	labelled.Constraints = core.Constraints{Connections: []string{"con_github000000000000000000"}, Ops: []string{"github.issue.*"}}
 
 	byAgent := approvals.Subject{Workspace: wsp, Requester: core.Chain{IDs: []core.PrincipalID{owner, mac, agent}},
-		Connection: "con_github000000000000000000", Label: "github", Op: "github.issue.comment.create@1"}
+		Connection: "con_github000000000000000000", Op: "github.issue.comment.create@1"}
 	byOwner := byAgent
 	byOwner.Requester = core.Chain{IDs: []core.PrincipalID{owner}}
 	approverRole := byAgent
@@ -386,7 +386,8 @@ func TestStateMachine(t *testing.T) {
 		{core.ApprovalPending, core.ApprovalApproved}: true, {core.ApprovalPending, core.ApprovalDenied}: true,
 		{core.ApprovalPending, core.ApprovalExpired}: true, {core.ApprovalPending, core.ApprovalCancelled}: true,
 		{core.ApprovalApproved, core.ApprovalExecuting}: true, {core.ApprovalApproved, core.ApprovalFailed}: true,
-		{core.ApprovalApproved, core.ApprovalExpired}: true, {core.ApprovalExecuting, core.ApprovalExecuted}: true,
+		{core.ApprovalApproved, core.ApprovalCancelled}: true,
+		{core.ApprovalApproved, core.ApprovalExpired}:   true, {core.ApprovalExecuting, core.ApprovalExecuted}: true,
 		{core.ApprovalExecuting, core.ApprovalFailed}: true, {core.ApprovalExecuting, core.ApprovalUnknown}: true,
 	}
 	for _, a := range all {

@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/sas"
 )
 
@@ -311,6 +312,29 @@ func TestRecordRequest(t *testing.T) {
 	}
 	if obj, none := ask("con_unknown"); len(obj) != 0 || !none {
 		t.Errorf("for an unknown connection: record %x, none %v", obj, none)
+	}
+}
+
+// The gateway asks for a number before a person's client seals a credential. The answer names the request, and says why there is
+// none.
+func TestEntryNumberRequest(t *testing.T) {
+	gw := tunneltest.Start(t)
+	b := newBroker(t, gw)
+	s := gw.Session(t)
+	s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil })
+	rec, err := b.state.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ id, con, code string }{{"req_1", rec.ID, ""}, {"req_2", "con_unknown", brokerlocal.CodeConnectionUnknown}} {
+		if err := s.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_EntryNumberRequest{EntryNumberRequest: &brokerv1.EntryNumberRequest{
+			RequestId: x.id, ConnectionId: x.con, Slot: "default"}}}); err != nil {
+			t.Fatal(err)
+		}
+		a := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetEntryNumber() != nil }).GetEntryNumber()
+		if a.GetRequestId() != x.id || a.GetCode() != x.code || (len(a.GetNumber()) == hpke.NumberSize) != (x.code == "") {
+			t.Errorf("%s: %v", x.con, a)
+		}
 	}
 }
 

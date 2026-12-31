@@ -52,11 +52,25 @@ func (g *Gateway) client(f url.Values) (a *app, kid, set string, _ *refusal) {
 		!works && g.has("retired key"),
 		g.has("client signature") && !j.Verified(k),
 		g.has("client audience") && j.Claims["aud"] != g.origin,
-		j.Seconds("exp") <= real-allowance, j.Seconds("exp") > real+300+allowance, j.Text("jti") == "",
-		!g.spend("client", id, j.Text("jti"), g.has("client replay")):
+		j.Seconds("exp") <= real-allowance, j.Seconds("exp") > real+300+allowance, j.Text("jti") == "":
+		return nil, "", "", bad
+	case set == "act" && g.has("one act key") && a.signedApart(k, f.Get("assertion")): // before anything is used up
+		return nil, "", "", no(problem.KeysDiffer, "")
+	case !g.spend("client", id, j.Text("jti"), g.has("client replay")):
 		return nil, "", "", bad
 	}
 	return a, k.Kid, set, nil
+}
+
+// signedApart says whether the assertion is signed with another working act key than the client authentication. One with
+// any other fault is left to the check of the assertion.
+func (a *app) signedApart(client managed.JWK, assertion string) bool {
+	j, err := managed.ParseJWS(assertion)
+	if err != nil {
+		return false
+	}
+	k, set, works := a.key(j.Header["kid"])
+	return set == "act" && works && k.Kid != client.Kid && j.Verified(k)
 }
 
 // spend marks a jti as used. It reports false when it was, if that counts. Each kind of signature has its own record.

@@ -25,6 +25,8 @@ This will be the first public release. **There is no upgrade path from an instal
   for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
+- Background work, such as a long read, comes after a connection's other requests. When these keep it out for more than a
+  minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
@@ -176,6 +178,12 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
+  keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
+  (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
+  they are until somebody saves *Full access* again or sets the value. kelso marks what it recognises and can miss some, and
+  whoever tricks such an agent can use a code. The stored credentials and kelso's own tokens never pass where kelso
+  recognises them, whatever is set; it can't look into archives, unknown encodings or parts beyond the limit.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the
@@ -310,9 +318,18 @@ This will be the first public release. **There is no upgrade path from an instal
   nothing ends for lack of use.
 - An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
   30 seconds.
+- Time in which kelso itself was off for more than a day doesn't count as time without use. An end that was chosen isn't moved.
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
+  returns are ids (`connections` of an agent's login and of a signed-in device, with the names of now in
+  `connection_labels`). So the login goes on after a rename. A name that no connection you can use has is refused, where it
+  was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
+  connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
+  authorize it again.
+- An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
+  else.
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
   `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
   connected apps say in `access` when each ends. Whoever keeps an agent or an app until they
@@ -322,6 +339,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - A person is told before one of their accesses ends, at most 7 days ahead: on the home page, and by the CLI on a terminal, at
   most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
   chosen for less than a day gives no notice.
+- Whoever set up notifications (Telegram, ntfy or a webhook) hears there too that accesses end soon: how many, when the first
+  does and a link; the names only at the `names` level. A webhook gets the new type `kelso.accesses.ending`,
+  which may come twice with the same `webhook-id`.
+- What ended by itself is named with the reason and the way to give it again: on the home page until dismissed, and once by the
+  CLI (`ended` in `GET /v1/me`, for the person only). Accesses that ended before the update aren't named.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
   import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
@@ -394,6 +416,9 @@ This will be the first public release. **There is no upgrade path from an instal
   `broker.renewed_after_expiry`. What else expires during a long pause is in
   [16 Operations](docs/design/16-operations.md#after-a-long-pause).
 - Install with Docker Compose or as binaries with systemd; limits, retention, request and response sizes are settings.
+- An account that belongs to no workspace any more and that nobody can sign in to is removed after 30 days in which the gateway
+  ran. `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each. A member's account always stays, also when the workspace's
+  sign-in provider is down or was removed.
 - A Postgres on another host must present a verified certificate (`sslmode=verify-full`), unless
   `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` says the network is private.
 - The installer never installs a downloaded release unverified: `--insecure-skip-verify` takes only a `file://` release.

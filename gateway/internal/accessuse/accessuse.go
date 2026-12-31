@@ -57,7 +57,8 @@ var Routes = kinds(map[Kind][]string{
 		// not told apart: only a person does that, not a client on a timer.
 		`
 		CompleteConnectionConfirmation AddPasskey RemovePasskey RevokeSignedInDevice KeepAccess
-		KeepAccessUntilEnded KeepAccessWhileUsed StateDeviceWithoutAgent WithdrawDeviceWithoutAgent PutNotificationSettings
+		KeepAccessUntilEnded KeepAccessWhileUsed StateDeviceWithoutAgent WithdrawDeviceWithoutAgent SeeEndedAccess
+		PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
 		DecideAuthorization CreateAgent CreateAgentLogin DeleteAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions
@@ -105,6 +106,7 @@ var Jobs = map[string]Kind{
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
 	"kept items": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
 	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "workspace deletion": Never,
+	"unreachable accounts": Never,
 }
 
 func kinds(m map[Kind][]string) map[string]Kind {

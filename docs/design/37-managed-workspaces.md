@@ -6,8 +6,7 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet, and an approval from before a
-> narrower ceiling can't run, but stays listed until it expires. Nothing can make a workspace managed yet. The rest
+> the [ceiling](#policy-within-the-ceiling). The hourly limits aren't counted yet. Nothing can make a workspace managed yet. The rest
 > needs the runtime part of several workspaces per gateway, slice W2a of
 > [29](29-workspaces-and-teams.md#what-is-built), which isn't built either.
 >
@@ -145,6 +144,12 @@ again after the start: the stop is the operator's emergency brake, not the retir
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
+An approval from before the latest stop or the latest narrowing of the ceiling can't run any more, given or not. Within
+about a minute, also while the app is still stopped, kelso cancels it: its state is `cancelled`, the app gets
+`approval.cancelled` as for any other, and the audit log says why. If somebody tries to run an approved one first, it
+ends as `failed` with the code `stopped_since` or `ceiling_narrowed_since`. Nothing was sent in either case. With tens of
+thousands of workspaces of one app the tidying up can take several minutes; what is refused doesn't wait for it.
+
 ### Background work while suspended
 
 kelso's own [background work](16-operations.md#background-work) asks the same check before it uses a workspace, and an
@@ -205,8 +210,8 @@ retired key never comes back: its `kid` isn't used again in the app, nor the key
 Whoever steals a **manage** key can retire the product's keys. That is an outage, not an access.
 
 **One act key per token request.** Client authentication and the assertion must be signed with the same **act** key;
-otherwise the request is refused as `invalid_request` with a code of its own, and nothing is stored or counted. So each
-token depends on one key.
+otherwise the request is refused as `keys_differ`, and nothing is stored or counted: both signatures can still be used,
+each beside one of its own key. So each token depends on one key. A retired key beside a working one is refused as such.
 
 The keys and the stop are kept once per managing app, outside any workspace. Each workspace gets an ordinary app record
 that points to them. A used `jti` is remembered **per managing app across all workspaces**, not per workspace as for
@@ -450,6 +455,7 @@ request. `can_pass` stands beside it and says whether the same request may succe
 | `invalid_client` | the client authentication failed; no further cause | no | 401 `invalid_client` | – |
 | `unauthenticated` | the token or its proof wasn't accepted; no further cause | not given | – | 401 |
 | `assertion_invalid` | the assertion is malformed, wrong, expired or used before; `detail` names the claim | no | 400 `invalid_grant` | – |
+| `keys_differ` | client authentication and assertion are signed with [two different **act** keys](#keys) | no | 400 `invalid_request` | – |
 | `workspace_unknown` | the app has no such workspace, also when another app has | no | 400 `invalid_grant` | 404 |
 | `app_stopped` | the operator stopped the app | yes | 400 `unauthorized_client` | 403 |
 | `workspace_creating` | not ready yet | yes | 400 `unauthorized_client` | 403 |

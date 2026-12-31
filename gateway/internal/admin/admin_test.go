@@ -1141,7 +1141,7 @@ func TestPinnedAccountRefusalNamesTheHolder(t *testing.T) {
 func TestCheckNamesWhoHoldsTheAccount(t *testing.T) {
 	w := newWorld(t)
 	first := w.create("work", gen.ShortcutReadOnly, nil)
-	w.create("work-2", gen.ShortcutReadOnly, nil)
+	second := w.create("work-2", gen.ShortcutReadOnly, nil)
 	check := func(label string) {
 		t.Helper()
 		if _, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: label}); err != nil {
@@ -1159,7 +1159,7 @@ func TestCheckNamesWhoHoldsTheAccount(t *testing.T) {
 	}
 	// Somebody who sees only the connection itself learns that there is another one, not which.
 	p, _ := core.PrincipalFrom(w.as())
-	p.Constraints.Connections = []string{"work-2"}
+	p.Constraints.Connections = []string{second.Id}
 	res, err := w.admin.GetConnectionHealth(core.WithPrincipal(w.ctx, p), gen.GetConnectionHealthRequestObject{Connection: "work-2"})
 	if err != nil {
 		t.Fatal(err)

@@ -25,7 +25,7 @@ var hostGrammar = map[string]map[string][]string{
 		"init": nil, "serve": nil, "version": nil,
 		"tls":          {"bind"},
 		"identity":     {"rotate"},
-		"admin":        {"enrol-code", "join-token", "approve-broker", "apps", "managing-apps", "broker-pools", "audit-outbox", "audit-export", "upstream", "confirmations", "access-limits"},
+		"admin":        {"enrol-code", "join-token", "approve-broker", "apps", "managing-apps", "broker-pools", "audit-outbox", "unreachable-accounts", "audit-export", "upstream", "confirmations", "access-limits"},
 		"keys":         {"export", "restore", "rotate-root", "prune-root", "rotate-signing", "rotate-mac", "rotate-workspace", "rewrap"},
 		"recovery-key": {"show", "new"},
 	},

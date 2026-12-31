@@ -116,12 +116,12 @@ type token struct {
 
 // Checks are the names Options.Without takes: each a rule a gateway could forget.
 var Checks = []string{
-	"client signature", "client audience", "client replay", "key set", "retired key",
+	"client signature", "client audience", "client replay", "key set", "retired key", "one act key",
 	"proof signature", "proof request", "proof token", "proof replay", "proof key",
 	"assertion type", "assertion signature", "assertion key set", "assertion issuer", "assertion audience",
 	"assertion unknown claim", "assertion lifetime", "assertion clock", "assertion replay", "scope beside",
 	"token expiry", "ownership", "ownership first", "stop", "blind", "workspace state", "user removed", "user disabled",
-	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit destructions",
+	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
 	"accepted user", "final state", "account hidden", "account id steady", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",
@@ -419,23 +419,28 @@ func writeJSON(w http.ResponseWriter, status int, contentType string, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// counts says whether what still fits into an hourly limit, and takes its place.
+// counts says whether what still fits into an hourly limit, and takes its place or keeps it for another hour.
 func (g *Gateway) counts(list *[]counted, a *app, what string, limit int) bool {
 	hour := g.now().Add(-time.Hour)
 	*list = slices.DeleteFunc(*list, func(c counted) bool { return !c.At.After(hour) })
-	have := map[string]bool{}
-	for _, c := range *list {
+	taken := 0
+	for i := range *list {
+		c := &(*list)[i]
+		if c.App == a.ClientID && c.What == what {
+			if g.has("limit from the last token") {
+				c.At = g.now()
+			}
+			return true
+		}
 		if c.App == a.ClientID {
-			have[c.What] = true
+			taken++
 		}
 	}
-	if have[what] || limit == 0 || len(have) < limit {
-		if !have[what] {
-			*list = append(*list, counted{a.ClientID, what, g.now()})
-		}
-		return true
+	if limit != 0 && taken >= limit {
+		return false
 	}
-	return false
+	*list = append(*list, counted{a.ClientID, what, g.now()})
+	return true
 }
 
 // refusal is an answer other than a success.

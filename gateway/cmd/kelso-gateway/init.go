@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,6 +61,12 @@ func printMigrations(w io.Writer, res store.MigrateResult, verbose bool) {
 			fmt.Fprintln(w, cur)
 		}
 	}
+	if len(res.Notes) > 0 {
+		fmt.Fprintf(w, "migrations: %d logins to look at:\n", len(res.Notes))
+		for _, n := range res.Notes {
+			fmt.Fprintln(w, "  "+printable(n))
+		}
+	}
 	if len(res.Unknown) > 0 {
 		fmt.Fprintf(w, "migrations: %d applied by a newer gateway, left alone: %v\n", len(res.Unknown), res.Unknown)
 	}
@@ -68,6 +75,17 @@ func printMigrations(w io.Writer, res store.MigrateResult, verbose bool) {
 			fmt.Fprintf(w, "-- %s\n%s\n", m.Name, strings.TrimSpace(m.SQL()))
 		}
 	}
+}
+
+// printable is s with what a terminal would act on, or show as something else, replaced: a note names logins as their owners
+// called them.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !strconv.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // cmdInit sets a gateway up. Each step is idempotent: the identity key is created only when there is none, the

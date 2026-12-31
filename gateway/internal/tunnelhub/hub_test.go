@@ -367,11 +367,9 @@ func (w *world) sessionWith(b *fakeBroker, watchProtocol uint32) *connect.BidiSt
 	before := w.hub.SessionOf(w.wsp, b.id)
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	w.t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
+	sayHello(w.t, s, &brokerv1.Hello{
 		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, MaxInflight: 8,
-		WatchProtocol: watchProtocol, Run: b.run, Manifests: []*brokerv1.ManifestRef{{Id: "github", Version: "1.4.0"}}}}}); err != nil {
-		w.t.Fatal(err)
-	}
+		WatchProtocol: watchProtocol, Run: b.run, Manifests: []*brokerv1.ManifestRef{{Id: "github", Version: "1.4.0"}}})
 	f, err := receive(w.t, s, "the Welcome")
 	if err != nil || f.GetWelcome().GetSelected() != 1 || len(f.GetWelcome().GetKeysetHash()) != 32 ||
 		f.GetWelcome().GetFileProtocol() != grant.FileProtocol || // this gateway decodes records with file fields

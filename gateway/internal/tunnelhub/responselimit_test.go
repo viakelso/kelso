@@ -67,10 +67,8 @@ func TestRequestSizesAreTheGateways(t *testing.T) {
 	w.join(b)
 	s := w.client(b.tlsCert()).Connect(w.ctx)
 	t.Cleanup(func() { _ = s.CloseRequest(); _ = s.CloseResponse() })
-	if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8}}}); err != nil {
-		t.Fatal(err)
-	}
+	sayHello(t, s, &brokerv1.Hello{
+		BrokerId: string(b.id), Version: "1.0.0", ProtocolVersions: []uint32{1}, Run: "start", MaxInflight: 8})
 	f, err := s.Receive()
 	if err != nil || f.GetWelcome().GetMaxRequestBody() != tunnelwire.MinMaxRequest ||
 		f.GetWelcome().GetMaxRequestHeaders() != tunnelwire.MinMaxHeaders {
