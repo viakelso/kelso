@@ -210,8 +210,8 @@ retired key never comes back: its `kid` isn't used again in the app, nor the key
 Whoever steals a **manage** key can retire the product's keys. That is an outage, not an access.
 
 **One act key per token request.** Client authentication and the assertion must be signed with the same **act** key;
-otherwise the request is refused as `invalid_request` with a code of its own, and nothing is stored or counted. So each
-token depends on one key.
+otherwise the request is refused as `keys_differ`, and nothing is stored or counted: both signatures can still be used,
+each beside one of its own key. So each token depends on one key. A retired key beside a working one is refused as such.
 
 The keys and the stop are kept once per managing app, outside any workspace. Each workspace gets an ordinary app record
 that points to them. A used `jti` is remembered **per managing app across all workspaces**, not per workspace as for
@@ -455,6 +455,7 @@ request. `can_pass` stands beside it and says whether the same request may succe
 | `invalid_client` | the client authentication failed; no further cause | no | 401 `invalid_client` | – |
 | `unauthenticated` | the token or its proof wasn't accepted; no further cause | not given | – | 401 |
 | `assertion_invalid` | the assertion is malformed, wrong, expired or used before; `detail` names the claim | no | 400 `invalid_grant` | – |
+| `keys_differ` | client authentication and assertion are signed with [two different **act** keys](#keys) | no | 400 `invalid_request` | – |
 | `workspace_unknown` | the app has no such workspace, also when another app has | no | 400 `invalid_grant` | 404 |
 | `app_stopped` | the operator stopped the app | yes | 400 `unauthorized_client` | 403 |
 | `workspace_creating` | not ready yet | yes | 400 `unauthorized_client` | 403 |

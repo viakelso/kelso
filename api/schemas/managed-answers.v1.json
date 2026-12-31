@@ -44,6 +44,7 @@
                 "enum": [
                   "invalid_client",
                   "assertion_invalid",
+                  "keys_differ",
                   "workspace_unknown",
                   "workspace_deleted",
                   "user_unknown",
@@ -108,6 +109,10 @@
         {
           "if": {"required": ["code"], "properties": {"code": {"const": "invalid_client"}}},
           "then": {"properties": {"error": {"const": "invalid_client"}}}
+        },
+        {
+          "if": {"required": ["code"], "properties": {"code": {"const": "keys_differ"}}},
+          "then": {"properties": {"error": {"const": "invalid_request"}}}
         },
         {
           "if": {
@@ -194,7 +199,7 @@
           "then": {"properties": {"status": {"const": 500}}}
         },
         {
-          "if": {"required": ["code"], "properties": {"code": {"enum": ["invalid_client", "assertion_invalid"]}}},
+          "if": {"required": ["code"], "properties": {"code": {"enum": ["invalid_client", "assertion_invalid", "keys_differ"]}}},
           "then": false
         }
       ]

@@ -6436,6 +6436,7 @@ components:
         - client_decision_invalid
         - client_approval_refused
         - assertion_invalid
+        - keys_differ
         - app_stopped
         - workspace_creating
         - workspace_suspended
