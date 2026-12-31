@@ -56,15 +56,17 @@ type LinkClient interface {
 	// still arrives on the older one counts. Each side handles the frames of one connection in their order.
 	//
 	// A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
-	// the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
+	// the host ends a connection on which none of its questions about leases got an answer for a whole lease.
 	Connect(context.Context) *connect.BidiStreamForClient[v1.HostFrame, v1.GatewayFrame]
-	// Carry is one stream that the gateway asked for with Open. The worker opens it on the same HTTP/2 connection as its
-	// Connect, with Attach as the first frame, and only if the profile is at the number of the Open and, for CDP, the agent
-	// has control, or, for a picture, the viewer has a lease. It ends when either side ends it, when the number rises, when the
-	// viewer is ended, and when the Connect it belongs to ends. Nothing on it is ever sent again on another stream.
+	// Carry is one stream that the gateway asked for with Open, and belongs to the Connect that the Open came on: Attach, its
+	// first frame, repeats the Open's link and stream id. One Attach for each Open. The gateway refuses a Carry whose link
+	// isn't that of the worker's present Connect, whose stream id it didn't open there, that is attached already, or that
+	// comes after the Open was refused or given up. So it may come on any connection of the worker. The worker opens it only
+	// if the profile is at the number of the Open and, for CDP, the agent has control, or, for a picture, the viewer's lease
+	// was granted. It ends when either side ends it, when the number rises, when the viewer is ended, and when the Connect it
+	// belongs to ends. Nothing on it is ever sent again on another stream.
 	//
-	// Control never waits for it: the worker allows a fixed number of Carry streams per connection, each with a fixed amount
-	// unread, and both sides give the connection a flow-control window larger than all of them together.
+	// Data that nobody reads never stops control: see Limits.
 	Carry(context.Context) *connect.BidiStreamForClient[v1.CarryUp, v1.CarryDown]
 }
 
@@ -116,15 +118,17 @@ type LinkHandler interface {
 	// still arrives on the older one counts. Each side handles the frames of one connection in their order.
 	//
 	// A network can drop a connection without a word. So the host's HTTP client sends pings, at least every 15 seconds, and
-	// the host ends a connection on which none of its questions about leases got an answer for 90 seconds.
+	// the host ends a connection on which none of its questions about leases got an answer for a whole lease.
 	Connect(context.Context, *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error
-	// Carry is one stream that the gateway asked for with Open. The worker opens it on the same HTTP/2 connection as its
-	// Connect, with Attach as the first frame, and only if the profile is at the number of the Open and, for CDP, the agent
-	// has control, or, for a picture, the viewer has a lease. It ends when either side ends it, when the number rises, when the
-	// viewer is ended, and when the Connect it belongs to ends. Nothing on it is ever sent again on another stream.
+	// Carry is one stream that the gateway asked for with Open, and belongs to the Connect that the Open came on: Attach, its
+	// first frame, repeats the Open's link and stream id. One Attach for each Open. The gateway refuses a Carry whose link
+	// isn't that of the worker's present Connect, whose stream id it didn't open there, that is attached already, or that
+	// comes after the Open was refused or given up. So it may come on any connection of the worker. The worker opens it only
+	// if the profile is at the number of the Open and, for CDP, the agent has control, or, for a picture, the viewer's lease
+	// was granted. It ends when either side ends it, when the number rises, when the viewer is ended, and when the Connect it
+	// belongs to ends. Nothing on it is ever sent again on another stream.
 	//
-	// Control never waits for it: the worker allows a fixed number of Carry streams per connection, each with a fixed amount
-	// unread, and both sides give the connection a flow-control window larger than all of them together.
+	// Data that nobody reads never stops control: see Limits.
 	Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error
 }
 
