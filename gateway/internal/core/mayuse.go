@@ -27,6 +27,12 @@ func AlwaysUsable(context.Context, WorkspaceID) (bool, error) { return true, nil
 // in the same moment. What began under another number isn't taken up, also once the workspace may be used again.
 type InUse func(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error)
 
+// CeilingOf reads the ceiling of the app that manages a workspace as it is now, nil when none does.
+type CeilingOf func(ctx context.Context, wsp WorkspaceID) (*AppCeiling, error)
+
+// NoCeiling is CeilingOf as long as no app manages a workspace.
+func NoCeiling(context.Context, WorkspaceID) (*AppCeiling, error) { return nil, nil }
+
 // Now is InUse that counts an error, and a check nobody set, as no.
 func (u InUse) Now(ctx context.Context, wsp WorkspaceID) (epoch int64, may bool, err error) {
 	if u == nil {

@@ -251,6 +251,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 				}
 			}
 		} else {
+			if err := withinCeiling(st, scopes); err != nil {
+				return err
+			}
 			if !subsetScopes(scopes, l.scopes) {
 				// Name what the caller's own login lacks: the scopes are the caller's to know.
 				return oauthErr("invalid_scope", "your login has no "+strings.Join(missingScopes(scopes, l.scopes), " "))
@@ -405,6 +408,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		served := resourceScopes(aud, s.issuer)
 		scopes := reqScopes
+		if err := withinCeiling(st, scopes); err != nil {
+			return err
+		}
 		if scopes == nil {
 			scopes = intersectScopes(l.scopes, served)
 		} else if !subsetScopes(scopes, l.scopes) || !subsetScopes(scopes, served) {

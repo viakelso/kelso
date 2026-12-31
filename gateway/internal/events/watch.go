@@ -103,6 +103,9 @@ type WatchConfig struct {
 	Limits WatchLimits
 	// InUse says whether a watch paused by policy may resume; pausing never asks.
 	InUse core.InUse
+	// Ceiling is that of the app that manages the workspace now, nil when none does. A watch is evaluated under it, not under
+	// the one it was made with.
+	Ceiling core.CeilingOf
 }
 
 // Watches implements core.WatchService.
@@ -125,8 +128,8 @@ var _ core.WatchService = (*Watches)(nil)
 // NewWatches returns the watch service.
 func NewWatches(cfg WatchConfig) (*Watches, error) {
 	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Describer == nil || cfg.Policy == nil ||
-		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil {
-		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit and InUse")
+		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil || cfg.Ceiling == nil {
+		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit, InUse and Ceiling")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -164,14 +167,14 @@ func mayControl(p core.Principal) error {
 	if p.HasScope(core.ScopeEventsWatch) || isAdmin(p) || userSelf(p) {
 		return nil
 	}
-	return kelso.New(problem.InsufficientScope, core.ScopeEventsWatch)
+	return core.MissingScope(p, core.ScopeEventsWatch)
 }
 
 // mayOwn checks that p may own watches: the events:watch scope, and a chain rooted at a user (a source has one user
 // root, checked against the connection ceiling's root principals).
 func mayOwn(p core.Principal) error {
 	if !p.HasScope(core.ScopeEventsWatch) {
-		return kelso.New(problem.InsufficientScope, core.ScopeEventsWatch)
+		return core.MissingScope(p, core.ScopeEventsWatch)
 	}
 	if !strings.HasPrefix(string(p.Root()), "usr_") || p.Workspace == "" {
 		return kelso.New(problem.WatchNotAllowed, "a watch belongs to a chain rooted at a user")
@@ -399,6 +402,9 @@ func policyUnavailable(d core.Decision) bool {
 
 // refusal is the error of a decision other than allow: a standing read can't wait for an approval per poll.
 func refusal(d core.Decision) error {
+	if d.DenyCode == string(problem.CeilingDenied) { // no policy would allow it either
+		return core.Denial(d)
+	}
 	e := kelso.New(problem.WatchNotAllowed, string(d.Outcome))
 	if len(d.Rules) > 0 {
 		e.Rule = d.Rules[0]
@@ -611,7 +617,11 @@ func (s *Watches) recheck(ctx context.Context, wsp core.WorkspaceID, id core.Wat
 	}); err != nil || len(rows) == 0 {
 		return
 	}
-	if _, err := s.reevaluateOne(ctx, wsp, rows[0], h); err != nil {
+	ceiling, err := s.cfg.Ceiling(ctx, wsp)
+	if err == nil {
+		_, err = s.reevaluateOne(ctx, wsp, rows[0], h, ceiling)
+	}
+	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "watch re-check", "watch", string(id), "err", err.Error())
 	}
 }

@@ -180,7 +180,7 @@ RFC 9457 problem details, with a stable `code`:
 | `kelso` | a rule in code, such as "a personal connection serves only its owner" | `nobody` |
 | `service` | the service: the connected account lacks the permission there | `service` |
 | `broker` | the connection's ceiling, found by the gateway (`hard.access_read`) or by the broker (`ceiling_denied`) | `broker_operator` |
-| `operator` | the gateway's configuration: raw requests switched off | `operator` |
+| `operator` | the gateway's configuration: raw requests switched off; the [ceiling of an app that manages the workspace](37-managed-workspaces.md#policy-within-the-ceiling) (`ceiling_denied`) | `operator` |
 | `authorization` | the token's own operations, connections or addresses | `grantor`: whoever gave the token its access |
 | `workspace` | the workspace's policy, its file settings included | `workspace_admin` |
 | `connection` | what the owner of a personal connection set for it | `connection_owner`; `caller` is true when the caller is that person, not an agent of theirs. The owner isn't named |

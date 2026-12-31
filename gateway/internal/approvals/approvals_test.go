@@ -1334,7 +1334,7 @@ func TestByPasskeyIgnoresTheDevicesConstraints(t *testing.T) {
 func TestApprovalFromBeforeAStop(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.tokens.Epoch, w.agent.ManagedEpoch, w.agent.ManagedNarrowings = 3, 3, 2
+	w.tokens.Epoch, w.agent.ManagedEpoch, w.agent.Ceiling = 3, 3, &core.AppCeiling{Narrowings: 2}
 	before := w.hold(w.comment("before"))
 	waiting := w.hold(w.comment("waiting"))
 	if n := w.row(waiting.ID).Narrowings; n != 2 {

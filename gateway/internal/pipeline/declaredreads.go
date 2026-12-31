@@ -132,7 +132,7 @@ func (p *Pipeline) decideRead(ctx context.Context, pr core.Principal, con core.C
 		return kelso.New(problem.NotFound, "op")
 	}
 	if !pr.HasScope(core.ScopeOpsRead) {
-		return kelso.New(problem.InsufficientScope, core.ScopeOpsRead)
+		return core.MissingScope(pr, core.ScopeOpsRead)
 	}
 	if len(input) == 0 {
 		input = json.RawMessage("{}")

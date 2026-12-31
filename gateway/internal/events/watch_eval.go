@@ -48,6 +48,10 @@ func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []b
 	after := ""
 	epoch, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	errs := []error{merr}
+	ceiling, err := s.cfg.Ceiling(ctx, wsp)
+	if err != nil { // a watch isn't judged without it, neither to pause nor to resume
+		return 0, 0, errors.Join(merr, err)
+	}
 	for {
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
@@ -64,7 +68,7 @@ func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []b
 				}
 				continue
 			}
-			n, err := s.reevaluateOne(ctx, wsp, r, hash)
+			n, err := s.reevaluateOne(ctx, wsp, r, hash, ceiling)
 			paused += n
 			if err != nil {
 				errs = append(errs, err)
@@ -124,8 +128,9 @@ func ownerPrincipal(r store.Watch) (core.Principal, error) {
 // reevaluateOne evaluates one watch under hash and applies the outcome. A watch whose owner can't be rebuilt is
 // paused at once; one whose evaluation fails internally maxEvalFailures times in a row is paused too (fail
 // closed), and is otherwise tried again later with backoff.
-func (s *Watches) reevaluateOne(ctx context.Context, wsp core.WorkspaceID, r store.Watch, hash []byte) (int, error) {
+func (s *Watches) reevaluateOne(ctx context.Context, wsp core.WorkspaceID, r store.Watch, hash []byte, ceiling *core.AppCeiling) (int, error) {
 	p, err := ownerPrincipal(r)
+	p.Ceiling = ceiling
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "watch paused: its owner can't be rebuilt", "watch", r.ID)
 		return s.apply(ctx, wsp, r, hash, false, plan{}, core.Principal{}, false)
@@ -242,7 +247,7 @@ func internalOnly(err error) error {
 	case problem.Internal, problem.CheckUnavailable, problem.AppStopped, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
 		return err
 	case problem.Conflict:
-		if ke.Detail == core.StoppedSince {
+		if ke.Detail == core.StoppedSince || ke.Detail == core.NarrowedSince {
 			return err
 		}
 	}

@@ -844,7 +844,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	intake.in = g.intake
 	if g.watches, err = events.NewWatches(events.WatchConfig{Tx: st.WithWorkspace, Kinds: wkinds, Catalog: cat,
 		Describer: rt, Policy: engine, Sources: g.sources, Audit: alog, Apps: appReg, Events: g.events, Clock: clock,
-		Log: log, InUse: inUse}); err != nil {
+		Log: log, InUse: inUse, Ceiling: g.live.Ceiling}); err != nil {
 		return err
 	}
 	watchesRef.WatchService = g.watches

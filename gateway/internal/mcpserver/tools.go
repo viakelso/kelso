@@ -541,7 +541,7 @@ func (sess *session) guard(name string, scopes []string, h mcp.ToolHandler) mcp.
 			}
 		}()
 		if len(scopes) > 0 && !hasAny(sess.p, scopes) {
-			return sess.errorResult(ctx, kelso.New(problem.InsufficientScope, scopes[0])), nil
+			return sess.errorResult(ctx, core.MissingScope(sess.p, scopes[0])), nil
 		}
 		if sess.req != nil {
 			var cancel context.CancelFunc

@@ -90,6 +90,11 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
 	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !s.forGood(r))
 	out.Deleting = r.History == s.history && r.State == "deleting"
+	if r.AppID != "" {
+		out.Ceiling = &core.AppCeiling{Scopes: r.Scopes, Connectors: r.Connectors, Operations: r.Operations, RawHTTP: r.RawHttp,
+			RawGraphQL: r.RawGraphql, MCPTools: r.McpTools, SteeringOff: r.Steering == "off", Narrowings: r.Narrowings, Read: core.Outcome(r.LoosestRead),
+			Write: core.Outcome(r.LoosestWrite), Outward: core.Outcome(r.LoosestOutward), HighRisk: core.Outcome(r.LoosestHighRisk)}
+	}
 	switch {
 	case r.AppID == "":
 		return core.Standing{}
@@ -145,6 +150,20 @@ func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (epoch int6
 func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (epoch int64, may bool, err error) {
 	epoch, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
 	return epoch, err == nil && refusal == nil, err
+}
+
+// Ceiling implements core.CeilingOf. A workspace whose two sides disagree has no ceiling to go by, which is an error.
+func (s *Standings) Ceiling(ctx context.Context, wsp core.WorkspaceID) (*core.AppCeiling, error) {
+	var c *core.AppCeiling
+	_, _, err := s.own(ctx, wsp, func(st core.Standing, w core.ManagedSide) *kelso.Error {
+		c = st.Ceiling
+		_, refusal := st.Check(w)
+		return refusal
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // MayKeep implements core.MayUse for renewing what kelso keeps at a service, which goes on while the workspace rests.

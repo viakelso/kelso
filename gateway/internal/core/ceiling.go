@@ -1,0 +1,118 @@
+package core
+
+import (
+	"slices"
+	"strings"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// AppCeiling is what the operator allows the app that manages a workspace, as far as a token and a decision meet it
+// (37 The ceiling and the stop). It comes with the live check and is never changed afterwards: a new one is read with the
+// next request.
+type AppCeiling struct {
+	Scopes     []string
+	Connectors []string
+	Operations []string // an operation's id, or the part of it up to a dot and then "*"
+	RawHTTP    bool
+	RawGraphQL bool
+	MCPTools   bool
+	// The loosest permission per category.
+	Read, Write, Outward, HighRisk Outcome
+	// SteeringOff takes back the protection against steering for derived tokens.
+	SteeringOff bool
+	// Narrowings counts the changes that took something out of it (Standing.Narrowings). What was decided under an older
+	// number gets no further grant.
+	Narrowings int64
+}
+
+// Lowered is Narrowings, and 0 where no app manages the workspace.
+func (c *AppCeiling) Lowered() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.Narrowings
+}
+
+// AllowsScope reports whether a token may carry a scope. The raw doors have scopes of their own, which the doors decide.
+func (c *AppCeiling) AllowsScope(scope string) bool {
+	switch scope {
+	case ScopeHTTPRaw:
+		return c.RawHTTP
+	case ScopeGraphQLRaw:
+		return c.RawGraphQL
+	}
+	return slices.Contains(c.Scopes, scope)
+}
+
+// Outside names what of a call the ceiling leaves out: its connector, its raw door or the operation called, "" for nothing.
+// What an operation covers isn't asked: this limit is about what may be called, as a token's operations are.
+func (c *AppCeiling) Outside(d Descriptor) string {
+	if !slices.Contains(c.Connectors, d.Connection.Connector) {
+		return d.Connection.Connector
+	}
+	switch d.Tier {
+	case TierHTTP:
+		if !c.RawHTTP {
+			return ScopeHTTPRaw
+		}
+		return ""
+	case TierGraphQL:
+		if !c.RawGraphQL {
+			return ScopeGraphQLRaw
+		}
+		return ""
+	case TierMCP:
+		if !c.MCPTools {
+			return "mcp_tools"
+		}
+		return ""
+	}
+	if d.Op == nil {
+		return "operation"
+	}
+	if !slices.ContainsFunc(c.Operations, func(p string) bool {
+		prefix, open := strings.CutSuffix(p, "*")
+		return p == d.Op.ID || open && strings.HasPrefix(d.Op.ID, prefix)
+	}) {
+		return d.Op.ID
+	}
+	return ""
+}
+
+// Loosest is the strictest of the ceiling's permissions for the categories, and the category that gives it. A category
+// that isn't known is refused.
+func (c *AppCeiling) Loosest(categories []string) (Outcome, string) {
+	out, by := Outcome(""), ""
+	for _, cat := range categories {
+		o := OutcomeDeny
+		switch cat {
+		case manifest.CategoryRead:
+			o = c.Read
+		case manifest.CategoryWrite:
+			o = c.Write
+		case manifest.CategoryOutward:
+			o = c.Outward
+		case manifest.CategoryHighRisk:
+			o = c.HighRisk
+		}
+		if by == "" || o.Restrictiveness() > out.Restrictiveness() {
+			out, by = o, cat
+		}
+	}
+	if by == "" {
+		return OutcomeDeny, ""
+	}
+	return out, by
+}
+
+// MissingScope refuses a request whose caller lacks a scope. In a managed workspace it says when the ceiling is what leaves
+// it out, because then no other token would help.
+func MissingScope(p Principal, scope string) *kelso.Error {
+	if p.Ceiling != nil && !p.Ceiling.AllowsScope(scope) {
+		return &kelso.Error{Code: problem.CeilingDenied, Detail: scope, Layer: kelso.LayerOperator}
+	}
+	return kelso.New(problem.InsufficientScope, scope)
+}

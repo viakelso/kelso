@@ -340,7 +340,7 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	t.Cleanup(w.sources.Wait) // before the store closes
 
 	w.watches, err = NewWatches(WatchConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Describer: &fakes.OpRuntime{},
-		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse})
+		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse, Ceiling: core.NoCeiling})
 	if err != nil {
 		t.Fatal(err)
 	}

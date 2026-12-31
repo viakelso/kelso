@@ -237,8 +237,9 @@ func TestUnavailableCheckIsNoRefusalOfAWatch(t *testing.T) {
 			t.Errorf("%s: %v", code, err)
 		}
 	}
-	if internalOnly(kelso.New(problem.Conflict, core.StoppedSince)) == nil || internalOnly(errors.New("fault")) == nil {
-		t.Error("a stop and a start, or a fault, count as the policy's refusal")
+	if internalOnly(kelso.New(problem.Conflict, core.StoppedSince)) == nil || internalOnly(errors.New("fault")) == nil ||
+		internalOnly(kelso.New(problem.Conflict, core.NarrowedSince)) == nil {
+		t.Error("a stop and a start, a ceiling lowered meanwhile, or a fault count as the policy's refusal")
 	}
 }
 
@@ -378,5 +379,56 @@ func TestWatchesFromBeforeAStop(t *testing.T) {
 	w.sync()
 	if got := send(); len(got) != 1 || asked() == before {
 		t.Fatalf("resumed: %v queued, %d messages about its source", got, asked()-before)
+	}
+}
+
+// judged keeps the ceiling each decision was made under, and denies without one.
+type judged struct {
+	core.PolicyEngine
+	under *[]*core.AppCeiling
+}
+
+func (j judged) Decide(ctx context.Context, d core.Descriptor, dc core.DecisionContext) core.Decision {
+	*j.under = append(*j.under, d.Principal.Ceiling)
+	return j.PolicyEngine.Decide(ctx, d, dc)
+}
+
+// A watch is evaluated under the ceiling as it is now, which its stored owner doesn't carry. Without an answer about the ceiling
+// it isn't evaluated at all.
+func TestAWatchIsJudgedUnderThePresentCeiling(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	w.activate(1)
+	w.denyUnder()
+	wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	now, broken := &core.AppCeiling{Narrowings: 7}, error(nil)
+	var under []*core.AppCeiling
+	w.watches.cfg.Policy = judged{w.watches.cfg.Policy, &under}
+	w.watches.cfg.Ceiling = func(context.Context, core.WorkspaceID) (*core.AppCeiling, error) { return now, broken }
+	w.denyUnder(w.activate(2))
+	broken = errors.New("no answer")
+	if _, err := w.watches.Round(w.ctx, w.wsp); !errors.Is(err, broken) || len(under) != 0 {
+		t.Fatalf("evaluated without the ceiling: %d times, %v", len(under), err)
+	}
+	if st, _ := w.status(p, wt.ID); st != core.WatchActive {
+		t.Fatalf("paused without an answer: %s", st)
+	}
+	broken = nil
+	w.round()
+	if len(under) == 0 || under[0] != now {
+		t.Fatalf("evaluated under %+v", under)
+	}
+	under = nil
+	w.watches.recheck(w.ctx, w.wsp, wt.ID, nil) // as after making or changing one
+	if len(under) != 1 || under[0] != now {
+		t.Fatalf("checked again under %+v", under)
+	}
+}
+
+func TestAWatchOutsideTheCeiling(t *testing.T) {
+	err := refusal(core.Decision{Outcome: core.OutcomeDeny, DenyCode: string(problem.CeilingDenied), Rules: []string{"hard.app_ceiling"}, CeilingOut: "github"})
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Code != problem.CeilingDenied || ke.Detail != "github" {
+		t.Fatalf("%v", err)
 	}
 }
