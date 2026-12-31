@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -78,5 +79,55 @@ func TestRefusalMessage(t *testing.T) {
 		if strings.Count(got, "endpoint_unreachable") > 1 || strings.Contains(got, "state:") {
 			t.Errorf("%q repeats the code or names the package", got)
 		}
+	}
+}
+
+// Whoever stops a broker may copy its folder next, so the control socket ends with the last command. A connection that never sends one
+// holds nothing up.
+func TestTheControlSocketEndsWithItsLastCommand(t *testing.T) {
+	dir, err := os.MkdirTemp("", "kc") // a short path, as the socket's must be
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ln, err := listenControl(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, goOn, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		serveControl(ctx, ln, func(controlRequest) controlResponse { close(begun); <-goOn; return controlResponse{OK: true} })
+	}()
+	silent, err := dialControl(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	answer := make(chan error, 1)
+	go func() {
+		res, err := callControl(context.Background(), dir, controlRequest{Cmd: "status"})
+		if err == nil && !res.OK {
+			err = errors.New(res.Error)
+		}
+		answer <- err
+	}()
+	<-begun
+	stop()
+	select {
+	case <-ended:
+		t.Error("it ended before the command")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(goOn)
+	if err := <-answer; err != nil {
+		t.Errorf("the command's answer: %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Error("a silent connection holds it up")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -65,12 +66,15 @@ func listenControl(ctx context.Context, dir string) (net.Listener, error) {
 	return ln, nil
 }
 
-// serveControl answers control requests until ctx ends.
+// serveControl answers control requests until ctx ends. It returns when the last command is done: whoever stopped the broker may
+// copy or move its folder next. A command gets the same ctx, and a connection that hasn't sent one is given up.
 func serveControl(ctx context.Context, ln net.Listener, answer func(controlRequest) controlResponse) {
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
+	var commands sync.WaitGroup
+	defer commands.Wait()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -80,9 +84,10 @@ func serveControl(ctx context.Context, ln net.Listener, answer func(controlReque
 			_ = c.Close()
 			continue
 		}
-		go func() {
+		commands.Go(func() {
 			defer func() { _ = c.Close() }()
 			_ = c.SetDeadline(time.Now().Add(controlTimeout))
+			defer context.AfterFunc(ctx, func() { _ = c.SetReadDeadline(time.Now()) })()
 			var req controlRequest
 			dec := json.NewDecoder(io.LimitReader(c, maxControlRequest))
 			if err := dec.Decode(&req); err != nil {
@@ -91,7 +96,7 @@ func serveControl(ctx context.Context, ln net.Listener, answer func(controlReque
 			}
 			_ = json.NewEncoder(c).Encode(answer(req))
 			clear(req.Args)
-		}()
+		})
 	}
 }
 

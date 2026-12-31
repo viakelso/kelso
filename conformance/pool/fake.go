@@ -382,6 +382,20 @@ func (f *Fake) refuse(ref *brokerv1.StoreRef, code brokerv1.StoreRefusal_Code) {
 	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: code}}})
 }
 
+// Expired is the pool's certificate, signed anew so that it has just expired: what a pool has that was off for longer than
+// its certificate lives. A short CertLife would do that too, but could end before the join is through.
+func (f *Fake) Expired(der []byte) ([]byte, error) {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a := f.cas["pool"]
+	c.NotAfter = time.Now().Add(-time.Second)
+	return x509.CreateCertificate(rand.Reader, c, a.cert, c.PublicKey, a.key)
+}
+
 // issue makes a certificate for the CSR, whose key and name must be the broker's. Callers hold f.mu.
 func (f *Fake) issue(ca string, csrDER, identity []byte) ([]byte, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)

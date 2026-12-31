@@ -330,7 +330,7 @@ func (a *app) gatewayFileProtocol(v uint32) {
 	pending := a.cfg.FilesCapPending || a.cfg.AllowChangesCap != ""
 	a.mu.Unlock()
 	if pending {
-		go a.writeJoinFilesCap() // off the session's handshake; it reports a local settings change
+		a.late.Go(a.writeJoinFilesCap) // off the session's handshake; it reports a local settings change
 	}
 }
 
