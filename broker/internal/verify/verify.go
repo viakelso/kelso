@@ -178,7 +178,8 @@ type checked struct {
 	m     *state.Manifest
 	route *manifest.RouteMatch
 	group string // the rate group the request draws from (manifest.CallRateGroup); "" for none
-	// background: the op is background work (manifest.Op.Background), so it takes only what its group can spare.
+	// background: the grant's op is background work (manifest.Op.Background), so it takes only what the connection's limit
+	// and its rate group can spare. Step 8 holds the request to that op's routes.
 	background bool
 	write      bool
 	slot       string
@@ -196,12 +197,16 @@ type refusal struct {
 	wait   time.Duration // rate_limited: until the request would fit (ceiling.RetryAfter)
 	reason string        // rate_limited: the limit that refused ("rate", "concurrency", "rate group", …)
 	hold   time.Duration // rate_limited: how long the request could have been held (holdBudget); 0: not at all
+	detail string        // what the caller is told beside the code (ceiling.NoRoomError)
 }
 
 func refused(step int, err error) *refusal {
 	r := &refusal{step: step, code: grant.RefusalCode(err), wait: ceiling.RetryAfter(err), reason: ceiling.Reason(err)}
 	if r.code == grant.RefusalRateLimited && r.wait <= 0 {
 		r.wait = ceiling.BusyRetry // every rate_limited refusal carries a wait
+	}
+	if none, ok := errors.AsType[*ceiling.NoRoomError](err); ok {
+		r.detail = none.Error()
 	}
 	return r
 }
@@ -223,7 +228,7 @@ func (e *Executor) Exec(ctx context.Context, req *brokerv1.ExecRequest, body []b
 	}()
 	if ref != nil {
 		res := Result{Frame: &brokerv1.ExecResult{ExecId: req.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
-			Refusal: ref.code, RetryAfterMs: retryAfterMs(ref.wait)}}
+			Refusal: ref.code, RefusalDetail: grant.RefusalDetail(ref.code, ref.detail), RetryAfterMs: retryAfterMs(ref.wait)}}
 		e.logRateLimited(ck, ref)
 		if ck != nil { // the grant verified and is ours (steps 1 and 2 passed): its refusal is logged
 			e.logRefusal(ctx, res.Frame, ck, ref, t0)
@@ -362,7 +367,15 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	if destroying {
 		bucket, rate = ceiling.DestroyBucket(string(e.c.State.Store().KeySpace())), ceiling.DestroyRate
 	}
-	release, lh, err := e.c.Limiter.AcquireWithin(bucket, rate, hold)
+	ck.background = !destroying && ck.m != nil && ck.m.Manifest.IsBackground(g.Act.Op)
+	var release, refund func()
+	var lh ceiling.Hold
+	if ck.background {
+		hold = 0 // never held: that takes a token ahead of its time
+		release, refund, err = e.c.Limiter.AcquireBackground(bucket, rate)
+	} else {
+		release, lh, err = e.c.Limiter.AcquireWithin(bucket, rate, g.Call, hold)
+	}
 	if err != nil {
 		return ck, refusedHeld(6, err, hold)
 	}
@@ -387,9 +400,11 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	var gh ceiling.Hold
 	if e.c.Groups != nil && ck.group != "" {
 		if rm := ck.m.Manifest.ForConnection(rec.Ceiling.Rate); ck.background {
-			err = e.c.Groups.Background(rec.ID, rm, ck.group, e.c.Now())
+			if err = e.c.Groups.Background(rec.ID, rm, ck.group, e.c.Now()); err != nil {
+				refund()
+			}
 		} else {
-			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, e.c.Now(), hold)
+			gh, err = e.c.Groups.CallWithin(rec.ID, rm, ck.group, g.Call, e.c.Now(), hold)
 		}
 		if err != nil {
 			lh.Cancel()
@@ -800,7 +815,7 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		}
 		class = manifest.OpClass(match.Op)
 		ck.route = &match
-		ck.group, ck.background = ck.m.Manifest.CallRateGroup(match.Op, match.Route), match.Op.Background
+		ck.group = ck.m.Manifest.CallRateGroup(match.Op, match.Route)
 	}
 	eff := make([]string, len(g.Cls.Eff))
 	for i, x := range g.Cls.Eff {
@@ -831,7 +846,7 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 		acct := ck.rec.Account
 		if err != nil {
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
-			if ge, ok := errors.AsType[*grant.Error](err); ok {
+			if ge, ok := errors.AsType[*grant.Error](err); ok && ge.Code != grant.RefusalCeilingDenied {
 				frame.RefusalDetail = grant.RefusalDetail(ge.Code, ge.Reason) // state.Unreachable, state.Moved
 			}
 		} else {

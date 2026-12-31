@@ -118,7 +118,9 @@ type PollGroups interface {
 
 // PollLimiter is the ceiling limiter as polls use it.
 type PollLimiter interface {
-	Acquire(con string, r brokerlocal.Rate) (func(), error)
+	AcquirePoll(con, src string, r brokerlocal.Rate) (func(), error)
+	// PollDue says when a poll that AcquirePoll refused asks again; the zero time: never.
+	PollDue(con, src string, due time.Time)
 }
 
 // PollScheduler implements Scheduler: it polls every live source at its cadence, within its rate group's poll
@@ -794,7 +796,7 @@ func (s *PollScheduler) execute(ctx context.Context, src *source) outcome {
 	if err != nil {
 		o.err = err
 	} else {
-		p.out, p.mail, p.scan, p.lim = s.c.Outbound, s.c.Mail, s.c.Scanner, s.c.Limiter
+		p.out, p.mail, p.scan, p.lim, p.src = s.c.Outbound, s.c.Mail, s.c.Scanner, s.c.Limiter, rec.ID
 		s.mu.Lock()
 		p.noFirst = !src.first // its rate group had no budget for the recency request (reserveFirst)
 		s.mu.Unlock()
@@ -1295,6 +1297,9 @@ func (s *PollScheduler) failed(src *source, o outcome, now time.Time) {
 	}
 	src.due = now.Add(next)
 	src.asked = reason == pollInterval
+	if re != nil && re.Code == grant.RefusalRateLimited && s.c.Limiter != nil {
+		s.c.Limiter.PollDue(src.rec.Con, src.rec.ID, src.due)
+	}
 	if state == StateFailing {
 		s.setState(src, StateFailing, reason, 0)
 		return
@@ -1452,6 +1457,9 @@ func (s *PollScheduler) Sources(changed []brokerlocal.SourceRecord) {
 			if ok {
 				delete(s.srcs, r.ID)
 				removed = append(removed, r.ID)
+				if s.c.Limiter != nil {
+					s.c.Limiter.PollDue(src.rec.Con, r.ID, time.Time{})
+				}
 			}
 		case ok:
 			if r.Exp > src.rec.Exp && src.state == StateLapsed {
