@@ -28,6 +28,9 @@ const (
 	creationDelayed = 10 * time.Minute
 	// settleAfter is how long a change is left to the request that made it before Round takes it up.
 	settleAfter = 30 * time.Second
+	// settlePause is the longest pause of one that keeps failing, settleTime how long one try may take.
+	settlePause = time.Hour
+	settleTime  = 20 * time.Second
 	settleBatch = 100
 	// maxWorkspacePage is the longest page of a list.
 	maxWorkspacePage = 200
@@ -119,7 +122,7 @@ func (w *Workspaces) Create(ctx context.Context, by core.ManagingCaller, externa
 		}
 		id := core.WorkspaceID(ids.New(ids.PrefixWorkspace))
 		n, err := q.InsertManagedWorkspace(ctx, identitydb.InsertManagedWorkspaceParams{WorkspaceID: string(id), AppID: string(by.App),
-			ExternalID: external, Now: now, Read: string(p.Read), Write: string(p.Write), Outward: string(p.Outward), HighRisk: string(p.HighRisk)})
+			ExternalID: external, Now: now, NextSettle: firstTry(now), Read: string(p.Read), Write: string(p.Write), Outward: string(p.Outward), HighRisk: string(p.HighRisk)})
 		if err != nil {
 			return nil, err
 		}
@@ -212,7 +215,7 @@ func (w *Workspaces) SetPolicy(ctx context.Context, by core.ManagingCaller, id c
 			out, unsettled = workspaceOf(row, now), row.UnsettledSince != nil
 			return nil, nil
 		}
-		if row, err = q.SetManagedPolicy(ctx, identitydb.SetManagedPolicyParams{WorkspaceID: string(id), Now: now, Read: string(p.Read),
+		if row, err = q.SetManagedPolicy(ctx, identitydb.SetManagedPolicyParams{WorkspaceID: string(id), Now: now, NextSettle: firstTry(now), Read: string(p.Read),
 			Write: string(p.Write), Outward: string(p.Outward), HighRisk: string(p.HighRisk)}); err != nil {
 			return nil, err
 		}
@@ -407,32 +410,57 @@ func (w *Workspaces) make(ctx context.Context, id core.WorkspaceID, app string) 
 	return err
 }
 
-func (w *Workspaces) unsettled(ctx context.Context) (list []string, err error) {
+// firstTry is when Round takes up what a request at now leaves unfinished.
+func firstTry(now time.Time) *time.Time {
+	at := now.Add(settleAfter)
+	return &at
+}
+
+// due are the workspaces whose next try has come, the longest due first.
+func (w *Workspaces) due(ctx context.Context, most int32) (list []identitydb.ListUnsettledWorkspacesRow, err error) {
+	now := w.r.now()
 	err = w.r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error {
-		before := w.r.now().Add(-settleAfter)
-		list, err = q.ListUnsettledWorkspaces(ctx, &before, settleBatch)
+		list, err = q.ListUnsettledWorkspaces(ctx, &now, most)
 		return err
 	})
 	return list, err
 }
 
-// Waiting reports whether something is left for Round.
+// Waiting reports whether something is due for Round.
 func (w *Workspaces) Waiting(ctx context.Context) (bool, error) {
-	list, err := w.unsettled(ctx)
+	list, err := w.due(ctx, 1)
 	return len(list) > 0, err
 }
 
-// Round finishes what requests left unfinished. One workspace that can't be finished doesn't keep the others.
+// Round finishes what requests left unfinished. One workspace that can't be finished doesn't keep the others: before each
+// try its next one is put off, for longer each time, so it goes behind them also when the try hangs or the gateway dies.
 func (w *Workspaces) Round(ctx context.Context) error {
-	list, err := w.unsettled(ctx)
+	list, err := w.due(ctx, settleBatch)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, id := range list {
-		if err := w.settle(ctx, core.WorkspaceID(id)); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", id, err))
+	for _, d := range list {
+		if ctx.Err() != nil { // the rest is still due
+			break
+		}
+		if err := w.retry(ctx, d); err != nil {
+			errs = append(errs, fmt.Errorf("%s, unfinished since %s: %w", d.WorkspaceID, d.UnsettledSince.UTC().Format(time.RFC3339), err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (w *Workspaces) retry(ctx context.Context, d identitydb.ListUnsettledWorkspacesRow) error {
+	next := w.r.now().Add(min(settleAfter<<min(d.SettleTries+1, 10), settlePause))
+	var mine int64
+	if err := w.r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) (err error) {
+		mine, err = q.PostponeSettling(ctx, &next, d.WorkspaceID, d.NextSettle)
+		return err
+	}); err != nil || mine == 0 {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, settleTime)
+	defer cancel()
+	return w.settle(ctx, core.WorkspaceID(d.WorkspaceID))
 }

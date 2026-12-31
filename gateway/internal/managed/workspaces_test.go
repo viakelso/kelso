@@ -55,7 +55,9 @@ type making struct {
 	pol  *kept
 	st   *store.Store
 	by   core.ManagingCaller
-	fail error // of the next workspace's keys
+	fail error // of a new workspace's keys
+	// failFor says whose keys fail; nil: everybody's
+	failFor func(core.WorkspaceID) bool
 }
 
 func newMaking(t *testing.T) *making {
@@ -68,7 +70,12 @@ func newMaking(t *testing.T) *making {
 	_, app := u.keyed(managed.SetManage, "m1") // its ceiling: allow, allow, allow, ask
 	m := &making{use: u, st: st, pol: &kept{st: st, set: map[core.WorkspaceID]policy.CategoryPermissions{}},
 		by: core.ManagingCaller{App: app.ID, Kid: "m1"}}
-	m.ws = managed.NewWorkspaces(u.reg, st, func(context.Context, *store.Queries, ids.WorkspaceID) error { return m.fail }, m.pol)
+	m.ws = managed.NewWorkspaces(u.reg, st, func(_ context.Context, _ *store.Queries, wsp ids.WorkspaceID) error {
+		if m.failFor != nil && !m.failFor(wsp) {
+			return nil
+		}
+		return m.fail
+	}, m.pol)
 	return m
 }
 
@@ -217,6 +224,9 @@ func TestUnfinishedIsFinished(t *testing.T) {
 	if _, created := m.create("one", managed.Choice{}); created || !there(one) {
 		t.Error("a repeat didn't finish it")
 	}
+	waiting(false) // it failed just now, and gets a pause
+	later()
+	waiting(true)
 	if err := m.ws.Round(t.Context()); err != nil || !there(two) || m.pol.set[two.ID] != policy.CategoryPermissions(two.Policy) {
 		t.Errorf("the round didn't finish it: %v", err)
 	}
@@ -324,4 +334,52 @@ func TestWorkspacesOfAnApp(t *testing.T) {
 	want(t, err, problem.AppStopped)
 	_, _, _, err = m.ws.List(t.Context(), m.by, managed.Filter{})
 	want(t, err, problem.AppStopped)
+}
+
+// More workspaces than one round takes can't be finished, and never will be. One that came after them all is finished all
+// the same, and those that fail are tried again after pauses that grow to an hour.
+func TestFailingOnesDontKeepTheOthers(t *testing.T) {
+	m := newMaking(t)
+	const failing = 120 // more than one round takes
+	m.fail = errors.New("no keys")
+	last, _ := m.create("last", managed.Choice{})
+	table := m.fix.Ident("managed_workspaces")
+	m.fix.Exec(`INSERT INTO `+table+` (workspace_id, app_id, external_id, state, created_at, changed_at, unsettled_since, next_settle,
+		policy_read, policy_write, policy_outward, policy_high_risk)
+		SELECT 'wsp_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), app_id, 'bad-' || n, state, created_at, changed_at,
+		unsettled_since - interval '1 hour', next_settle - interval '1 hour', policy_read, policy_write, policy_outward, policy_high_risk
+		FROM `+table+`, generate_series(1000, 1000 + $2 - 1) n WHERE workspace_id = $1`, string(last.ID), failing)
+	m.failFor = func(id core.WorkspaceID) bool { return id != last.ID }
+	m.clock.Advance(time.Minute)
+	for range 2 {
+		if err := m.ws.Round(t.Context()); err == nil {
+			t.Fatal("nothing failed")
+		}
+	}
+	if ok, err := m.st.WorkspaceExists(t.Context(), last.ID); err != nil || !ok {
+		t.Fatalf("the last one wasn't finished: %v", err)
+	}
+	if again, err := m.ws.Waiting(t.Context()); err != nil || again {
+		t.Errorf("those that failed are due again at once: %v", err)
+	}
+	pause := func() int {
+		return m.fix.Count(`SELECT max(extract(epoch FROM next_settle - $1::timestamptz))::int FROM `+table, m.clock.Now())
+	}
+	if p := pause(); p != 60 {
+		t.Errorf("the second try comes after %d s", p)
+	}
+	since := m.fix.Scalar(`SELECT min(unsettled_since) FROM ` + table).(time.Time)
+	m.fix.Exec(`DELETE FROM ` + table + ` WHERE external_id NOT IN ('bad-1000', 'last')`)
+	for range 9 {
+		m.clock.Advance(time.Hour)
+		if err := m.ws.Round(t.Context()); err == nil || !strings.Contains(err.Error(), "unfinished since") {
+			t.Fatalf("a try that fails: %v", err)
+		}
+	}
+	if p := pause(); p != 3600 {
+		t.Errorf("the pause has grown to %d s, want an hour", p)
+	}
+	if still := m.fix.Scalar(`SELECT unsettled_since FROM ` + table + ` WHERE external_id = 'bad-1000'`).(time.Time); !still.Equal(since) {
+		t.Errorf("it counts as unfinished since %v, was %v", still, since)
+	}
 }

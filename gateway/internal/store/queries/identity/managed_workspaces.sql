@@ -51,9 +51,9 @@ WHERE app_id = @app_id AND state <> 'deleted' AND workspace_id > @after ORDER BY
 
 -- name: InsertManagedWorkspace :execrows
 -- None when the app has a workspace with this external_id that isn't deleted.
-INSERT INTO managed_workspaces (workspace_id, app_id, external_id, state, created_at, changed_at, unsettled_since,
+INSERT INTO managed_workspaces (workspace_id, app_id, external_id, state, created_at, changed_at, unsettled_since, next_settle,
   policy_read, policy_write, policy_outward, policy_high_risk)
-VALUES (@workspace_id, @app_id, @external_id::text, 'creating', @now, @now, @now, @read, @write, @outward, @high_risk)
+VALUES (@workspace_id, @app_id, @external_id::text, 'creating', @now, @now, @now, @next_settle, @read, @write, @outward, @high_risk)
 ON CONFLICT (app_id, external_id) WHERE state <> 'deleted' DO NOTHING;
 
 -- name: GetManagedWorkspace :one
@@ -78,17 +78,24 @@ ORDER BY w.created_at, w.workspace_id LIMIT @lim;
 
 -- name: SetManagedPolicy :one
 UPDATE managed_workspaces SET policy_read = @read, policy_write = @write, policy_outward = @outward, policy_high_risk = @high_risk,
-  policy_seq = policy_seq + 1, changed_at = @now, unsettled_since = @now
+  policy_seq = policy_seq + 1, changed_at = @now, unsettled_since = coalesce(unsettled_since, @now),
+  next_settle = @next_settle, settle_tries = 0
 WHERE workspace_id = @workspace_id RETURNING *;
 
 -- name: ListUnsettledWorkspaces :many
--- Longest first. One in deletion is left alone: settling would write what is being removed.
-SELECT workspace_id FROM managed_workspaces
-WHERE unsettled_since < @before AND state IN ('creating', 'active') ORDER BY unsettled_since LIMIT @lim;
+-- Those that are due, in that order. One in deletion is left alone: settling would write what is being removed.
+SELECT workspace_id, unsettled_since, next_settle, settle_tries FROM managed_workspaces
+WHERE next_settle <= @now AND state IN ('creating', 'active') ORDER BY next_settle, workspace_id LIMIT @lim;
+
+-- name: PostponeSettling :execrows
+-- None when another gateway took it up, the app chose again or it is finished.
+UPDATE managed_workspaces SET next_settle = @next_settle, settle_tries = settle_tries + 1
+WHERE workspace_id = @workspace_id AND next_settle = @seen;
 
 -- name: GetUnsettledWorkspace :one
 SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND unsettled_since IS NOT NULL AND state IN ('creating', 'active');
 
 -- name: SettleManagedWorkspace :execrows
 -- None when the app chose again meanwhile.
-UPDATE managed_workspaces SET unsettled_since = NULL WHERE workspace_id = @workspace_id AND policy_seq = @policy_seq;
+UPDATE managed_workspaces SET unsettled_since = NULL, next_settle = NULL, settle_tries = 0
+WHERE workspace_id = @workspace_id AND policy_seq = @policy_seq;

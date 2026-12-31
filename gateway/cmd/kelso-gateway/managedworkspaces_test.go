@@ -131,7 +131,8 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	}
 
 	// The gateway's job finishes one that a request left behind.
-	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET policy_read = 'ask', policy_seq = policy_seq + 1, unsettled_since = now() - interval '1 minute'
+	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET policy_read = 'ask', policy_seq = policy_seq + 1, unsettled_since = now() - interval '1 minute',
+		next_settle = now() - interval '1 second'
 		WHERE workspace_id = $1`, w.ID)
 	all := home.backgroundJobs(home.audit)
 	job := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == managedJob })]

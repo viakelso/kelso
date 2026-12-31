@@ -169,8 +169,8 @@ type Querier interface {
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
 	ListUnreachable(ctx context.Context, most int32) ([]ListUnreachableRow, error)
-	// Longest first. One in deletion is left alone: settling would write what is being removed.
-	ListUnsettledWorkspaces(ctx context.Context, before *time.Time, lim int32) ([]string, error)
+	// Those that are due, in that order. One in deletion is left alone: settling would write what is being removed.
+	ListUnsettledWorkspaces(ctx context.Context, now *time.Time, lim int32) ([]ListUnsettledWorkspacesRow, error)
 	// The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
 	// The deletions, and the restores, that aren't finished, oldest first, and the time by which their times count.
 	ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error)
@@ -229,6 +229,8 @@ type Querier interface {
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
+	// None when another gateway took it up, the app chose again or it is finished.
+	PostponeSettling(ctx context.Context, nextSettle *time.Time, workspaceID string, seen *time.Time) (int64, error)
 	// The caller holds the app's row.
 	PruneManagingAppCounts(ctx context.Context, appID string, limited string, since time.Time) error
 	// SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.

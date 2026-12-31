@@ -15,7 +15,8 @@ $$;
 -- +goose StatementEnd
 
 -- The four permissions as the app chose them, policy_seq the number of that choice. unsettled_since: the workspace doesn't
--- exist yet, or its own policy may not follow the choice yet. Nothing could make a managed workspace before, so no row needs
+-- exist yet, or its own policy may not follow the choice yet. next_settle is when the job tries to finish that, settle_tries how
+-- often it has: one that can't be finished must not keep its place before the others. Nothing could make a managed workspace before, so no row needs
 -- a default.
 ALTER TABLE managed_workspaces
   ADD COLUMN policy_read      text   NOT NULL CHECK (policy_read IN ('allow', 'ask', 'deny')),
@@ -23,8 +24,11 @@ ALTER TABLE managed_workspaces
   ADD COLUMN policy_outward   text   NOT NULL CHECK (policy_outward IN ('allow', 'ask', 'deny')),
   ADD COLUMN policy_high_risk text   NOT NULL CHECK (policy_high_risk IN ('allow', 'ask', 'deny')),
   ADD COLUMN policy_seq       bigint NOT NULL DEFAULT 1 CHECK (policy_seq >= 1),
-  ADD COLUMN unsettled_since  timestamptz;
-CREATE INDEX managed_workspaces_unsettled ON managed_workspaces (unsettled_since) WHERE unsettled_since IS NOT NULL;
+  ADD COLUMN unsettled_since  timestamptz,
+  ADD COLUMN next_settle      timestamptz,
+  ADD COLUMN settle_tries     integer NOT NULL DEFAULT 0 CHECK (settle_tries >= 0),
+  ADD CHECK ((next_settle IS NULL) = (unsettled_since IS NULL));
+CREATE INDEX managed_workspaces_unsettled ON managed_workspaces (next_settle) WHERE next_settle IS NOT NULL;
 CREATE INDEX managed_workspaces_of ON managed_workspaces (app_id, created_at, workspace_id);
 
 -- +goose StatementBegin

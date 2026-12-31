@@ -115,6 +115,8 @@ type ManagedWorkspace struct {
 	PolicyHighRisk      string
 	PolicySeq           int64
 	UnsettledSince      *time.Time
+	NextSettle          *time.Time
+	SettleTries         int32
 }
 
 type ManagingApp struct {
