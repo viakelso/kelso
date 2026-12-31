@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"viakelso.com/kelso/cli/internal/argv"
@@ -137,7 +138,7 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 	}
 	// config.toml first, under its lock and from the file as it is now: a profile it still names keeps its
 	// directory.
-	if _, err := profile.Update(ctx, paths.Config, paths.Home, func(cur *profile.Config) ([]byte, error) {
+	next, err := profile.Update(ctx, paths.Config, paths.Home, func(cur *profile.Config) ([]byte, error) {
 		if cur.File.Profile[name] == nil {
 			return nil, nil
 		}
@@ -146,8 +147,15 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 			return nil, clierr.New("config", clierr.ExitUsage, err.Error(), "")
 		}
 		return src, nil
-	}); err != nil {
+	})
+	if err != nil {
 		return resolveErr(err)
+	}
+	for _, fe := range next.File.Folder {
+		if slices.Contains(fe.Removed, name) {
+			inv.note("Folder %s allowed %s. kelso chooses no profile there until you run `%s`.", output.Clean(fe.Path), name,
+				output.Clean("kelso folder confirm "+shellPath(fe.Path)))
+		}
 	}
 	dir := config.ProfileDir(paths.UserDir, name)
 	st := config.Store{Dir: dir}

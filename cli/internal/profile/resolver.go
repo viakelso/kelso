@@ -295,6 +295,9 @@ func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (n
 		}
 		if entry != nil {
 			if !slices.Contains(entry.Folder.Profiles, explicit) {
+				if len(entry.Folder.Removed) > 0 {
+					return "", "", Unconfirmed(entry.Folder)
+				}
 				return "", "", rerr(problem.ProfileNotAllowed, fmt.Sprintf("profile %s is not allowed in folder %s (from %s)",
 					explicit, entry.Folder.Path, ruleSource(rule)), profileChoices(entry.Folder.Profiles)...)
 			}
@@ -306,6 +309,8 @@ func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (n
 	}
 	if entry != nil {
 		switch {
+		case len(entry.Folder.Removed) > 0:
+			return "", "", Unconfirmed(entry.Folder)
 		case len(entry.Folder.Profiles) == 1:
 			return entry.Folder.Profiles[0], "", nil
 		case entry.Folder.Default != "":
@@ -324,6 +329,16 @@ func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (n
 	}
 	return "", "", rerr(problem.ProfileAmbiguous, fmt.Sprintf("%d profiles and no folder entry or default_profile applies; pass --profile or set KELSO_PROFILE",
 		len(f.Profile)), profileChoices(f.Names())...)
+}
+
+// Unconfirmed is the refusal of a folder entry whose child profile was removed. It names no profile that is left: an
+// agent would take it as the way on.
+func Unconfirmed(f *Folder) *resolve.Error {
+	e := rerr(problem.ProfileNotAllowed, fmt.Sprintf(
+		"profile %s was removed, which folder %s used; kelso chooses no other here until a person confirms what agents may use",
+		strings.Join(f.Removed, ", "), f.Path))
+	e.Next = [][]string{{"kelso", "folder", "confirm", f.Path}}
+	return e
 }
 
 func ruleSource(rule resolve.Rule) string {

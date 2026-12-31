@@ -196,12 +196,14 @@ func marshal(v any) ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
-// Ambiguity is why `kelso mcp` can't tell which profile to serve (profile_ambiguous, folder_ambiguous).
+// Ambiguity is why `kelso mcp` serves no profile: it can't tell which (profile_ambiguous, folder_ambiguous), or the folder
+// entry waits for a person (profile_not_allowed).
 type Ambiguity struct {
 	Code    string
 	Message string
 	Choices []string   // the profiles that could apply
 	Next    [][]string // commands that would resolve it
+	Fix     string     // what the user has to do, where the MCP entry isn't what is wrong
 	Dir     string     // the server's directory
 	Version string     // the CLI version, in serverInfo
 }
@@ -209,6 +211,10 @@ type Ambiguity struct {
 // text is what the local server says: the problem, and how to fix the MCP entry.
 func (a Ambiguity) text() string {
 	var b strings.Builder
+	if a.Fix != "" {
+		return "kelso mcp serves no profile in " + a.Dir + ": " + a.Message + ". " + a.Fix +
+			" Until then this server has no other tool and calls no gateway; tell the user."
+	}
 	b.WriteString("kelso mcp can't tell which kelso profile to serve in " + a.Dir + ": " + a.Message + ".")
 	if len(a.Choices) > 0 {
 		b.WriteString(" Profiles: " + strings.Join(a.Choices, ", ") + ".")
@@ -230,7 +236,7 @@ func ServeAmbiguous(ctx context.Context, in io.Reader, out io.Writer, a Ambiguit
 	sc := map[string]any{"status": a.Code, "message": a.Message, "dir": a.Dir, "choices": nonNil(a.Choices),
 		"next": a.Next, "session": nil}
 	srv.AddTool(&mcp.Tool{Name: ToolSessionInfo, Title: "Why kelso has no tools here",
-		Description: "Explains why this kelso MCP server serves no profile, and how to fix its entry.",
+		Description: "Explains why this kelso MCP server serves no profile, and how to fix it.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 		InputSchema: json.RawMessage(`{"type":"object","properties":{}}`)},
 		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

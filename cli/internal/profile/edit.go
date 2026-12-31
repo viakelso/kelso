@@ -289,6 +289,9 @@ func RenderFolder(f *Folder) string {
 	if len(f.ReadRoots) > 0 {
 		fmt.Fprintf(&b, "read_roots = %s\n", tomlStrings(f.ReadRoots))
 	}
+	if len(f.Removed) > 0 {
+		fmt.Fprintf(&b, "removed = %s\n", tomlStrings(f.Removed))
+	}
 	for _, name := range sortedKeys(f.PerProfile) {
 		fp := f.PerProfile[name]
 		fmt.Fprintf(&b, "\n[folder.profile.%s]\n", tomlKey(name))
@@ -397,7 +400,9 @@ func stripComment(s string) string {
 }
 
 // RemoveProfile deletes [profile.<name>] and its sub-tables, drops the name from every folder entry (an entry left
-// without profiles is deleted, a default naming it removed) and default_profile when it names it. Folder entries
+// without profiles is deleted, a default naming it removed) and default_profile when it names it. An entry that a child
+// leaves with a login profile, or with none, notes the child in removed and stays, so that no wider profile takes the
+// child's place there; one that waits already goes on waiting. Folder entries
 // are rewritten through their profiles and default lines; an entry laid out otherwise is ErrHandEdit.
 func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 	// Folder entries, last first so earlier line numbers stay valid.
@@ -412,7 +417,8 @@ func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 			return nil, ErrHandEdit
 		}
 		rest := without(fe.Profiles, name)
-		if len(rest) == 0 {
+		waits := len(fe.Removed) > 0 || f.Profile[name] != nil && f.Profile[name].IsChild() && !onlyChildren(f, rest)
+		if len(rest) == 0 && !waits {
 			end := blockEnd(src, h)
 			// Sub-tables of this entry ([folder.focus]) end the block too; remove them with it.
 			for _, l := range scanLines(src) {
@@ -442,6 +448,9 @@ func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 				src = removeLines(src, d, d+1)
 			}
 		}
+		if waits {
+			src = setInTable(src, path, "removed", tomlStrings(append(without(fe.Removed, name), name)))
+		}
 	}
 	// The profile's tables, last first.
 	var heads []int
@@ -468,6 +477,16 @@ func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 		}
 	}
 	return src, nil
+}
+
+// onlyChildren reports whether names are child profiles, at least one.
+func onlyChildren(f *File, names []string) bool {
+	for _, n := range names {
+		if p := f.Profile[n]; p == nil || !p.IsChild() {
+			return false
+		}
+	}
+	return len(names) > 0
 }
 
 func containsStr(l []string, s string) bool {
