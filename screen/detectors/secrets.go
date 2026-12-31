@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"viakelso.com/kelso/screen"
+	"viakelso.com/kelso/screen/internal/literal"
 )
 
 // secretRule is one secret pattern, derived from gitleaks' default rule set (MIT, see THIRD_PARTY_NOTICES.md):
@@ -76,10 +77,55 @@ var secretRules = []secretRule{
 	{label: "password", re: regexp.MustCompile(`(?i)^(?:password|passwd|passwort|pwd|pass|contraseña|senha|пароль|mot de passe|wachtwoord|hasło)\s{0,3}(?:=>|:=|[:=]|is\b|ist\b|lautet\b|es\b|é\b)\s{0,3}["']?([^\s"'\x60<>]{8,128})`), group: 1, minEntropy: 2.5, notWord: true, score: 0.8, anchors: []string{"passw", "pwd", "pass", "contraseña", "senha", "пароль", "mot de passe", "wachtwoord", "hasło"}},
 }
 
+// ruleSet looks for the literals of all rules at once; those of the rule i are the strings of set from from[i] on. A rule
+// with a literal of one byte is not in it.
+type ruleSet struct {
+	set  *literal.Set
+	from []int
+}
+
+// secretPre and secretAnchors hold the pre and the anchors of secretRules.
+var (
+	secretPre     = newRuleSet(func(r secretRule) []string { return r.pre })
+	secretAnchors = newRuleSet(func(r secretRule) []string { return r.anchors })
+)
+
+func newRuleSet(of func(r secretRule) []string) ruleSet {
+	rs := ruleSet{}
+	var lits []string
+	for _, r := range secretRules {
+		rs.from = append(rs.from, len(lits))
+		if l := of(r); !slices.ContainsFunc(l, func(s string) bool { return len(s) < 2 }) {
+			lits = append(lits, l...)
+		}
+	}
+	rs.set = literal.NewSet(lits)
+	return rs
+}
+
+// positions is anchorPositions for lits, the literals of the rule i, from what set.All found in the text.
+func (rs ruleSet) positions(found [][]int, i int, lits []string) []int {
+	if found == nil {
+		return nil
+	}
+	var out []int
+	for k, l := range lits {
+		next := 0
+		for _, at := range found[rs.from[i]+k] {
+			if at >= next { // those of one literal don't overlap
+				out = append(out, at)
+				next = at + len(l)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Secrets finds secrets in text.
 func Secrets(text string) []Span {
 	var out []Span
-	lower := ""
+	pre, anchors := secretPre.set.All(text), secretAnchors.set.All(lowerSameLen(text))
 	add := func(r secretRule, base int, m []int) {
 		s, e := m[2*r.group], m[2*r.group+1]
 		if s < 0 || e <= s {
@@ -97,13 +143,10 @@ func Secrets(text string) []Span {
 		}
 		out = append(out, Span{Start: base + s, End: base + e, Kind: screen.KindSecret, Label: r.label, Score: r.score, Detector: "secret." + r.label})
 	}
-	for _, r := range secretRules {
+	for i, r := range secretRules {
 		hits, done := 0, 0
 		if len(r.anchors) > 0 {
-			if lower == "" {
-				lower = lowerSameLen(text)
-			}
-			for _, pos := range anchorPositions(lower, r.anchors) {
+			for _, pos := range secretAnchors.positions(anchors, i, r.anchors) {
 				if hits++; hits > maxAnchorHits {
 					break
 				}
@@ -136,7 +179,11 @@ func Secrets(text string) []Span {
 		if win == 0 {
 			win = secretWindow
 		}
-		for _, pos := range anchorPositions(text, r.pre) {
+		at := secretPre.positions(pre, i, r.pre)
+		if len(r.pre[0]) < 2 {
+			at = anchorPositions(text, r.pre)
+		}
+		for _, pos := range at {
 			if pos < done || (r.gate != nil && !r.gate(text, pos)) {
 				continue
 			}
