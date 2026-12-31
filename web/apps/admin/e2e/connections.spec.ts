@@ -803,6 +803,7 @@ test("without the list that names the default, adopting asks for shared or perso
   const choice = page.getByLabel("Shared or personal");
   await expect(choice).toHaveValue("");
   await expect(page.getByRole("button", { name: "Adopt with passkey" })).toBeEnabled();
+  await expect(page.getByText("Shared: the gateway's members may use it, as the policy allows. Personal: only you")).toBeVisible();
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
   await expect(choice).toBeFocused();
   await expect(page.getByTestId("step-up-dialog")).toHaveCount(0);

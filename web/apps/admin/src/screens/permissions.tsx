@@ -116,10 +116,10 @@ export function Permissions() {
   if (loadError && !loaded) return <Page title={t.title}><ErrorAlert error={loadError} /></Page>;
   if (!loaded || !draft || !base) return <Loading what={t.loading} lang={lang} />;
   const { view, etag } = loaded;
-  // Version 0: no policy yet (a fresh install). The view shows the defaults the first connection's version starts
-  // with; there is nothing to change until that version exists.
+  // Version 0: no policy yet (a fresh install). The view shows the defaults; what is saved here is the first version,
+  // which every connection added later starts from.
   const noPolicy = view.version === 0;
-  const canEdit = mayEdit && !noPolicy;
+  const canEdit = mayEdit;
 
   const prev = after.data ?? before.data;
   const names: Record<string, string> = Object.fromEntries((prev?.categories ?? []).map((c) => [c.category, c.name]));
@@ -173,9 +173,8 @@ export function Permissions() {
             </Link>
           ) : null}
         </Alert>
-      ) : !canEdit ? (
-        <Alert>{t.readOnly}</Alert>
       ) : null}
+      {!canEdit ? <Alert>{t.readOnly}</Alert> : null}
 
       {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll. */}
       <div className="sticky top-0 z-30 -mx-3 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:static sm:mx-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
@@ -194,7 +193,8 @@ export function Permissions() {
         <ShortcutPicker t={t} value={current} onChange={(sc) => edit((s) => applyShortcut(s, sc))} disabled={!canEdit} labelledBy="perm-shortcuts" />
         {current === "full-access" ? (
           <Alert variant="warning" data-testid="full-access-warning">
-            {t.fullAccess}
+            <p>{t.fullAccess}</p>
+            <p className="mt-2">{t.fullAccessStill} {t.fullAccessHeld}</p>
           </Alert>
         ) : null}
       </section>
@@ -249,7 +249,7 @@ export function Permissions() {
         </CardContent>
       </Card>
 
-      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} /> : null}
+      {dirty ? <WhatChanges t={t} names={names} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} /> : null}
 
       <details className="group rounded-xl border bg-card" open={focus !== undefined || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -275,18 +275,24 @@ export function Permissions() {
         <p className="mt-1 text-sm text-muted-foreground">{t.alwaysYoursText}</p>
       </section>
 
-      <ErrorAlert error={saveError} />
       {saved !== undefined && !dirty ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t.saved(saved)}
         </p>
       ) : null}
 
-      {canEdit && dirty ? (
+      {/* While nobody has chosen, the defaults can be saved as they are: from then on they are the workspace's choice. */}
+      {canEdit && (dirty || noPolicy) ? (
         <div className="sticky bottom-0 z-30 -mx-3 border-t bg-background/95 px-3 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6" data-testid="save-bar">
+          {/* Here and not below: at the end of a long page somebody who chose at the top wouldn't see why nothing was saved. */}
+          {saveError ? (
+            <div className="mb-2">
+              <ErrorAlert error={(saveError as ApiError).code === "conflict" ? new Error(t.conflict) : saveError} />
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm">
-              <span className="font-medium">{t.unsaved}</span>
+              <span className="font-medium">{dirty ? t.unsaved : t.notChosen}</span>
               {changes.length ? (
                 <>
                   {" · "}
@@ -297,11 +303,13 @@ export function Permissions() {
               ) : null}
             </span>
             <div className="flex grow justify-end gap-2 sm:grow-0">
-              <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
-                {t.discard}
-              </Button>
+              {dirty ? (
+                <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
+                  {t.discard}
+                </Button>
+              ) : null}
               <Button onClick={() => void save()} disabled={saving || after.pending || before.pending || !after.data} className="grow sm:grow-0">
-                {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : t.save}
+                {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : dirty ? t.save : t.keepDefaults}
               </Button>
             </div>
           </div>
@@ -379,7 +387,7 @@ function CategoryRow({ t, category, entry, value, onChange, disabled }: { t: Tex
   );
 }
 
-function WhatChanges({ t, names, before, after, changes, pending, widening, keeps }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[] }) {
+function WhatChanges({ t, names, before, after, changes, pending, widening, keeps, connected }: { t: Text; names: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean }) {
   const cats = categoryChanges(before, after);
   const others = settingChanges(t, before, after);
   const [expanded, setExpanded] = useState(false);
@@ -435,7 +443,7 @@ function WhatChanges({ t, names, before, after, changes, pending, widening, keep
           ))}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{t.nothingChanges}</p>
+        <p className="text-sm text-muted-foreground">{connected ? t.nothingChanges : t.nothingYet}</p>
       )}
       {widening !== undefined && !pending ? <p className="text-sm font-medium">{widening ? t.loosens : t.tightens}</p> : null}
       {keeps.length && !pending ? (

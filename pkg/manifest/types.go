@@ -648,7 +648,7 @@ type Op struct {
 	// manifest with a single rate group draws from that one unless it says otherwise.
 	RateGroup string `json:"rate_group,omitempty"`
 	// Background marks a read whose calls are background work (39 Budget): at the broker they take at most half of their
-	// rate group, and only what other calls and polls leave.
+	// rate group and of the connection's own rate, and never the part reserved for calls.
 	Background bool `json:"background,omitempty"`
 }
 
