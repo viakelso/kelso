@@ -88,7 +88,6 @@ func TestConsentCommands(t *testing.T) {
 
 // What the operator reads must not claim more than the withdrawal did.
 func TestWithdrawnText(t *testing.T) {
-	in := consentWithdrawArgs{Connection: "con_1", Slot: "default", Product: "planner", UpTo: 3}
 	const refused = "is refused this credential"
 	for name, tc := range map[string]struct {
 		w         state.Withdrawal
@@ -101,8 +100,11 @@ func TestWithdrawnText(t *testing.T) {
 		"had none":      {state.Withdrawal{UpTo: 3}, true, "had no consent", "WARNING"},
 		"not in a list": {state.Withdrawal{UpTo: 3, Had: true}, false, "no product planner", "had no consent"},
 	} {
-		if got := withdrawnText(in, tc.w, tc.listed); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) || !strings.Contains(got, "--product planner --up-to 3") {
-			t.Errorf("%s: %s", name, got)
+		for _, given := range []uint64{0, 3} { // --up-to; the answer names the number either way
+			in := consentWithdrawArgs{Connection: "con_1", Slot: "default", Product: "planner", UpTo: given}
+			if got := withdrawnText(in, tc.w, tc.listed); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) || !strings.Contains(got, "--product planner --up-to 3") {
+				t.Errorf("%s, --up-to %d: %s", name, given, got)
+			}
 		}
 	}
 }

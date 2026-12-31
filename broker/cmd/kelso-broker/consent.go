@@ -143,9 +143,10 @@ func withdrawnText(in consentWithdrawArgs, w state.Withdrawal, listed bool) stri
 	fmt.Fprintf(&b, "withdrawn: the consent for %s to the %s credential of %s, up to number %d", who, in.Slot, in.Connection, w.UpTo)
 	switch {
 	case w.Newer:
-		fmt.Fprintf(&b, "\nWARNING: there is a newer consent for %s, and it still holds. Leave --up-to out to withdraw that too", who)
-	case w.Unreadable && in.UpTo > 0:
-		fmt.Fprintf(&b, "\nWARNING: the credential can't be read, so it isn't known whether a newer consent for %s holds", who)
+		fmt.Fprintf(&b, "\nWARNING: there is a newer consent for %s, and it still holds. To withdraw that too, run this without --up-to", who)
+	case w.Unreadable: // also without --up-to: somebody may have signed in since the withdrawal was stored
+		fmt.Fprintf(&b, "\nWARNING: the credential can't be read, so it isn't known whether a newer consent for %s holds. "+
+			"The withdrawal is stored; look with consent list", who)
 	default:
 		fmt.Fprintf(&b, "\n%s is refused this credential until somebody signs in for it again", strings.ToUpper(who[:1])+who[1:])
 		if w.PasteEnds {
