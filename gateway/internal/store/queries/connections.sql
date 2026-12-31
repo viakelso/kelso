@@ -30,11 +30,11 @@ SELECT id FROM connections WHERE workspace_id = @workspace_id AND id = ANY(@ids:
 
 -- name: ConnectionInsert :one
 INSERT INTO connections (workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id,
-                         broker_group_id, browser_host_id, broker_id, config, env, status, health, origin, requested_ceiling,
+                         broker_group_id, browser_host_id, browser_provider_id, broker_id, config, env, status, health, origin, requested_ceiling,
                          account_id, account_label, app_client_id, preset_hint, created_at, updated_at)
 VALUES (@workspace_id, @id, @label, @connector, @connector_major, @connector_version, @scope, sqlc.narg(owner_user_id),
-        sqlc.narg(broker_group_id), sqlc.narg(browser_host_id), sqlc.narg(broker_id), @config, sqlc.narg(env), @status, @health, @origin,
-        sqlc.narg(requested_ceiling), sqlc.narg(account_id), sqlc.narg(account_label), sqlc.narg(app_client_id),
+        sqlc.narg(broker_group_id), sqlc.narg(browser_host_id), sqlc.narg(browser_provider_id), sqlc.narg(broker_id), @config,
+        sqlc.narg(env), @status, @health, @origin, sqlc.narg(requested_ceiling), sqlc.narg(account_id), sqlc.narg(account_label), sqlc.narg(app_client_id),
         sqlc.narg(preset_hint), @now, @now)
 RETURNING *;
 

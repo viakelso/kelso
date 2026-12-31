@@ -39,6 +39,20 @@ func Rows(t testing.TB, db *testkit.DB, table string) (n int) {
 	return n
 }
 
+// Column is what a query for one text column gives.
+func Column(t testing.TB, db *testkit.DB, sql string, args ...any) []string {
+	t.Helper()
+	rows, err := db.Admin.Query(t.Context(), sql, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // ParentFamily is the token family that a family was made from.
 func ParentFamily(t testing.TB, db *testkit.DB, family string) (parent string) {
 	t.Helper()
