@@ -42,9 +42,17 @@ const (
 	Product   = "product"
 )
 
-// Consumer is who uses a connection. The zero value isn't known. A product without an ID is one that the host's list doesn't
+// Consumer is who uses a connection. The zero value isn't known, and neither is one of another form. A product without an ID is one that the host's list doesn't
 // name.
 type Consumer struct{ Kind, ID string }
+
+// asks returns c if it is somebody who can ask, else the zero value.
+func (c Consumer) asks() Consumer {
+	if c.Kind == Product || c == (Consumer{Kind: Kelso}) || c == (Consumer{Kind: Programs}) {
+		return c
+	}
+	return Consumer{}
+}
 
 // includes reports whether what holds for c holds for who.
 func (c Consumer) includes(who Consumer) bool {
@@ -64,28 +72,34 @@ func (a App) is(b App) bool {
 	return a.Service == b.Service && (a.Client != "" && a.Client == b.Client || a.ID != "" && a.ID == b.ID)
 }
 
+// comparable reports whether is can tell: an app of another service is another, one of the same only by a kind of name that
+// both have.
+func (a App) comparable(b App) bool {
+	return a.Service != b.Service || a.Client != "" && b.Client != "" || a.ID != "" && b.ID != ""
+}
+
 // Entry is one consent of a credential.
 type Entry struct {
 	Consumer  Consumer // a workspace or a product
 	Scopes    []string // nil when not known, as in Credential
-	Withdrawn bool
+	Withdrawn bool     // and nothing since was a new consent
 }
 
 // Credential is what the broker recorded of one.
 type Credential struct {
-	App     App      // without Client and ID it isn't known
+	App     App      // without a Service, or without both names, it isn't known
 	Scopes  []string // nil when not known, empty when it has none
 	Entries []Entry
 	Pasted  bool // somebody entered it: no sign-in made it
 	Stated  bool // an owner stated for it that the app is their own
 }
 
-// Use is what is to be done.
+// Use is what is to be done. What is left out makes the answer stricter, except History.
 type Use struct {
-	Bound     bool // the service ties it to the app
-	History   bool // a long read
-	Sending   bool // the route can only send mail
-	Uncleared bool // it isn't certain that the service permits it to a person's own programs through a shared app
+	Free    bool // the service doesn't tie it to the app: it isn't bound
+	History bool // a long read
+	Sending bool // the route can only send mail
+	Cleared bool // it is certain that the service permits it to a person's own programs through a shared app
 	// Scopes are the operation's alternatives (manifest.Op.Scopes). None are known of a raw request or an MCP tool.
 	Scopes []string
 }
@@ -106,19 +120,20 @@ type Permission struct {
 
 // Host is what the host's list says.
 type Host struct {
+	Read         bool      // the list was read, or there is none; without it no app counts as verified
 	Apps         []HostApp // an app stands in it once
 	Permissions  []Permission
-	SendingFree  bool // for products, sending alone isn't bound
+	SendingFree  bool // sending alone isn't bound
 	NoStatements bool // an owner can't state that an unknown app is their own
 }
 
 // Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
 func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
-	history := use.Bound && use.History
-	if mode == Standalone && !history {
+	who = who.asks()
+	if mode == Standalone && (use.Free || !use.History) {
 		return Permitted
 	}
-	bound := use.Bound && (use.History || !use.Sending || !host.SendingFree || who.Kind != Product)
+	bound := !use.Free && (use.History || !use.Sending || !host.SendingFree)
 	if bound {
 		// This comes before the entries, so that nobody is sent to sign in for something that is refused afterwards.
 		if r := c.appPermits(who, use, host, mode); r != Permitted {
@@ -138,20 +153,22 @@ func (c Credential) appPermits(who Consumer, use Use, host Host, mode Mode) Reas
 			return p.App.is(c.App) && p.Consumer.includes(who) && p.History == history && (p.Asked || !asked)
 		})
 	}
-	app, listed := host.app(c.App)
+	app, whose := host.app(c.App)
 	switch {
-	case !listed && !c.App.known():
+	case !host.Read:
+		return AppNotVerified
+	case whose == unknown:
 		if !c.Stated || host.NoStatements {
 			return AppNotVerified
 		}
 		return Permitted
-	case !listed:
+	case whose == own:
 		if use.History && !c.Stated {
 			return OwnAppNotStated
 		}
 		return Permitted
 	case app.Product == "":
-		open := who.Kind == Kelso || who.Kind == Programs && !use.Uncleared
+		open := who.Kind == Kelso || who.Kind == Programs && use.Cleared
 		if mode != Standalone && !open && !permitted(false, false) {
 			return SharedAppOutsideProduct
 		}
@@ -186,10 +203,10 @@ func (c Credential) entriesPermit(who Consumer, use Use, bound bool, host Host) 
 	if e == nil && !bound {
 		return Permitted
 	}
-	if _, listed := host.app(c.App); e == nil && !listed {
+	if _, whose := host.app(c.App); e == nil && whose != listed {
 		// The workspace answers for its own app: its entry holds for whomever it lets use the connection, and a token that
 		// it entered, or stated to be of its own app, is such an entry.
-		if e = entry(Consumer{Kind: Kelso}); e == nil && (c.Pasted || !c.App.known()) {
+		if e = entry(Consumer{Kind: Kelso}); e == nil && (c.Pasted || whose == unknown) {
 			return Permitted
 		}
 	}
@@ -214,12 +231,24 @@ func (c Credential) covers(e Entry, use Use) bool {
 	return c.Scopes != nil && holds(strings.ReplaceAll(strings.Join(c.Scopes, " "), ",", " ")) || holds(use.Scopes...)
 }
 
-func (a App) known() bool { return a.Client != "" || a.ID != "" }
+// Whose an app is, as far as the host's list tells.
+type ownership int
 
-func (h Host) app(a App) (HostApp, bool) {
-	i := slices.IndexFunc(h.Apps, func(x HostApp) bool { return x.is(a) })
-	if i < 0 {
-		return HostApp{}, false
+const (
+	unknown ownership = iota
+	own               // the workspace's
+	listed            // shared or a product's: HostApp says which
+)
+
+func (h Host) app(a App) (HostApp, ownership) {
+	if a.Service == "" || a.Client == "" && a.ID == "" {
+		return HostApp{}, unknown
 	}
-	return h.Apps[i], true
+	if i := slices.IndexFunc(h.Apps, func(x HostApp) bool { return x.is(a) }); i >= 0 {
+		return h.Apps[i], listed
+	}
+	if slices.ContainsFunc(h.Apps, func(x HostApp) bool { return !x.comparable(a) }) {
+		return HostApp{}, unknown // it may be that one
+	}
+	return HostApp{}, own
 }

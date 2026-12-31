@@ -49,13 +49,18 @@ func (s *State) LostApps(ctx context.Context, l brokerlocal.HostList) (lost []Lo
 	at := map[string]int{}
 	for _, p := range have.Products {
 		var gone []string
-		for _, a := range p.Apps {
-			if l.ProductOf(a) != p.ID {
-				gone = append(gone, a)
+		// As SignInConsumer finds a product: by the managing app in a pool's store, by the others elsewhere. A managing app of
+		// no product can still sign in there, because then nobody knows for whom it is.
+		if s.st.Managed() {
+			if next := l.ProductManagedBy(p.ManagingApp); next != "" && next != p.ID {
+				gone = append(gone, p.ManagingApp)
 			}
-		}
-		if p.ManagingApp != "" && l.ProductManagedBy(p.ManagingApp) != p.ID {
-			gone = append(gone, p.ManagingApp)
+		} else {
+			for _, a := range p.Apps {
+				if l.ProductOf(a) != p.ID {
+					gone = append(gone, a)
+				}
+			}
 		}
 		if len(gone) > 0 {
 			at[p.ID] = len(lost)
