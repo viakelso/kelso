@@ -66,6 +66,8 @@ type oauthOutcome struct {
 	Title        string `json:"title"`
 	Detail       string `json:"detail"`
 	Warning      bool   `json:"warning,omitempty"`
+	// Unreached: the server the broker couldn't reach and how, for reason endpoint_unreachable.
+	Unreached string `json:"unreached,omitempty"`
 	// BestEffort: the gateway had no record of the flow, and the connection's state said connected.
 	BestEffort bool `json:"best_effort,omitempty"`
 }
@@ -180,7 +182,7 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 			o.AccountLabel, o.AccountHost = deref(c.AccountLabel), deref(c.AccountHost)
 		}
 	}
-	o.Title, o.Detail, o.Warning = describeOAuth(o.Result, o.Reason)
+	o.Title, o.Detail, o.Warning = describeOAuth(o.Result, o.Reason, o.Unreached)
 	if o.Result != "connected" {
 		e := clierr.New(oauthErrorCode(o), oauthExit(o.Result), o.Title+": "+o.Detail, oauthHint(o))
 		if o.Result == "refused" {
@@ -230,6 +232,7 @@ func (inv *invocation) waitOAuth(ctx context.Context, s *session, id, flow strin
 					if r.JSON200.Reason != nil {
 						o.Reason = *r.JSON200.Reason
 					}
+					o.Unreached = deref(r.JSON200.Detail)
 					return o, nil
 				case "expired":
 					return oauthOutcome{}, oauthExpired()
@@ -342,7 +345,8 @@ var oauthRefusals = map[string]string{
 	"account_pinned_elsewhere": "That account is already connected on another connection of this broker. Remove it there first, or let this connection share the account on the broker host.",
 	"account_mismatch":         "The account you signed in with is not the one this connection is pinned to. Sign in with that account, or create a new connection for the other one.",
 	"account_probe_failed":     "The broker could not check the account with the service. The service may be down, or the app lacks the scope the check needs.",
-	"upstream_error":           "The service did not accept the authorization code. Check the OAuth app's client id, secret and redirect URI, then try again.",
+	"upstream_error":           "The service did not give the broker a usable answer when it exchanged the authorization code. Try again; if it stays, check the OAuth app's client id, secret and redirect URI.",
+	"endpoint_unreachable":     "This is the network of the broker's host, not an answer of the service: check its name resolution, its firewall and its way out.",
 	"oauth_client_rejected":    "The service refused the OAuth app's client ID or secret when the broker exchanged the code: the secret doesn't belong to that client ID, or it was reset. Enter the current client ID and secret again.",
 	"oauth_redirect_mismatch":  "The service refused the code because it was issued for another redirect URL. The OAuth app must list this gateway's callback URL exactly.",
 	"oauth_code_rejected":      "The service refused the authorization code: it expired, was used already, or belongs to another sign-in. Start the sign-in again and finish it in one go.",
@@ -366,8 +370,8 @@ var oauthErrors = map[string]string{
 	"internal":            "The gateway could not finish the sign-in. Its log has the cause.",
 }
 
-// describeOAuth is the title and text for an outcome (web admin describeOutcome).
-func describeOAuth(result, reason string) (title, detail string, warning bool) {
+// describeOAuth is the title and text for an outcome (web admin describeOutcome). unreached is the flow's detail.
+func describeOAuth(result, reason, unreached string) (title, detail string, warning bool) {
 	switch result {
 	case "connected":
 		if reason == "scopes_missing" {
@@ -390,6 +394,12 @@ func describeOAuth(result, reason string) (title, detail string, warning bool) {
 	case "refused":
 		if detail = oauthRefusals[reason]; detail == "" {
 			detail = "The broker refused the account."
+		}
+		if reason == "endpoint_unreachable" {
+			if unreached = output.Clean(unreached); unreached == "" {
+				unreached = "the service; its log names the server"
+			}
+			return "The broker couldn't reach the service", "The broker could not reach " + unreached + ". " + detail + " Nothing was stored.", false
 		}
 		return "The broker refused the account", detail + " Nothing was stored.", false
 	default:

@@ -177,8 +177,8 @@ export interface paths {
          *     than the broker asked for); `denied` (the provider answered with an error; `reason` classifies it into
          *     access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
          *     the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
-         *     refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch or
-         *     oauth_code_rejected; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+         *     refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
+         *     oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
          *     rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
          *     maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
          */
@@ -2414,7 +2414,7 @@ export interface paths {
         };
         /**
          * The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
-         * @description Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing and says nothing the result page doesn't.
+         * @description Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
          */
         get: operations["getConnectionOAuthFlow"];
         put?: never;
@@ -6679,6 +6679,8 @@ export interface components {
             result?: string;
             /** @description As the callback's reason, when done; for result error, the problem code. */
             reason?: string;
+            /** @description For reason endpoint_unreachable, the host the broker could not reach and how the connection failed. Only here: the callback's address carries codes alone. */
+            detail?: string;
             /** Format: date-time */
             expires_at: string;
             /** Format: date-time */

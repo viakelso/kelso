@@ -917,7 +917,8 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
   `check_timeout_ms`, and the admin page waits that long plus a margin); the credential grant carries that wait as
   its `lim.tmo`, since the broker otherwise ends a request at 30 s, and the control socket's minute, so the answer
   is the refusal, not the caller's timeout ([32 Settings](32-mail.md#settings)). A sign-in (OAuth) reports it as
-  `account_probe_failed`, its fixed result set. A connector without an `account` block can't be created over the
+  `account_probe_failed` when the account check after it fails so, and as `endpoint_unreachable` when the broker can't
+  reach the server the sign-in itself needs (Errors the setup wizard explains, below). A connector without an `account` block can't be created over the
   tunnel.
 - **During calls** (step 12 of the verification order), the broker compares an account id in the response only where
   the manifest declares one for that route. Otherwise the pin was checked when the credential was stored.
@@ -1241,7 +1242,7 @@ on another device, never an embedded one (section 8.12).
    admin, and records the outcome under the flow's id (`flow` in the begin answer, `oaf_` and 128 random bits, not
    the state).
 4. The CLI polls `getConnectionOAuthFlow` every 2 seconds until it is done or the state expires (10 minutes). Only
-   the principal that began the flow reads it; it carries the result page's codes, so the CLI explains them with the
+   the principal that began the flow reads it; it carries the result page's codes (and `detail`, for `endpoint_unreachable`), so the CLI explains them with the
    web admin's texts, exits 4 for a denial or refusal and 1 for an error, and warns on `scopes_missing`.
 
 The outcome lives in the gateway's database (`oauth_flows`, one short-lived row per flow, scoped to the workspace
@@ -1275,11 +1276,12 @@ opens the step where the cause is fixed: the app's settings (step 1), its creden
 | `no_return` | the service showed its own error page and never came back: most services do this for a redirect URI they don't know. The wizard shows the hint while it waits | 1 |
 | `redirect_uri_mismatch`, `invalid_scope`, `unauthorized_client`, `app_blocked`, `access_denied`, `provider_error` | the service ended the sign-in at the callback with an OAuth `error`: the gateway maps the services' codes to this fixed set (`result=denied&reason=…`), anything else is `provider_error`, nothing is echoed | 1, 1, 2, 1, 3, 3 |
 | `oauth_client_rejected`, `oauth_redirect_mismatch`, `oauth_code_rejected` | the broker's refusal of the code exchange (`result=refused`): the token endpoint refused the client (a 401, or `invalid_client`, GitHub's `incorrect_client_credentials`, ...), the redirect URI, or the code (`invalid_grant`, `bad_verification_code`, ...). Other failures stay `upstream_error` | 2, 1, 3 |
+| `endpoint_unreachable` | the broker's too: no connection to the token endpoint came about (the name doesn't resolve, the connection is refused, no route, no answer in time), so it is the network of the broker's host and the code was not sent. The result page's address has the code alone; the flow's record has `detail`, the server and how it failed in the broker's fixed words, for who began the sign-in, and the broker logs the same line once. No address the name resolved to is in either. For an MCP server's own sign-in it can come already when the sign-in begins; a host that only the server's answer named is not repeated, unless the connection's fence has it | none: the broker's host |
 | `request_mismatch`, `account_probe_failed` | the broker's checks after the exchange | 3 |
 | `scopes_missing` | the gateway's: the service granted fewer scopes than `oauth.begin` asked for (identity scopes aside; for an MCP server's own sign-in, only the scopes the caller named, not the server's whole list). The sign-in still counts (`result=connected&reason=scopes_missing`), so nothing that works today breaks; the page warns | 1 |
 | `oauth_refresh_rejected` | after the sign-in: the service refused to renew it (Refresh, below). Not a sign-in outcome: the connection's health shows the entry as the `help` of its `sign_in_expired` issue | 3 |
 
-An older gateway doesn't know the three new refusal codes and shows a generic error for them, so upgrade brokers
+An older gateway doesn't know the refusal codes of the exchange or `endpoint_unreachable` here and shows a generic error for them, so upgrade brokers
 first, as usual.
 
 ### Manifest versions

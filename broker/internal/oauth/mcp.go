@@ -225,6 +225,9 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		if errors.Is(err, ErrFence) {
 			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token endpoint")
 		}
+		if r := unreachable(err); r != nil {
+			return state.Committed{}, r
+		}
 		return state.Committed{}, refusal(exchangeRefusal(err), "code exchange")
 	}
 	defer is.tokens.Clear()
@@ -300,14 +303,18 @@ func (m *Manager) discover(ctx context.Context, rec brokerlocal.ConnectionRecord
 		Scopes               []string `json:"scopes_supported"`
 	}
 	ok := false
+	origin := "https://" + srv.Authority()
 	for _, u := range resourceMetadataURLs(srv) {
-		if m.getJSON(ctx, u, &prm) == nil && sameResource(prm.Resource, srv) {
+		if err = m.getJSON(ctx, u, origin, &prm); err == nil && sameResource(prm.Resource, srv) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		if u, found := m.challengeMetadata(ctx, srv); found && m.getJSON(ctx, u, &prm) == nil && sameResource(prm.Resource, srv) {
+		if r := unreachable(err); r != nil {
+			return mcpAuth{}, r
+		}
+		if u, found := m.challengeMetadata(ctx, srv); found && m.getJSON(ctx, u, "", &prm) == nil && sameResource(prm.Resource, srv) {
 			ok = true
 		}
 	}
@@ -331,15 +338,24 @@ func (m *Manager) discover(ctx context.Context, rec brokerlocal.ConnectionRecord
 		ISS           bool     `json:"authorization_response_iss_parameter_supported"`
 		AuthMethods   []string `json:"token_endpoint_auth_methods_supported"`
 	}
+	// The MCP server's answer named this host: a refusal repeats it only when the connection's fence has it too.
+	fences := mcpFences(rec, slot)
+	target := "the authorization server of " + origin
+	if inAny(fences, issuer) {
+		target = "https://" + issuer.Authority()
+	}
 	ok = false
 	for _, u := range authServerMetadataURLs(issuer) {
 		as.Issuer = ""
-		if m.getJSON(ctx, u, &as) == nil && strings.TrimSuffix(as.Issuer, "/") == strings.TrimSuffix(issuer.String(), "/") {
+		if err = m.getJSON(ctx, u, target, &as); err == nil && strings.TrimSuffix(as.Issuer, "/") == strings.TrimSuffix(issuer.String(), "/") {
 			ok = true
 			break
 		}
 	}
 	if !ok {
+		if r := unreachable(err); r != nil {
+			return mcpAuth{}, r
+		}
 		return mcpAuth{}, refusal(grant.RefusalUpstreamError, errASMetadata.Error())
 	}
 	if !slices.Contains(as.PKCE, "S256") {
@@ -356,7 +372,6 @@ func (m *Manager) discover(ctx context.Context, rec brokerlocal.ConnectionRecord
 	if out.token, err = netguard.ParseURL(as.Token); err != nil {
 		return mcpAuth{}, refusal(grant.RefusalUpstreamError, errASMetadata.Error())
 	}
-	fences := mcpFences(rec, slot)
 	if appClient {
 		if !inAny(fences, out.token) {
 			return mcpAuth{}, refusal(grant.RefusalFenceViolation, "the authorization server's token endpoint is "+
@@ -485,7 +500,8 @@ func authParam(h, name string) (string, bool) {
 }
 
 // getJSON fetches a metadata document: GET with no credential, no redirect, 2xx JSON within MaxMetadata.
-func (m *Manager) getJSON(ctx context.Context, u string, into any) error {
+// target names the host in the error when no connection to it came about (do).
+func (m *Manager) getJSON(ctx context.Context, u, target string, into any) error {
 	t, err := netguard.ParseURL(u)
 	if err != nil {
 		return err
@@ -496,7 +512,7 @@ func (m *Manager) getJSON(ctx context.Context, u string, into any) error {
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", m.c.UserAgent)
-	resp, err := m.c.HTTP.Do(req)
+	resp, err := m.do(req, target)
 	if err != nil {
 		return err
 	}
@@ -522,8 +538,11 @@ func (m *Manager) registerClient(ctx context.Context, d mcpAuth, redirect string
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", m.c.UserAgent)
-	resp, err := m.c.HTTP.Do(req)
+	resp, err := m.do(req, "https://"+d.register.Authority())
 	if err != nil {
+		if r := unreachable(err); r != nil {
+			return Client{}, r
+		}
 		return Client{}, refusal(grant.RefusalUpstreamError, errRegistration.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()

@@ -7961,10 +7961,13 @@ type OAuthError struct {
 
 // OAuthFlowStatus defines model for OAuthFlowStatus.
 type OAuthFlowStatus struct {
-	Connection string     `json:"connection"`
-	DoneAt     *time.Time `json:"done_at,omitempty"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	Flow       string     `json:"flow"`
+	Connection string `json:"connection"`
+
+	// Detail For reason endpoint_unreachable, the host the broker could not reach and how the connection failed. Only here: the callback's address carries codes alone.
+	Detail    *string    `json:"detail,omitempty"`
+	DoneAt    *time.Time `json:"done_at,omitempty"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	Flow      string     `json:"flow"`
 
 	// Reason As the callback's reason, when done; for result error, the problem code.
 	Reason *string `json:"reason,omitempty"`
