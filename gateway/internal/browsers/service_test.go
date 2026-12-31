@@ -320,7 +320,7 @@ func TestCreateProfileRefused(t *testing.T) {
 		"a member's shared one":   {bob, func(*Profile) {}, problem.PolicyDenied},
 		"a taken label":           {w.owner, func(p *Profile) { p.Label = "shop" }, problem.Conflict},
 		"no hosts":                {w.owner, func(p *Profile) { p.Hosts = nil }, problem.InvalidInput},
-		"every host":              {w.owner, func(p *Profile) { p.Hosts = []string{"*"} }, problem.InvalidInput},
+		"every host on a port":    {w.owner, func(p *Profile) { p.Hosts = []string{"*:8443"} }, problem.InvalidInput},
 		"an address for a host":   {w.owner, func(p *Profile) { p.Hosts = []string{"https://a.example/"} }, problem.InvalidInput},
 		"no such browser host":    {w.owner, func(p *Profile) { p.Host = ids.New(ids.PrefixBrowserHost) }, problem.NotFound},
 		"another workspace":       {core.Principal{Workspace: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), ID: w.owner.ID, Roles: w.owner.Roles, Chain: w.owner.Chain}, func(*Profile) {}, problem.PolicyDenied},
@@ -342,6 +342,21 @@ func TestCreateProfileRefused(t *testing.T) {
 	in.Personal = true
 	if _, err := w.s().CreateProfile(w.ctx, bob, in); err != nil {
 		t.Errorf("a member's own: %v", err)
+	}
+}
+
+// "*" is every public site. The host hears it as it was given, with what is listed beside it.
+func TestEverySite(t *testing.T) {
+	w := testWorld(t)
+	hosts := []string{"*", "10.0.0.7:8443"}
+	con, err := w.s().CreateProfile(w.ctx, w.owner, Profile{Label: "shop", Host: w.host, Hosts: hosts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.approved(w.agent(w.owner.ID), string(con))
+	run, err := runningOf(w.wanted(string(con)))
+	if err != nil || !slices.Equal(run.GetHosts(), hosts) {
+		t.Errorf("%v, %v", run, err)
 	}
 }
 
