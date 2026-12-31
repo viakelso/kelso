@@ -214,7 +214,7 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 // told of a failure or a release, and nobody there could act on it: the host's log says when the item acts.
 func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, inUse bool) bool {
 	rn := pipeline.Renewal{Principal: k.principal(ctx, wsp, it), Connection: core.ConnectionID(it.ConnectionID),
-		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID}
+		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer}
 	rctx, cancel := context.WithTimeout(ctx, renewWithin)
 	res, err := k.cfg.Renewer.Renew(rctx, rn)
 	cancel()
@@ -332,14 +332,14 @@ func (k *Keeper) principal(ctx context.Context, wsp core.WorkspaceID, it store.K
 }
 
 // keeperPrincipal is the keeper, chained under the root of the item's creator: the owner of a personal connection, as
-// the broker requires.
+// the broker requires. Its grants name the creator's consumer.
 func keeperPrincipal(wsp core.WorkspaceID, it store.KeptItem) core.Principal {
 	root := core.PrincipalID(it.Chain[0])
 	chain := core.Chain{IDs: []core.PrincipalID{root, PrincipalID}}
 	if h, err := grant.ChainHash(string(root), string(PrincipalID)); err == nil {
 		chain.Hash = [32]byte(h)
 	}
-	return core.Principal{Workspace: wsp, ID: PrincipalID, Kind: ids.KindService, Chain: chain}
+	return core.Principal{Workspace: wsp, ID: PrincipalID, Kind: ids.KindService, Chain: chain, ActsFor: it.Consumer}
 }
 
 // Store is kept_items in the gateway's database: the keeper's Items and the pipeline's KeepStore.

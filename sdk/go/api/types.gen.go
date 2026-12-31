@@ -9122,7 +9122,7 @@ type Watch struct {
 	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
-	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content.
+	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
 	SourceReason *string            `json:"source_reason,omitempty"`
 	SourceStatus *WatchSourceStatus `json:"source_status,omitempty"`
 	Status       WatchStatus        `json:"status"`

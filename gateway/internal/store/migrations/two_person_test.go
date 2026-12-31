@@ -14,11 +14,10 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
 
-// TestTwoPersonRuleKeptByUpgrade: a workspace whose two-person rule was in effect without being stored (two owners or
-// admins) keeps it when the rule becomes a choice; one with a single admin, or with a choice of its own, is left alone.
-// The migration runs as the schema's owner, as in an install, so it also fails if row-level security hides the rows.
-func TestTwoPersonRuleKeptByUpgrade(t *testing.T) {
-	const file = "0034_two_person_chosen.sql"
+// upgradeTo gives a database as it was before file, and what applies file to it. It runs as the schema's owner, as in an install,
+// so a migration of rows that row-level security hides changes nothing.
+func upgradeTo(t *testing.T, file string) (fx *team.T, upgrade func()) {
+	t.Helper()
 	before := fstest.MapFS{}
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
@@ -35,7 +34,33 @@ func TestTwoPersonRuleKeptByUpgrade(t *testing.T) {
 		before[n] = &fstest.MapFile{Data: b}
 	}
 	db := testkit.NewMigratedDB(t, before)
-	fx := team.New(t, db)
+	return team.New(t, db), func() {
+		t.Helper()
+		all, err := store.ParseMigrations(migrations.FS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		owner, err := pgxpool.New(ctx, db.OwnerDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Close()
+		for _, m := range all {
+			if m.Name == file {
+				if _, err := owner.Exec(ctx, m.SQL()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+// TestTwoPersonRuleKeptByUpgrade: a workspace whose two-person rule was in effect without being stored (two owners or
+// admins) keeps it when the rule becomes a choice; one with a single admin, or with a choice of its own, is left alone.
+// The migration runs as the schema's owner, as in an install, so it also fails if row-level security hides the rows.
+func TestTwoPersonRuleKeptByUpgrade(t *testing.T) {
+	fx, upgrade := upgradeTo(t, "0034_two_person_chosen.sql")
 	want := map[string]string{}
 	workspace := func(slug, settings, rule string, roles ...string) (wsp string, users []string) {
 		wsp = fx.Workspace(slug)
@@ -55,31 +80,10 @@ func TestTwoPersonRuleKeptByUpgrade(t *testing.T) {
 	wsp, users = workspace("one-left", `{}`, "", "owner", "admin")
 	fx.Exec(`UPDATE users SET status = 'left' WHERE workspace_id = $1 AND id = $2`, wsp, users[1])
 
-	all, err := store.ParseMigrations(migrations.FS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	owner, err := pgxpool.New(ctx, db.OwnerDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close()
-	for _, m := range all {
-		if m.Name == file {
-			if _, err := owner.Exec(ctx, m.SQL()); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	upgrade()
 	for wsp, rule := range want {
-		var slug, got string
-		if err := db.Admin.QueryRow(ctx, `SELECT slug, coalesce(settings->'team'->>'two_person', '') FROM workspaces WHERE workspace_id = $1`,
-			wsp).Scan(&slug, &got); err != nil {
-			t.Fatal(err)
-		}
-		if got != rule {
-			t.Errorf("%s: two_person %q, want %q", slug, got, rule)
+		if got := fx.Scalar(`SELECT coalesce(settings->'team'->>'two_person', '') FROM workspaces WHERE workspace_id = $1`, wsp); got != rule {
+			t.Errorf("%s: two_person %q, want %q", fx.Scalar(`SELECT slug FROM workspaces WHERE workspace_id = $1`, wsp), got, rule)
 		}
 	}
 	if n := fx.Count(`SELECT count(*) FROM workspaces WHERE slug = 'two' AND settings->'confirmations'->>'method' = 'passkey'`); n != 1 {

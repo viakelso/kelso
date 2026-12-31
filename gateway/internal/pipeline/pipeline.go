@@ -1057,6 +1057,9 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	if r.pr.ClientID != "" {
 		f["client_id"] = r.pr.ClientID
 	}
+	if c := r.pr.Consumer(); c != "" {
+		f["consumer"] = c
+	}
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector

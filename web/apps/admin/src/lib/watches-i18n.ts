@@ -30,6 +30,7 @@ const en = {
   status: { active: "active", paused: "paused" } as Record<string, string>,
   sourceLabel: { failing: "source failing", degraded: "source degraded", pending: "starting" },
   pendingDetail: "The broker hasn't taken the source yet.",
+  outdatedDetail: "No events arrive: the connection's broker has to be updated first. They start by themselves then.",
   on: "on",
   for: "for",
   pause: "Pause",

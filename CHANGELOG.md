@@ -196,6 +196,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - A client that has proven who it is gets `user_disabled` for a disabled user's token, not the answer of a revoked one:
   at the token endpoint beside the standard `unauthorized_client`, and on requests as a 403. The token works again once
   the user is enabled.
+- Each app's watches poll by themselves: an app no longer shares a poll with another app or with the person's own programs,
+  so several apps that watch the same thing take more of the connection's poll budget. After the update a connection can be
+  over its limits: its watches go on, but a new one may be refused. **Update the brokers first.** An app that shared a poll
+  starts afresh, and gets no events before its broker is updated. The watch says so: `source_reason` is `broker_outdated`.
+- A broker that has stored such a watch of an app doesn't start any more with an older release. Going back needs the newer
+  release again ([16](docs/design/16-operations.md)).
+- Entries of calls in the audit log say for whom the call was: `consumer`.
 - A watch lives as long as its subscription: deleting a subscription, revoking or disabling an app and removing a user
   delete the watches too, so none stays behind and counts against the limits.
 - An app stays connected as long as it renews at least every 30 days, also if it renews only a token it exchanged for

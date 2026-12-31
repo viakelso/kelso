@@ -214,7 +214,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 			by := keeperPrincipal(wsp, it)
 			by.ManagedEpoch = epoch
 			res, err := k.endOne(run, pipeline.Renewal{Principal: by, Connection: con, Op: it.Op,
-				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID})
+				Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer})
 			switch {
 			case err == nil && res.Released != "":
 				left.ActsAt = time.Time{} // sooner than recorded, and the record doesn't say when

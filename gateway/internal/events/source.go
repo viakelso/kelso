@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/latency"
 	"viakelso.com/kelso/pkg/manifest"
 
@@ -50,6 +51,8 @@ type Tunnel interface {
 	Pick(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (core.BrokerID, error)
 	Propose(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error)
 	RenewSource(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, r *brokerv1.SourceRenew) error
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected.
+	ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32
 }
 
 // TxFunc runs fn in a transaction scoped to a workspace: *store.Store.WithWorkspace.
@@ -243,7 +246,7 @@ func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.Workspa
 	h := sha256.Sum256(r.Args)
 	now := s.cfg.Clock.Now()
 	rows, err := q.SourceByKey(ctx, store.SourceByKeyParams{WorkspaceID: string(wsp), ConnectionID: string(r.Connection),
-		Kind: r.Kind, ArgsHash: h[:], RootPrincipalID: string(r.Root)})
+		Kind: r.Kind, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer)})
 	if err != nil {
 		return core.Source{}, err
 	}
@@ -273,12 +276,12 @@ func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	group, _, _ := k.RateGroup()
 	row := store.Source{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSource), ConnectionID: string(r.Connection),
-		Kind: r.Kind, Args: r.Args, ArgsHash: h[:], RootPrincipalID: string(r.Root), CapS: int32(r.CapS), //nolint:gosec // bounded by cadence
+		Kind: r.Kind, Args: r.Args, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer), CapS: int32(r.CapS), //nolint:gosec // bounded by cadence
 		MinS: int32(minS), MaxS: int32(maxS), Exp: now.Add(SourceLifetime), Status: string(core.SourcePending), //nolint:gosec // bounded by cadence
 		RateGroup: group, RequestsPerPoll: int32(k.RequestsPerPoll())} //nolint:gosec // at most 64 (manifest lint)
 	if err := q.SourceInsert(ctx, store.SourceInsertParams{WorkspaceID: row.WorkspaceID, ID: row.ID,
 		ConnectionID: row.ConnectionID, Kind: row.Kind, Args: row.Args, ArgsHash: row.ArgsHash,
-		RootPrincipalID: row.RootPrincipalID, CapS: row.CapS, MinS: row.MinS, MaxS: row.MaxS, Exp: row.Exp,
+		RootPrincipalID: row.RootPrincipalID, Consumer: row.Consumer, CapS: row.CapS, MinS: row.MinS, MaxS: row.MaxS, Exp: row.Exp,
 		RateGroup: row.RateGroup, RequestsPerPoll: row.RequestsPerPoll, Now: now}); err != nil {
 		return core.Source{}, err
 	}
@@ -474,13 +477,13 @@ func record(r store.Source, exp time.Time, remove bool) brokerlocal.SourceRecord
 	}
 	return brokerlocal.SourceRecord{V: brokerlocal.Version, ID: r.ID, Con: r.ConnectionID, Kind: r.Kind, Args: r.Args,
 		Cadence: brokerlocal.Cadence{MinS: uint32(r.MinS), MaxS: uint32(r.MaxS)}, CapS: uint32(r.CapS), //nolint:gosec // checked by the table
-		Root: r.RootPrincipalID, Exp: uint64(exp.Unix())} //nolint:gosec // a time after 1970
+		Root: r.RootPrincipalID, Consumer: r.Consumer, Exp: uint64(exp.Unix())} //nolint:gosec // a time after 1970
 }
 
 // Sync tells the brokers about every source still marked: a SOURCE proposal of the record (exp now + 24 h) to the
 // broker holding the connection's record, or a removal (exp 0) to the broker that accepted it. A broker that isn't
-// connected keeps the mark for the next Sync. A refused proposal fails the source with the broker's code
-// (source.failing). In a workspace that may not be used only the removals go out. It returns how many sources it settled.
+// connected keeps the mark for the next Sync, and one that has to be updated first (held) until it connects again. A
+// refused proposal fails the source with the broker's code (source.failing). In a workspace that may not be used only the removals go out. It returns how many sources it settled.
 func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	t := s.tun()
 	if t == nil {
@@ -513,6 +516,29 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	return done, merr
 }
 
+// held says whether r has to wait before brk is told of it. A broker that doesn't know consumers would refuse an app's
+// source, or poll it as the workspace's: it waits for the broker's update. The people's own waits while brk has an app's
+// from before without its name, which it would take for the same one and refuse.
+func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk core.BrokerID, r store.Source) (bool, error) {
+	old := t.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol
+	if r.Consumer != "" && !old {
+		return false, nil
+	}
+	hold, now, b := true, s.cfg.Clock.Now(), string(brk)
+	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		if r.Consumer == "" {
+			if hold, err = q.SourceUnnamedAtBroker(ctx, string(wsp), r.ID, &b, now); err != nil {
+				return err
+			}
+		}
+		if !hold || !old {
+			return nil // an updated broker is told the app's name first; the next Sync tries again
+		}
+		return q.SourceAwaits(ctx, now, string(wsp), r.ID, r.UpdatedAt)
+	})
+	return hold, err
+}
+
 func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source) (bool, error) {
 	now := s.cfg.Clock.Now()
 	remove := r.Sync == "remove"
@@ -530,6 +556,9 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 			return false, err
 		}
 		brk = b
+		if hold, err := s.held(ctx, t, wsp, brk, r); hold || err != nil {
+			return false, err
+		}
 	}
 	obj, err := brokerlocal.Marshal(record(r, exp, remove))
 	if err != nil {
