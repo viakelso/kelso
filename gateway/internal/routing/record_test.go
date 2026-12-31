@@ -1253,8 +1253,14 @@ func TestARestartStopsNothingAgain(t *testing.T) {
 			w.restored(w.last+1, change("applied_locally", w.con, w.edited(func(r *brokerlocal.ConnectionRecord) { disabled(r); narrower(r) })))
 		}, "disabled"},
 		"an enabling not reported yet": {nil, func(w *recordWorld) { w.restored(w.last+1, change("applied_locally", w.con, w.original)) }, "active"},
-		"no place, an empty store":     {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, &brokerv1.StateReport{}) }, "disabled"},
-		"no place, an early store":     {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, holds(w.con, w.edited(disabled))) }, "disabled"},
+		// By another tunnel: from before the confirmation, and of the same run.
+		"a late report of the same run": {nil, func(w *recordWorld) {
+			if _, err := w.st.BrokerState(w.ctx, w.wsp, w.brk, 1, at(w.last-1, holds(w.con, w.original))); err != nil {
+				w.t.Fatal(err)
+			}
+		}, "disabled"},
+		"no place, an empty store": {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, &brokerv1.StateReport{}) }, "disabled"},
+		"no place, an early store": {(*recordWorld).confirm, func(w *recordWorld) { w.restored(1, holds(w.con, w.edited(disabled))) }, "disabled"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newRecordWorld(t)
@@ -1294,6 +1300,25 @@ func TestAStoreFromBeforeAnEnablingStopsNothing(t *testing.T) {
 	w.wantStatus("after the enabling", "active")
 	w.restored(1, holds(w.con, w.original))
 	if c := w.row(); c.Status != "active" || c.Stops != 1 || routing.StopOwed(c) || w.count(routing.EventStoreRestored) != 0 {
+		t.Errorf("status %s, stop %d, owed %v, entries %v", c.Status, c.Stops, routing.StopOwed(c), w.events())
+	}
+}
+
+// A disabling that the host undid is over for good. When the host disables the connection itself, in the restored store, that
+// doesn't bring the old one back, and its enabling counts.
+func TestAnUndoneStopIsNotMadeAgain(t *testing.T) {
+	w := newRecordWorld(t)
+	w.report(holds(w.con, w.original))
+	w.stop()
+	w.confirmAt(1, w.last+10)
+	w.report(change("applied_locally", w.con, w.original))
+	w.wantStatus("after the enabling", "active")
+	w.restored(2, holds(w.con, w.original))
+	w.restored(3, change("applied_locally", w.con, w.edited(disabled)))
+	w.wantStatus("disabled on the host", "disabled")
+	w.restored(3, holds(w.con, w.edited(disabled)))
+	w.restored(4, change("applied_locally", w.con, w.original))
+	if c := w.row(); c.Status != "active" || c.Stops != 1 || routing.StopOwed(c) || w.count(routing.EventStoreRestored) != 0 || w.count(routing.EventKeptDisabled) != 0 {
 		t.Errorf("status %s, stop %d, owed %v, entries %v", c.Status, c.Stops, routing.StopOwed(c), w.events())
 	}
 }

@@ -1003,7 +1003,8 @@ manifest and the config, and refuses a proposal whose values differ (`invalid_ob
   - **What follows.** Every disabled or removed connection of the broker whose disabling is lost gets a new one, all in the
     transaction of the report, and the restore is audited as `broker.store_restored` with their number. An edit on the
     host doesn't enable the connection before the broker has confirmed that. A connection that was enabled on the host
-    since the disabling is left alone.
+    since the disabling is left alone: an enabling that counts ends the disabling for good, also when the host disables
+    the connection later.
   - **What is no restore.** A new run alone, changes that weren't reported yet, and a disabling whose place isn't known,
     because a gateway from before this confirmed it. A confirmation from a run before the one the gateway has heard from
     doesn't count: the disabling stays owed.

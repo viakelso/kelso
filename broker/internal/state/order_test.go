@@ -91,6 +91,43 @@ func TestOutcomesAreOrdered(t *testing.T) {
 	}
 }
 
+// A lock that narrows the record writes it, and reports that as any other edit on the host; one that leaves the record as it
+// is reports nothing.
+func TestALocksOutcomeIsOrdered(t *testing.T) {
+	e := newEnv(t)
+	ceiling := wide()
+	rec, err := e.st.LocalAddConnection(context.Background(), state.LocalConnection{Connector: "github", Major: 1, Ceiling: &ceiling})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second time the record is within the lock
+		if _, _, err := e.st.SetLock(rec.ID, state.LockOptions{Access: "read"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := e.st.Report()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []*brokerv1.ChangeOutcome
+	for _, o := range rep.GetChanges() {
+		if o.GetRecordRevision() > before.GetRecordRevision() {
+			got = append(got, o)
+		}
+	}
+	if rep.GetRecordRevision() != before.GetRecordRevision()+1 || len(got) != 1 || got[0].GetRecordRevision() != rep.GetRecordRevision() {
+		t.Fatalf("from %d to %d: %v", before.GetRecordRevision(), rep.GetRecordRevision(), got)
+	}
+	expectOutcome(t, got[0], brokerlocal.OutcomeAppliedLocally, "")
+	if now, err := brokerlocal.DecodeRecord(got[0].GetObject()); err != nil || now.ID != rec.ID || now.Ceiling.Access != brokerlocal.AccessRead {
+		t.Errorf("the outcome's record: access %s, %v", now.Ceiling.Access, err)
+	}
+}
+
 // The first credential pins the account in the record: that write has its place too.
 func TestAPinsOutcomeIsOrdered(t *testing.T) {
 	e := newEnv(t)

@@ -39,7 +39,11 @@ VALUES (@workspace_id, @id, @label, @connector, @connector_major, @connector_ver
 RETURNING *;
 
 -- name: ConnectionSetStatus :exec
-UPDATE connections SET status = @status, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
+-- One that becomes active forgets where its last stop was confirmed: that stop is over, and a store from before it owes
+-- nothing (ConnectionsStopLost), also when the host disables the connection later.
+UPDATE connections SET status = @status::text, updated_at = @now,
+                       confirmed_run = CASE WHEN @status::text = 'active' THEN 0 ELSE confirmed_run END
+WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ConnectionStop :one
 -- The gateway disables a connection, which stays disabled until its broker has confirmed that (ConnectionStopConfirmed).

@@ -1289,9 +1289,13 @@ func (q *Queries) ConnectionSetScopes(ctx context.Context, arg ConnectionSetScop
 }
 
 const connectionSetStatus = `-- name: ConnectionSetStatus :exec
-UPDATE connections SET status = $1, updated_at = $2 WHERE workspace_id = $3 AND id = $4
+UPDATE connections SET status = $1::text, updated_at = $2,
+                       confirmed_run = CASE WHEN $1::text = 'active' THEN 0 ELSE confirmed_run END
+WHERE workspace_id = $3 AND id = $4
 `
 
+// One that becomes active forgets where its last stop was confirmed: that stop is over, and a store from before it owes
+// nothing (ConnectionsStopLost), also when the host disables the connection later.
 func (q *Queries) ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, connectionSetStatus,
 		status,

@@ -477,6 +477,8 @@ type Querier interface {
 	// a later run of the broker, or a higher revision in the same one, replaces the stored scopes. Run 0 or revision 0 can't
 	// be ordered and changes nothing.
 	ConnectionSetScopes(ctx context.Context, arg ConnectionSetScopesParams) error
+	// One that becomes active forgets where its last stop was confirmed: that stop is over, and a store from before it owes
+	// nothing (ConnectionsStopLost), also when the host disables the connection later.
 	ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
 	// Whether an account id is the account's own, in the broker's word, with the id it speaks of. It can depend on the
 	// credential, so one of an older credential than the scopes' changes nothing.
