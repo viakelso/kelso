@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/passkey"
@@ -50,7 +51,9 @@ type session struct {
 	approverCreds [][]byte
 	// management is what the broker reported of its management mode and locks (27); zero until one arrives.
 	management Management
-	records    *records // the records to ask the broker for (records.go)
+	// installMode is what the broker last reported (Hub.InstallMode); "" until it did.
+	installMode appuse.Mode
+	records     *records // the records to ask the broker for (records.go)
 }
 
 // pending is an execution waiting for its result and response body.
@@ -517,6 +520,17 @@ func (s *session) setManagement(mode string, locks []*brokerv1.ConnectionLock, c
 	m.Credentials = credentialSlotsOf(creds)
 	s.mu.Lock()
 	s.management = m
+	s.mu.Unlock()
+}
+
+// setInstallMode records the mode a StateReport carried. A broker before the field can't be hosted.
+func (s *session) setInstallMode(reported string) {
+	mode := appuse.Hosted
+	if reported == "" || reported == string(appuse.Standalone) {
+		mode = appuse.Standalone
+	}
+	s.mu.Lock()
+	s.installMode = mode
 	s.mu.Unlock()
 }
 

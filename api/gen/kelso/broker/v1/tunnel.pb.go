@@ -3744,8 +3744,12 @@ type StateReport struct {
 	// from before what the gateway knows, it takes nothing about records. A broker restored from a backup counts on from the
 	// backup's, in a new run. Never 0: the gateway refuses such a report.
 	RecordRevision int64 `protobuf:"varint,8,opt,name=record_revision,json=recordRevision,proto3" json:"record_revision,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// "hosted" if this broker serves other people's workspaces, else "standalone" (40 Standalone or hosted). Set only on the
+	// broker host; a pool's store is always hosted. The gateway has no setting of its own and takes a value it doesn't know as
+	// hosted. Not in the state digest. Empty: a broker before this field, which can't be hosted.
+	InstallMode   string `protobuf:"bytes,9,opt,name=install_mode,json=installMode,proto3" json:"install_mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateReport) Reset() {
@@ -3832,6 +3836,13 @@ func (x *StateReport) GetRecordRevision() int64 {
 		return x.RecordRevision
 	}
 	return 0
+}
+
+func (x *StateReport) GetInstallMode() string {
+	if x != nil {
+		return x.InstallMode
+	}
+	return ""
 }
 
 // CredentialSlotState is the stored credential of one slot of a connection (metadata only).
@@ -5063,7 +5074,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\raccount_admin\x18\r \x01(\bR\faccountAdmin\x12'\n" +
 	"\x0frecord_revision\x18\x0e \x01(\x03R\x0erecordRevision\x12&\n" +
 	"\x0faccount_acts_as\x18\x0f \x01(\tR\raccountActsAs\x12/\n" +
-	"\x13credential_revision\x18\x10 \x01(\x03R\x12credentialRevision\"\x9b\x03\n" +
+	"\x13credential_revision\x18\x10 \x01(\x03R\x12credentialRevision\"\xbe\x03\n" +
 	"\vStateReport\x12!\n" +
 	"\fstate_digest\x18\x01 \x01(\fR\vstateDigest\x127\n" +
 	"\aobjects\x18\x02 \x03(\v2\x1d.kelso.broker.v1.ObjectDigestR\aobjects\x128\n" +
@@ -5072,7 +5083,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0fmanagement_mode\x18\x05 \x01(\tR\x0emanagementMode\x125\n" +
 	"\x05locks\x18\x06 \x03(\v2\x1f.kelso.broker.v1.ConnectionLockR\x05locks\x12F\n" +
 	"\vcredentials\x18\a \x03(\v2$.kelso.broker.v1.CredentialSlotStateR\vcredentials\x12'\n" +
-	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\"\xe7\x02\n" +
+	"\x0frecord_revision\x18\b \x01(\x03R\x0erecordRevision\x12!\n" +
+	"\finstall_mode\x18\t \x01(\tR\vinstallMode\"\xe7\x02\n" +
 	"\x13CredentialSlotState\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x12\n" +

@@ -542,6 +542,7 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 			h.accepted(ss)
 			ss.setApproverCreds(fr.State.GetApproverCreds())
 			ss.setManagement(fr.State.GetManagementMode(), fr.State.GetLocks(), fr.State.GetCredentials())
+			ss.setInstallMode(fr.State.GetInstallMode())
 			now := h.cfg.Clock.Now()
 			_ = h.cfg.Tx(ctx, ss.wsp, func(q *store.Queries) error {
 				if err := q.BrokerStateDigest(ctx, fr.State.GetStateDigest(), now, string(ss.wsp), string(ss.brk)); err != nil {

@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/tunnelwire"
 
@@ -210,6 +211,18 @@ func (h *Hub) ConsumerProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32 {
 		return 0
 	}
 	return ss.hello.GetConsumerProtocol()
+}
+
+// InstallMode returns whether a connected broker serves other people's workspaces (40 Standalone or hosted). It is "", which
+// counts as hosted, for one that isn't connected or hasn't reported yet.
+func (h *Hub) InstallMode(wsp core.WorkspaceID, brk core.BrokerID) appuse.Mode {
+	ss := h.live(wsp, brk)
+	if ss == nil {
+		return ""
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.installMode
 }
 
 // Management returns what a connected broker reported of its management mode and locks (27); a broker that is
