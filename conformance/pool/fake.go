@@ -89,12 +89,11 @@ type fakeStore struct {
 	workspace, app string
 	pool           string
 	offer          *brokerv1.StoreOffer // the first one
-	highest        uint64
-	orders         map[[2]string]uint64
-	word           []byte // the digest sent in this epoch
-	permit         []byte
-	permitEpoch    uint64
-	removing       bool
+	known
+	word        []byte // the digest sent in this epoch
+	permit      []byte
+	permitEpoch uint64
+	removing    bool
 }
 
 // Start runs a fake gateway until the test ends.
@@ -186,7 +185,7 @@ func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 		app = newID("app_")
 	}
 	f.newCA(workspace)
-	f.stores[workspace] = &fakeStore{workspace: workspace, app: app, orders: map[[2]string]uint64{}}
+	f.stores[workspace] = &fakeStore{workspace: workspace, app: app}
 	f.send(enrol(f.stores[workspace]))
 	return workspace, app
 }
@@ -195,31 +194,44 @@ func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 func (f *Fake) Order(_ testing.TB, workspace, con, slot string, upTo uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.stores[workspace].learn(poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: con, Slot: slot, UpTo: upTo}}})
+	return f.stores[workspace].learnOf(poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: con, Slot: slot, UpTo: upTo}}})
 }
 
-// learn adds what somebody ordered or the store said, all of it or nothing.
-func (s *fakeStore) learn(l poolwire.List) error {
-	orders := maps.Clone(s.orders)
-	if s.app != "" {
-		for _, r := range l.Retired {
-			k := [2]string{r.Connection, r.Slot}
-			orders[k] = max(orders[k], r.UpTo)
-		}
+// learnOf is learn for what somebody ordered or the store said. An ordinary workspace's store takes no order.
+func (s *fakeStore) learnOf(l poolwire.List) error {
+	if s.app == "" {
+		l.Retired = nil
 	}
-	next := fakeStore{highest: max(s.highest, l.Highest), orders: orders}
-	if err := next.known().Check(); err != nil {
+	return s.learn(l)
+}
+
+// known is what a side keeps for a store: the highest number and what is retired, by connection and slot.
+type known struct {
+	highest uint64
+	retired map[[2]string]uint64
+}
+
+// learn adds a list, all of it or nothing if there would then be more than one list holds.
+func (k *known) learn(l poolwire.List) error {
+	next := known{highest: max(k.highest, l.Highest), retired: maps.Clone(k.retired)}
+	if next.retired == nil {
+		next.retired = map[[2]string]uint64{}
+	}
+	for _, r := range l.Retired {
+		id := [2]string{r.Connection, r.Slot}
+		next.retired[id] = max(next.retired[id], r.UpTo)
+	}
+	if err := next.list().Check(); err != nil {
 		return err
 	}
-	s.highest, s.orders = next.highest, next.orders
+	*k = next
 	return nil
 }
 
-// known is the word that the store has to hear now.
-func (s *fakeStore) known() poolwire.List {
-	l := poolwire.List{Highest: s.highest}
-	for k, n := range s.orders {
-		l.Retired = append(l.Retired, poolwire.Retirement{Connection: k[0], Slot: k[1], UpTo: n})
+func (k known) list() poolwire.List {
+	l := poolwire.List{Highest: k.highest}
+	for id, n := range k.retired {
+		l.Retired = append(l.Retired, poolwire.Retirement{Connection: id[0], Slot: id[1], UpTo: n})
 	}
 	return l
 }
@@ -351,6 +363,8 @@ func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[br
 	}
 	if h := first.GetHello(); h == nil || h.GetProtocol() != poolwire.Protocol {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("hello"))
+	} else if !poolwire.ValidHello(h.GetVersion(), h.GetRun()) {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("version or run"))
 	} else if h.GetPoolId() != id {
 		return denied("another pool's id")
 	}
@@ -396,6 +410,9 @@ func (f *Fake) serve(ctx context.Context, l *link, stream *connect.BidiStream[br
 	}()
 	go func() {
 		for {
+			if f.script != nil {
+				f.script.mayRead()
+			}
 			fr, err := stream.Receive()
 			if err != nil {
 				end(err)
@@ -509,7 +526,7 @@ func (f *Fake) bound(l *link, ref *brokerv1.StoreRef) *fakeStore {
 func (f *Fake) standing(link *link, s *fakeStore, m *brokerv1.StoreStanding) {
 	l, err := link.heard.Add(m.GetStore().GetEnrolmentId(), m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts())
 	if err == nil && l != nil {
-		err = s.learn(*l)
+		err = s.learnOf(*l)
 	}
 	switch {
 	case errors.Is(err, poolwire.ErrTooMuch):
@@ -522,7 +539,7 @@ func (f *Fake) standing(link *link, s *fakeStore, m *brokerv1.StoreStanding) {
 }
 
 func (f *Fake) sendWord(s *fakeStore) {
-	word := s.known()
+	word := s.list()
 	s.word = word.Digest()
 	parts := word.Parts()
 	for i, p := range parts {
@@ -537,7 +554,7 @@ func (f *Fake) caughtUp(l *link, s *fakeStore, m *brokerv1.StoreCaughtUp) {
 		return
 	}
 	// Under the same lock as every order. One that came since the word would otherwise be in no word and in no tunnel.
-	if !bytes.Equal(s.known().Digest(), s.word) {
+	if !bytes.Equal(s.list().Digest(), s.word) {
 		f.sendWord(s)
 		return
 	}

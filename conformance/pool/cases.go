@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -77,6 +78,7 @@ func RunGateway(t *testing.T, start func(*testing.T) Target) {
 		"what was stored outlives a restart":               gatewayRestarts,
 		"a frame that is too large isn't read":             largeFrames,
 		"what is kept for a store has a limit":             fullStore,
+		"a pool that doesn't read misses no order":         slowPool,
 	} {
 		t.Run("gateway: "+name, func(t *testing.T) { run(t, start(t)) })
 	}
@@ -168,6 +170,7 @@ type poolConn struct {
 	end    context.CancelFunc
 	epoch  uint64
 	nonce  []byte
+	stall  sync.Mutex // while a case holds it, nothing is read
 }
 
 func (tg Target) dial(t testing.TB, k Keys, cert []byte, hello *brokerv1.PoolHello, opts ...connect.ClientOption) *poolConn {
@@ -180,6 +183,8 @@ func (tg Target) dial(t testing.TB, k Keys, cert []byte, hello *brokerv1.PoolHel
 	go func() {
 		defer close(c.frames)
 		for {
+			c.stall.Lock()
+			c.stall.Unlock() //nolint:staticcheck // SA2001: it only waits
 			fr, err := c.stream.Receive()
 			if err != nil {
 				return
@@ -487,6 +492,15 @@ func hellos(t *testing.T, tg Target) {
 		h := hello(k)
 		h.Protocol = v
 		tg.dial(t, k, cert, h).refusedAtOnce("an unknown protocol")
+	}
+	for name, change := range map[string]func(*brokerv1.PoolHello){
+		"a version that is too long": func(h *brokerv1.PoolHello) { h.Version = strings.Repeat("1", poolwire.MaxVersion+1) },
+		"a run that is too long":     func(h *brokerv1.PoolHello) { h.Run = strings.Repeat("1", poolwire.MaxVersion+1) },
+		"no run":                     func(h *brokerv1.PoolHello) { h.Run = "" },
+	} {
+		h := hello(k)
+		change(h)
+		tg.dial(t, k, cert, h).refusedAtOnce(name)
 	}
 }
 
@@ -942,6 +956,56 @@ func fullStore(t *testing.T, tg Target) {
 	c.sendStanding(s, poolwire.List{Highest: 9})
 	l, digest := c.hear(s)
 	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 6)) {
+		t.Fatalf("%d orders, want %d with the last one", len(l.Retired), len(full.Retired)+1)
+	}
+	c.sendCaughtUp(s, digest)
+	c.permit(s)
+}
+
+// slowPool: more words wait for a pool that doesn't read than may wait. The gateway stops for it or ends the connection. If it
+// went on without some of them, the pool would miss orders and never know.
+func slowPool(t *testing.T, tg Target) {
+	c, k, cert := tg.pool(t)
+	s := tg.enrol(c, true)
+	full := longList(poolwire.MaxList/longList(1).Size() - 1)
+	c.sendStanding(s, full)
+	c.hear(s)
+
+	const words = 10 // over twice MaxQueue, and what the network holds
+	c.stall.Lock()
+	for range words {
+		_ = c.stream.Send(&brokerv1.PoolFrame{Epoch: c.epoch, Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: s.ref,
+			Highest: full.Highest, Parts: 1}}}) // the connection may have ended
+	}
+	n := full.Highest + 1
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, n)
+	c.stall.Unlock()
+	var col poolwire.Collector
+	for whole, limit := 0, time.After(wait); whole < words; {
+		select {
+		case fr, ok := <-c.frames:
+			w := fr.GetWord()
+			if !ok {
+				whole = words // it ended
+			} else if w != nil {
+				l, err := col.Add(w.GetStore().GetEnrolmentId(), w.GetHighest(), fromWire(w.GetOrders()), w.GetPart(), w.GetParts())
+				if err != nil {
+					t.Fatalf("part %d of %d after a gap: %v", w.GetPart(), w.GetParts(), err)
+				}
+				if l != nil {
+					whole++
+				}
+			}
+		case <-limit:
+			t.Fatalf("the gateway goes on after %d of %d words", whole, words)
+		}
+	}
+
+	c.end()
+	c = tg.connect(t, k, cert)
+	c.sendStanding(s, poolwire.List{Highest: full.Highest})
+	l, digest := c.hear(s)
+	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, n)) {
 		t.Fatalf("%d orders, want %d with the last one", len(l.Retired), len(full.Retired)+1)
 	}
 	c.sendCaughtUp(s, digest)

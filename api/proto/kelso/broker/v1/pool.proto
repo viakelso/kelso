@@ -14,9 +14,9 @@ syntax = "proto3";
 // store. When something is full it is refused or waits. An order to destroy is never dropped.
 package kelso.broker.v1;
 
-option go_package = "viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1";
-
 import "kelso/broker/v1/tunnel.proto";
+
+option go_package = "viakelso.com/kelso/api/gen/kelso/broker/v1;brokerv1";
 
 service Pool {
   // Connect is the pool's long-lived connection, over mTLS with the pool's certificate. The gateway counts an epoch up
@@ -94,8 +94,8 @@ message EnrolStore {
 // binding and a fresh certificate. One with other keys, another app or a removed enrolment is refused.
 message StoreOffer {
   StoreRef store = 1;
-  string app = 2;           // as in EnrolStore
-  bytes identity_pub = 3;   // as RegisterRequest's, but the store's own
+  string app = 2; // as in EnrolStore
+  bytes identity_pub = 3; // as RegisterRequest's, but the store's own
   bytes sealing_pub = 4;
   bytes sealing_pub_sig = 5;
   bytes csr = 6;
@@ -107,7 +107,7 @@ message StoreOffer {
 // StoreBinding confirms an enrolment. The store then still has to catch up before it is used.
 message StoreBinding {
   StoreRef store = 1;
-  bytes certificate = 2;  // X.509 (DER) for the store's tunnel
+  bytes certificate = 2; // X.509 (DER) for the store's tunnel
   bytes trust_bundle = 3; // the workspace's, as RegisterResult's
   bytes group_config = 4; // as RegisterResult's
 }
@@ -129,7 +129,7 @@ message StoreStanding {
   uint64 highest = 2; // the newest number of a sign-in
   repeated Retirement retired = 3;
   // More than one frame holds go in parts, which follow each other without another list's parts between them.
-  uint32 part = 4;  // from 0
+  uint32 part = 4; // from 0
   uint32 parts = 5; // at least 1
 }
 

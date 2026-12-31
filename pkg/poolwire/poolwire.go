@@ -66,6 +66,12 @@ func validID(s, prefix string) bool {
 	return ok && len(id) == 26 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz234567") == ""
 }
 
+// ValidHello reports whether PoolHello's version and run have their size. Without a run, two copies of one pool that take turns
+// look like one.
+func ValidHello(version, run string) bool {
+	return len(version) <= MaxVersion && run != "" && len(run) <= MaxVersion
+}
+
 // Offer is what a store's identity key signs when its pool offers it.
 type Offer struct {
 	Pool       string // the pool's broker id

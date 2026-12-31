@@ -29,6 +29,9 @@ type FakePool struct {
 	keys Keys
 	cert []byte
 
+	life sync.Mutex
+	end  context.CancelFunc // of the present run. Stop mustn't wait for mu: a frame that the gateway doesn't take holds it
+
 	mu     sync.Mutex
 	stores map[string]*poolStore // by workspace
 	run    *poolRun              // nil while it is stopped
@@ -37,19 +40,17 @@ type FakePool struct {
 // poolStore is a store with its enrolment. Its credentials stand for the files and keys that a real one has.
 type poolStore struct {
 	store
+	known
 	bound   bool
 	removed bool
-	highest uint64
-	retired map[string]uint64 // by connection: it has the default slot only
-	creds   map[string]uint64 // the number of the sign-in, by connection
+	creds   map[[2]string]uint64 // the number of the sign-in, by connection and slot
 }
 
 // poolRun is what a pool forgets when it stops.
 type poolRun struct {
 	id     string
 	ctx    context.Context //nolint:containedctx // it is the run's life
-	stop   context.CancelFunc
-	link   *poolLink // the present connection
+	link   *poolLink       // the present connection
 	tunnel map[string]context.CancelFunc
 }
 
@@ -86,7 +87,10 @@ func (p *FakePool) Target() PoolTarget {
 // Start runs the pool on what it has stored.
 func (p *FakePool) Start(t testing.TB) {
 	ctx, stop := context.WithCancel(context.Background())
-	r := &poolRun{id: rand.Text(), ctx: ctx, stop: stop, tunnel: map[string]context.CancelFunc{}}
+	r := &poolRun{id: rand.Text(), ctx: ctx, tunnel: map[string]context.CancelFunc{}}
+	p.life.Lock()
+	p.end = stop
+	p.life.Unlock()
 	p.mu.Lock()
 	p.run = r
 	p.mu.Unlock()
@@ -119,16 +123,16 @@ func pause(ctx context.Context) {
 
 // Stop ends it as a crash would.
 func (p *FakePool) Stop(testing.TB) {
+	p.life.Lock()
+	p.end()
+	p.life.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.run != nil {
-		p.run.stop()
-		p.run = nil
-	}
+	p.run = nil
 }
 
 // SignIn stores a credential in a store that is in use.
-func (p *FakePool) SignIn(t testing.TB, workspace, connection string) uint64 {
+func (p *FakePool) SignIn(t testing.TB, workspace, connection, slot string) uint64 {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -137,15 +141,15 @@ func (p *FakePool) SignIn(t testing.TB, workspace, connection string) uint64 {
 		t.Fatal("the store isn't in use")
 	}
 	s.highest++
-	s.creds[connection] = s.highest
+	s.creds[[2]string{connection, slot}] = s.highest
 	return s.highest
 }
 
 // Holds reports whether the store has a credential for the connection.
-func (p *FakePool) Holds(_ testing.TB, workspace, connection string) bool {
+func (p *FakePool) Holds(_ testing.TB, workspace, connection, slot string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.stores[workspace] != nil && p.stores[workspace].creds[connection] != 0
+	return p.stores[workspace] != nil && p.stores[workspace].creds[[2]string{connection, slot}] != 0
 }
 
 // Gone reports whether only the record of the store's removal is left.
@@ -194,7 +198,8 @@ func (p *FakePool) connect(r *poolRun, client brokerv1connect.PoolClient) {
 	}
 }
 
-// Those below are called with p.mu held. An error in sending shows when the connection reads.
+// Those below are called with p.mu held. Sending waits for a gateway that doesn't read, and with it everything else does. An
+// error in sending shows when the connection reads.
 
 func (l *poolLink) send(fr *brokerv1.PoolFrame) {
 	fr.Epoch = l.epoch
@@ -213,10 +218,7 @@ func (p *FakePool) present(l *poolLink, s *poolStore) {
 	case !s.bound:
 		p.offer(l, s)
 	default:
-		standing := poolwire.List{Highest: s.highest}
-		for con, n := range s.retired {
-			standing.Retired = append(standing.Retired, retired(con, n))
-		}
+		standing := s.list()
 		parts := standing.Parts()
 		for i, rs := range parts {
 			l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: s.ref, Highest: s.highest,
@@ -320,7 +322,7 @@ func (p *FakePool) enrol(l *poolLink, m *brokerv1.EnrolStore) {
 			return
 		}
 		s = &poolStore{store: store{keys: k, app: app, ref: &brokerv1.StoreRef{EnrolmentId: newID("enr_"), Workspace: workspace, BrokerId: k.ID}},
-			retired: map[string]uint64{}, creds: map[string]uint64{}}
+			creds: map[[2]string]uint64{}}
 		p.stores[workspace] = s
 		p.offer(l, s)
 	}
@@ -338,14 +340,13 @@ func (p *FakePool) word(l *poolLink, s *poolStore, m *brokerv1.StoreWord) {
 	case s.app == "" && len(list.Retired) > 0:
 		l.refuse(s.ref, brokerv1.StoreRefusal_CODE_ORDINARY)
 	default:
-		s.highest = max(s.highest, list.Highest)
+		if s.learn(*list) != nil {
+			l.refuse(s.ref, brokerv1.StoreRefusal_CODE_TOO_MUCH) // each word was small enough, all of them aren't
+			return
+		}
 		for _, o := range list.Retired {
-			if o.Slot != slot {
-				continue
-			}
-			s.retired[o.Connection] = max(s.retired[o.Connection], o.UpTo)
-			if s.creds[o.Connection] <= o.UpTo {
-				delete(s.creds, o.Connection)
+			if s.creds[[2]string{o.Connection, o.Slot}] <= o.UpTo {
+				delete(s.creds, [2]string{o.Connection, o.Slot})
 			}
 		}
 		l.ready[s.ref.GetWorkspace()] = true

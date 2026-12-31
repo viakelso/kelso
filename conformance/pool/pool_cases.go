@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,10 +36,11 @@ type PoolGateway struct {
 type PoolTarget struct {
 	// Stop ends the pool as a crash would, and Start runs it again on what it had stored. It runs from the beginning.
 	Stop, Start func(t testing.TB)
-	// SignIn stores a credential in the default slot of a connection of a store that is in use, and returns its number.
-	SignIn func(t testing.TB, workspace, connection string) uint64
+	// SignIn stores a credential in a slot of a connection, which has the slots "default" and "stream", of a store that is in
+	// use, and returns its number.
+	SignIn func(t testing.TB, workspace, connection, slot string) uint64
 	// Holds reports whether the store has that credential and the key that opens it.
-	Holds func(t testing.TB, workspace, connection string) bool
+	Holds func(t testing.TB, workspace, connection, slot string) bool
 	// Gone reports whether nothing is left of the store but the record that it was removed: no file and no key.
 	Gone func(t testing.TB, workspace string) bool
 }
@@ -66,6 +68,9 @@ func RunPool(t *testing.T, start func(*testing.T, PoolGateway) PoolTarget) {
 		"a frame that is too large isn't read":           {run: poolLargeFrames},
 		"a word that is too large isn't carried out":     {run: poolLargeWord},
 		"no tunnel connects without the pool's own link": {run: poolTunnels},
+		"an order is for one slot":                       {run: poolSlots},
+		"what is kept for a store has a limit":           {run: poolFullStore},
+		"a gateway that doesn't read misses nothing":     {run: poolSlowGateway},
 	} {
 		t.Run("pool: "+name, func(t *testing.T) {
 			f := Start(t)
@@ -88,8 +93,18 @@ type script struct {
 	ends   chan string // the workspaces whose tunnel the pool ended
 	byLink map[*link]*poolPeer
 
-	mu  sync.Mutex
-	cut chan struct{} // closed to end the tunnels there are
+	mu    sync.Mutex
+	cut   chan struct{} // closed to end the tunnels there are
+	stall chan struct{} // until it is closed, nothing is read. nil: read
+}
+
+func (s *script) mayRead() {
+	s.mu.Lock()
+	stall := s.stall
+	s.mu.Unlock()
+	if stall != nil {
+		<-stall
+	}
 }
 
 // tunnelTry is a tunnel that somebody opened. Each one is let in.
@@ -154,8 +169,8 @@ func (g *playedGateway) arrive() *poolPeer {
 	select {
 	case p := <-g.script.peers:
 		p.g = g
-		if p.hello.GetProtocol() != poolwire.Protocol || p.hello.GetPoolId() != p.link.pool || p.hello.GetRun() == "" ||
-			len(p.hello.GetRun()) > poolwire.MaxVersion || len(p.hello.GetVersion()) > poolwire.MaxVersion {
+		if p.hello.GetProtocol() != poolwire.Protocol || p.hello.GetPoolId() != p.link.pool ||
+			!poolwire.ValidHello(p.hello.GetVersion(), p.hello.GetRun()) {
 			g.t.Fatalf("hello %v", p.hello)
 		}
 		return p
@@ -388,7 +403,7 @@ func (p *poolPeer) inUse(app, con string) (enrolled, uint64) {
 	s := p.newStore(app)
 	p.catchUp(s, poolwire.List{})
 	p.admit(s)
-	return s, p.g.pool.SignIn(p.g.t, s.ref.GetWorkspace(), con)
+	return s, p.g.pool.SignIn(p.g.t, s.ref.GetWorkspace(), con, slot)
 }
 
 func (p *poolPeer) remove(ref *brokerv1.StoreRef, epoch uint64) {
@@ -404,7 +419,7 @@ func (p *poolPeer) removed(s enrolled) {
 
 func (g *playedGateway) holds(s enrolled, con string, want bool) {
 	g.t.Helper()
-	if got := g.pool.Holds(g.t, s.ref.GetWorkspace(), con); got != want {
+	if got := g.pool.Holds(g.t, s.ref.GetWorkspace(), con, slot); got != want {
 		g.t.Fatalf("the credential of %s: held %t, want %t", con, got, want)
 	}
 }
@@ -688,7 +703,7 @@ func poolRestarts(t *testing.T, g *playedGateway) {
 	p.standing(s)
 	p.catchUp(s, poolwire.List{Highest: 7})
 	p.admit(s)
-	n := g.pool.SignIn(t, workspace, conA)
+	n := g.pool.SignIn(t, workspace, conA, slot)
 	if n <= 7 {
 		t.Fatalf("the number %d is given a second time", n)
 	}
@@ -811,4 +826,110 @@ func poolTunnels(_ *testing.T, g *playedGateway) {
 	g.noTunnel()
 	p.catchUp(s, poolwire.List{})
 	p.admit(s) // the first try since then
+}
+
+func poolSlots(t *testing.T, g *playedGateway) {
+	const stream = "stream"
+	p := g.connection()
+	s, first := p.inUse(g.app, conA)
+	workspace := s.ref.GetWorkspace()
+	n := g.pool.SignIn(t, workspace, conA, stream)
+	orders := []poolwire.Retirement{{Connection: conA, Slot: stream, UpTo: n}, {Connection: conB, Slot: stream, UpTo: n}} // conB has none
+	p = p.again()
+	p.standing(s)
+	p.catchUp(s, poolwire.List{Highest: n, Retired: orders})
+	if g.pool.Holds(t, workspace, conA, stream) {
+		t.Error("the credential of the ordered slot is still there")
+	}
+	if !g.pool.Holds(t, workspace, conA, slot) {
+		t.Errorf("sign-in %d of the other slot went too", first)
+	}
+	g.pool.Stop(t)
+	g.pool.Start(t)
+	p = g.connection()
+	l := p.standing(s)
+	if !slices.Contains(l.Retired, orders[0]) || !slices.Contains(l.Retired, orders[1]) || slices.Contains(l.Retired, retired(conA, first)) {
+		t.Errorf("the store stands at %+v, want the two orders and nothing of the other slot", l)
+	}
+}
+
+// poolFullStore: each word is small enough, but not what a store would have to keep of all of them.
+func poolFullStore(t *testing.T, g *playedGateway) {
+	p := g.connection()
+	s, n := p.inUse(g.app, conA)
+	p = p.again()
+	p.standing(s)
+	per := longList(1).Size()
+	first := longList(poolwire.MaxList / per)
+	first.Highest = max(first.Highest, n)
+	p.catchUp(s, first)
+	more := longList(2)
+	for i := range more.Retired { // others than the first word's
+		more.Retired[i].Connection = strings.Replace(more.Retired[i].Connection, "con_0", "con_1", 1)
+	}
+	more.Highest = first.Highest + 1
+	more.Retired = append(more.Retired, retired(conA, n))
+	p.word(s.ref, more, more.Digest(), 0)
+	p.refused(brokerv1.StoreRefusal_CODE_TOO_MUCH)
+	p.permit(s.ref, newPermit(), 0)
+	p.nothing(s)
+	g.holds(s, conA, true)
+	p = p.again()
+	if l := p.standing(s); l.Highest != first.Highest || !slices.Contains(l.Retired, first.Retired[0]) || slices.Contains(l.Retired, more.Retired[0]) {
+		t.Fatalf("the store stands at %d with %d orders, want %d with the first word's", l.Highest, len(l.Retired), first.Highest)
+	}
+	first.Retired[0].UpTo++ // this needs no more room
+	first.Highest++
+	p.catchUp(s, first)
+	g.cutTunnels()
+	p.admit(s)
+}
+
+// poolSlowGateway: the stores have more to say than may wait. The pool stops for the gateway or connects again, but each store's
+// standing and removal arrives in the end.
+func poolSlowGateway(t *testing.T, g *playedGateway) {
+	p := g.connection()
+	full := longList(poolwire.MaxList / longList(1).Size())
+	left := map[string]bool{}
+	for range 6 { // over MaxQueue, and what the network holds
+		s := p.newStore(g.app)
+		p.catchUp(s, full)
+		left[s.ref.GetEnrolmentId()] = true
+	}
+	s := p.newStore(g.app)
+	p.remove(s.ref, 0)
+	p.removed(s)
+	left[s.ref.GetEnrolmentId()] = true
+
+	stall := make(chan struct{})
+	g.script.mu.Lock()
+	g.script.stall = stall
+	g.script.mu.Unlock()
+	p = p.again()
+	time.Sleep(300 * time.Millisecond) // the pool fills what can wait
+	g.script.mu.Lock()
+	g.script.stall = nil
+	g.script.mu.Unlock()
+	close(stall)
+	var col poolwire.Collector
+	for limit := time.After(wait); len(left) > 0; {
+		select {
+		case fr, ok := <-p.in:
+			if !ok {
+				p, col = g.connection(), poolwire.Collector{}
+				continue
+			}
+			delete(left, fr.GetRemoved().GetStore().GetEnrolmentId())
+			if m := fr.GetStanding(); m != nil {
+				id := m.GetStore().GetEnrolmentId()
+				if l, err := col.Add(id, m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts()); err != nil {
+					t.Fatalf("part %d of %d after a gap: %v", m.GetPart(), m.GetParts(), err)
+				} else if l != nil {
+					delete(left, id)
+				}
+			}
+		case <-limit:
+			t.Fatalf("%d of 7 stores said nothing", len(left))
+		}
+	}
 }
