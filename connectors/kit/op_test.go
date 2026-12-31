@@ -308,6 +308,24 @@ func TestCheckConnector(t *testing.T) {
 		m.Ops[0].Identity = &manifest.ItemIdentity{Type: "demo.thing", ID: "/id", Version: ptr, VersionOrder: manifest.VersionTime}
 		return m
 	}
+	answers := func(keep string) manifest.Manifest {
+		m := demoManifest
+		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
+		m.Ops[2].AnswersWith = &manifest.AnswersWith{Op: "demo.thing.get", Keep: []string{keep}}
+		return m
+	}
+
+	when := func(input string, not ...string) manifest.Manifest {
+		m := demoManifest
+		m.Ops = append([]manifest.Op{}, demoManifest.Ops...)
+		m.Ops[2].CoversWhen = []manifest.CoversWhen{{Op: "demo.thing.get", Input: input, Not: not}}
+		return m
+	}
+	for _, m := range []manifest.Manifest{when("labels"), when("body", "x")} {
+		if got := kit.CheckConnector(demoConnector, m); len(got) != 0 {
+			t.Fatalf("covers_when on an input field: %v", got)
+		}
+	}
 
 	tests := []struct {
 		name string
@@ -320,8 +338,15 @@ func TestCheckConnector(t *testing.T) {
 		{"missing Go op", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingList}}, demoManifest, "has no Go op"},
 		{"missing manifest op", demoConnector, manifest.Manifest{ID: "demo", Version: "1.0.0", Ops: []manifest.Op{mThingGet, mThingList}}, "not in the manifest"},
 		{"bind not target", demoConnector, m, "bind field body"},
+		{"covers_when without its field", demoConnector, when("lables"), "input lables is not an input field"},
+		{"covers_when in another case", demoConnector, when("Labels"), "input Labels is not an input field"},
+		{"covers_when below a list", demoConnector, when("labels.name"), "input labels.name is not an input field"},
+		{"covers_when on a secret", demoConnector, when("token"), "is sensitive"},
+		{"covers_when not on a list", demoConnector, when("labels", "x"), "is not a text"},
+		{"covers_when not a value it takes", demoConnector, when("body", ""), `never has the value ""`},
 		{"id prefix", kit.Connector{ID: "other", Major: 1, Ops: demoConnector.Ops}, demoManifest, "must start with other."},
 		{"version not in the output", demoConnector, versioned("/nope"), "identity.version /nope"},
+		{"kept field not in the output", demoConnector, answers("nope"), "answers_with keeps nope"},
 		{"major", kit.Connector{ID: "demo", Major: 2, Ops: demoConnector.Ops}, demoManifest, "connector major 2"},
 		{"twice", kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{thingGet, thingGet, thingList, commentCreate}}, demoManifest, "defined twice"},
 		{"trust incomplete", withTrust(kit.AuthorTrust{ReadOp: "demo.thing.get"}), demoManifest, "read op, input and push are required"},

@@ -149,6 +149,7 @@ func edit(seq int64, fn func(*store.AuditEntry)) func([]store.AuditEntry) []stor
 			if *rows[i].Seq == seq {
 				r := rows[i]
 				r.Body, r.Entry, r.Salt = bytes.Clone(r.Body), bytes.Clone(r.Entry), bytes.Clone(r.Salt)
+				r.Content, r.ContentSalt = bytes.Clone(r.Content), bytes.Clone(r.ContentSalt)
 				fn(&r)
 				rows[i] = r
 			}
@@ -190,7 +191,7 @@ func rechainView(t *testing.T, e *env, seq int64) *tamperView {
 			t.Fatal(err)
 		}
 		if *r.Seq == seq {
-			canon = bytes.Replace(canon, []byte("Comment"), []byte("Rewrite"), 1)
+			canon = bytes.Replace(canon, []byte("con_one"), []byte("con_two"), 1)
 		}
 		commit, err := tlog.Commit(r.Salt, canon)
 		if err != nil {

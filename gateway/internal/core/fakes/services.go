@@ -270,7 +270,7 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		Op:         op, Tier: h.Descriptor.Tier, Summary: h.Summary, Preview: h.Preview, Bind: h.Bind, Rules: h.Decision.Rules,
 		Approvers: h.Decision.Approvers, Quorum: 1, Status: core.ApprovalPending, CreatedAt: s.now(), ExpiresAt: s.now().Add(exp),
 		Taint: h.Descriptor.Session.Taint, ConfMax: h.Descriptor.Session.ConfMax,
-		Categories: slices.Clone(h.Decision.Categories), DH: h.DH,
+		Categories: slices.Clone(h.Decision.Categories), DecidedAs: slices.Clone(h.Decision.DecidedAs), DH: h.DH,
 	}
 	if h.Descriptor.Op != nil {
 		a.Effects, a.Critical = h.Descriptor.Op.Effects, h.Descriptor.Op.Critical()
@@ -715,6 +715,8 @@ type BrokerRouter struct {
 	Func     func(req core.ExecRequest) (core.ExecResult, error)
 	Requests []core.ExecRequest
 	held     int
+	// Consumers is what ConsumerProtocol answers.
+	Consumers uint32
 }
 
 // Held returns how many answers belong to requests that have not been answered yet, as the hub counts their memory: each
@@ -755,6 +757,9 @@ func (b *BrokerRouter) Execute(ctx context.Context, req core.ExecRequest) (core.
 		Body: []byte("{}"),
 	}, nil
 }
+
+// ConsumerProtocol implements core.BrokerRouter.
+func (b *BrokerRouter) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return b.Consumers }
 
 // Propose implements core.BrokerRouter: every proposal is applied.
 func (b *BrokerRouter) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {

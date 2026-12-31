@@ -1640,6 +1640,65 @@
               "type": "string"
             }
           },
+          "raw_answers_with": {
+            "description": "a read op whose item the service's own answer on the op's routes can show while the op's output doesn't. When the policy doesn't allow that read, a raw request on those routes answers with its status only.",
+            "type": "string"
+          },
+          "answers_with": {
+            "description": "on a write: its answer shows the item the read op op shows. When the policy doesn't allow that read, the gateway leaves out every field keep doesn't name.",
+            "type": "object",
+            "required": [
+              "op",
+              "keep"
+            ],
+            "properties": {
+              "op": {
+                "type": "string"
+              },
+              "keep": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}(\\.[a-z][a-z0-9_]{0,63}){0,3}$"
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          },
+          "covers_when": {
+            "description": "ops a write reaches only when a call uses a part of its input: the field input is there, with a value not does not list. Several entries for one op: any of them is enough.",
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "op",
+                "input"
+              ],
+              "properties": {
+                "op": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}(\\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}$"
+                },
+                "not": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "additionalProperties": false
+            },
+            "uniqueItems": true
+          },
           "reads": {
             "description": "read ops of this manifest whose requests op code may send as declared reads (kit.Read): lookups, preview state, checks before a write (pkg/manifest reads.go).",
             "type": "array",

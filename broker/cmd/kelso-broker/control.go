@@ -66,7 +66,7 @@ func listenControl(ctx context.Context, dir string) (net.Listener, error) {
 }
 
 // serveControl answers control requests until ctx ends.
-func serveControl(ctx context.Context, ln net.Listener, a *app) {
+func serveControl(ctx context.Context, ln net.Listener, answer func(controlRequest) controlResponse) {
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
@@ -89,7 +89,7 @@ func serveControl(ctx context.Context, ln net.Listener, a *app) {
 				_ = json.NewEncoder(c).Encode(controlResponse{Error: "malformed request"})
 				return
 			}
-			_ = json.NewEncoder(c).Encode(dispatch(ctx, a, req, true))
+			_ = json.NewEncoder(c).Encode(answer(req))
 			clear(req.Args)
 		}()
 	}
@@ -119,7 +119,10 @@ func dispatch(ctx context.Context, a *app, req controlRequest, running bool) con
 	if h.daemon && !running {
 		return controlResponse{Error: "this command needs the running broker (kelso-broker run)"}
 	}
-	res, err := h.run(ctx, a, req.Args)
+	return respond(h.run(ctx, a, req.Args))
+}
+
+func respond(res any, err error) controlResponse {
 	if err != nil {
 		return controlResponse{Error: errMessage(err), Code: errCode(err)}
 	}
@@ -237,6 +240,9 @@ func offlineStatus(dir string) (controlResponse, error) {
 	cfg, id, err := loadBroker(dir)
 	if err != nil {
 		return controlResponse{}, err
+	}
+	if cfg.Pool {
+		return controlResponse{}, errIsPool
 	}
 	b, err := json.Marshal(statusOf(cfg, id))
 	if err != nil {

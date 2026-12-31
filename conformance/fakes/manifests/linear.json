@@ -331,6 +331,9 @@
           "team": "team"
         }
       },
+      "covers": [
+        "linear.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -420,6 +423,9 @@
           "team": "team"
         }
       },
+      "covers": [
+        "linear.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -500,6 +506,9 @@
           "team": "items[*].team"
         }
       },
+      "covers": [
+        "linear.comment.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -625,6 +634,10 @@
           "team": "items[*].team"
         }
       },
+      "covers": [
+        "linear.issue.get",
+        "linear.comment.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -746,6 +759,18 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "issue.id",
+          "issue.identifier",
+          "issue.team",
+          "issue.state.id",
+          "issue.state.type",
+          "issue.updated_at",
+          "changed"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue"
       ],
@@ -763,6 +788,20 @@
       },
       "covers": [
         "linear.issue.get"
+      ],
+      "covers_when": [
+        {
+          "input": "fields.stateId",
+          "op": "linear.issue.state.update"
+        },
+        {
+          "input": "fields.assigneeId",
+          "op": "linear.issue.assignee.update"
+        },
+        {
+          "input": "fields.labelIds",
+          "op": "linear.issue.labels.update"
+        }
       ],
       "effects": [
         "outward"
@@ -797,6 +836,17 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "identifier",
+          "team",
+          "state.id",
+          "state.type",
+          "updated_at"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue",
         "state"
@@ -838,6 +888,17 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "identifier",
+          "team",
+          "state.id",
+          "state.type",
+          "updated_at"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue",
         "assignee"
@@ -879,6 +940,17 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "identifier",
+          "team",
+          "state.id",
+          "state.type",
+          "updated_at"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue"
       ],
@@ -1046,6 +1118,15 @@
           "comment.body"
         ]
       },
+      "covers_when": [
+        {
+          "input": "comment",
+          "not": [
+            ""
+          ],
+          "op": "linear.comment.create"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -1264,7 +1345,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.16.0",
+  "version": "1.18.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

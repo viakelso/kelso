@@ -204,6 +204,9 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "atlassian.jira.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -301,6 +304,9 @@
           "project": "items[*].project_id"
         }
       },
+      "covers": [
+        "atlassian.jira.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -449,6 +455,9 @@
           "project": "project_id"
         }
       },
+      "covers": [
+        "atlassian.jira.issue.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -744,6 +753,7 @@
       "id": "atlassian.jira.issue.labels.update",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "atlassian.jira.issue.get",
       "reads": [
         "atlassian.jira.issue.get"
       ],
@@ -767,6 +777,16 @@
           "project": "project_id"
         }
       },
+      "covers_when": [
+        {
+          "input": "fields.labels",
+          "op": "atlassian.jira.issue.labels.update"
+        },
+        {
+          "input": "fields.assignee",
+          "op": "atlassian.jira.issue.assign"
+        }
+      ],
       "effects": [
         "outward"
       ],
@@ -777,6 +797,7 @@
       "id": "atlassian.jira.issue.update",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "atlassian.jira.issue.get",
       "reads": [
         "atlassian.jira.issue.field.list",
         "atlassian.jira.user.lookup"
@@ -906,6 +927,9 @@
           "space": "items[*].space_id"
         }
       },
+      "covers": [
+        "atlassian.confluence.page.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -943,6 +967,9 @@
           "space": "space_id"
         }
       },
+      "covers": [
+        "atlassian.confluence.page.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1025,6 +1052,9 @@
           "space": "space_id"
         }
       },
+      "covers": [
+        "atlassian.confluence.attachment.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1171,6 +1201,16 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "space_id",
+          "status",
+          "version",
+          "updated"
+        ],
+        "op": "atlassian.confluence.page.get"
+      },
       "bind": [
         "page"
       ],
@@ -1755,7 +1795,7 @@
     }
   ],
   "title": "Atlassian (test manifest for conformance/fakes)",
-  "version": "1.7.0",
+  "version": "1.9.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

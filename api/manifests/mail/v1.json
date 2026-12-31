@@ -497,6 +497,9 @@
           "labels": "labels"
         }
       },
+      "covers": [
+        "mail.message.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -739,6 +742,9 @@
           "to[*].address": "email"
         }
       },
+      "covers": [
+        "mail.draft.get"
+      ],
       "effects": [],
       "flow": [
         "private_data"
@@ -975,7 +981,8 @@
       ],
       "covers": [
         "mail.draft.get",
-        "mail.draft.raw.get"
+        "mail.draft.raw.get",
+        "mail.message.send"
       ],
       "effects": [
         "outward"
@@ -1066,6 +1073,9 @@
       "wire": "multi"
     },
     {
+      "covers": [
+        "mail.message.send"
+      ],
       "effects": [
         "outward"
       ],
@@ -1163,7 +1173,8 @@
         "id"
       ],
       "covers": [
-        "mail.message.get"
+        "mail.message.get",
+        "mail.message.send"
       ],
       "effects": [
         "outward"
@@ -1208,7 +1219,7 @@
     }
   },
   "title": "Mail (IMAP and SMTP)",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "watches": {
     "mail.message.received": {
       "cadence": {

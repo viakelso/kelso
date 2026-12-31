@@ -82,6 +82,59 @@ func TestLintRules(t *testing.T) {
 			op(m, "github.issue.list").Covers = []string{"github.repo.get"}
 			op(m, "github.repo.get").Covers = []string{"github.issue.get"}
 		}},
+		{"op_answers_with_unknown", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.comment.create", Keep: []string{"id"}}
+		}},
+		{"op_answers_with_read", func(m *Manifest) {
+			op(m, "github.issue.get").AnswersWith = &AnswersWith{Op: "github.repo.get", Keep: []string{"id"}}
+		}},
+		{"op_answers_with_keep", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.get"}
+		}},
+		{"op_answers_with_keep", func(m *Manifest) {
+			op(m, "github.issue.comment.create").AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"items[*].id"}}
+		}},
+		{"op_answers_with_content", func(m *Manifest) {
+			o := op(m, "github.issue.comment.create")
+			o.Content = &ContentMap{FreeText: []string{"issue.labels[*].name"}}
+			o.AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"issue.labels"}}
+		}},
+		{"op_raw_answers_with_unknown", func(m *Manifest) {
+			op(m, "github.issue.get").RawAnswersWith = "github.issue.comment.create"
+		}},
+		{"op_raw_answers_with_twice", func(m *Manifest) {
+			o := op(m, "github.issue.comment.create")
+			o.AnswersWith, o.RawAnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id"}}, "github.issue.get"
+		}},
+		{"op_raw_answers_with_twice", func(m *Manifest) { op(m, "github.issue.get").RawAnswersWith = "github.issue.get" }},
+		{"op_raw_answers_with_no_raw", func(m *Manifest) {
+			o := op(m, "github.issue.comment.create")
+			o.TypedOnly, o.RawAnswersWith = true, "github.issue.get"
+		}},
+		{"op_covers_unknown", func(m *Manifest) {
+			op(m, "github.issue.comment.create").CoversWhen = []CoversWhen{{Op: "github.nothing.set", Input: "body"}}
+		}},
+		{"op_covers_circle", func(m *Manifest) {
+			op(m, "github.issue.comment.create").CoversWhen = []CoversWhen{{Op: "github.issue.get", Input: "body"}}
+			op(m, "github.issue.get").Covers = []string{"github.issue.comment.create"}
+		}},
+		{"op_covers_circle", func(m *Manifest) {
+			op(m, "github.issue.comment.create").Covers = []string{"github.repo.delete"}
+			op(m, "github.repo.delete").CoversWhen = []CoversWhen{{Op: "github.issue.comment.create", Input: "name"}}
+		}},
+		{"op_covers_when_always", func(m *Manifest) {
+			c := op(m, "github.issue.comment.create")
+			c.Covers, c.CoversWhen = []string{"github.issue.get"}, []CoversWhen{{Op: "github.issue.get", Input: "body"}}
+		}},
+		{"op_covers_when_input", func(m *Manifest) {
+			op(m, "github.issue.comment.create").CoversWhen = []CoversWhen{{Op: "github.issue.get", Input: "/fields/state"}}
+		}},
+		{"op_covers_when_not", func(m *Manifest) {
+			op(m, "github.issue.comment.create").CoversWhen = []CoversWhen{{Op: "github.issue.get", Input: "body", Not: []string{"", ""}}}
+		}},
+		{"op_covers_when_read", func(m *Manifest) {
+			op(m, "github.issue.get").CoversWhen = []CoversWhen{{Op: "github.issue.list", Input: "fields"}}
+		}},
 		{"op_replaced_by_unknown", func(m *Manifest) { op(m, "github.issue.get").ReplacedBy = "github.issue.get" }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.list").CacheTTL = 61 }},
 		{"op_cache_ttl", func(m *Manifest) { op(m, "github.issue.comment.create").CacheTTL = 10 }},

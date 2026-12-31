@@ -277,7 +277,7 @@ func TestStepUpBoundToTheExactRequestUsedOnce(t *testing.T) {
 	code(t, w.svc.VerifyStepUp(w.ctx, q, widen, stolen), problem.StepUpRequired)
 
 	ups := w.events(authn.EventStepUp)
-	if len(ups) != 1 || ups[0].Kind != core.AuditAdmin || ups[0].Fields["summary"] != adoptSummary {
+	if len(ups) != 1 || ups[0].Kind != core.AuditAdmin || ups[0].Fields["summary"] != adoptSummary || ups[0].Fields["connection"] != adopt("").Params["connection"] {
 		t.Fatalf("step_up entries: %s", dump(ups))
 	}
 }
@@ -606,7 +606,7 @@ func TestStepUpHandOffDenied(t *testing.T) {
 	ev := w.events(authn.EventStepUpDenied)
 	if len(ev) != 1 || ev[0].Fields["challenge_id"] != id || ev[0].Fields["user"] != string(w.owner) ||
 		ev[0].Fields["requested_by"] != string(cli.ID) || ev[0].Fields["via"] != "cli" || ev[0].Fields["summary"] != ho.Summary ||
-		ev[0].Fields["request_hash"] != b64(h[:]) {
+		ev[0].Fields["request_hash"] != b64(h[:]) || ev[0].Fields["connection"] != adopt("").Params["connection"] {
 		t.Fatalf("audit %s", dump(ev))
 	}
 	if len(w.events(authn.EventStepUp)) != 0 {

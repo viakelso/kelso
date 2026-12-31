@@ -121,6 +121,58 @@ func TestRepeatedDestructionIsLoggedOnce(t *testing.T) {
 	}
 }
 
+// What the store destroys before it is in use has the same effect on the rest as an order that comes later: the host's log says
+// so, and the connection leaves no copy of its account's lock behind.
+func TestCatchingUpLeavesNoCopyOfALock(t *testing.T) {
+	p := newPool(t)
+	a, b := p.add(nil), p.add(nil)
+	first := p.mustSignIn(a)
+	if _, _, err := p.st.SetLock(a, state.LockOptions{Access: "read"}); err != nil {
+		t.Fatal(err)
+	}
+	p.mustDestroy(a, first)
+	n := p.mustSignIn(b)
+	locked := func() bool {
+		m, err := p.st.Management()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := m.Locks[b]
+		return ok
+	}
+	if !locked() {
+		t.Fatal("the sign-in to a locked account left no copy, so this shows nothing")
+	}
+	before, err := p.st.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := store.Standing{Highest: n, Retired: []store.Order{{Connection: b, Slot: brokerlocal.SlotDefault, UpTo: n}, {Connection: b, Slot: "other", UpTo: n}}}
+	for range 2 { // the process ended before the first was written down
+		if err := p.store.CatchUp(context.Background(), word, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := p.st.CaughtUp(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if locked() {
+		t.Fatal("the connection keeps its copy of the lock")
+	}
+	log, err := p.st.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != len(before)+1 {
+		t.Fatalf("%d entries for one destruction", len(log)-len(before))
+	}
+	if e := log[len(log)-1]; e.Op != state.OpDestroy || e.ID != b || e.Generation != n || e.Source != state.SourceTunnel {
+		t.Fatalf("the entry is %+v, want destroy up to %d of %s", e, n, b)
+	}
+}
+
 // A pool takes no pasted credential over the tunnel. It refuses one before it opens it: nobody needs its content.
 func TestPoolRefusesASealedCredentialUnopened(t *testing.T) {
 	p := newPool(t)

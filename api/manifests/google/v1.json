@@ -575,6 +575,9 @@
           "labels": "labels"
         }
       },
+      "covers": [
+        "google.message.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -749,6 +752,9 @@
           "items[*].organizer.email": "email"
         }
       },
+      "covers": [
+        "google.calendar.event.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -855,6 +861,16 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "status",
+          "link",
+          "updated",
+          "etag"
+        ],
+        "op": "google.calendar.event.get"
+      },
       "bind": [
         "calendar",
         "attendees"
@@ -890,6 +906,16 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "status",
+          "link",
+          "updated",
+          "etag"
+        ],
+        "op": "google.calendar.event.get"
+      },
       "bind": [
         "calendar"
       ],
@@ -1094,6 +1120,9 @@
           "to[*].address": "email"
         }
       },
+      "covers": [
+        "google.draft.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1152,6 +1181,9 @@
         "to",
         "cc",
         "bcc"
+      ],
+      "covers": [
+        "google.message.send"
       ],
       "effects": [
         "outward"
@@ -1297,7 +1329,8 @@
       ],
       "covers": [
         "google.draft.get",
-        "google.draft.raw.get"
+        "google.draft.raw.get",
+        "google.message.send"
       ],
       "effects": [
         "outward"
@@ -1766,7 +1799,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

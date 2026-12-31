@@ -1,0 +1,76 @@
+package opruntime_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"testing"
+
+	mailc "viakelso.com/kelso/connectors/mail"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/grant"
+)
+
+// Every grant of a call names who makes it: the call's own request, a read before it, a mail verb, a file step and an MCP
+// tool. One that left it out would later be refused as somebody unknown. A broker that doesn't know the field refuses a grant
+// that has it, so it gets none.
+func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
+	was, wasReader := principal, reader
+	t.Cleanup(func() { principal, reader = was, wasReader })
+	const app = "app_01"
+	kinds := map[string]func(t *testing.T, protocol uint32) ([]core.ExecRequest, ed25519.PublicKey){
+		"an operation with a read": func(t *testing.T, protocol uint32) ([]core.ExecRequest, ed25519.PublicKey) {
+			e := newEnv(t)
+			e.router.Consumers = protocol
+			_, _ = e.run(t, "github.issue.comment.create", `{"owner":"acme","name":"api","number":7,"body":"hi"}`)
+			return append(e.repos.lookups, e.router.Requests...), e.gpub
+		},
+		"a mail write with a read": func(t *testing.T, protocol uint32) ([]core.ExecRequest, ed25519.PublicKey) {
+			e := newMailEnv(t, mailc.Connector(), mailServer(250))
+			e.router.Consumers = protocol
+			_, _ = e.runApproved(t, "mail.message.trash", `{"id":"INBOX/9/4"}`)
+			return e.router.Requests, e.gpub
+		},
+		"a download": func(t *testing.T, protocol uint32) ([]core.ExecRequest, ed25519.PublicKey) {
+			e := newDLEnv(t, dlOpts{})
+			e.router.Consumers = protocol
+			if _, err := e.call(t, t.Context(), dlInput("inline"), ""); err != nil {
+				t.Fatal(err)
+			}
+			return append(e.router.Requests, e.streams.reqs...), e.gpub
+		},
+		"an MCP tool": func(t *testing.T, protocol uint32) ([]core.ExecRequest, ed25519.PublicKey) {
+			e := newEnv(t)
+			e.router.Consumers = protocol
+			_, _ = e.rt.Run(context.Background(), core.RunRequest{Call: "call_1", DH: [32]byte{1},
+				Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
+				Descriptor: core.Descriptor{Workspace: "wsp_t", Principal: principal, Tier: core.TierMCP,
+					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
+					Op:         &core.OpRef{ID: "github.mcp.write", Version: 1, Kind: "write"},
+					MCP:        &core.MCPRef{Server: "github", Tool: "create_issue", Class: "write"}},
+				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: make([]byte, 32)}})
+			return e.router.Requests, e.gpub
+		},
+	}
+	for name, requests := range kinds {
+		for _, tc := range []struct {
+			protocol uint32
+			app      string
+			want     string
+		}{{grant.ConsumerProtocol, app, app}, {grant.ConsumerProtocol, "", ""}, {grant.ConsumerProtocol - 1, app, ""}} {
+			principal, reader = was, wasReader
+			principal.App, reader.App = tc.app, tc.app
+			reqs, pub := requests(t, tc.protocol)
+			if len(reqs) < 2 && name != "an MCP tool" || len(reqs) == 0 {
+				t.Fatalf("%s: %d requests", name, len(reqs))
+			}
+			for i, r := range reqs {
+				g, err := grant.Verify(r.Exec.GetGrant(), grant.Keyset{V: 1, Wsp: "wsp_t",
+					Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: pub}}})
+				if err != nil || g.Act.Consumer != tc.want {
+					t.Errorf("%s, protocol %d, app %q: request %d is for %q (%v), want %q", name, tc.protocol, tc.app, i, g.Act.Consumer, err, tc.want)
+				}
+			}
+		}
+	}
+}

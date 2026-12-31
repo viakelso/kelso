@@ -79,8 +79,8 @@ const (
 	// maxBatchBytes bounds the statement of a batch, so that a decision's entry has room for it twice (a floor action's
 	// two evidences) beside an ID token. One request alone may have twice as much when a single evidence holds it.
 	maxBatchBytes = 18 << 10
-	// The compiler refuses a negative one: what base64 leaves of an entry for the ID token and the other members.
-	_ uint = tlog.MaxEntryBytes - 2*maxBatchBytes*4/3 - 16<<10
+	// The compiler refuses a negative one: what base64 leaves of an entry's content for the ID token and the other members.
+	_ uint = tlog.MaxContentBytes - 2*maxBatchBytes*4/3 - 16<<10
 	// MaxInputBytes bounds a held op input; a larger one is refused rather than held.
 	MaxInputBytes = 1 << 20
 	// MaxCommentChars bounds a decision comment in characters (code points), the OpenAPI maxLength.

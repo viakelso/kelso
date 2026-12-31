@@ -116,6 +116,13 @@ func TestCompatRefused(t *testing.T) {
 		{"compat_op_risk", func(m *Manifest) { m.Ops[6].Risk = 3 }},
 		{"compat_op_effects", func(m *Manifest) { m.Ops[6].Effects = []string{EffectDestructive} }},
 		{"compat_op_flow", func(m *Manifest) { m.Ops[0].Flow = []string{FlowPrivateData} }},
+		{"compat_op_answers_with", func(m *Manifest) {
+			prev.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id"}}
+			m.Ops[2].AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"id", "url"}}
+		}},
+		{"compat_op_raw_answers_with", func(m *Manifest) {
+			prev.Ops[2].RawAnswersWith = "github.issue.get"
+		}},
 		{"compat_op_bind", func(m *Manifest) { m.Ops[2].Bind = []string{"owner"} }},
 		{"compat_op_resolve", func(m *Manifest) { m.Ops[2].Resolve = []string{"number"} }},
 		{"compat_op_route", func(m *Manifest) {
@@ -272,6 +279,32 @@ func TestCompatAlternativeProbeBecomesTheOnlyOne(t *testing.T) {
 		next.Account = tc.next
 		if bad := slices.ContainsFunc(CompatFindings(prev, next), func(f Finding) bool { return f.Code == "compat_account" }); bad == tc.ok {
 			t.Errorf("%s: refused %v", name, bad)
+		}
+	}
+}
+
+// TestCompatCoversWhen: a later minor may cover an op for more calls, never for fewer: a rule on it would stop holding.
+func TestCompatCoversWhen(t *testing.T) {
+	with := func(covers []string, when ...CoversWhen) Manifest {
+		m := load(t, "github")
+		m.Ops[2].Covers, m.Ops[2].CoversWhen = covers, when
+		return m
+	}
+	c := CoversWhen{Op: "github.issue.get", Input: "state", Not: []string{"open"}}
+	for name, x := range map[string]struct {
+		next Manifest
+		ok   bool
+	}{
+		"for every call":     {with([]string{c.Op}), true},
+		"fewer values out":   {with(nil, CoversWhen{Op: c.Op, Input: c.Input}), true},
+		"one more condition": {with(nil, c, CoversWhen{Op: c.Op, Input: "body"}), true},
+		"gone":               {with(nil), false},
+		"another field":      {with(nil, CoversWhen{Op: c.Op, Input: "body", Not: c.Not}), false},
+		"more values out":    {with(nil, CoversWhen{Op: c.Op, Input: c.Input, Not: []string{"open", "x"}}), false},
+	} {
+		x.next.Version = "1.5.0"
+		if got := codes(CompatFindings(with(nil, c), x.next)); slices.Contains(got, "compat_op_covers") == x.ok {
+			t.Errorf("%s: findings %v", name, got)
 		}
 	}
 }

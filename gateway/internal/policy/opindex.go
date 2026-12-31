@@ -6,11 +6,51 @@ import (
 	"slices"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // OpIndex is the categories of the ops of a workspace's connections as they are now: connection label, op id,
 // categories (30 Categories). The store judges per-action overrides against it.
-type OpIndex map[string]map[string][]string
+type OpIndex map[string]map[string]OpCategories
+
+// OpCategories is an op's own categories, and what an override on it sets aside (07 Covered ops, Set by name).
+type OpCategories struct {
+	Own []string
+	// covered is the categories of the ops it covers; coversExplicit that one of those is explicit, so that no
+	// category's allow reached it. The store fills both in (withCovered).
+	covered        []string
+	coversExplicit bool
+}
+
+// NewOpIndex returns the index of the given categories: connection label, op id, categories.
+func NewOpIndex(cats map[string]map[string][]string) OpIndex {
+	ix := OpIndex{}
+	for label, ops := range cats {
+		ix[label] = make(map[string]OpCategories, len(ops))
+		for id, own := range ops {
+			ix[label][id] = OpCategories{Own: own}
+		}
+	}
+	return ix
+}
+
+// withCovered fills in what the ops cover under the policies the store compiles.
+func (s *Store) withCovered(ix OpIndex) OpIndex {
+	var o options
+	for _, f := range s.opts {
+		f(&o)
+	}
+	for _, ops := range ix {
+		for id, c := range ops {
+			for _, op := range o.covers.Covered(id) {
+				c.covered = append(c.covered, op.Categories()...)
+				c.coversExplicit = c.coversExplicit || op.Explicit
+			}
+			ops[id] = c
+		}
+	}
+	return ix
+}
 
 // OpCategoriesFunc returns the OpIndex of a workspace: every connection, whatever its state, with every op of its
 // connector's major.
@@ -34,7 +74,8 @@ func (s *Store) opIndex(ctx context.Context, wsp core.WorkspaceID) (OpIndex, err
 	if s.opCats == nil {
 		return nil, nil
 	}
-	return s.opCats(ctx, wsp)
+	ix, err := s.opCats(ctx, wsp)
+	return s.withCovered(ix), err
 }
 
 // with returns ix with other's ops added; an op in both has the categories of either.
@@ -43,16 +84,19 @@ func (ix OpIndex) with(other OpIndex) OpIndex {
 	for _, src := range []OpIndex{ix, other} {
 		for label, ops := range src {
 			if out[label] == nil {
-				out[label] = map[string][]string{}
+				out[label] = map[string]OpCategories{}
 			}
 			for id, cats := range ops {
-				merged := slices.Clone(out[label][id])
-				for _, c := range cats {
-					if !slices.Contains(merged, c) {
-						merged = append(merged, c)
+				merged := out[label][id]
+				merged.Own = slices.Clone(merged.Own)
+				for _, c := range cats.Own {
+					if !slices.Contains(merged.Own, c) {
+						merged.Own = append(merged.Own, c)
 					}
 				}
-				sortCategories(merged)
+				sortCategories(merged.Own)
+				merged.covered = append(slices.Clone(merged.covered), cats.covered...)
+				merged.coversExplicit = merged.coversExplicit || cats.coversExplicit
 				out[label][id] = merged
 			}
 		}
@@ -64,7 +108,7 @@ func (ix OpIndex) with(other OpIndex) OpIndex {
 // check judges an override by the categories it records, which the author may set to anything; an ask applies
 // whenever it is no looser than the op's current categories, and on an explicit op a category's allow decided
 // nothing before, so an ask recording other categories than the op's could open it without counting as a
-// loosening. An override kept exactly as prev had it changes nothing. (An allow override counts as a loosening
+// loosening. It also takes the place of the categories of what the op covers. An override kept exactly as prev had it changes nothing. (An allow override counts as a loosening
 // unless it narrows one prev had, whatever it records.)
 func wideningReasons(prev, next *Document, ix OpIndex) []string {
 	out := WideningReasons(prev, next)
@@ -85,18 +129,19 @@ func wideningReasons(prev, next *Document, ix OpIndex) []string {
 				slices.Equal(o.Categories, n.Categories) {
 				continue
 			}
-			for _, c := range ix[label][id] {
-				was := core.OutcomeDeny
-				if existed {
-					was = pp.effective(label, c)
+			was := func(c string) core.Outcome {
+				switch {
+				case !existed || c == manifest.CategoryOutward && pp.sendAsYou(label) == core.OutcomeDeny:
+					return core.OutcomeDeny
+				default:
+					return pp.effective(label, c)
 				}
-				if was == core.OutcomeAllow {
-					was = core.OutcomeDeny // a category's allow doesn't reach an explicit op
-				}
-				if n.Permission.Restrictiveness() < was.Restrictiveness() {
-					out = append(out, fmt.Sprintf("permissions for %s: the override of %s is looser", label, id))
-					break
-				}
+			}
+			op := ix[label][id]
+			// A category's allow doesn't reach an explicit op.
+			if slices.ContainsFunc(op.Own, func(c string) bool { return was(c) != core.OutcomeAsk }) ||
+				slices.ContainsFunc(op.covered, func(c string) bool { return was(c) == core.OutcomeDeny }) || op.coversExplicit {
+				out = append(out, fmt.Sprintf("permissions for %s: the override of %s is looser", label, id))
 			}
 		}
 	}

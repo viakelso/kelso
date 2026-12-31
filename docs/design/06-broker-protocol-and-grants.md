@@ -200,7 +200,7 @@ sequenceDiagram
   the join command the admin copies names both: `kelso-broker join --gateway … --gateway-identity kelso-gw:… --trust-bundle-hash
   … --token …`. `RegisterResult.group_config` is the dCBOR `group-config` of `api/cddl/broker-local.cddl`:
   `{v: 1, group: "bgr_…"}`.
-- **A broker pool's token is of its own kind** (planned, [37](37-managed-workspaces.md#pool-and-gateway)). A pool says
+- **A broker pool's token is of its own kind** (the gateway doesn't issue any yet, [37](37-managed-workspaces.md#pool-and-gateway)). A pool says
   in `Register` that it is one (`pool`), and the approving admin sees that it will hold the accounts of many
   workspaces. A token for a broker never lets a pool in, nor the other way round, and the refusal doesn't use it up.
 - **An interrupted join resumes.** The first `Register` binds the token to the identity key, and the gateway
@@ -332,6 +332,7 @@ message StateReport {
   repeated ObjectDigest objects = 2;    // per connection record, and the broker settings
   repeated ChangeOutcome changes = 3;
   int64 record_revision = 8;            // writes to connection records so far; orders the reports (below), 0 = no order
+  string install_mode = 9;              // "hosted" or "standalone", set on the broker host (40); empty = before the field
 }
 
 message GatewayFrame {
@@ -366,7 +367,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
-  uint32 consumer_protocol = 15;            // 1: takes the consumer in an oauth.begin grant; 0: would refuse it
+  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
 }
 
 message ExecRequest {
@@ -455,6 +456,8 @@ grant = {
 }
 
 action = http-action / mcp-action / credential-action / stream-action
+                                 ; each may also have ? csm: "kelso" / "programs" / an app's id: for whom it is
+                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2
 
 http-action = {
   k: "http",
@@ -481,8 +484,6 @@ credential-action = {
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
   ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the state the code belongs to
   ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number (only a pool's store)
-  ? csm: "kelso" / "programs" / tstr ; oauth.begin: who begins the sign-in, or an app's id (40 The consumer); only to a
-                                 ; broker that announces consumer_protocol 1
 }
 
 stream-action = { k: "stream", op: "start" / "stop", kind: tstr }
@@ -727,8 +728,8 @@ fails, the answer is `store_unavailable`: the sign-in is retired already, and th
 An order for a connection or slot the pool's store doesn't know is carried out like any other (no
 `connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
 pool's, or is an ordinary workspace's in a pool, announces `destroy_protocol` 0 and refuses with `local_only`. A store
-with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). No command opens
-a pool's store yet, and no gateway sends the order. The account limit is built there too. It changes the [account
+with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). Only a
+[pool](37-managed-workspaces.md#the-pools-host) opens such a store, and no gateway sends the order yet. The account limit is built there too. It changes the [account
 index](#account-pin-and-the-account-index) in a pool's store only: a connection without a credential doesn't hold its
 account any more, because the limit now does what holding it was for. The rest of the table is planned.
 

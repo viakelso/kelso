@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/passkey"
 	"viakelso.com/kelso/pkg/passkey/passkeytest"
@@ -435,6 +436,21 @@ func (w *world) admitted(b *fakeBroker, s *connect.BidiStreamForClient[brokerv1.
 		w.t.Fatal(err)
 	}
 	eventually(w.t, 10*time.Second, func() bool { m, _ := w.hub.Management(w.wsp, b.id); return m.Mode == "local" })
+}
+
+// What a broker reports of its mode is what the gateway goes by, and it changes with the next report.
+func TestReportedInstallMode(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	s := w.session(b)
+	for _, mode := range []appuse.Mode{appuse.Hosted, appuse.Standalone} {
+		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_State{State: &brokerv1.StateReport{RecordRevision: 1,
+			InstallMode: string(mode)}}}); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, 10*time.Second, func() bool { return w.hub.InstallMode(w.wsp, b.id) == mode })
+	}
 }
 
 // A store that can't be read ends no session: the next check that can be made decides.

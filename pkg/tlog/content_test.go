@@ -147,6 +147,13 @@ func TestVerifyContent(t *testing.T) {
 	if rep := l.verify(); !slices.Equal(codes(rep), []string{tlog.ProblemContentMismatch}) {
 		t.Errorf("uncommitted content: %+v", rep.Problems)
 	}
+	// An entry of version 2 that commits to no content: what it leaves out would go unnoticed.
+	l = newMemLog(t)
+	l.append(map[string]any{"v": 2, "call": "call_1"})
+	l.checkpoint()
+	if rep := l.verify(); !slices.Equal(codes(rep), []string{tlog.ProblemContentMismatch}) {
+		t.Errorf("no commitment: %+v", rep.Problems)
+	}
 	l = build()
 	l.recs[2].Entry, l.recs[2].Salt, l.recs[2].State = nil, nil, tlog.StateErased
 	l.append(map[string]any{"kind": tlog.KindAdmin, "event": tlog.EventErased, tlog.MemberErasedSeq: 3})

@@ -147,9 +147,13 @@ renewals. So this design relies on neither answer:
 
 ## The consumer
 
-The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for the grant
-that begins a sign-in: it names kelso itself, a person's programs, or the app by its id, and the broker finds the app's
-product in the host's list. A broker that doesn't announce that it knows the field gets none, and records no consent.
+The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for every
+grant that somebody's request leads to: it names kelso itself, a person's programs, or the app by its id. The receipt
+doesn't repeat it yet: that comes with receipt version 4. What runs later without a request names nobody yet: the poll
+of a source, and a kept item that kelso renews or ends once the sign-in that made it is gone. The broker finds the
+app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
+know for whom it is. A broker that doesn't announce that it takes the field in every grant (`consumer_protocol` 2)
+gets none, and records no consent.
 
 | Record | Consumer |
 |---|---|
@@ -170,11 +174,11 @@ product in the host's list. A broker that doesn't announce that it knows the fie
 ## The host's list
 
 A small list on the broker host. No API route, owner, managing app or agent can change it. *Built* are the products:
-`kelso-broker host-list apply --file <file>` replaces the list, `host-list show` prints it, and the gateway isn't told
-of it. An app stands in it once.
+`kelso-broker host-list apply --file <file>` replaces the list, `host-list show` prints it, and the gateway is told only
+whether the broker is [hosted](#standalone-or-hosted). An app stands in it once.
 
 ```json
-{"products": [{"id": "planner", "name": "Planner", "managing_app": "app_…", "apps": ["app_…"]}]}
+{"hosted": true, "products": [{"id": "planner", "name": "Planner", "managing_app": "app_…", "apps": ["app_…"]}]}
 ```
 
 **A product's id stays for good; its name may change.** Consents name the id: under another one the product is another
@@ -203,10 +207,15 @@ entries.
 An install that somebody runs for themself is **standalone**. A gateway and brokers that serve other people's workspaces
 are **hosted**. The difference matters for a credential whose app is unknown.
 
-- The host sets the mode **on the broker**, which stores it and tells the gateway in the authenticated handshake. The
-  gateway has a setting of its own. **The stricter of the two wins,** on both sides.
-- A broker of a hosted install is always set to hosted. So it refuses also when the gateway doesn't check.
-- A missing field, for example from an older version, never loosens a credential that is already bound.
+- The host sets the mode **on the broker only**, with `"hosted": true` in its [list](#the-hosts-list). The broker tells
+  the gateway in each state report, so that a change counts at once. The gateway has no setting of its own that could
+  differ. *Built;* nothing depends on it yet.
+- Each broker of a hosted install is set to hosted. So it refuses also when the gateway doesn't check. A store of a
+  broker pool is always hosted.
+- **What isn't known counts as hosted:** a list that can't be read, a broker that hasn't reported yet, a value the
+  gateway doesn't know. Only a broker from before this setting counts as standalone, because it can't be hosted.
+- A workspace that connects a broker of its own to a hosted gateway sets that broker's mode itself. Its credentials and
+  apps are its own then.
 - The default is standalone. **There nothing changes:** no question, no refusal, no new sign-in, pasted tokens
   included. App and consents are recorded, but refuse nothing. Removing a connection does what it does today. Ending
   the access at the service and erasing the log are choices there, and [off](#four-different-acts). Only reading a
@@ -283,7 +292,7 @@ the same statement and the same question as for a history, not a second one.
 ## Where it is decided
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
-consumer, the use, the host's entries and the resolved mode, and answers *allowed* or a reason. It reads and stores
+consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores
 nothing. *Built* as `pkg/appuse`; nothing asks it yet. Broker and gateway use the same code, at two kinds of place:
 
 | Before a request leaves | Before content is handed out |
@@ -572,7 +581,7 @@ host. Each change is logged.
 | The log loses the service's content after an end | [yes; standalone no](#what-may-stay-afterwards) | own app and standalone: an owner |
 
 **No switch,** because these protect other people or make the other limits hold: the app is the one the broker
-verified, or an owner's statement by name; the consumer never comes from a request; the stricter mode wins; an entry
+verified, or an owner's statement by name; the consumer never comes from a request; a mode that isn't known is hosted; an entry
 never gains scopes without a sign-in; a credential that is ending can't be used for anything else and has an end;
 nothing carries over at a take-over; a service can't be turned on while a part is missing.
 
@@ -605,7 +614,8 @@ For the first version:
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
    stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
    with the step that reads them.
-2. The decision, the consumer, and the mode in the handshake.
+2. The decision and the mode (*both built*, nothing asks them yet), and the consumer in every grant (*built*) and
+   source.
 3. The check at the broker. It isn't turned on for any service before a withdrawal is remembered outside the broker's
    store (step 5): otherwise a restore would permit again what was withdrawn. Nor before an operator can see the
    entries on the broker's host and withdraw them: a gateway that was compromised may have had wrong ones recorded.
@@ -627,7 +637,7 @@ Tests that decide:
 - An agent made from a CLI sign-in is a person's program, also after several exchanges and with another client id in the
   request.
 - With the gateway's check taken out, a hosted broker refuses each way out and the fake service received nothing.
-- Broker and gateway disagree about the mode, both ways round, and one of them doesn't send it: the stricter side holds.
+- The gateway doesn't know a broker's mode, or not yet: it goes by the rules of a hosted install.
 - An owner states an unknown app as the workspace's own: it works for that credential and ends with a replacement. A
   gateway can't make the statement, and the host can forbid it.
 - A person's own agent uses a shared app: it works for a service without a switch, is refused for a use that isn't

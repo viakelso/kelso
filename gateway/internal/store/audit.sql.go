@@ -61,7 +61,7 @@ type EraseAuditEntryParams struct {
 	Seq         *int64
 }
 
-// Drops the body and salt of one sequenced entry; the commitment, leaf and chain stay (12 Erasure).
+// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 func (q *Queries) EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, eraseAuditEntry,
 		arg.ErasedAt,
@@ -96,7 +96,7 @@ func (q *Queries) GetAuditCheckpointCovering(ctx context.Context, workspaceID st
 }
 
 const getAuditEntryBySeq = `-- name: GetAuditEntryBySeq :one
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries WHERE workspace_id = $1 AND seq = $2
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries WHERE workspace_id = $1 AND seq = $2
 `
 
 func (q *Queries) GetAuditEntryBySeq(ctx context.Context, workspaceID string, seq *int64) (AuditEntry, error) {
@@ -119,6 +119,8 @@ func (q *Queries) GetAuditEntryBySeq(ctx context.Context, workspaceID string, se
 		&i.EraseReason,
 		&i.PrunedAt,
 		&i.Body,
+		&i.Content,
+		&i.ContentSalt,
 	)
 	return i, err
 }
@@ -219,8 +221,8 @@ func (q *Queries) InsertAuditCheckpoint(ctx context.Context, arg InsertAuditChec
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 
-INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, commit_hash, leaf_hash, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
+INSERT INTO audit_entries (workspace_id, id, kind, body, entry, salt, content, content_salt, commit_hash, leaf_hash, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
 `
 
 type InsertAuditEntryParams struct {
@@ -230,6 +232,8 @@ type InsertAuditEntryParams struct {
 	Body        []byte
 	Entry       json.RawMessage
 	Salt        []byte
+	Content     []byte
+	ContentSalt []byte
 	CommitHash  []byte
 	LeafHash    []byte
 }
@@ -241,7 +245,8 @@ type InsertAuditEntryParams struct {
 // columns (0001_init.sql), in the transitions the audit_entries_guard trigger allows.
 // created_at is the insert time (clock_timestamp), not the transaction start, so the sequencer's order follows the
 // order entries were written in, also within one transaction.
-// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters.
+// body is the canonical entry (the committed bytes); entry is its jsonb copy for the filters. content is the canonical
+// second part, which body commits to with content_salt: no filter can look into it.
 func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error {
 	_, err := q.db.Exec(ctx, insertAuditEntry,
 		arg.WorkspaceID,
@@ -250,6 +255,8 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.Body,
 		arg.Entry,
 		arg.Salt,
+		arg.Content,
+		arg.ContentSalt,
 		arg.CommitHash,
 		arg.LeafHash,
 	)
@@ -270,7 +277,7 @@ func (q *Queries) InsertAuditTreeHashes(ctx context.Context, idxs []int64, hashe
 }
 
 const listAppKeysAuditEntries = `-- name: ListAppKeysAuditEntries :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND kind = 'admin' AND entry ->> 'app' = $2::text
   AND entry ->> 'event' = 'app.keys_seen' AND seq IS NOT NULL
 ORDER BY seq
@@ -303,6 +310,8 @@ func (q *Queries) ListAppKeysAuditEntries(ctx context.Context, workspaceID strin
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -315,7 +324,7 @@ func (q *Queries) ListAppKeysAuditEntries(ctx context.Context, workspaceID strin
 }
 
 const listApprovalAuditEntries = `-- name: ListApprovalAuditEntries :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND kind = 'approval' AND entry ->> 'approval' = $2::text AND seq IS NOT NULL
 ORDER BY seq
 `
@@ -347,6 +356,8 @@ func (q *Queries) ListApprovalAuditEntries(ctx context.Context, workspaceID stri
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -429,7 +440,7 @@ func (q *Queries) ListAuditCosignatures(ctx context.Context, workspaceID string,
 }
 
 const listAuditEntries = `-- name: ListAuditEntries :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND seq IS NOT NULL AND seq > $2
   AND ($3::timestamptz IS NULL OR created_at >= $3::timestamptz)
   AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz)
@@ -491,6 +502,8 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -503,7 +516,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, arg ListAuditEntriesPara
 }
 
 const listAuditEntryRange = `-- name: ListAuditEntryRange :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND seq >= $2 AND seq <= $3
 ORDER BY seq
 LIMIT $4
@@ -541,6 +554,8 @@ func (q *Queries) ListAuditEntryRange(ctx context.Context, workspaceID string, f
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -582,7 +597,7 @@ func (q *Queries) ListBodilessCallAuditEntries(ctx context.Context, workspaceID 
 }
 
 const listBrokerCallAuditEntries = `-- name: ListBrokerCallAuditEntries :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND kind IN ('call', 'refusal') AND entry ->> 'broker' = $2::text
   AND seq IS NOT NULL AND seq > $3
 ORDER BY seq
@@ -621,6 +636,8 @@ func (q *Queries) ListBrokerCallAuditEntries(ctx context.Context, workspaceID st
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -633,7 +650,7 @@ func (q *Queries) ListBrokerCallAuditEntries(ctx context.Context, workspaceID st
 }
 
 const listPasskeyAuditEntries = `-- name: ListPasskeyAuditEntries :many
-SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body FROM audit_entries
+SELECT workspace_id, id, seq, kind, entry, salt, commit_hash, leaf_hash, prev_hash, created_at, sequenced_at, erased_at, erased_by, erase_reason, pruned_at, body, content, content_salt FROM audit_entries
 WHERE workspace_id = $1 AND kind = 'auth' AND entry ->> 'credential_id' = $2::text
   AND entry ->> 'event' = 'passkey.registered' AND seq IS NOT NULL
 ORDER BY seq
@@ -666,6 +683,8 @@ func (q *Queries) ListPasskeyAuditEntries(ctx context.Context, workspaceID strin
 			&i.EraseReason,
 			&i.PrunedAt,
 			&i.Body,
+			&i.Content,
+			&i.ContentSalt,
 		); err != nil {
 			return nil, err
 		}
@@ -756,7 +775,7 @@ type PruneAuditEntriesParams struct {
 	KeysBefore  time.Time
 }
 
-// Drops bodies and salts of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
+// Drops bodies and salts, and with them the contents (the trigger audit_entries_guard), of the oldest lim sequenced entries older than the retention cut-off, up to max_seq (entries a
 // signed checkpoint covers). What a younger decision may rest on stays: every passkey.registered entry, since nothing in
 // the log says when its passkey was last used, and an app.keys_seen entry until a later one of the same app was written
 // before keys_before (35 Audit). Nothing goes when only a few records of earlier prunings would: each pruning writes

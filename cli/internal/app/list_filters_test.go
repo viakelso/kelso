@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,19 @@ func TestTimeRange(t *testing.T) {
 		if c.bad != (err != nil) || !c.bad && (!s.Equal(c.s) || !u.Equal(c.u)) {
 			t.Errorf("%q %q: %v %v %v", c.since, c.until, s, u, err)
 		}
+	}
+}
+
+// The table shows what an entry is about, whether its summary lies in the content or, from before the split, in the entry.
+func TestAuditListShowsSummaries(t *testing.T) {
+	h, l, _ := auditHarness(t)
+	since := strconv.FormatUint(l.Size(), 10)
+	l.Append(map[string]any{"kind": "admin", "event": "policy.activated", "summary": "the old entry"})
+	l.AppendV2(map[string]any{"kind": "admin", "event": "policy.activated"}, map[string]any{"summary": "the new entry"})
+	r := h.run("audit", "list", "--plain", "--since-seq", since)
+	lines := strings.Split(strings.TrimSpace(r.out), "\n")
+	if r.code != 0 || len(lines) != 2 || !strings.Contains(lines[0], "\tthe old entry\t") || !strings.Contains(lines[1], "\tthe new entry\t") {
+		t.Fatalf("%d %q %s", r.code, r.out, r.err)
 	}
 }
 

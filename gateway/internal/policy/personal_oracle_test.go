@@ -128,7 +128,7 @@ func TestPersonalWideningOracle(t *testing.T) {
 	ix := OpIndex{"mine": {}, "team": {}}
 	for _, o := range ops {
 		d := personalDesc("mine", mineID, "personal", o)
-		ix["mine"][d.Op.ID] = d.Op.Categories()
+		ix["mine"][d.Op.ID] = OpCategories{Own: d.Op.Categories()}
 	}
 	rapid.Check(t, func(rt *rapid.T) {
 		var entry *PersonalEntry

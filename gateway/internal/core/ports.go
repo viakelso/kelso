@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/screen"
 )
@@ -346,6 +347,9 @@ type DecisionContext struct {
 	Approved bool
 	// DryRun marks a dry-run call (logged, no approval created).
 	DryRun bool
+	// Listing marks a question about an op before any call of it (the catalog): there are no arguments, so what the op
+	// covers only for some calls is left out, and is decided with the call.
+	Listing bool
 	// PolicyVersion pins a policy version hash; zero means the active version.
 	PolicyVersion [32]byte
 	// Latest reads the active version from the database, the owners' entries and the way of confirming included, where a
@@ -542,7 +546,8 @@ const (
 )
 
 // RuleCoverage is one rule that can match a call of an op on a connection. Conditions name the matchers that
-// decide per call (principal, session, targets, args, files, when); none means it matches every call.
+// decide per call (principal, session, targets, args, files, when); none means it matches every call. args also stands
+// for a rule on an op that this one covers only for some inputs.
 type RuleCoverage struct {
 	ID         string   `json:"id"`
 	Outcome    Outcome  `json:"outcome"`
@@ -781,6 +786,8 @@ type Approval struct {
 	Escapes []string `json:"escapes,omitempty"`
 	// Categories are the call's action categories (30 Categories), as the policy saw them when it was held.
 	Categories []string `json:"categories,omitempty"`
+	// DecidedAs names the ops the call's op covers whose rules (Rules) asked, empty when only its own did.
+	DecidedAs []string `json:"decided_as,omitempty"`
 	// Group is where the inbox shows it (30 Approving in bulk).
 	Group ApprovalGroup `json:"group"`
 	// Taint and ConfMax are the requester's work session's taint and highest confidentiality label when the call was
@@ -995,16 +1002,21 @@ type AuditQuery struct {
 
 // AuditRecord is one sequenced entry as served (12 Entry shape plus its hashes).
 type AuditRecord struct {
-	Seq    uint64          `json:"seq"`
-	Kind   AuditKind       `json:"kind"`
-	Time   time.Time       `json:"time"`
-	Entry  json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
-	Salt   []byte          `json:"salt,omitempty"`
-	Commit []byte          `json:"commit"`
-	Leaf   []byte          `json:"leaf"`
-	Prev   []byte          `json:"prev"`  // the chain value including this entry
-	State  string          `json:"state"` // present | pruned | erased
-	// Redacted: Entry is what this reader may see of the committed body, and Salt is withheld (audit.Scoped).
+	Seq   uint64          `json:"seq"`
+	Kind  AuditKind       `json:"kind"`
+	Time  time.Time       `json:"time"`
+	Entry json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
+	Salt  []byte          `json:"salt,omitempty"`
+	// Content is the entry's second part (12 The entry), which Entry commits to with ContentSalt; nil for an entry from
+	// before the split. What describes the entry can be in either part: audit.Body has both.
+	Content     json.RawMessage `json:"content,omitempty"`
+	ContentSalt []byte          `json:"content_salt,omitempty"`
+	Commit      []byte          `json:"commit"`
+	Leaf        []byte          `json:"leaf"`
+	Prev        []byte          `json:"prev"`  // the chain value including this entry
+	State       string          `json:"state"` // present | pruned | erased
+	// Redacted: Entry and Content are what this reader may see of the committed parts, and both salts are withheld
+	// (audit.Scoped).
 	Redacted bool `json:"redacted,omitempty"`
 	// Inclusion proves the entry in the tree of a checkpoint, when the response names one (approval evidence).
 	Inclusion *AuditProof `json:"inclusion,omitempty"`
@@ -1077,6 +1089,19 @@ type BrokerRouter interface {
 	Execute(ctx context.Context, req ExecRequest) (ExecResult, error)
 	// Propose sends a ChangeProposal to a broker and waits for its ChangeOutcome.
 	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (ChangeOutcome, error)
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected (GrantConsumer).
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}
+
+// GrantConsumer is what a grant for brk names as its consumer when p acts: "" too for a broker that would refuse the grant for
+// a field it doesn't know. It reads nothing from the database.
+func GrantConsumer(r interface {
+	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
+}, p Principal, wsp WorkspaceID, brk BrokerID) string {
+	if r.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol {
+		return ""
+	}
+	return p.Consumer()
 }
 
 // ChangeOutcome is a broker's answer to a proposal. Run is the broker's, as ExecResult.Run.

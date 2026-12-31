@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
@@ -79,6 +80,46 @@ var errChecksum = fmt.Errorf("%w: the checksum of the store's numbers and key", 
 // errRow is ErrCorrupt for one credential's row. It stops every key change, but a store in use stays in use, so that its
 // host can remove the row.
 var errRow = fmt.Errorf("%w: a credential's row", ErrCorrupt)
+
+// damagedRow is errRow with the names that RemoveDamaged needs. They are quoted: the row's key may be what is damaged.
+func damagedRow(con, slot, why string) error {
+	return fmt.Errorf("%w: connection %q, slot %q: %s", errRow, con, slot, why)
+}
+
+// Unused reports whether the file of an enrolled store never had its first key, so that nothing was ever stored with it. A file
+// that isn't there, or is empty, wasn't used either. An error means that it can't be told. Nothing may have the store open.
+func Unused(path string) (bool, error) {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() == 0 {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: tryLock, ReadOnly: true, OpenFile: openPrivate})
+	if err != nil {
+		return false, fmt.Errorf("store: open state file: %w", err)
+	}
+	unused := false
+	err = db.View(func(tx *bolt.Tx) error {
+		if first, _ := tx.Cursor().First(); first == nil {
+			unused = true // a crash came before anything was written
+			return nil
+		}
+		if err := complete(tx); err != nil {
+			return err
+		}
+		if tx.Bucket(bucketConsents) == nil { // opening makes it for an older file, and a new one has it
+			return fmt.Errorf("%w: no %s", ErrCorrupt, bucketConsents)
+		}
+		t := &Tx{tx: tx}
+		if unused = t.isNew(); !unused {
+			return nil
+		}
+		return t.check() // or it only looks like a new one
+	})
+	return unused && err == nil, errors.Join(err, db.Close())
+}
 
 // complete refuses a file that lost a part which Open would otherwise make anew.
 func complete(tx *bolt.Tx) error {
@@ -170,7 +211,7 @@ func (t *Tx) eachCredential(fn func(credRow, error) error) error {
 		con, slot, _ := strings.Cut(string(k), "\x00")
 		r, _, err := t.credRow(con, slot)
 		if err != nil {
-			return fn(r, errRow)
+			return fn(r, damagedRow(con, slot, "it can't be read"))
 		}
 		return fn(r, t.checkRow(r))
 	})
@@ -184,10 +225,10 @@ func (t *Tx) checkRow(c credRow) error {
 		return err
 	}
 	if c.Gen == 0 || c.Gen != r.Newest || c.Gen <= r.Retired {
-		return fmt.Errorf("%w and its slot's sign-ins", errRow)
+		return damagedRow(c.Con, c.Slot, "it isn't the sign-in that its slot names")
 	}
 	if _, err := t.s.ownKey(c.KRef); err != nil {
-		return fmt.Errorf("%w: its key isn't this store's own", errRow)
+		return damagedRow(c.Con, c.Slot, "its key isn't this store's own")
 	}
 	return nil
 }

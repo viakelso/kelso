@@ -243,7 +243,10 @@ on this connection until the credential is deleted or replaced by a pasted token
 an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
 had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
 see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
-gateway signs. The list itself can only be changed on the host.
+gateway signs. Every other grant can name somebody too: only what the gateway said, and a compromised one can name
+anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
+broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
+can't loosen the broker's rules.
 
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
@@ -293,7 +296,7 @@ and no command opens a pool's store yet.
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
-- **A broker pool** ([37](37-managed-workspaces.md#broker-pool), planned) serves many workspaces from one process.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway takes one yet) serves many workspaces from one process.
   Whoever controls it reads the credentials of all of them, whatever their separate stores and keys.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than

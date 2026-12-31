@@ -302,6 +302,7 @@ A rule or pattern name is policy text, not output, so it must not hold anything 
 | filter unavailable | `[kelso:withheld filter-unavailable]` | retry later |
 | unreadable under a lock | `[kelso:withheld unreadable]` (binary a `never_pass` lock covers) | no; read it with a download op |
 | unclassified under a lock | `[kelso:withheld unclassified]` (an item an `auth_mail` lock covers, read without sender or subject) | read it with its headers |
+| the content a write answers with, when reading it isn't allowed | `[kelso:withheld read-not-allowed]` | no; the call has run, and the read has its own rule ([07](07-policy-model.md#covered-ops)) |
 
 - **Forgery:** before markers are inserted, any substring of the *original* text that matches the marker grammar
   (`\[kelso:[^\]]*\]`, `\[[A-Z][A-Z_]*_\d+\]`) gets its `[` replaced by U+FF3B `［`, and the count goes into
@@ -336,6 +337,11 @@ Returned in REST/SDK responses and as MCP `structuredContent` next to the data:
   }
 }
 ```
+
+A field that a write's answer leaves out because the policy doesn't allow reading the item has the action `withhold`,
+the kind `read_not_allowed` and the rule, and `note` says so in a sentence, also when a GraphQL response reported errors
+in the part left out. Nothing is stored for a release. The command line names the fields and the rule in a line of its
+own.
 
 Counts are always present, so "2 persons hidden" is distinguishable from "nothing found".
 

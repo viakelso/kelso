@@ -178,9 +178,8 @@ rules:
 	}
 }
 
-// google.draft.send is a send of its own, not google.message.send: a recipient rule scoped to google.message.send
-// doesn't cover it. Both ops name every recipient in the rule field recipient, so one rule scoped to both (the
-// documented form) holds for mail and drafts alike, in any of to, cc and bcc.
+// google.draft.send covers google.message.send, so a recipient rule on that one holds for drafts too. Both ops name every
+// recipient in the rule field recipient, so the rule holds for any of to, cc and bcc.
 func TestGoogleRecipientRulesCoverBothSends(t *testing.T) {
 	canon := NewTargetCanon(google.Connector())
 	policy := func(ops string) *Policy {

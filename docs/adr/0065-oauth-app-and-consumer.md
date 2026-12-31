@@ -32,8 +32,9 @@ ADR-0061 also says that kelso doesn't revoke a token at the service. Google's po
    opens either, for one app, consumer and use, and a product's app only at the product's request. **A person's own
    agent may use a shared app.** That is switched off only for a service and use whose permission is uncertain, until
    it is cleared.
-6. **Standalone or hosted is set on the broker.** The stricter side wins. A standalone install doesn't
-   change: ending the access at the service and erasing the log are choices there, and off.
+6. **Standalone or hosted is set on the broker.** The gateway learns it from there and has no setting of its
+   own; what isn't known counts as hosted. A standalone install doesn't change: ending the access at the service and
+   erasing the log are choices there, and off.
 7. **Taking away access, disconnecting, ending the authorization at the service and deleting are four acts,** each
    with a result of its own. Ending is the default where the provider demands it or no other use is disturbed; for an
    own app the person chooses.

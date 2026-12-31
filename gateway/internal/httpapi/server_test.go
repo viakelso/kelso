@@ -931,9 +931,12 @@ func TestApprovalEvidenceKeepsTheIDTokenFromAgentsAndApps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		rec := core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}} // an entry from before the split
+		if method.token {
+			rec.Entry, rec.Content, rec.ContentSalt = json.RawMessage(`{"approval":"apr_x"}`), entry, []byte{2}
+		}
 		w := newWorld(t, func(cfg *httpapi.Config) {
-			cfg.Audit = evidenceAudit{&fakes.AuditLog{}, core.ApprovalDecisionEvidence{Seq: 1, Statement: st, Evidence: enc,
-				Entry: core.AuditRecord{Seq: 1, Entry: entry, Salt: []byte{1}}}}
+			cfg.Audit = evidenceAudit{&fakes.AuditLog{}, core.ApprovalDecisionEvidence{Seq: 1, Statement: st, Evidence: enc, Entry: rec}}
 		})
 		w.policy.Func = nil // writes ask
 		person := w.principal()
@@ -962,7 +965,11 @@ func TestApprovalEvidenceKeepsTheIDTokenFromAgentsAndApps(t *testing.T) {
 				t.Errorf("%s, %s: evidence %q %v", method.name, c.name, d.Evidence, err)
 			}
 			shown := (*d.Entry.Entry)["evidence"]
-			if (shown != nil) != whole || (d.Entry.Salt != nil) != whole || (d.Entry.Redacted == nil) != whole {
+			if method.token {
+				shown = (*d.Entry.Content)["evidence"]
+			}
+			if (shown != nil) != whole || (d.Entry.Salt != nil) != whole || (d.Entry.Redacted == nil) != whole ||
+				(d.Entry.ContentSalt != nil) != (whole && method.token) {
 				t.Errorf("%s, %s: entry %+v", method.name, c.name, d.Entry)
 			}
 		}

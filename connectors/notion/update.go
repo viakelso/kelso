@@ -28,10 +28,10 @@ type PageUpdateIn struct {
 // PageUpdateResult is the page after an update and the properties it changed.
 type PageUpdateResult struct {
 	Page Page `json:"page"`
-	// Changed are the names of the properties sent and applied, sorted; empty when every property already had its
-	// value and nothing was sent.
+	// Changed are the properties sent and applied, each by the name or id the caller sent, sorted; empty when every
+	// property already had its value and nothing was sent.
 	Changed []string `json:"changed"`
-	// NotApplied are the names of properties sent that the page as Notion answered the write doesn't hold: Notion
+	// NotApplied are the properties sent, named the same way, that the page as Notion answered the write doesn't hold: Notion
 	// leaves out of a relation, without an error, a page that isn't in the database the relation links to.
 	NotApplied []string `json:"not_applied,omitempty"`
 }
@@ -376,9 +376,10 @@ func pageUpdateChanges(us []propUpdate) ([]kit.FieldChange, map[string]any, []st
 		lines = append(lines, kit.FieldChange{Name: quoteText(u.cur.Name), Before: u.before, After: u.after, Known: u.known})
 		if !u.known || !u.same {
 			props[u.cur.ID] = u.send
-			changed = append(changed, u.cur.Name)
+			changed = append(changed, u.key)
 		}
 	}
+	slices.Sort(changed)
 	return lines, props, changed
 }
 
@@ -555,7 +556,7 @@ var PageUpdate = kit.Op[PageUpdateIn, PageUpdateResult]{
 		if again, err := planPageUpdate(in, after.Properties, options); err == nil {
 			for _, u := range again {
 				if u.known && !u.same {
-					still = append(still, u.cur.Name)
+					still = append(still, u.key)
 				}
 			}
 		}

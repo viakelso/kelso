@@ -638,6 +638,9 @@ func trustRepin(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	if in.GatewayIdentity == "" && in.BundleHash == "" {
 		return nil, errors.New("nothing to repin: pass --gateway-identity and/or --bundle-hash with --bundle")
 	}
+	if a.in != nil {
+		return nil, errors.New("a store trusts what its pool trusts: use kelso-broker pool repin in the pool's folder")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	gid, err := a.cfg.gid()
@@ -748,6 +751,17 @@ func statusOf(cfg *config, id *tunnel.Identity) statusJSON {
 		out.SAS, _ = id.SAS(jg, cfg.JoinTokenID)
 	}
 	return out
+}
+
+// repin moves a pool's store to the gateway identity that its host trusts now.
+func (a *app) repin(gid []byte) {
+	a.gw.Repin(gid)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg.GatewayIdentity = gatewayid.Fingerprint(gid)
+	if a.client != nil {
+		a.client.Reconnect()
+	}
 }
 
 func status(_ context.Context, a *app, raw json.RawMessage) (any, error) {

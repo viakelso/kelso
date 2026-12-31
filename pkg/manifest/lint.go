@@ -705,6 +705,30 @@ func (l *linter) ops() {
 				l.add(p+".covers", "op_covers_circle", "covers %q, which covers this op", c)
 			}
 		}
+		l.opAnswersWith(p, op)
+		l.opRawAnswersWith(p, op)
+		for _, c := range op.CoversWhen {
+			switch {
+			case !ids[c.Op] || c.Op == op.ID:
+				l.add(p+".covers_when", "op_covers_unknown", "covers_when %q names no other op of this connector", c.Op)
+			case coversReach(l.m.Ops, c.Op, op.ID):
+				l.add(p+".covers_when", "op_covers_circle", "covers_when %q, which covers this op", c.Op)
+			case slices.Contains(op.Covers, c.Op):
+				l.add(p+".covers_when", "op_covers_when_always", "%q is in covers too, which holds for every call", c.Op)
+			}
+			if !coversInputRE.MatchString(c.Input) {
+				l.add(p+".covers_when", "op_covers_when_input", "input is the path of an input field, as in fields.state")
+			}
+			for i, v := range c.Not {
+				if slices.Contains(c.Not[:i], v) {
+					l.add(p+".covers_when", "op_covers_when_not", "not lists distinct values")
+				}
+			}
+		}
+		if len(op.CoversWhen) > 0 && op.Kind != KindWrite {
+			// Data rules follow covers alone, so what a read shows must not depend on its input.
+			l.add(p+".covers_when", "op_covers_when_read", "only a write has covers_when; a read names what it shows in covers")
+		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -857,6 +881,62 @@ func (l *linter) rawBases() {
 	}
 }
 
+// keptPathRE is a path in answers_with.keep.
+var keptPathRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,3}$`)
+
+// opAnswersWith checks answers_with: a write names a read of this connector, and keeps no field that the content map
+// says holds somebody's text or a person.
+func (l *linter) opAnswersWith(p string, op Op) {
+	a := op.AnswersWith
+	if a == nil {
+		return
+	}
+	p += ".answers_with"
+	if op.Kind != KindWrite {
+		l.add(p, "op_answers_with_read", "only a write has answers_with; a read names what it shows in covers")
+	}
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == a.Op && o.Kind == KindRead }) {
+		l.add(p+".op", "op_answers_with_unknown", "%q names no read op of this connector", a.Op)
+	}
+	if len(a.Keep) == 0 || !uniqueNonEmpty(a.Keep) {
+		l.add(p+".keep", "op_answers_with_keep", "keep names at least one field, each once")
+	}
+	var content []string
+	if c := op.Content; c != nil {
+		content = slices.Concat(c.FreeText, slices.Collect(maps.Keys(c.PII)))
+	}
+	for _, k := range a.Keep {
+		if !keptPathRE.MatchString(k) {
+			l.add(p+".keep", "op_answers_with_keep", "%q is no path of a field, as in issue.id", k)
+		}
+		for _, c := range content {
+			c = strings.ReplaceAll(c, "[*]", "")
+			if c == k || strings.HasPrefix(c, k+".") || strings.HasPrefix(k, c+".") {
+				l.add(p+".keep", "op_answers_with_content", "%q holds content (%s)", k, c)
+			}
+		}
+	}
+}
+
+// opRawAnswersWith checks raw_answers_with: a read of this connector other than the op and the one in answers_with, on an
+// op that raw requests can reach.
+func (l *linter) opRawAnswersWith(p string, op Op) {
+	id := op.RawAnswersWith
+	if id == "" {
+		return
+	}
+	p += ".raw_answers_with"
+	if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {
+		l.add(p, "op_raw_answers_with_unknown", "%q names no read op of this connector", id)
+	}
+	if id == op.ID || op.AnswersWith != nil && op.AnswersWith.Op == id {
+		l.add(p, "op_raw_answers_with_twice", "raw requests follow %q already", id)
+	}
+	if op.TypedOnly || l.m.Raw == nil {
+		l.add(p, "op_raw_answers_with_no_raw", "no raw request reaches the op")
+	}
+}
+
 // coversReach reports whether op id from covers op id to, through any number of steps.
 func coversReach(ops []Op, from, to string) bool {
 	seen := map[string]bool{from: true}
@@ -865,7 +945,7 @@ func coversReach(ops []Op, from, to string) bool {
 			if op.ID != todo[0] {
 				continue
 			}
-			for _, c := range op.Covers {
+			for _, c := range op.reaches() {
 				if c == to {
 					return true
 				}
@@ -877,4 +957,16 @@ func coversReach(ops []Op, from, to string) bool {
 		}
 	}
 	return false
+}
+
+// coversInputRE is the path of an input field in covers_when.
+var coversInputRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}(\.[A-Za-z][A-Za-z0-9_]{0,63}){0,3}$`)
+
+// reaches lists the ops o covers, for every call or for some.
+func (o *Op) reaches() []string {
+	out := slices.Clone(o.Covers)
+	for _, c := range o.CoversWhen {
+		out = append(out, c.Op)
+	}
+	return out
 }

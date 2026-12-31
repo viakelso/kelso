@@ -186,6 +186,13 @@ func TestMissingIsStricter(t *testing.T) {
 	byClient := Host{Read: true, Apps: []HostApp{{App: App{Service: "slack", Client: "shared"}}}}
 	unread := host()
 	unread.Read = false
+	// Only a list that was read says that a product isn't the one whose consent was withdrawn.
+	gone := Credential{App: ownApp, Entries: []Entry{{Consumer: planner, Withdrawn: true}}}
+	for h, want := range map[*Host]Reason{&unread: NotAuthorizedForConsumer, new(host()): Permitted} {
+		if got := Decide(gone, Consumer{Kind: Product}, Use{Free: true}, *h, Hosted); got != want {
+			t.Errorf("an unlisted product, list read %v: %q", h.Read, got)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		c    Credential

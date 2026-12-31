@@ -18,6 +18,7 @@ import (
 
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/conformance/testkit/audittamper"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/conformance/testkit/stack"
 )
@@ -109,6 +110,7 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(w.stopAll)
 	t.Cleanup(w.checkOutputs)
+	t.Cleanup(w.checkEntries)
 	t.Cleanup(func() {
 		if t.Failed() {
 			w.dumpAudit(8)
@@ -184,6 +186,35 @@ func (w *world) checkOutputs() {
 	for _, p := range w.procs {
 		if p.Leaked() {
 			w.t.Errorf("%s printed a secret (a canary) in its output", p.Name)
+		}
+	}
+}
+
+// checkEntries fails the test if an entry of the gateway has a word that must stay in its content instead (12 What stays):
+// its value doesn't have the form of its name, and reconciliation would miss it once the content is deleted.
+func (w *world) checkEntries() {
+	contents, err := audittamper.Contents(context.Background(), w.db)
+	if err != nil {
+		w.t.Errorf("read the entries' contents: %v", err)
+	}
+	for _, e := range contents {
+		var c map[string]any
+		if err := json.Unmarshal(e.Content, &c); err != nil {
+			w.t.Errorf("content of %s: %v", e.Event, err)
+			continue
+		}
+		for _, path := range []string{"connector", "op", "tier", "status", "outcome", "code", "decision", "decision.outcome",
+			"result.status", "result.last", "refusal.code", "refusal.broker", "file.direction", "file.side", "file.binding"} {
+			outer, inner, nested := strings.Cut(path, ".")
+			v := c[outer]
+			if o, ok := v.(map[string]any); nested && ok {
+				v = o[inner]
+			} else if nested {
+				continue
+			}
+			if s, ok := v.(string); ok && s != "" {
+				w.t.Errorf("%s: %s %q lies in the content", e.Event, path, s)
+			}
 		}
 	}
 }

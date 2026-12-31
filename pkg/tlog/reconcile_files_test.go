@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-func TestParseFileObject(t *testing.T) {
+func TestFileObject(t *testing.T) {
 	body := []byte(`{"call":"call_1","file":{"hosts":["api.example","media.example"],"sha256_source":"` +
 		hex.EncodeToString(bytes.Repeat([]byte{7}, 32)) + `","binding":"metadata","name":{"len":3}}}`)
-	f, ok := ParseFileObject(body)
+	f, ok := parseFileObject(body)
 	if !ok || len(f.Hosts) != 2 || f.Binding != "metadata" {
-		t.Fatalf("ParseFileObject = %+v %v", f, ok)
+		t.Fatalf("parseFileObject = %+v %v", f, ok)
 	}
 	for _, b := range []string{`{"call":"call_1"}`, `not json`, `{"file":null}`} {
-		if _, ok := ParseFileObject([]byte(b)); ok {
+		if _, ok := parseFileObject([]byte(b)); ok {
 			t.Errorf("%s: parsed", b)
 		}
 	}
@@ -116,7 +116,7 @@ func TestReconcileFilesUploads(t *testing.T) {
 func TestReconcileFilesUnfinished(t *testing.T) {
 	g := func(n byte) []byte { return bytes.Repeat([]byte{n}, 16) }
 	entry := func(file, status, code string) *FileObject {
-		f, ok := ParseFileObject([]byte(`{"file":` + file + `,"result":{"status":"` + status + `"},"refusal":{"code":"` + code + `"}}`))
+		f, ok := parseFileObject([]byte(`{"file":` + file + `,"result":{"status":"` + status + `"},"refusal":{"code":"` + code + `"}}`))
 		if !ok {
 			t.Fatal("no file object")
 		}
@@ -146,5 +146,24 @@ func TestReconcileFilesUnfinished(t *testing.T) {
 	if len(got) != 2 || got[0].Grant != hex.EncodeToString(g(1)) || got[1].Seq != 1 || got[1].Hosts[0] != "files.example" ||
 		got[1].RespD == "" || got[1].Outcome != "ok" {
 		t.Errorf("listed %+v", got)
+	}
+}
+
+// The hosts and the digest come from the content; what decides how a file step is compared only from the entry, which says
+// the same after its content is deleted.
+func TestFileObjectOfTwoParts(t *testing.T) {
+	r := Record{Entry: []byte(`{"file":{"binding":"route"},"result":{"status":"failed"}}`),
+		Content: []byte(`{"file":{"direction":"upload","unfinished":true,"hosts":["a.example"],"sha256_source":"aa"},"refusal":{"code":"gateway_restart"}}`)}
+	f, ok := r.FileObject()
+	if !ok || f.Direction != "" || f.Unfinished || f.interrupted || f.Binding != "route" || len(f.Hosts) != 1 || f.SHA256Source != "aa" {
+		t.Errorf("%+v %v", f, ok)
+	}
+	r.Entry = []byte(`{"result":{"status":"ok"}}`)
+	if f, ok = r.FileObject(); !ok || f.Unfinished || len(f.Hosts) != 1 {
+		t.Errorf("a file object in the content alone: %+v %v", f, ok)
+	}
+	r.Content = nil
+	if _, ok = r.FileObject(); ok {
+		t.Error("a file object from nowhere")
 	}
 }

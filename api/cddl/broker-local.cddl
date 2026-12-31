@@ -96,9 +96,14 @@ approver = {
   ? name: tstr,                              ; display only
 }
 ; The list of the broker's host (40 The host's list): which apps belong to one product. Set only by
-; `kelso-broker host-list apply` on the host, never over the tunnel, and not told to the gateway; absent = no product. An app
+; `kelso-broker host-list apply` on the host, never over the tunnel. The gateway is told only hosted
+; (StateReport.install_mode); absent = standalone, no product. An app
 ; stands in it once. A change is logged as kind "settings", id "host-list".
-host-list = { v: 1, products: [* product] }
+host-list = {
+  v: 1,
+  ? hosted: true,                             ; it serves other people's workspaces; absent = standalone
+  products: [* product],
+}
 product = {
   id: tstr .regexp "[a-z0-9][a-z0-9-]{0,62}", ; the host's own name for it; consents name it, so it stays
   ? name: tstr,                               ; display only
