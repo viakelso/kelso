@@ -1,7 +1,8 @@
 # ADR-0026: One generic upstream OIDC sign-in is the only way to plug in external authentication
 
 - Status: accepted; §3 (one provider per tenant) and §8 (enterprise OIDC with discovery) amended by
-  [ADR-0041](0041-workspaces-and-global-accounts.md)
+  [ADR-0041](0041-workspaces-and-global-accounts.md);
+  [ADR-0066](0066-every-access-has-a-life-of-its-own.md) (proposed) would amend the fresh sign-in of §6
 - Date: 2026-12-06
 - Deciders: owner, maintainers
 - Related: [05 Human authentication](../design/05-identity-and-tokens.md#human-authentication),

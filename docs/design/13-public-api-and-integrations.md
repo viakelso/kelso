@@ -381,6 +381,12 @@ contract:
 | the token endpoint, for a renewal: a 5xx, a timeout or no answer | unknown: the gateway may have renewed, and then the refresh token is used up | don't just repeat it later; see [below](#a-renewal-without-an-answer) |
 | the token endpoint, for an exchange: a 5xx, a timeout or no answer | unknown, but the token presented isn't used up by it | exchange it again |
 
+- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* an access will end after 30
+  days without **use**, not without a renewal ([what counts](05-identity-and-tokens.md#whose-use-it-is)). Whoever runs
+  kelso can set another time, or that it never ends, and a maximum. The first refresh token will live as long as the
+  access. `GET /v1/me` and the token answer will say when the access ends if nothing more happens, and the person gets a
+  notice before. `invalid_grant` will have `code: authorization_inactive` or `authorization_expired`; both mean: ask the
+  person to connect the app again. Approvals will survive a change of session if the policy still allows them.
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.
 - An app that exchanged its token for another resource has a refresh token for each, and each runs out by itself after 30
   days without a renewal. Renew the first one, from the connection, too, well within the 30 days: for example whenever you

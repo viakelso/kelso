@@ -456,7 +456,9 @@ only when a family of the **subject's** chain created it (`inLineage` in `gatewa
    [05](05-identity-and-tokens.md#an-apps-session-goes-on)). A renewal of the child's own tokens is refused as well, with
    `invalid_grant` and `code: session_ended`, and leads to the same message. The person runs
    `kelso session new --profile acme-ro` on a terminal. A weekly prompt for a
-   child that runs every day is the accepted cost.
+   child that runs every day is the accepted cost. (Proposed in
+   [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): a child with
+   [an access of its own](05-identity-and-tokens.md#an-agents-own-access) goes on by itself, with its taint.)
 5. **After the parent signs in again** the parent has a new device family, and the old session's creator is no
    longer in the chain, so the exchange refuses the join as outside the lineage (R1's `invalid_input`, unchanged).
    The child gets a new session, created as in 1, only when **both** hold: the refusal is outside the lineage (not
