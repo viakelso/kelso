@@ -40,17 +40,18 @@ Long text goes through a file or a heredoc: `kelso github issue comment create b
 Without a terminal, files outside the working directory (unless it is your home directory), the temporary directory
 and the folder's `read_roots` are refused (`file_refused`), and kelso's own files always are. `--input @file.json` gives the whole input; fields override it.
 
-Output: the data as JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `screening`,
+Output: JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `screening`,
 `decision` and `account`, `--plain` prints tab-separated lines. Notes go to stderr.
-`--dry-run` shows the decision and the account without acting.
-`--all` reads every page of a list, one JSON item a line. If it breaks off, run the `kelso continue …` it names.
+`--dry-run` shows decision and account without acting.
+`--all` reads every page of a list, one JSON item a line: send it to a file. If it breaks off, run the
+`kelso continue …` it names.
 
 ## Accounts
 
 A service can have several accounts (`github@work`, `github@oss`). Every result names the one it used
 (`via github@work (octo-work)` on stderr, `account` in `--envelope`).
 
-- Name one with `kelso github@work …` or `--account work`. Without a name, kelso uses the folder's or profile's
+- Name one: `kelso github@work …` or `--account work`. Without a name, kelso uses the folder's or profile's
   default, else the only account.
 - **Never guess.** On `account_ambiguous` the error lists `choices` and `next`: pick the account the task or the
   folder note names; if nothing says, ask your user. Don't try accounts one after another.
@@ -75,7 +76,7 @@ exact commands that fix or continue the call, as argv arrays; run them as they a
 | 2 | invalid input or usage, ambiguity | fix the fields (`kelso describe <op>`) or follow `next` |
 | 3 | not found, `account_unknown` | check ids and accounts (`choices`); `kelso catalog` for what exists |
 | 4 | denied (`policy_denied`, `unauthenticated`, `session_ended`) | don't retry; tell your user. A login is theirs to do |
-| 5 | held for approval | **don't retry**: wait with `kelso approvals wait <id>`, or tell your user |
+| 5 | held for approval | **don't retry**: run `next`, else `kelso approvals wait <id>`, or tell your user |
 | 6 | unknown outcome | a write may have happened: check first |
 | 7 | retry later | wait, retry once; a write: see `hint` first |
 | 1 | other | report it |

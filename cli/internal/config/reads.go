@@ -51,6 +51,9 @@ type Said struct {
 
 var readID = regexp.MustCompile(`^[a-z2-7]{8}$`)
 
+// readFiles matches a read's file, its lock, and what Store.write calls the file while it writes it.
+var readFiles = regexp.MustCompile(`^\.?read-([a-z2-7]{8})\.(?:json|lock)(?:\..+)?$`)
+
 func readFile(id string) string { return "read-" + id + ".json" }
 func readLock(id string) string { return "read-" + id + ".lock" }
 
@@ -109,18 +112,32 @@ func (s Store) RemoveRead(id string) error {
 	return errors.Join(s.Remove(readFile(id)), s.Remove(readLock(id)))
 }
 
-// SweepReads forgets the reads past the bounds.
+// SweepReads forgets the reads past the bounds, and what commands that were killed left behind: a file being written, which
+// has the caller's arguments too, and a lock without a read.
 func (s Store) SweepReads(now time.Time) {
 	entries, _ := os.ReadDir(s.Dir)
 	type old struct {
 		id string
 		at time.Time
 	}
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.Name()] = true
+	}
 	var all []old
 	for _, e := range entries {
-		id := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "read-"), ".json")
-		if fi, err := e.Info(); err == nil && readID.MatchString(id) && e.Name() == readFile(id) {
+		m := readFiles.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		fi, err := e.Info()
+		switch id := m[1]; {
+		case err != nil:
+		case e.Name() == readFile(id):
 			all = append(all, old{id, fi.ModTime()})
+		case now.Sub(fi.ModTime()) <= maxReadAge:
+		case strings.HasPrefix(e.Name(), ".") || e.Name() == readLock(id) && !names[readFile(id)]:
+			_ = s.Remove(e.Name())
 		}
 	}
 	slices.SortFunc(all, func(a, b old) int { return b.at.Compare(a.at) })

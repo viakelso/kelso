@@ -153,6 +153,7 @@ func (inv *invocation) readAll(ctx context.Context, r *allRead) error {
 			r.next = append(r.next, "--"+f, v)
 		}
 	}
+	n := 0
 	for {
 		res, err := inv.nextPage(ctx, r)
 		if err != nil {
@@ -181,18 +182,25 @@ func (inv *invocation) readAll(ctx context.Context, r *allRead) error {
 				r.announced = true
 				inv.note("reading all pages; if this is interrupted: %s", clierr.ShellQuote(r.next))
 			}
+			if n++; n%progressPages == 0 {
+				inv.note("%d pages so far, %d items", r.Said.Pages, r.Said.Items)
+			}
 			continue
 		}
-		said := r.Said
-		if resume, _ := page["resume"].(string); resume != "" {
-			delete(r.Input, "since")
-			r.Input["resume"], r.Said = resume, config.Said{} // what comes later is a read of its own
-			r.save(inv)
-		} else {
-			_ = r.store.RemoveRead(r.ID)
-			r.saved = false
+		// The report first: what the pages said is forgotten with the next save, and a kill in between would lose it.
+		resume, _ := page["resume"].(string)
+		r.saved = resume != "" && !r.warned
+		if err := inv.reportRead(r, page); err != nil {
+			return err
 		}
-		return inv.reportRead(r, said, page)
+		if resume == "" {
+			_ = r.store.RemoveRead(r.ID)
+			return nil
+		}
+		delete(r.Input, "since")
+		r.Input["resume"], r.Said = resume, config.Said{} // what comes later is a read of its own
+		r.save(inv)
+		return nil
 	}
 }
 
@@ -254,9 +262,15 @@ func (inv *invocation) writeItems(items []any, fields []string) error {
 	if b.Len() == 0 {
 		return nil
 	}
-	_, err := inv.env.Stdout.Write([]byte(clierr.Mask(b.String(), inv.secrets...)))
-	return err
+	if _, err := inv.env.Stdout.Write([]byte(clierr.Mask(b.String(), inv.secrets...))); err != nil {
+		// In words of its own: the system's error for a full disk would pass for a network error, to be tried again.
+		return clierr.New("io", clierr.ExitOther, "the items can't be written: "+output.Clean(err.Error()), "")
+	}
+	return nil
 }
+
+// After this many pages a line on stderr says how far the read is: also a service that never ends its pages is noticed.
+const progressPages = 100
 
 // Pages that fail in passing are asked for again this often in a row before the read stops.
 const pageTries = 5
@@ -272,6 +286,9 @@ func (inv *invocation) nextPage(ctx context.Context, r *allRead) (*api.CallResul
 			return nil, context.Canceled // whatever the request it cut off says
 		}
 		e := clierr.From(err)
+		if e.Approval != "" {
+			return nil, err // asking for the page again would ask a person again
+		}
 		wait := time.Second << (tries - 1)
 		if e.RetryAfter != nil {
 			wait = max(time.Second, time.Duration(*e.RetryAfter)*time.Second)
@@ -304,11 +321,12 @@ func (inv *invocation) nextPage(ctx context.Context, r *allRead) (*api.CallResul
 
 // askPage makes the call of a page, or takes it from the approval it waited for.
 func (inv *invocation) askPage(ctx context.Context, r *allRead) (*api.CallResult, error) {
-	if r.Approval != "" {
+	if id := r.Approval; id != "" {
 		res, err := inv.approvedPage(ctx, r, "")
 		if res != nil || err != nil {
 			return res, err
 		}
+		inv.note("the page that approval %s gave is no longer kept (it is for ten minutes); asking for it again", id)
 	}
 	input := maps.Clone(r.Input)
 	if r.Cursor != "" {
@@ -403,8 +421,12 @@ func heldPage(id, summary string) error {
 // addContinue adds the command that goes on with an interrupted read to what an error says to do next.
 func (inv *invocation) addContinue(e *clierr.Error) {
 	r := inv.reading
-	if r == nil || !r.saved || e.Code == string(problem.PolicyDenied) || e.Code == string(problem.CursorInvalid) {
+	if r == nil || !r.saved {
 		return
+	}
+	switch problem.Code(e.Code) {
+	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied, problem.CursorInvalid:
+		return // the same command would be refused again
 	}
 	next := slices.Clone(r.next)
 	if e.Exit == clierr.ExitApprovalPending {
@@ -413,9 +435,10 @@ func (inv *invocation) addContinue(e *clierr.Error) {
 	e.Next = append(e.Next, next)
 }
 
-// reportRead says on stderr what the read gave, what it can't show, and how to read on later. said is about all its pages,
-// whichever command read them.
-func (inv *invocation) reportRead(r *allRead, said config.Said, last map[string]any) error {
+// reportRead says on stderr what the read gave, what it can't show, and how to read on later. It is about all its
+// pages, whichever command read them.
+func (inv *invocation) reportRead(r *allRead, last map[string]any) error {
+	said := r.Said
 	complete, _ := last["complete"].(bool)
 	complete = complete && len(said.Incomplete) == 0
 	lists := map[string][]any{}

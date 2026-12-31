@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -348,7 +349,7 @@ func TestAllWaits(t *testing.T) {
 		code   string
 		status int
 		asked  int
-	}{{"broker_unavailable", 503, pageTries}, {"policy_denied", 403, 1}, {"unknown_outcome", 502, 1}} {
+	}{{"broker_unavailable", 503, pageTries}, {"policy_denied", 403, 1}, {"floor_denied", 403, 1}, {"taint_denied", 403, 1}, {"unknown_outcome", 502, 1}} {
 		p.inputs = nil
 		p.before = func(n int, _ map[string]any) gen.CallOpResponseObject {
 			if n > 1 {
@@ -360,7 +361,7 @@ func TestAllWaits(t *testing.T) {
 		if r.code == 0 || len(p.inputs) != 1+c.asked {
 			t.Errorf("%s: exit %d after %d requests", c.code, r.code, len(p.inputs))
 		}
-		if next := r.errJSON(t)["next"]; (next == nil) != (c.code == "policy_denied") {
+		if next := r.errJSON(t)["next"]; (next == nil) != strings.HasSuffix(c.code, "_denied") {
 			t.Errorf("%s: next %v", c.code, next)
 		}
 	}
@@ -434,6 +435,132 @@ func TestReadGoesOnAfterAnApproval(t *testing.T) {
 	h.g.WaitResult = map[string]gen.ApprovalWait{id: {Approval: gen.Approval{Id: id, Status: gen.ApprovalStatusDenied}}}
 	if r := h.run("github", "repo", "activity", "list", "name=api", "--all", "--wait"); r.code != 4 || r.out != "" || r.errJSON(t)["next"] != nil {
 		t.Errorf("denied: exit %d with %q\n%s", r.code, r.out, r.err)
+	}
+}
+
+// held makes every page ask, each time with another approval. w is what each comes to, once decide is called or, with now,
+// at once.
+func (p *pages) held(h *harness, w gen.ApprovalWait, now bool) (decide func()) {
+	h.g.Approvals, h.g.WaitResult = map[string]*gen.Approval{}, map[string]gen.ApprovalWait{}
+	decided := map[string]gen.ApprovalWait{}
+	if now {
+		h.g.WaitResult = decided
+	}
+	p.before = func(n int, _ map[string]any) gen.CallOpResponseObject {
+		id := "apr_" + strings.Repeat("a", 25) + string(rune('a'+n))
+		w.Approval.Id = id
+		h.g.Approvals[id], decided[id] = &gen.Approval{Id: id, Status: gen.ApprovalStatusPending}, w
+		a := gen.CallOp202JSONResponse{Status: gen.ApprovalRequiredStatusApprovalRequired}
+		a.Approval.Id = id
+		return a
+	}
+	return func() { h.g.WaitResult = decided }
+}
+
+// A person who approved a page is asked once by a command, also when the approved call fails in passing. Only somebody who
+// goes on with the read asks again.
+func TestAFailedApprovedPageIsAskedForOnce(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	p := &pages{items: 4}
+	withPages(h, p)
+	for _, code := range []string{"transient", "broker_unavailable", "rate_limited"} {
+		p.inputs = nil
+		failed := gen.ApprovalWait{Approval: gen.Approval{Status: gen.ApprovalStatusFailed, ResultCode: &code}}
+		p.held(h, failed, true)
+		r := h.run("github", "repo", "activity", "list", "--all", "--wait")
+		if r.code != 7 || len(p.inputs) != 1 {
+			t.Errorf("%s with --wait: exit %d after %d approvals\n%s", code, r.code, len(p.inputs), r.err)
+		}
+		if next := onlyNext(t, r.errJSON(t)["next"]); next[0] != "continue" {
+			t.Errorf("%s: next %v", code, next)
+		}
+
+		p.inputs = nil
+		decide := p.held(h, failed, false)
+		first := h.run("github", "repo", "activity", "list", "--all")
+		if first.code != 5 {
+			t.Fatalf("%s: exit %d", code, first.code)
+		}
+		next := onlyNext(t, first.errJSON(t)["next"])
+		decide()
+		if r := h.run(next[:2]...); r.code != 7 || len(p.inputs) != 1 {
+			t.Errorf("%s when going on: exit %d after %d approvals", code, r.code, len(p.inputs))
+		}
+	}
+}
+
+// An approved page that the gateway no longer keeps is asked for again, and stderr says why.
+func TestAnApprovedPageThatIsNoLongerKept(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	p := &pages{items: 4}
+	withPages(h, p)
+	decide := p.held(h, gen.ApprovalWait{Approval: gen.Approval{Status: gen.ApprovalStatusExecuted}}, false)
+	first := h.run("github", "repo", "activity", "list", "--all")
+	next := onlyNext(t, first.errJSON(t)["next"])
+	decide()
+	r := h.run(next[:2]...)
+	if len(p.inputs) != 2 || !strings.Contains(r.err, "no longer kept") {
+		t.Errorf("exit %d after %d requests\n%s", r.code, len(p.inputs), r.err)
+	}
+}
+
+// writer is a function as an io.Writer.
+type writer func(p []byte) (int, error)
+
+func (w writer) Write(p []byte) (int, error) { return w(p) }
+
+func (h *harness) runTo(stdout, stderr writer, args ...string) int {
+	env := h.env()
+	return Run(context.Background(), Env{Args: args, Stdout: stdout, Stderr: stderr,
+		Getenv: func(k string) string { return env[k] }, HTTPClient: h.httpClient()})
+}
+
+// A full disk is a failure of its own, not a gateway that doesn't answer.
+func TestAllOnAFullDisk(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withPages(h, &pages{items: 4})
+	var errb bytes.Buffer
+	code := h.runTo(func([]byte) (int, error) {
+		return 0, &os.PathError{Op: "write", Path: "/dev/stdout", Err: syscall.ENOSPC}
+	}, errb.Write, "github", "repo", "activity", "list", "--all")
+	if e := (result{err: errb.String()}).errJSON(t); code != 1 || e["code"] != "io" || e["hint"] != nil {
+		t.Errorf("exit %d, %v", code, e)
+	}
+}
+
+// The report is out before what the pages said is forgotten, so a command killed in between loses nothing of it.
+func TestReportComesBeforeItIsForgotten(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withPages(h, &pages{items: 4, resume: true})
+	st, seen := config.Store{Dir: h.dir}, false
+	code := h.runTo(func(p []byte) (int, error) { return len(p), nil }, func(p []byte) (int, error) {
+		if strings.Contains(string(p), `{"read":`) {
+			seen = true
+			files := readFiles(t, h)
+			id := strings.TrimPrefix(strings.Split(filepath.Base(files[0]), ".")[0], "read-")
+			if r, err := st.LoadRead(id); err != nil || r.Said.Pages != 1 || r.Cursor != "at-2" {
+				t.Errorf("at the report the read is at %+v, %v", r, err)
+			}
+		}
+		return len(p), nil
+	}, "github", "repo", "activity", "list", "--all")
+	if code != 0 || !seen {
+		t.Errorf("exit %d, report seen: %v", code, seen)
+	}
+}
+
+// A long read says on stderr how far it is.
+func TestAllSaysHowFarItIs(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withPages(h, &pages{items: 2*2*progressPages + 2})
+	r := h.run("github", "repo", "activity", "list", "--all")
+	if n := strings.Count(r.err, "pages so far"); r.code != 0 || n != 2 || !strings.Contains(r.err, "200 pages so far, 400 items") {
+		t.Errorf("exit %d, %d lines\n%s", r.code, n, r.err)
 	}
 }
 
