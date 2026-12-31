@@ -205,6 +205,9 @@ func prefixes(re *syntax.Regexp) []prefix {
 		syntax.OpWordBoundary, syntax.OpNoWordBoundary:
 		return []prefix{{}}
 	case syntax.OpLiteral:
+		if slices.Contains(re.Rune, utf8.RuneError) { // it also matches a byte that isn't UTF-8
+			return unknown
+		}
 		return []prefix{{s: string(re.Rune)}}
 	case syntax.OpCharClass:
 		var out []prefix

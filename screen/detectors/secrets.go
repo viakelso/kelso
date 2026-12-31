@@ -77,8 +77,8 @@ var secretRules = []secretRule{
 	{label: "password", re: regexp.MustCompile(`(?i)^(?:password|passwd|passwort|pwd|pass|contraseña|senha|пароль|mot de passe|wachtwoord|hasło)\s{0,3}(?:=>|:=|[:=]|is\b|ist\b|lautet\b|es\b|é\b)\s{0,3}["']?([^\s"'\x60<>]{8,128})`), group: 1, minEntropy: 2.5, notWord: true, score: 0.8, anchors: []string{"passw", "pwd", "pass", "contraseña", "senha", "пароль", "mot de passe", "wachtwoord", "hasło"}},
 }
 
-// ruleSet looks for the literals of all rules at once; those of the rule i are the strings of set from from[i] on. A rule
-// with a literal of one byte is not in it.
+// ruleSet looks for the literals of all rules at once; those of the rule i are the strings of set from from[i] on. from[i]
+// is -1 for a rule with a literal of one byte: set can't hold it, and the rule is looked for by itself.
 type ruleSet struct {
 	set  *literal.Set
 	from []int
@@ -86,25 +86,31 @@ type ruleSet struct {
 
 // secretPre and secretAnchors hold the pre and the anchors of secretRules.
 var (
-	secretPre     = newRuleSet(func(r secretRule) []string { return r.pre })
-	secretAnchors = newRuleSet(func(r secretRule) []string { return r.anchors })
+	secretPre     = newRuleSet(secretRules, func(r secretRule) []string { return r.pre })
+	secretAnchors = newRuleSet(secretRules, func(r secretRule) []string { return r.anchors })
 )
 
-func newRuleSet(of func(r secretRule) []string) ruleSet {
+func newRuleSet(rules []secretRule, of func(r secretRule) []string) ruleSet {
 	rs := ruleSet{}
 	var lits []string
-	for _, r := range secretRules {
-		rs.from = append(rs.from, len(lits))
-		if l := of(r); !slices.ContainsFunc(l, func(s string) bool { return len(s) < 2 }) {
-			lits = append(lits, l...)
+	for _, r := range rules {
+		l := of(r)
+		if slices.ContainsFunc(l, func(s string) bool { return len(s) < 2 }) {
+			rs.from = append(rs.from, -1)
+			continue
 		}
+		rs.from = append(rs.from, len(lits))
+		lits = append(lits, l...)
 	}
 	rs.set = literal.NewSet(lits)
 	return rs
 }
 
-// positions is anchorPositions for lits, the literals of the rule i, from what set.All found in the text.
-func (rs ruleSet) positions(found [][]int, i int, lits []string) []int {
+// positions is anchorPositions(text, lits) for lits, the literals of the rule i; found is what set.All gives for text.
+func (rs ruleSet) positions(text string, found [][]int, i int, lits []string) []int {
+	if rs.from[i] < 0 {
+		return anchorPositions(text, lits)
+	}
 	if found == nil {
 		return nil
 	}
@@ -125,7 +131,8 @@ func (rs ruleSet) positions(found [][]int, i int, lits []string) []int {
 // Secrets finds secrets in text.
 func Secrets(text string) []Span {
 	var out []Span
-	pre, anchors := secretPre.set.All(text), secretAnchors.set.All(lowerSameLen(text))
+	lower := lowerSameLen(text)
+	pre, anchors := secretPre.set.All(text), secretAnchors.set.All(lower)
 	add := func(r secretRule, base int, m []int) {
 		s, e := m[2*r.group], m[2*r.group+1]
 		if s < 0 || e <= s {
@@ -146,7 +153,7 @@ func Secrets(text string) []Span {
 	for i, r := range secretRules {
 		hits, done := 0, 0
 		if len(r.anchors) > 0 {
-			for _, pos := range secretAnchors.positions(anchors, i, r.anchors) {
+			for _, pos := range secretAnchors.positions(lower, anchors, i, r.anchors) {
 				if hits++; hits > maxAnchorHits {
 					break
 				}
@@ -179,11 +186,7 @@ func Secrets(text string) []Span {
 		if win == 0 {
 			win = secretWindow
 		}
-		at := secretPre.positions(pre, i, r.pre)
-		if len(r.pre[0]) < 2 {
-			at = anchorPositions(text, r.pre)
-		}
-		for _, pos := range at {
+		for _, pos := range secretPre.positions(text, pre, i, r.pre) {
 			if pos < done || (r.gate != nil && !r.gate(text, pos)) {
 				continue
 			}

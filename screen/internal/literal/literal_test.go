@@ -85,7 +85,7 @@ func TestPatternsOnDenseText(t *testing.T) {
 
 // A pattern that can begin with anything can't be looked for by its beginning; it must not be taken for one never found.
 func TestPatternsRefuseAnOpenBeginning(t *testing.T) {
-	for _, e := range []string{`\s*x`, `[^a]bc`, `a?`, `.foo`, `a|bcd`} {
+	for _, e := range []string{`\s*x`, `[^a]bc`, `a?`, `.foo`, `a|bcd`, `\x{FFFD}`, `ab|\x{FFFD}cd`} {
 		func() {
 			defer func() {
 				if recover() == nil {

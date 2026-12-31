@@ -3,6 +3,7 @@ package detectors
 import (
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +30,20 @@ func TestURLsAreThoseOfThePattern(t *testing.T) {
 	}
 	if found < 2500 {
 		t.Errorf("only %d URLs were compared", found)
+	}
+}
+
+// A rule with a literal too short for the set is still looked for, and doesn't take the places of its neighbours.
+func TestRuleSetFindsThePlacesOfEveryRule(t *testing.T) {
+	rules := []secretRule{{pre: []string{"ab", "."}}, {pre: []string{"cd", "aa"}}, {}, {pre: []string{"."}}, {pre: []string{"ef"}}}
+	rs := newRuleSet(rules, func(r secretRule) []string { return r.pre })
+	for _, text := range []string{"", "ef", "ab.cd aaaa.ef", "cdcd.ab"} {
+		found := rs.set.All(text)
+		for i, r := range rules {
+			if got, want := rs.positions(text, found, i, r.pre), anchorPositions(text, r.pre); !slices.Equal(got, want) {
+				t.Errorf("%q, rule %d: %v, want %v", text, i, got, want)
+			}
+		}
 	}
 }
 
@@ -64,12 +79,10 @@ func TestRuleSetPositions(t *testing.T) {
 		s := matchgen.Mix(r, append(pieces, "xoxoxox", "AKIAKIA", "ASIASIA", "_v1_v1_"))
 		pre, anchors := secretPre.set.All(s), secretAnchors.set.All(s)
 		for i, x := range secretRules {
-			if len(x.pre) > 0 && len(x.pre[0]) > 1 {
-				if got, want := secretPre.positions(pre, i, x.pre), anchorPositions(s, x.pre); !reflect.DeepEqual(got, want) {
-					t.Fatalf("%s in %q: %v, want %v", x.label, s, got, want)
-				}
+			if got, want := secretPre.positions(s, pre, i, x.pre), anchorPositions(s, x.pre); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s in %q: %v, want %v", x.label, s, got, want)
 			}
-			if got, want := secretAnchors.positions(anchors, i, x.anchors), anchorPositions(s, x.anchors); !reflect.DeepEqual(got, want) {
+			if got, want := secretAnchors.positions(s, anchors, i, x.anchors), anchorPositions(s, x.anchors); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s in %q: %v, want %v", x.label, s, got, want)
 			}
 		}

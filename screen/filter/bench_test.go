@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
@@ -37,14 +38,26 @@ var benchWords = strings.Fields(`the a an of to in for with on by from this that
 	only not each all any new previous your system access token key code password login account message send post share
 	2026 14:30 12 v2.1 3,500 README.md #4512 PR-1234 (optional) "quoted" e.g. i.e. well-known read-only`)
 
+// benchRussian and benchGerman are for texts with characters other than ASCII in every word or in some of them.
+var benchRussian = strings.Fields(`и в не на что с по это как для мы вы от проект задача страница встреча отчёт бюджет счёт
+	клиент выпуск ветка комментарий файл папка найти создать обновить список удалить новый предыдущий ваш система доступ
+	ключ код пароль вход аккаунт сообщение отправить завтра сегодня 2026 14:30 12 3,500 README.md №4512 «кавычки» ещё`)
+
+var benchGerman = strings.Fields(`der die das und in zu für mit auf von über nicht ist wird können müssen Projekt Aufgabe Seite
+	Prüfung Bericht Rechnung Kunde Änderung Kommentar Datei Ordner suchen löschen ändern neue vorherige Ihr System Zugang
+	Schlüssel Code Passwort Anmeldung Konto Nachricht schicken morgen heute größer 2026 14:30 12 3.500 README.md #4512`)
+
 // benchProse is n bytes or a little more of sentences, the same ones on every run.
-func benchProse(r *matchgen.Rand, n int) string {
+func benchProse(r *matchgen.Rand, n int) string { return benchProseOf(benchWords, r, n) }
+
+func benchProseOf(words []string, r *matchgen.Rand, n int) string {
 	var b strings.Builder
 	for b.Len() < n {
 		for i := range 6 + r.IntN(14) {
-			w := benchWords[r.IntN(len(benchWords))]
+			w := words[r.IntN(len(words))]
 			if i == 0 {
-				w = strings.ToUpper(w[:1]) + w[1:]
+				_, first := utf8.DecodeRuneInString(w)
+				w = strings.ToUpper(w[:first]) + w[first:]
 			} else {
 				b.WriteByte(' ')
 			}
@@ -85,7 +98,7 @@ func benchMails(r *matchgen.Rand, mails, bytes int) any {
 }
 
 // BenchmarkScreen measures the two passes every answer goes through, the content filter and the injection rules, on what
-// kelso reads most: tool definitions, mail and one long text.
+// kelso reads most: tool definitions, mail and one long text; and on long texts in Russian and German.
 func BenchmarkScreen(b *testing.B) {
 	r := matchgen.New(1)
 	mail := screen.FieldMap{FreeText: []string{"items[*].subject", "items[*].snippet", "items[*].body"},
@@ -99,6 +112,8 @@ func BenchmarkScreen(b *testing.B) {
 		{"definitions", screen.FieldMap{AllStrings: true}, benchDefinitions(r, 50, 10<<10)},
 		{"mail", mail, benchMails(r, 50, 6<<10)},
 		{"file", screen.FieldMap{FreeText: []string{"text"}}, map[string]any{"text": benchProse(r, 512<<10)}},
+		{"russian", screen.FieldMap{FreeText: []string{"text"}}, map[string]any{"text": benchProseOf(benchRussian, r, 512<<10)}},
+		{"german", screen.FieldMap{FreeText: []string{"text"}}, map[string]any{"text": benchProseOf(benchGerman, r, 512<<10)}},
 	} {
 		out, err := json.Marshal(c.doc)
 		if err != nil {
