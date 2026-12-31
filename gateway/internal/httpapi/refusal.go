@@ -22,7 +22,7 @@ const EventRequestRefused = "request.refused"
 var DefaultRefusalAuditLimit = RateLimit{Burst: 30, Every: 10 * time.Second}
 
 // callerKey is whose budget an authenticated refusal takes from. It names the user and the app, not the principal, so
-// that a caller who registers more agents gets no more entries.
+// that a caller who registers more agents gets no more entries. A managing app has no user.
 type callerKey struct {
 	wsp  core.WorkspaceID
 	root core.PrincipalID
@@ -30,7 +30,7 @@ type callerKey struct {
 }
 
 // auditRefusal appends a request.refused entry for err. p is the principal when one was authenticated. The entry goes to
-// the principal's workspace, or to the configured one without a principal; it names the method, the route path (never the
+// the principal's workspace, or to the configured one without a principal, with the managing app if one was proven; it names the method, the route path (never the
 // query), the client address and the problem code; nothing of the credentials or the body.
 func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	if s.cfg.Refusals == nil {
@@ -39,10 +39,13 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	ri := info(r.Context())
 	wsp, now := s.cfg.Workspace, s.now()
 	var ok bool
-	if p != nil {
+	switch {
+	case p != nil:
 		wsp = p.Workspace
 		ok, _ = s.callerRefusals.allow(callerKey{wsp, p.Root(), p.App}, now)
-	} else {
+	case ri.managing != nil:
+		ok, _ = s.callerRefusals.allow(callerKey{wsp: wsp, app: string(ri.managing.App)}, now)
+	default:
 		ok, _ = s.refusalLimit.allow(ri.clientAddr, now)
 	}
 	if !ok {
@@ -60,6 +63,9 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	}
 	if ri.clientAddr.IsValid() {
 		f["client_addr"] = ri.clientAddr.String()
+	}
+	if p == nil && ri.managing != nil {
+		f["app"], f["kid"] = string(ri.managing.App), ri.managing.Kid
 	}
 	if p != nil {
 		f["principal"] = string(p.ID)

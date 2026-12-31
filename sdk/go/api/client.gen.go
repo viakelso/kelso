@@ -209,10 +209,11 @@ type ClientInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -226,10 +227,11 @@ type ClientInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -2470,6 +2472,19 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListManagingAppKeys The app's own keys, both sets.
+	//
+	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+	ListManagingAppKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	//
+	// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+	// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+	//
+	// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+	RetireManagingAppKey(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
@@ -3279,10 +3294,11 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -3306,10 +3322,11 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -7800,6 +7817,39 @@ func (c *Client) InviteRegisterOptionsWithBody(ctx context.Context, contentType 
 // Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteRegisterOptionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListManagingAppKeys The app's own keys, both sets.
+//
+// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+func (c *Client) ListManagingAppKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagingAppKeysRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+//
+// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+//
+// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+func (c *Client) RetireManagingAppKey(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetireManagingAppKeyRequest(c.Server, kid)
 	if err != nil {
 		return nil, err
 	}
@@ -17196,6 +17246,67 @@ func NewInviteRegisterOptionsRequestWithBody(server string, contentType string, 
 	return req, nil
 }
 
+// NewListManagingAppKeysRequest constructs an http.Request for the ListManagingAppKeys method
+func NewListManagingAppKeysRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managing-app/keys"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRetireManagingAppKeyRequest constructs an http.Request for the RetireManagingAppKey method
+func NewRetireManagingAppKeyRequest(server string, kid string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "kid", kid, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managing-app/keys/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetMeRequest constructs an http.Request for the GetMe method
 func NewGetMeRequest(server string) (*http.Request, error) {
 	var err error
@@ -19769,10 +19880,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -19786,10 +19898,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -22175,6 +22288,23 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptionsWithResponse(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error)
+
+	// ListManagingAppKeysWithResponse The app's own keys, both sets.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+	ListManagingAppKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListManagingAppKeysResponse, error)
+
+	// RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.
+	//
+	// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+	// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+	RetireManagingAppKeyWithResponse(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*RetireManagingAppKeyResponse, error)
 
 	// GetMeWithResponse The calling principal, its workspace, roles, level and scopes.
 	//
@@ -30725,6 +30855,106 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 	return ""
 }
 
+type ListManagingAppKeysResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []ManagingAppKey `json:"items"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagingAppKeysResponse) GetJSON200() *struct {
+	Items []ManagingAppKey `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagingAppKeysResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagingAppKeysResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagingAppKeysResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagingAppKeysResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagingAppKeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RetireManagingAppKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagingAppKey
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RetireManagingAppKeyResponse) GetJSON200() *ManagingAppKey {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RetireManagingAppKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RetireManagingAppKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RetireManagingAppKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RetireManagingAppKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RetireManagingAppKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetMeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -33440,10 +33670,11 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -33463,10 +33694,11 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -37207,6 +37439,35 @@ func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseInviteRegisterOptionsResponse(rsp)
+}
+
+// ListManagingAppKeysWithResponse The app's own keys, both sets.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+func (c *ClientWithResponses) ListManagingAppKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListManagingAppKeysResponse, error) {
+	rsp, err := c.ListManagingAppKeys(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagingAppKeysResponse(rsp)
+}
+
+// RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.
+//
+// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+func (c *ClientWithResponses) RetireManagingAppKeyWithResponse(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*RetireManagingAppKeyResponse, error) {
+	rsp, err := c.RetireManagingAppKey(ctx, kid, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRetireManagingAppKeyResponse(rsp)
 }
 
 // GetMeWithResponse The calling principal, its workspace, roles, level and scopes.
@@ -43893,6 +44154,74 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagingAppKeysResponse parses an HTTP response from a ListManagingAppKeysWithResponse call
+func ParseListManagingAppKeysResponse(rsp *http.Response) (*ListManagingAppKeysResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagingAppKeysResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []ManagingAppKey `json:"items"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRetireManagingAppKeyResponse parses an HTTP response from a RetireManagingAppKeyWithResponse call
+func ParseRetireManagingAppKeyResponse(rsp *http.Response) (*RetireManagingAppKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RetireManagingAppKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagingAppKey
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

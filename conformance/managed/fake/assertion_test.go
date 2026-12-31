@@ -47,7 +47,11 @@ func TestAssertionVectors(t *testing.T) {
 	}
 	jws := map[string]string{}
 	check := func(t *testing.T, g *Gateway, name string, valid bool, detail string) {
-		if j, got := g.assertion(g.app(v.Client), jws[name]); (j != nil) != valid || got != detail {
+		j, got := g.assertion(g.app(v.Client), jws[name])
+		if j != nil && !g.spend("assertion", v.Client, j.Text("jti"), true) {
+			j, got = nil, "jti"
+		}
+		if (j != nil) != valid || got != detail {
 			t.Errorf("%s: accepted %v with detail %q, want %v with %q", name, j != nil, got, valid, detail)
 		}
 	}

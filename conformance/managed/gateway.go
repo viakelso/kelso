@@ -81,7 +81,7 @@ func caseKeySets(r *run) {
 		return r.userForm(r.App, r.App.Manage, r.assertion(r.App, r.App.Act, ws, "u1", "ops:read", nil))
 	}), "invalid_client", "")
 	a := r.api(r.acting(ws, "u1"), get, "/v1/managed-workspaces/"+ws, nil)
-	r.check(a.status == http.StatusForbidden, "a user's token opens a management route: status %d", a.status)
+	r.refused(a, "unauthenticated", "") // of another workspace than home
 	a = r.api(r.managing(r.App), get, "/v1/connections", nil)
 	r.check(a.status == http.StatusForbidden, "a management token opens a user's route: status %d", a.status)
 }
@@ -101,6 +101,12 @@ func caseClient(r *run) {
 	})
 	try("client assertion for another audience", func() string {
 		return r.clientJWT(r.App, r.App.Manage, func(c map[string]any) { c["aud"] = r.URL + "/oauth2/token" })
+	})
+	try("client assertion that has just expired", func() string {
+		return r.clientJWT(r.App, r.App.Manage, func(c map[string]any) {
+			now := time.Now().Unix()
+			c["iat"], c["exp"] = now-60, now-1
+		})
 	})
 	once := r.clientJWT(r.App, r.App.Manage, nil)
 	first := true

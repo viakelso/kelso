@@ -306,6 +306,10 @@ grants; it only keeps an order from another workspace or broker out. A broker th
 order, and so does the store of an ordinary workspace in a pool. Such a broker's keys are out of reach of a pool's store,
 and no command opens a pool's store yet.
 
+Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
+is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
+**manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them.
+
 ### Compromised broker
 
 *The attacker controls one broker host.*

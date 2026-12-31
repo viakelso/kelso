@@ -92,10 +92,11 @@ export interface paths {
          * Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
          * @description DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
          *
-         *     Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-         *     grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-         *     managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-         *     need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+         *     For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+         *     management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+         *     `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+         *     managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+         *     refresh token. A management token lives for 5 minutes and opens no other route. The
          *     assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
          *     `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
          *     such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.

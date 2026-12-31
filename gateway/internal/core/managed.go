@@ -46,6 +46,12 @@ func CheckUnavailable(err error) *kelso.Error {
 	return &kelso.Error{Code: problem.CheckUnavailable, RetryAfter: CheckRetryAfter, Err: err}
 }
 
+// ManagingCaller is a managing app on its management routes (37 API). It is no Principal: it acts for nobody.
+type ManagingCaller struct {
+	App AppID
+	Kid string // the manage key its token was issued with
+}
+
 // StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
 const StoppedSince = "stopped_since"
 

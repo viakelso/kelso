@@ -311,7 +311,8 @@ size cap, no redirects to other hosts.
 JWT access tokens per RFC 9068 (`typ: at+jwt`), signed with EdDSA (Ed25519) or ES256, lifetime 5–15 min (default
 10). They are self-contained, so a separate resource server (a future monitor) can verify them offline. The gateway
 additionally reads the token's family chain from the database on every call and caches no revocation state, so
-revocation is immediate at the gateway.
+revocation is immediate at the gateway. The token of a managing app is of another type (`kelso-app+jwt`), has no family and
+opens only the management routes ([37](37-managed-workspaces.md#acting-for-a-user)).
 
 ```json
 {
