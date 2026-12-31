@@ -3,13 +3,15 @@
 -- can't be taken back, what its record keeps of the audit log, and a workspace's own row without its settings.
 
 -- kelso_clear_workspace takes from a sealed workspace's own row what somebody chose. The row stays as long as the audit log,
--- which refers to it.
+-- which refers to it. The settings are found in the catalog, so that one a later migration adds is taken too.
 -- +goose StatementBegin
 DO $$
 BEGIN
   EXECUTE format($fn$
     CREATE FUNCTION kelso_clear_workspace(wsp text, gen bigint) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
+    DECLARE
+      chosen text;
     BEGIN
       IF wsp IS DISTINCT FROM current_setting('kelso.workspace', true) OR gen IS NULL THEN
         RAISE EXCEPTION 'kelso_clear_workspace: bad arguments' USING ERRCODE = 'invalid_parameter_value';
@@ -18,11 +20,11 @@ BEGIN
       IF NOT EXISTS (SELECT 1 FROM %1$I.workspace_fences x WHERE x.workspace_id = wsp AND x.generation = gen AND x.state = 'sealed') THEN
         RAISE EXCEPTION 'the workspace isn''t sealed at this generation' USING ERRCODE = 'object_not_in_prerequisite_state';
       END IF;
-      UPDATE %1$I.workspaces x SET name = 'deleted', slug = replace(wsp, '_', '-'), settings = '{}', shared_person_accounts = false,
-        watches_per_principal = NULL, watches_per_workspace = NULL, subscriptions_per_principal = NULL, subscriptions_per_workspace = NULL,
-        invite_ttl_s = NULL, users_per_workspace = NULL, connections_per_workspace = NULL, broker_groups_per_workspace = NULL,
-        rules_per_workspace = NULL, pending_approvals_per_principal = NULL, joiners_per_approval = NULL
-      WHERE x.workspace_id = wsp;
+      SELECT string_agg(format('%%I = DEFAULT', a.attname), ', ') INTO chosen FROM pg_attribute a
+      WHERE a.attrelid = '%1$I.workspaces'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+        AND a.attname NOT IN ('workspace_id', 'name', 'slug', 'plan', 'created_at');
+      EXECUTE format('UPDATE %%I.workspaces SET name = ''deleted'', slug = replace($1, ''_'', ''-''), %%s WHERE workspace_id = $1',
+        %1$L, chosen) USING wsp;
     END
     $body$ $fn$, current_schema());
   REVOKE ALL ON FUNCTION kelso_clear_workspace(text, bigint) FROM PUBLIC;

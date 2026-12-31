@@ -777,6 +777,29 @@ func TestRestoreAgainstTheFinalStep(t *testing.T) {
 	}
 }
 
+// What somebody chose for the workspace goes with its rows, although its own row stays with the log: also a setting that a
+// later migration adds.
+func TestClearedWorkspaceKeepsNoSetting(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
+	settle(t, db, a)
+	exec(t, db.Admin, `ALTER TABLE workspaces ADD COLUMN later text NOT NULL DEFAULT 'none'`)
+	plain(t, db, `UPDATE workspaces SET later = 'chosen', invite_ttl_s = 77, shared_person_accounts = true, browser_unclear_start = 'wait',
+		settings = '{"chosen": 1}'`)
+	refusedWith(t, s.ClearWorkspace(ctx, a, 1), "isn't sealed")
+	sealed(t, s, a, 1)
+	must(t, s.ClearWorkspace(ctx, a, 1))
+	for wsp, want := range map[ids.WorkspaceID]string{a: "deleted none - false free {}", b: "b chosen 77 true wait {\"chosen\": 1}"} {
+		var got string
+		must(t, db.Admin.QueryRow(ctx, `SELECT concat_ws(' ', CASE name WHEN 'deleted' THEN name ELSE 'b' END, later, coalesce(invite_ttl_s::text, '-'),
+			shared_person_accounts::text, browser_unclear_start, settings::text) FROM workspaces WHERE workspace_id = $1`, string(wsp)).Scan(&got))
+		if got != want {
+			t.Errorf("%s has %q, want %q", wsp, got, want)
+		}
+	}
+}
+
 // The log's time is at least seven days after the deletion began, also without a grace period: whoever stole a key can't
 // remove the traces sooner.
 func TestLogStaysSevenDays(t *testing.T) {
