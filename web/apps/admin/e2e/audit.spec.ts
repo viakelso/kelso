@@ -163,3 +163,21 @@ test("the longest sentence, the first pin's warning, wraps inside the card", asy
   });
   expect(wide).toEqual({ page: false, pin: false });
 });
+
+test("a refused call says whose limit it was and where it can be changed", async ({ signedIn: page }) => {
+  await control(page, { entries: [
+    { kind: "refusal", entry: { event: "call.refused", connection: "con_x", refusal: { code: "policy_denied", step: "decide", rule: "bots-never-write", layer: "workspace" } } },
+    { kind: "refusal", entry: { event: "call.refused", chain: { root: "usr_someone_else" }, refusal: { code: "policy_denied", step: "decide", layer: "authorization" } } },
+    { kind: "refusal", entry: { event: "call.refused", refusal: { code: "invalid_input", step: "describe" } } },
+  ] });
+  await go(page, "/audit");
+  const entries = page.getByTestId("audit-entries").locator("li");
+  await expect(entries).toHaveCount(8);
+  await expect(entries.nth(0).getByTestId("decided-by")).toHaveCount(0);
+  await expect(entries.nth(1).getByTestId("decided-by")).toContainText("Whoever gave it the access can give it a new login with more.");
+  await expect(entries.nth(1).getByRole("link")).toHaveCount(0);
+  await expect(entries.nth(2).getByTestId("decided-by")).toContainText("The workspace's permissions refused this. An owner or admin can change them.");
+  await axe(page, "audit refusals");
+  await entries.nth(2).getByRole("link", { name: "Open permissions" }).click();
+  await expect(page).toHaveURL(/\/settings\/permissions$/);
+});

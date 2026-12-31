@@ -390,7 +390,8 @@ This will be the first public release. **There is no upgrade path from an instal
   looked at the key doesn't say it, nor does a call refused for its DPoP proof.
 - A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
   gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
-  CLI say the same.
+  CLI say the same. The web admin says it of a refused call in the audit log and of an approved call that was refused, with
+  a link to the page where the limit is if the reader may open it; the audit entry has the place as `refusal.layer`.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.
