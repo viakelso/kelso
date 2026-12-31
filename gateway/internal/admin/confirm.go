@@ -70,7 +70,7 @@ func (a *Admin) newSpec(ctx context.Context, p core.Principal, body *gen.Connect
 	case body.Scope != nil || body.Owner != nil:
 		s.scope = brokerlocal.ScopeShared
 	default:
-		if s.scope, err = a.defaultScope(ctx, p); err != nil {
+		if s.scope, err = a.unnamedScope(ctx, p); err != nil {
 			return newSpec{}, err
 		}
 	}
@@ -121,6 +121,48 @@ func (a *Admin) newSpec(ctx context.Context, p core.Principal, body *gen.Connect
 		s.ceiling.RootPrincipals = []string{s.owner}
 	}
 	return s, nil
+}
+
+// unnamedScope is the scope of the create whose request names none: the one the person confirmed (the lines a verified
+// step-up showed, or what ctx carries from another confirmation), else the default. Working the default out again
+// after the confirmation would let somebody who joins in between turn a personal connection into a shared one.
+func (a *Admin) unnamedScope(ctx context.Context, p core.Principal) (string, error) {
+	if s := core.ConnectionScope(ctx); s != "" {
+		return s, nil
+	}
+	lines, ok := core.ShownLines(ctx)
+	if !ok {
+		return a.defaultScope(ctx, p)
+	}
+	for _, scope := range []string{brokerlocal.ScopePersonal, brokerlocal.ScopeShared} {
+		if slices.Contains(lines, ConnectionScopeLines(p, scope, "")[0]) {
+			return scope, nil
+		}
+	}
+	return "", kelso.New(problem.Conflict, "the step-up didn't show who may use the connection; name a scope and confirm again")
+}
+
+// confirmedScope returns ctx with the scope of the record an owner confirmation carries, for a create that names none.
+// The proof isn't verified yet: verifyConfirmation refuses a record that isn't the one this request then builds.
+func confirmedScope(ctx context.Context, proof gen.ConnectionConfirmationProof) context.Context {
+	st, err := base64.RawURLEncoding.DecodeString(proof.Statement)
+	if err != nil || len(st) == 0 || len(st) > maxStatementBytes {
+		return ctx
+	}
+	stmt, err := brokerlocal.DecodeStatement(st)
+	if err != nil {
+		return ctx
+	}
+	rec, err := brokerlocal.DecodeRecord(stmt.Rec)
+	if err != nil || rec.Scope != brokerlocal.ScopePersonal && rec.Scope != brokerlocal.ScopeShared {
+		return ctx
+	}
+	return core.WithConnectionScope(ctx, rec.Scope)
+}
+
+// NewConnectionScope is the scope a create by p that names none gets now, for a review or a log that shows it.
+func (a *Admin) NewConnectionScope(ctx context.Context, p core.Principal) (string, error) {
+	return a.defaultScope(ctx, p)
 }
 
 // defaultScope is the scope of a new connection whose request names none (14 Shared and personal connections): personal

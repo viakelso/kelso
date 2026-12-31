@@ -19,7 +19,7 @@ import slackManifest from "../../../../api/manifests/slack/v1.json" with { type:
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
 import { MockAuditLog } from "./audit";
-import { loosensHeading, PermWorld, permissionDetails, permissionRoutes } from "./permissions";
+import { loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
@@ -1374,7 +1374,7 @@ export function handlers(w: World) {
       const modes = groupModes(g.id);
       return { id: g.id, name: g.name, confirmation_required: !modes.has("remote") && modes.has("confirmed") };
     });
-    return { broker_groups, default_scope: w.team.defaultScope(), items: [...by].map(([k, v]) => ({ broker_group: k.split("\u0000")[0]!, connector: k.split("\u0000")[1]!, versions: [...v].sort(), ops: opsOf(k.split("\u0000")[1]!), ...configOf(k.split("\u0000")[1]!) })) } satisfies S["ConnectorList"];
+    return { broker_groups, default_scope: w.team.defaultScope(), workspace_permissions: workspacePermissions(w.permissions), items: [...by].map(([k, v]) => ({ broker_group: k.split("\u0000")[0]!, connector: k.split("\u0000")[1]!, versions: [...v].sort(), ops: opsOf(k.split("\u0000")[1]!), ...configOf(k.split("\u0000")[1]!) })) } satisfies S["ConnectorList"];
   });
 
   // Brokers

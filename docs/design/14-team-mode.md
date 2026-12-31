@@ -42,9 +42,13 @@ There are no custom roles. Finer distinctions are expressed in policy rules
 gets a personal connection while its creator is the workspace's only active member, and a shared one otherwise. Alone,
 the two differ only later: a shared connection would open to whoever joins, without anybody having decided it. The page,
 the CLI and the API have the same default; the connector list names it (`default_scope`), and the page and the CLI send
-the one they showed, so somebody joining before the create changes nothing. In a workspace of one the page doesn't ask:
-it says that the connection stays the person's, and offers to share it instead. When a second person joins, the
-connections made before stay as they are; a shared one is then a new connection.
+the one they showed. A request that names none is made with the scope its passkey, its owner confirmation, its change
+set or the setup mode's log showed, never with the default worked out again, so somebody joining before the create
+changes nothing. The adopt form starts at the same default unless the broker's record is personal. In a workspace of one
+the page doesn't ask: it says that the connection stays the person's, and offers to share it instead. When a second
+person joins, the connections made before stay as they are; a shared one is then a new connection, and the invite page
+says so while every connection is personal. The newcomer can't use them. A member doesn't see them either; an owner or
+admin sees that they exist and who they belong to, marked as personal.
 
 <a id="person-token-shared"></a>**A person's token on a shared connection.** A chat account whose probe says it is a
 person (a Slack or Mattermost user token: `account.kind`, [06](06-broker-protocol-and-grants.md#identity-probe))

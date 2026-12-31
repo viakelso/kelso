@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -501,6 +502,11 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		}
 		return changeset.Item{}, err
 	}
+	if e.Kind == changeset.KindConnectionCreate {
+		if canon, fields, _, err = s.withScope(ctx, p, canon, fields); err != nil {
+			return changeset.Item{}, err
+		}
+	}
 	// The diff is worked out within the diff timeout: past it the proposal is refused as transient, whatever the
 	// diff came to, so a proposer can't hold the gateway on one diff for as long as it keeps its connection open.
 	tmo := s.diffTimeout()
@@ -520,6 +526,32 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		return changeset.Item{}, err
 	}
 	return changeset.Item{Method: method, Path: path, Route: route, Kind: e.Kind, Body: canon, Diff: diff, Undo: e.Undo}, nil
+}
+
+// withScope writes the default scope into the body of a create that names neither a scope nor an owner, and returns it
+// ("" when the body stays as it is): the person sees who may use the connection, and what they confirm is what is made
+// even when somebody joins before.
+func (s *Server) withScope(ctx context.Context, p core.Principal, body json.RawMessage, fields map[string]json.RawMessage) (json.RawMessage, map[string]json.RawMessage, string, error) {
+	named := func(k string) bool { v, has := fields[k]; return has && string(v) != "null" }
+	if named("scope") || named("owner") || len(fields) == 0 || s.cfg.Admin == nil {
+		return body, fields, "", nil
+	}
+	scope, err := s.cfg.Admin.NewConnectionScope(ctx, p)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	fields = maps.Clone(fields)
+	if fields["scope"], err = json.Marshal(scope); err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	if body, err = changeset.Canonical(raw); err != nil {
+		return nil, nil, "", kelso.Wrap(problem.Internal, err, "")
+	}
+	return body, fields, scope, nil
 }
 
 // settingsNamer names a permissions item's fields as the settings page does, with the actions' labels of the

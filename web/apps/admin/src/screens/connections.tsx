@@ -16,7 +16,7 @@ import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OA
 import { accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
-import { defaultPreset, opsByTier, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome } from "../lib/presets";
+import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
 import { text as permText } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -133,6 +133,11 @@ export function Connections() {
                   ) : null}
                   {c.status === "active" ? (
                     <span className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      {c.scope === "personal" ? (
+                        <Badge variant="outline" data-testid="personal-badge">
+                          {t.personal}
+                        </Badge>
+                      ) : null}
                       {access ? (
                         <Badge variant="outline" title={t.accessHint[access]} data-testid="connection-access">
                           {t.access[access]}
@@ -383,7 +388,7 @@ export function NewConnection() {
                 </Select>
               </Field>
             )}
-            <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} />
+            <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} workspace={catalog.data?.workspace_permissions} />
             <ErrorAlert error={create.error} />
           </CardContent>
           <CardFooter>
@@ -1060,7 +1065,8 @@ function HealthLine({ c, onChecked }: { c: Connection; onChecked: () => void }) 
 /** PresetField picks the connection's permission shortcut (30 Shortcuts), or none: then it follows the workspace. A
  * shortcut is explained with the connector's own ops: for each action category, what an agent's call does and who
  * decides. */
-function PresetField({ id, value, onChange, connector, ops }: { id: string; value: PresetChoice; onChange: (p: PresetChoice) => void; connector: string; ops?: Schemas["ConnectorOp"][] }) {
+function PresetField({ id, value, onChange, connector, ops, workspace }: { id: string; value: PresetChoice; onChange: (p: PresetChoice) => void; connector: string; ops?: Schemas["ConnectorOp"][]; workspace?: Schemas["WorkspacePermissions"] }) {
+  const { me } = useSession();
   const { lang, t: all } = useText();
   const t = all.preset;
   return (
@@ -1075,30 +1081,57 @@ function PresetField({ id, value, onChange, connector, ops }: { id: string; valu
         ))}
       </Select>
       {value ? <PresetExplainer id={`${id}-explain`} value={value} connector={connector} ops={ops} /> : (
-        <p id={`${id}-explain`} data-testid="preset-as-workspace" className="mt-2 text-sm text-muted-foreground">
-          {t.asWorkspaceExplain}{" "}
-          <Link to="/settings/permissions" className="font-medium underline underline-offset-4">
-            {t.openWorkspace}
-          </Link>
-        </p>
+        <div id={`${id}-explain`} data-testid="preset-as-workspace" className="mt-2 flex flex-col gap-2 text-sm text-muted-foreground">
+          <p>
+            {t.asWorkspaceExplain}{" "}
+            {mayRead(me?.scopes, "policy") ? (
+              <Link to="/settings/permissions" className="font-medium underline underline-offset-4">
+                {t.openWorkspace}
+              </Link>
+            ) : null}
+          </p>
+          {workspace ? <WorkspaceExplainer workspace={workspace} connector={connector} ops={ops} /> : null}
+        </div>
       )}
     </Field>
   );
 }
 
 function PresetExplainer({ id, value, connector, ops }: { id: string; value: Preset; connector: string; ops?: Schemas["ConnectorOp"][] }) {
+  const { lang, t: all } = useText();
+  const t = all.preset;
+  return (
+    <TierList id={id} testid="preset-explainer" outcomes={presetOutcomes[value]} connector={connector} ops={ops} footer={t.footer}>
+      <span className="font-medium text-foreground">{value}</span>: {t.explain(presetText(lang).summary[value])} <span className="font-medium text-foreground">{value}</span>
+      {connector ? t.withService(connector) : null}
+      {t.byCategory}
+    </TierList>
+  );
+}
+
+/** WorkspaceExplainer is what the workspace's permissions, which the connection will follow, do now. */
+function WorkspaceExplainer({ workspace, connector, ops }: { workspace: Schemas["WorkspacePermissions"]; connector: string; ops?: Schemas["ConnectorOp"][] }) {
+  const { lang, t: all } = useText();
+  const t = all.preset;
+  const shortcut = presets.find((x) => x === workspace.shortcut);
+  return (
+    <TierList testid="workspace-explainer" outcomes={workspaceOutcomes(workspace)} connector={connector} ops={ops} footer={t.workspaceFooter}>
+      {t.workspaceNow(shortcut ? permText[lang].shortcut[shortcut] : t.workspaceCustom)}
+      {connector ? t.withService(connector) : null}
+      {t.byCategory}
+    </TierList>
+  );
+}
+
+/** TierList says, for each action category, what an agent's call does and who decides, with the connector's own ops. */
+function TierList({ id, testid, outcomes, connector, ops, footer, children }: { id?: string; testid: string; outcomes: Record<Tier, Outcome>; connector: string; ops?: Schemas["ConnectorOp"][]; footer: string; children: ReactNode }) {
   const byTier = opsByTier(ops ?? []);
-  const outcomes = presetOutcomes[value];
   const { lang, t: all } = useText();
   const t = all.preset;
   const pt = presetText(lang);
   return (
-    <div id={id} data-testid="preset-explainer" className="mt-2 rounded-md border">
-      <p className="border-b px-3 py-2 text-sm text-muted-foreground">
-        <span className="font-medium text-foreground">{value}</span>: {t.explain(pt.summary[value])} <span className="font-medium text-foreground">{value}</span>
-        {connector ? t.withService(connector) : null}
-        {t.byCategory}
-      </p>
+    <div id={id} data-testid={testid} className={`${id ? "mt-2 " : ""}rounded-md border`}>
+      <p className="border-b px-3 py-2 text-sm text-muted-foreground">{children}</p>
       <ul className="divide-y">
         {pt.tiers.map((tier) => {
           const o = pt.outcome[outcomes[tier.id]];
@@ -1119,7 +1152,7 @@ function PresetExplainer({ id, value, connector, ops }: { id: string; value: Pre
           );
         })}
       </ul>
-      <p className="border-t px-3 py-2 text-xs text-muted-foreground">{t.footer}</p>
+      <p className="border-t px-3 py-2 text-xs text-muted-foreground">{footer}</p>
     </div>
   );
 }
@@ -1128,9 +1161,12 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const [label, setLabel] = useState(c.label);
-  const [scope, setScope] = useState<"shared" | "personal">(c.scope);
+  const [scopeChoice, setScope] = useState<"shared" | "personal">();
   const [preset, setPreset] = useState<PresetChoice>("");
   const catalog = useLoad(() => api.listConnectors(), [api]);
+  // The broker's host records shared unless it was told otherwise, so a shared record is no choice: it starts at the
+  // default of a new connection. A personal record is one.
+  const scope = scopeChoice ?? (c.scope === "personal" ? "personal" : (catalog.data?.default_scope ?? c.scope));
   const { lang, t } = useText();
   const access = accessOf(c);
   const ct = connText[lang];
@@ -1189,11 +1225,11 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
               ) : null}
             </div>
           ) : null}
-          <PresetField id="ad-preset" value={preset} onChange={setPreset} connector={c.connector} ops={catalog.data?.items.find((x) => x.broker_group === c.broker_group && x.connector === c.connector)?.ops} />
+          <PresetField id="ad-preset" value={preset} onChange={setPreset} connector={c.connector} ops={catalog.data?.items.find((x) => x.broker_group === c.broker_group && x.connector === c.connector)?.ops} workspace={catalog.data?.workspace_permissions} />
           <ErrorAlert error={adopt.error} />
         </CardContent>
         <CardFooter>
-          <Button type="submit" disabled={adopt.busy}>
+          <Button type="submit" disabled={adopt.busy || catalog.loading}>
             {t.adopt.submit}
           </Button>
         </CardFooter>

@@ -56,6 +56,26 @@ test("an invite link is shown once, carries the token in its fragment, and can b
   await expect(page.getByTestId("invite").filter({ hasText: "approver" }).first()).toContainText("Revoked");
 });
 
+test("inviting somebody says that they can't use the connections there are, while every one is personal", async ({ signedIn: page }) => {
+  await go(page, "/team/invites");
+  await expect(page.getByRole("heading", { name: "Invite someone" })).toBeVisible();
+  await expect(page.getByTestId("invite-only-personal")).toHaveCount(0);
+  await team(page, { allPersonal: true });
+  await go(page, "/connections");
+  await expect(page.getByTestId("personal-badge").first()).toHaveText("Personal");
+  await go(page, "/team/invites");
+  await expect(page.getByTestId("invite-only-personal")).toContainText("whoever joins can't use any of them");
+  await axe(page, "invites beside personal connections");
+});
+
+test("a member who can't open the permission settings reads what a new connection follows", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member" });
+  await go(page, "/connections/new");
+  await page.getByLabel("Service").selectOption("github");
+  await expect(page.getByTestId("workspace-explainer")).toContainText("The workspace's permissions now: Balanced");
+  await expect(page.getByTestId("preset-as-workspace").getByRole("link")).toHaveCount(0);
+});
+
 test("an invite's lifetime is a preset or a custom value up to the workspace's, which an admin sets", async ({ signedIn: page, mockLog }) => {
   await go(page, "/team/invites");
   const setting = page.getByTestId("invite-lifetime");

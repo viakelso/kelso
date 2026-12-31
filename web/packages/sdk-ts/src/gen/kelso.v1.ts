@@ -4771,6 +4771,8 @@ export interface components {
              * @enum {string}
              */
             default_scope: "shared" | "personal";
+            /** @description What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves. */
+            workspace_permissions?: components["schemas"]["WorkspacePermissions"];
             /** @description The broker groups a connection can go to, with those whose brokers offer no connector yet: what a client needs to ask where a new connection lives, without admin:brokers. */
             broker_groups: {
                 id: string;
@@ -5917,6 +5919,16 @@ export interface components {
             kind: "read" | "write";
             risk: number;
             effects?: ("outward" | "money" | "cost" | "destructive" | "security" | "irreversible")[];
+        };
+        /** @description The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse. */
+        WorkspacePermissions: {
+            /** @description The shortcut they match, or "custom". */
+            shortcut: string;
+            read: components["schemas"]["Permission"];
+            write: components["schemas"]["Permission"];
+            outward: components["schemas"]["Permission"];
+            high_risk: components["schemas"]["Permission"];
+            confirm_by?: components["schemas"]["ConfirmBy"];
         };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {

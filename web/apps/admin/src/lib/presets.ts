@@ -49,6 +49,12 @@ export const presetOutcomes: Record<Preset, Record<Tier, Outcome>> = {
   "full-access": { read: "allow", write: "allow", outward: "allow", high_risk: "allow", explicit: "needs_rule" },
 };
 
+/** workspaceOutcomes is what the workspace's own permissions set for each tier, for a connection that follows them. */
+export function workspaceOutcomes(w: Schemas["WorkspacePermissions"]): Record<Tier, Outcome> {
+  const of = (c: "write" | "outward"): Outcome => (w[c] === "ask" && w.confirm_by?.[c]?.includes("reviewer") ? "ask_reviewer" : w[c]);
+  return { read: w.read, write: of("write"), outward: of("outward"), high_risk: w.high_risk === "ask" ? "ask_person" : w.high_risk, explicit: "needs_rule" };
+}
+
 export const outcomeText: Record<Outcome, { label: string; detail: string; tone: "secondary" | "outline" | "warning" | "destructive" }> = {
   allow: { label: "Runs", detail: "without asking", tone: "secondary" },
   ask: { label: "Asks the owner", detail: "waits in Approvals until the owner approves", tone: "outline" },

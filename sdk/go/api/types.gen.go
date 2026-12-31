@@ -6442,6 +6442,9 @@ type ConnectorList struct {
 		// Versions Versions the group's active brokers have.
 		Versions []string `json:"versions"`
 	} `json:"items"`
+
+	// WorkspacePermissions What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves.
+	WorkspacePermissions *WorkspacePermissions `json:"workspace_permissions,omitempty"`
 }
 
 // ConnectorListDefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
@@ -9384,6 +9387,27 @@ type WorkspaceLimitsUpdate struct {
 	SubscriptionsPerWorkspace    *int `json:"subscriptions_per_workspace,omitempty"`
 	WatchesPerPrincipal          *int `json:"watches_per_principal,omitempty"`
 	WatchesPerWorkspace          *int `json:"watches_per_workspace,omitempty"`
+}
+
+// WorkspacePermissions The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse.
+type WorkspacePermissions struct {
+	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.
+	ConfirmBy *ConfirmBy `json:"confirm_by,omitempty"`
+
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk Permission `json:"high_risk"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward Permission `json:"outward"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read Permission `json:"read"`
+
+	// Shortcut The shortcut they match, or "custom".
+	Shortcut string `json:"shortcut"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write Permission `json:"write"`
 }
 
 // WorkspaceSettings defines model for WorkspaceSettings.

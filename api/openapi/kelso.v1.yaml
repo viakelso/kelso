@@ -7149,6 +7149,11 @@ components:
             The scope a new connection gets when its create names none: personal while the caller is the workspace's only
             active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes
             nothing.
+        workspace_permissions:
+          $ref: "#/components/schemas/WorkspacePermissions"
+          description: >-
+            What agents may do on a new connection that names no shortcut. Only for a caller who may create connections,
+            a member of the workspace included, who can't read the permission settings themselves.
         broker_groups:
           type: array
           description: >-
@@ -8703,6 +8708,19 @@ components:
         kind: { type: string, enum: [read, write] }
         risk: { type: integer, minimum: 1, maximum: 4 }
         effects: { type: array, items: { type: string, enum: [outward, money, cost, destructive, security, irreversible] } }
+    WorkspacePermissions:
+      type: object
+      required: [shortcut, read, write, outward, high_risk]
+      description: >-
+        The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy
+        may still ask for more or refuse.
+      properties:
+        shortcut: { type: string, description: 'The shortcut they match, or "custom".' }
+        read: { $ref: "#/components/schemas/Permission" }
+        write: { $ref: "#/components/schemas/Permission" }
+        outward: { $ref: "#/components/schemas/Permission" }
+        high_risk: { $ref: "#/components/schemas/Permission" }
+        confirm_by: { $ref: "#/components/schemas/ConfirmBy" }
     PermissionSettings:
       type: object
       additionalProperties: false

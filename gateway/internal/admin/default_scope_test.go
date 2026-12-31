@@ -77,6 +77,43 @@ func TestNewConnectionOfTheOnlyMemberIsPersonal(t *testing.T) {
 	}
 }
 
+// The scope the passkey showed is the one that is made: somebody who joins after the step-up was verified, before the
+// create reads the members, doesn't open the connection to themselves. A scope the request names still wins.
+func TestCreateKeepsTheScopeTheStepUpShowed(t *testing.T) {
+	w := newWorldOfOne(t, nil)
+	lines, err := w.connDetails("/v1/admin/connections", nil, map[string]any{"label": "mine", "connector": "github", "broker_group": "default"})
+	if err != nil || !mentions(lines, "Personal: only you") {
+		t.Fatalf("the step-up: %q %v", lines, err)
+	}
+	ctx, _ := core.WithStepUpShown(w.as())
+	core.VerifiedStepUpShown(ctx, lines)
+	w.join("second")
+	create := func(ctx context.Context, label string, scope *gen.ConnectionCreateScope) (brokerlocal.ConnectionRecord, error) {
+		res, err := w.admin.CreateConnection(ctx, gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+			BrokerGroup: "default", Connector: "github", Label: label, Scope: scope}})
+		if err != nil {
+			return brokerlocal.ConnectionRecord{}, err
+		}
+		return w.broker.records[res.(gen.CreateConnection201JSONResponse).Id], nil
+	}
+	if rec, err := create(ctx, "mine", nil); err != nil || rec.Scope != brokerlocal.ScopePersonal || rec.Owner != string(w.owner) {
+		t.Fatalf("record %+v %v", rec, err)
+	}
+	if rec, err := create(ctx, "ours", ptr(gen.ConnectionCreateScopeShared)); err != nil || rec.Scope != brokerlocal.ScopeShared {
+		t.Fatalf("a named scope: record %+v %v", rec, err)
+	}
+	// The scope a setup mode logged is kept the same way.
+	if rec, err := create(core.WithConnectionScope(w.as(), brokerlocal.ScopePersonal), "logged", nil); err != nil || rec.Scope != brokerlocal.ScopePersonal {
+		t.Fatalf("a logged scope: record %+v %v", rec, err)
+	}
+	// A verified step-up that showed no scope isn't guessed about.
+	blank, _ := core.WithStepUpShown(w.as())
+	core.VerifiedStepUpShown(blank, []string{"something else"})
+	if _, err := create(blank, "blank", nil); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a step-up without a scope: %v, want conflict", err)
+	}
+}
+
 // Alone, a member may still share a connection, by saying so.
 func TestTheOnlyMemberMayShareByName(t *testing.T) {
 	w := newWorldOfOne(t, nil)

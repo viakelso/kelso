@@ -947,6 +947,9 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		return nil, err
 	}
 	body := req.Body
+	if body != nil && body.Confirmation != nil {
+		ctx = confirmedScope(ctx, *body.Confirmation)
+	}
 	s, err := a.newSpec(ctx, p, body, body != nil && body.Confirmation != nil)
 	if err != nil {
 		return nil, err

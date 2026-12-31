@@ -41,6 +41,12 @@ test("list and the new-connection form", async ({ signedIn: page }) => {
   // Without a choice the connection follows the workspace, and nothing is said about a shortcut.
   await expect(page.getByTestId("preset-as-workspace")).toContainText("what the workspace's permissions say");
   await expect(explain).toHaveCount(0);
+  // What the workspace's permissions do now is said in place, with the service's own ops.
+  const inherited = page.getByTestId("workspace-explainer");
+  await expect(inherited).toContainText("The workspace's permissions now: Balanced");
+  await expect(inherited.getByTestId("preset-tier-write")).toContainText("Runs");
+  await expect(inherited.getByTestId("preset-tier-outward")).toContainText("Comment on an issue or pull request");
+  await expect(inherited.getByTestId("preset-tier-outward")).toContainText("Asks the owner");
   await page.getByLabel("Permission shortcut").selectOption("trusted-writes");
   await expect(explain).toContainText("under trusted-writes with github");
   await page.getByLabel("Permission shortcut").selectOption("approve-writes");
@@ -779,6 +785,16 @@ test("a person's chat account: acts as you, and Send as you on the outward row",
   await axe(page, "a person's chat connection");
   await go(page, "/connections");
   await expect(page.getByTestId(`connection-${slack}`)).toContainText("acts as you: alex in Acme");
+});
+
+test("alone, adopting starts at personal, as a new connection does", async ({ signedIn: page }) => {
+  await page.request.post("/__mock/team", { data: { alone: true }, headers: { "Kelso-Client": "web-admin" } });
+  await go(page, `/connections/${slack}`);
+  await expect(page.getByLabel("Shared or personal")).toHaveValue("personal");
+  await expect(page.getByTestId("workspace-explainer")).toContainText("with slack");
+  await page.getByLabel("Shared or personal").selectOption("shared");
+  await page.getByRole("button", { name: "Adopt with passkey" }).click();
+  await confirmStepUp(page, "Adopt a connection created at the broker", ["Shared: the workspace's members may use it, as the policy allows."]);
 });
 
 /** created is the body of the last create the page sent. */

@@ -322,6 +322,12 @@ func runCreate(ctx context.Context, inv *invocation) error {
 	// personal connection into a shared one. An owner without a scope is the gateway's to refuse.
 	if body.Scope == nil && body.Owner == nil {
 		v := api.ConnectionCreateScope(list.DefaultScope)
+		if v == "" { // an older gateway doesn't name its default, which is shared
+			v = api.ConnectionCreateScopeShared
+		}
+		if !v.Valid() {
+			return fmt.Errorf("the gateway's default scope %q isn't one this CLI knows: name one with --scope", v)
+		}
 		body.Scope = &v
 		inv.note("scope: %s", v)
 	}
