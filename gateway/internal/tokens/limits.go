@@ -29,7 +29,7 @@ var DefaultAccessLimits = AccessLimits{IdleDefault: 30 * 86400}
 
 const (
 	minAccessLimit = 24 * time.Hour
-	maxAccessLimit = 100 * 365 * 24 * time.Hour // beyond that a date in the database could overflow
+	maxAccessLimit = 50 * 365 * 24 * time.Hour // seconds in 32 bits end at 68 years, and the database adds to them
 )
 
 // ParseAccessLimit reads one limit: days (90d), a duration (36h), or "never" for none.
@@ -53,10 +53,10 @@ func ParseAccessLimit(s string) (int32, error) {
 	if d < minAccessLimit || d > maxAccessLimit {
 		return 0, errAccessLimit
 	}
-	return int32(d / time.Second), nil //nolint:gosec // G115: at most maxAccessLimit, see there
+	return int32(d / time.Second), nil
 }
 
-var errAccessLimit = errors.New("want days (90d) or a duration (36h) of at least a day and at most 100 years, or never")
+var errAccessLimit = errors.New("want days (90d) or a duration (36h) of at least a day and at most 18250 days (50 years), or never")
 
 // limitText says a limit as ParseAccessLimit reads it.
 func limitText(s int32) string {
@@ -226,8 +226,9 @@ func setLimits(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, s Lim
 		IdleDefaultS: null(s.Holds.IdleDefault), IdleMaxS: null(s.Holds.IdleMax), AgeMaxS: null(s.Holds.AgeMax)})
 }
 
-// markEnded marks, in q's transaction, the accesses that are over with all that hangs on them, and what was exchanged from one and
-// is over alone. It returns how many accesses that were.
+// markEnded marks, in q's transaction, the accesses that are over with all that hangs on them, and returns how many. What was
+// exchanged or lent under a living access and wasn't renewed stays as it is: marking it would pause the watches made with it, and
+// they are use of that access.
 func (a *AccessLimiter) markEnded(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) (n int64, err error) {
 	for after := ""; ; {
 		ended, err := q.ListEndedAccesses(ctx, string(wsp), after, maxPageSize)
@@ -244,29 +245,9 @@ func (a *AccessLimiter) markEnded(ctx context.Context, q *store.Queries, wsp ids
 			}
 		}
 		if len(ended) < maxPageSize {
-			break
-		}
-		after = ended[len(ended)-1]
-	}
-	for after := ""; ; {
-		idle, err := q.ListIdleExchanged(ctx, string(wsp), after, maxPageSize)
-		if err != nil {
-			return n, err
-		}
-		for _, id := range idle {
-			if _, err := q.LockIdleExchanged(ctx, string(wsp), id); store.IsNotFound(err) {
-				continue // renewed since
-			} else if err != nil {
-				return n, err
-			}
-			if _, err := revokeTreeAt(ctx, q, a.audit, wsp, id, string(problem.AuthorizationInactive), a.now()); err != nil {
-				return n, err
-			}
-		}
-		if len(idle) < maxPageSize {
 			return n, nil
 		}
-		after = idle[len(idle)-1]
+		after = ended[len(ended)-1]
 	}
 }
 

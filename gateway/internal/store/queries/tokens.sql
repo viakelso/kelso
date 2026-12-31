@@ -479,25 +479,6 @@ WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.revoked_at IS NULL
   AND kelso_family_end(f, w, true) <= clock_timestamp()
 FOR UPDATE OF f;
 
--- name: ListIdleExchanged :many
--- What was exchanged from an access or lent and ended alone, for lack of a renewal, unless its holder exchanged it further and
--- goes on with that one: it stands for the use of it (05 Resource exchange).
-SELECT f.id FROM token_families f
-JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = @workspace_id AND f.parent_family_id IS NOT NULL AND f.refreshable AND f.revoked_at IS NULL AND f.id > @after
-  AND kelso_family_end(f, w) <= clock_timestamp()
-  AND NOT EXISTS (SELECT 1 FROM token_families c WHERE c.workspace_id = f.workspace_id AND c.parent_family_id = f.id
-                    AND c.principal_id = f.principal_id AND c.revoked_at IS NULL AND kelso_family_end(c, w) > clock_timestamp())
-ORDER BY f.id
-LIMIT @lim;
-
--- name: LockIdleExchanged :one
--- One of them, locked and judged again, since a renewal may have come first.
-SELECT f.id FROM token_families f
-JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.revoked_at IS NULL AND kelso_family_end(f, w) <= clock_timestamp()
-FOR UPDATE OF f;
-
 -- name: LockAccessLimits :one
 -- The limits of a workspace's accesses and those last asked for, locked against another change; and whether it has had an access.
 SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.access_limits_asked,

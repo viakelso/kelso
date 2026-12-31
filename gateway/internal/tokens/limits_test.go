@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
@@ -134,9 +135,9 @@ func TestWhoAsksForWhichLimits(t *testing.T) {
 	}
 }
 
-// A looser limit brings nothing back: neither an access that nobody has marked yet, nor what was exchanged from a living one and
-// ended alone.
-func TestALooserLimitBringsNothingBack(t *testing.T) {
+// A looser limit brings no access back, also one that nobody has marked yet. What was exchanged from a living one and had ended
+// alone works again.
+func TestALooserLimitBringsNoAccessBack(t *testing.T) {
 	e := setup(t)
 	over, overKey, op := e.device(allScope)
 	near, nearKey, np := e.device(allScope)
@@ -146,6 +147,9 @@ func TestALooserLimitBringsNothingBack(t *testing.T) {
 	}
 	storetest.PassTime(t, e.db, 32*day)
 	e.usedBefore(np.Family, 20*day, daySec)
+	if _, err := e.verify(other.AccessToken, nearKey, "/mcp"); code(err) != problem.Unauthenticated {
+		t.Errorf("exchanged, and over alone: %v", err)
+	}
 	if s := e.ask(tokens.AccessLimits{IdleDefault: 90 * dayS}); s.Waits() || s.Ends != 0 {
 		t.Errorf("a looser limit: %+v", s)
 	}
@@ -158,8 +162,70 @@ func TestALooserLimitBringsNothingBack(t *testing.T) {
 	if _, err := e.verify(near.AccessToken, nearKey, "/v1"); err != nil {
 		t.Errorf("living under the old limit: %v", err)
 	}
-	if _, err := e.verify(other.AccessToken, nearKey, "/mcp"); code(err) != problem.Unauthenticated {
-		t.Errorf("exchanged, and over alone: %v", err)
+	if _, err := e.verify(other.AccessToken, nearKey, "/mcp"); err != nil {
+		t.Errorf("exchanged from a living one: %v", err)
+	}
+}
+
+// No change of a limit touches what was exchanged or lent under an access in use, though nobody renewed it for longer than the limit:
+// neither the last of several exchanged tokens, which stands for those above it, nor a watch, which is use of the access.
+func TestAChangeOfLimitsLeavesWhatALivingAccessGave(t *testing.T) {
+	for name, want := range map[string]tokens.AccessLimits{
+		"longer": {IdleDefault: 90 * dayS}, "never": {}, "a maximum": {IdleDefault: 30 * dayS, IdleMax: 365 * dayS},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			login, k, p := e.device(allScope)
+			last, families := login, []core.FamilyID{}
+			for i, resource := range []string{"/mcp", "/v1", "/mcp"} {
+				next, err := e.resourceExchange(last.AccessToken, k, last.AccessToken, issuer+resource, "")
+				if err != nil {
+					t.Fatalf("exchange %d: %v", i, err)
+				}
+				q, err := e.verify(next.AccessToken, k, resource)
+				if err != nil {
+					t.Fatal(err)
+				}
+				last, families = next, append(families, q.Family)
+			}
+			agent, ak := e.agent(p, "helper")
+			lent := e.mustExchange(login.AccessToken, agent, ak, exch{})
+			families = append(families, e.mustVerify(lent.AccessToken, ak).Family)
+			storetest.WatchSources(t, e.db, string(e.wsp), string(e.owner))
+			for _, f := range families {
+				storetest.AddWatch(t, e.db, string(e.wsp), string(e.owner), string(f), "src_a", false)
+			}
+			storetest.PassTime(t, e.db, 20*day)
+			last = e.mustRefreshAt(k, last.RefreshToken)
+			storetest.PassTime(t, e.db, 12*day)
+			e.usedBefore(p.Family, day, daySec)
+
+			s := e.ask(want)
+			if s.Waits() {
+				s = e.apply(want)
+			}
+			if s.Holds != want || s.Ends != 0 {
+				t.Errorf("changed: %+v", s)
+			}
+			for i, f := range families {
+				if e.familyOf(f).RevokedAt != nil {
+					t.Errorf("family %d is marked as ended", i)
+				}
+			}
+			if err := e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
+				paused, err := q.WatchesOfRevokedFamilies(e.ctx, string(e.wsp))
+				if len(paused) != 0 {
+					t.Errorf("the next round pauses %d watches", len(paused))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.verify(last.AccessToken, k, "/mcp"); err != nil {
+				t.Errorf("the token in use, behind two that nobody renewed: %v", err)
+			}
+			e.mustRefreshAt(k, last.RefreshToken)
+		})
 	}
 }
 
@@ -254,9 +320,22 @@ func TestParseAccessLimit(t *testing.T) {
 			t.Errorf("%s: %d %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "0", "0d", "23h59m", "-3d", "30", "60000d", "1.5d", "Never"} {
+	for _, in := range []string{"", "0", "0d", "23h59m", "-3d", "30", "18251d", "36500d", "60000d", "1.5d", "Never"} {
 		if got, err := tokens.ParseAccessLimit(in); err == nil {
 			t.Errorf("%q is taken as %d", in, got)
 		}
+	}
+	// The longest one still leaves the database room to add the lag of a use.
+	most, err := tokens.ParseAccessLimit("18250d")
+	if err != nil || most != 18250*dayS {
+		t.Fatalf("the longest: %d %v", most, err)
+	}
+	e := setup(t)
+	dev, k, _ := e.device(allScope)
+	if s := e.ask(tokens.AccessLimits{IdleDefault: most}); s.Waits() || s.Holds.IdleDefault != most {
+		t.Errorf("the longest holds as %+v", s)
+	}
+	if _, err := e.verify(dev.AccessToken, k, "/v1"); err != nil {
+		t.Errorf("under the longest limit: %v", err)
 	}
 }

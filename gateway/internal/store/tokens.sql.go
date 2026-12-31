@@ -1145,39 +1145,6 @@ func (q *Queries) ListEndedAccesses(ctx context.Context, workspaceID string, aft
 	return items, nil
 }
 
-const listIdleExchanged = `-- name: ListIdleExchanged :many
-SELECT f.id FROM token_families f
-JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = $1 AND f.parent_family_id IS NOT NULL AND f.refreshable AND f.revoked_at IS NULL AND f.id > $2
-  AND kelso_family_end(f, w) <= clock_timestamp()
-  AND NOT EXISTS (SELECT 1 FROM token_families c WHERE c.workspace_id = f.workspace_id AND c.parent_family_id = f.id
-                    AND c.principal_id = f.principal_id AND c.revoked_at IS NULL AND kelso_family_end(c, w) > clock_timestamp())
-ORDER BY f.id
-LIMIT $3
-`
-
-// What was exchanged from an access or lent and ended alone, for lack of a renewal, unless its holder exchanged it further and
-// goes on with that one: it stands for the use of it (05 Resource exchange).
-func (q *Queries) ListIdleExchanged(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error) {
-	rows, err := q.db.Query(ctx, listIdleExchanged, workspaceID, after, lim)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLapsedDevices = `-- name: ListLapsedDevices :many
 SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address FROM devices d
 WHERE d.workspace_id = $1 AND d.status = 'active' AND d.id > $2
@@ -1651,21 +1618,6 @@ func (q *Queries) LockEndedAccess(ctx context.Context, workspaceID string, iD st
 	var by_ceiling bool
 	err := row.Scan(&by_ceiling)
 	return by_ceiling, err
-}
-
-const lockIdleExchanged = `-- name: LockIdleExchanged :one
-SELECT f.id FROM token_families f
-JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = $1 AND f.id = $2 AND f.revoked_at IS NULL AND kelso_family_end(f, w) <= clock_timestamp()
-FOR UPDATE OF f
-`
-
-// One of them, locked and judged again, since a renewal may have come first.
-func (q *Queries) LockIdleExchanged(ctx context.Context, workspaceID string, iD string) (string, error) {
-	row := q.db.QueryRow(ctx, lockIdleExchanged, workspaceID, iD)
-	var id string
-	err := row.Scan(&id)
-	return id, err
 }
 
 const lockPrincipalFamilies = `-- name: LockPrincipalFamilies :many

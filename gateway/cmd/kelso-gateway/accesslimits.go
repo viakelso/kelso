@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/termout"
 )
@@ -46,8 +47,13 @@ func accessLimitsFromEnv() (tokens.AccessLimits, error) {
 	return l, nil
 }
 
-// askAccessLimits tells every workspace the limits this gateway was started with. One that can't be told keeps those it has.
+// askAccessLimits tells every workspace the limits this gateway was started with, and each that is made while it runs. One that
+// can't be told keeps those it has.
 func (g *gateway) askAccessLimits(ctx context.Context, home core.WorkspaceID, a *tokens.AccessLimiter, want tokens.AccessLimits) error {
+	g.st.OnNewWorkspace(func(ctx context.Context, _ *store.Queries, wsp core.WorkspaceID) error {
+		_, err := a.Ask(ctx, wsp, want)
+		return err
+	})
 	wsps, err := g.idn.Workspaces(ctx)
 	if err != nil {
 		return fmt.Errorf("list the workspaces: %w", err)

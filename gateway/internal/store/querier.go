@@ -889,9 +889,6 @@ type Querier interface {
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
 	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
-	// What was exchanged from an access or lent and ended alone, for lack of a renewal, unless its holder exchanged it further and
-	// goes on with that one: it stands for the use of it (05 Resource exchange).
-	ListIdleExchanged(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
 	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)
@@ -939,8 +936,6 @@ type Querier interface {
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
 	// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
 	LockEndedAccess(ctx context.Context, workspaceID string, iD string) (bool, error)
-	// One of them, locked and judged again, since a renewal may have come first.
-	LockIdleExchanged(ctx context.Context, workspaceID string, iD string) (string, error)
 	// Workspace keys wrapped by the root key (ADR-0046; keywrap/envelope). Every query filters by workspace_id explicitly;
 	// row-level security is the second line of defence.
 	// Serializes the inserts and the shredding of one workspace's keys (taken first in each such transaction), so a key

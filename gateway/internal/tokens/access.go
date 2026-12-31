@@ -257,6 +257,10 @@ func (l *lineage) familyIDs() []string {
 	return out
 }
 
+// wayBack is what helps when an access is over; the last part is for an agent with a login from the web admin.
+const wayBack = "sign in or connect the app again, or give the agent a new login (Connect a CLI or agent in the web admin, then " +
+	"kelso agent import)"
+
 var (
 	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
 	// errUserDisabled is always a lateRefusal: enabling the user brings the lineage back.
@@ -264,11 +268,11 @@ var (
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
 	errInactive = kelso.New(problem.AuthorizationInactive,
-		"nobody used this access for as long as this kelso allows; sign in or connect the app again. Who runs kelso sets that "+
+		"nobody used this access for as long as this kelso allows; "+wayBack+". Who runs kelso sets that "+
 			"time with KELSO_ACCESS_IDLE_DEFAULT and KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
-		"this access has reached the end chosen for it, or the greatest age that this kelso allows; sign in or connect the app "+
-			"again. Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
+		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
+			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )

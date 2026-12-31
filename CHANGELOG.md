@@ -248,6 +248,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
+- An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
+  30 seconds.
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.

@@ -109,4 +109,18 @@ func TestTheStartTellsEveryWorkspaceTheLimits(t *testing.T) {
 			t.Errorf("asked for %s: the log says %q", c.want, log.String())
 		}
 	}
+	// One that is made while the gateway runs has its limits at once, before somebody gets an access there that they would end.
+	strict := tokens.AccessLimits{IdleDefault: 30 * 86400, IdleMax: 7 * 86400, AgeMax: 90 * 86400}
+	if err := g.askAccessLimits(ctx, home.cfg.Workspace, a, strict); err != nil {
+		t.Fatal(err)
+	}
+	made := storetest.NewWorkspace(t, home.db, home.st, "carol", func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		if err := home.keys.Backend(ctx, wsp); err != nil {
+			return err
+		}
+		return home.keys.Provision(ctx, q, wsp)
+	})
+	if s, err := a.Show(ctx, made.ID); err != nil || s.Holds != strict || s.Waits() {
+		t.Errorf("a new workspace: %+v %v", s, err)
+	}
 }
