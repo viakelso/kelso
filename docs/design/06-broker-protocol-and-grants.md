@@ -750,8 +750,9 @@ both per connection and **unique per broker**:
   the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
   for it once an account is connected (before that the wider connection would take its first account on the host only,
   [Local connections and the gateway](#local-connections-and-the-gateway)). Where the settings allow no changes it says that
-  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a connection as the join's flag does the
-  cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files were off, the size comes from the cap
+  nothing needs opening. The command is `kelso-broker ceiling apply --connection <id> --allow-changes`. It opens a
+  connection as the join's flag does the cap; the ceiling's other fields stay. Uploads need a concurrency of 2. If files
+  were off, the size comes from the cap; an account's shared limit keeps its own size where that is smaller
   ([25](25-files.md#broker-local-state-downloads-are-reads)). A lock holds against it as against any widening.
 
 Together, a compromised gateway can't widen what an already connected account may do. It can still connect a **new**

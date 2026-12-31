@@ -412,6 +412,45 @@ func TestAllowChangesKeepsTheAccountsOtherLimits(t *testing.T) {
 	}
 }
 
+// While files are off, the account's limit may hold a size of the host's, which stays when files open, or one the gateway
+// staged on the connection the limit began with, which mustn't pass the host's cap.
+func TestAllowChangesTakesTheSmallerFileSize(t *testing.T) {
+	const small, limit, large = 1 << 20, 5 << 20, 50 << 20
+	for _, tc := range []struct{ had, want uint64 }{{small, small}, {large, limit}, {0, limit}} {
+		p := newPool(t)
+		p.st.SetGatewayFileProtocol(grant.FileProtocol)
+		if _, err := p.st.LocalEditSettings(context.Background(), func(b *brokerlocal.BrokerSettings) bool {
+			b.CreationCap.Files, b.CreationCap.MaxFileBytes = brokerlocal.TierRead, new(uint64(limit))
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		off := func(c *brokerlocal.Ceiling) {
+			c.Files, c.MaxFileBytes = brokerlocal.TierDeny, nil
+			if tc.had != 0 {
+				c.MaxFileBytes = new(tc.had)
+			}
+		}
+		a, b := p.add(off), p.add(nil)
+		yes := true
+		if _, err := p.st.LocalEditConnection(context.Background(), b, state.LocalEdit{AllowSharedAccount: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		p.mustSignIn(a)
+		p.mustSignIn(b)
+		if _, err := p.st.LocalEditConnection(context.Background(), b, state.LocalEdit{AllowChanges: true}); err != nil {
+			t.Fatal(err)
+		}
+		rec, ok, err := p.st.Record(b)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if c := rec.Ceiling; c.Files != brokerlocal.TierAllow || c.MaxFileBytes == nil || *c.MaxFileBytes != tc.want {
+			t.Errorf("with %d before: files %q, size %v; want %d", tc.had, c.Files, c.MaxFileBytes, tc.want)
+		}
+	}
+}
+
 // A lock is a promise about the account. It mustn't end with the connection it was set on.
 func TestLockStaysWithTheAccount(t *testing.T) {
 	p := newPool(t)

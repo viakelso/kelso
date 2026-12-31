@@ -331,6 +331,10 @@ func (s *State) hostChangedCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecor
 				}
 				if !brokerlocal.FilesAllowUpload(rec.Ceiling) { // it got no uploads, so the account's others get none by it
 					l.Ceiling.Files, l.Ceiling.MaxFileBytes = files, size
+				} else if now := l.Ceiling.MaxFileBytes; size != nil && (now == nil || *size < *now) {
+					// Files were off, and a smaller size there may be the host's own. A larger one may be the gateway's: a limit
+					// starts as a connection's ceiling.
+					l.Ceiling.MaxFileBytes = size
 				}
 			}
 		} else {
