@@ -190,6 +190,12 @@ WHERE workspace_id = @workspace_id AND id = @id;
 UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
 
+-- name: BrowserRunNeverCame :execrows
+-- A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+-- elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+UPDATE browser_runs SET gone_by = @gone_by::text WHERE workspace_id = @workspace_id AND id = @id
+  AND state = 'freed' AND freed_by IS NOT NULL AND over_at IS NULL AND gone_by IS NULL;
+
 -- name: BrowserRunsClaim :many
 -- Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
 UPDATE browser_runs b SET next_try = @until::timestamptz

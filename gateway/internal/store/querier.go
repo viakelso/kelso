@@ -270,6 +270,9 @@ type Querier interface {
 	// for one that can't be used.
 	BrowserRunKnown(ctx context.Context, workspaceID string, iD string, externalID string, providerID string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
+	// A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+	// elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+	BrowserRunNeverCame(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error)
 	// The browsers that a person freed the profile from, and that aren't settled yet, or may still come: as long as the seal counts them
 	// (kelso_browser_open), and those that aren't saved yet.
 	BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string, now time.Time) ([]BrowserRun, error)

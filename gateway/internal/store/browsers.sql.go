@@ -880,6 +880,21 @@ func (q *Queries) BrowserRunLock(ctx context.Context, workspaceID string, iD str
 	return items, nil
 }
 
+const browserRunNeverCame = `-- name: BrowserRunNeverCame :execrows
+UPDATE browser_runs SET gone_by = $1::text WHERE workspace_id = $2 AND id = $3
+  AND state = 'freed' AND freed_by IS NOT NULL AND over_at IS NULL AND gone_by IS NULL
+`
+
+// A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+// elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+func (q *Queries) BrowserRunNeverCame(ctx context.Context, goneBy string, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, browserRunNeverCame, goneBy, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const browserRunReleased = `-- name: BrowserRunReleased :many
 SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try, gone_by, over_at, uncertain_since FROM browser_runs WHERE workspace_id = $1 AND connection_id = $2::text
   AND freed_by IS NOT NULL AND (state = 'ended' OR kelso_browser_open(state, freed_by, gone_by, over_at, $3::timestamptz))
