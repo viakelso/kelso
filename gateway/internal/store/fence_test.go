@@ -222,6 +222,119 @@ func TestRowsOfANewTableAreRemoved(t *testing.T) {
 	}
 }
 
+// newTable makes a table as a later migration does, with a reference to itself.
+func newTable(t *testing.T, db *testkit.DB, name, more string) {
+	t.Helper()
+	exec(t, db.Admin, `CREATE TABLE `+name+` (workspace_id text NOT NULL, id int NOT NULL, other int, PRIMARY KEY (workspace_id, id),
+		FOREIGN KEY (workspace_id, other) REFERENCES `+name+`)`+more)
+	exec(t, db.Admin, `SELECT kelso_workspace_table('`+name+`')`)
+	exec(t, db.Admin, `ALTER TABLE `+name+` OWNER TO kelso_owner`)
+}
+
+// The removal runs as the tables' owner. A table that the gateway's login made itself, where it may, would run its own code
+// with those rights, and could so end the log's time.
+func TestATableOfAnotherOwnerIsRefused(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a := bootstrap(t, s, "a")
+	settle(t, db, a)
+	exec(t, db.Admin, `GRANT CREATE ON SCHEMA `+pgx.Identifier{db.Schema}.Sanitize()+` TO kelso_app`)
+	for _, sql := range []string{
+		`CREATE TABLE foreigner (workspace_id text NOT NULL)`,
+		`CREATE FUNCTION foreign_code() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'code ran as %', current_user; END $$`,
+		`CREATE TRIGGER kelso_fence BEFORE DELETE ON foreigner FOR EACH STATEMENT EXECUTE FUNCTION foreign_code()`,
+		`GRANT ALL ON foreigner TO kelso_owner`,
+	} {
+		exec(t, db.App, sql)
+	}
+	sealed(t, s, a, 1)
+	_, err := s.RemoveWorkspaceRows(ctx, a, 1, "foreigner", 1)
+	refusedWith(t, err, "not a table of a workspace")
+}
+
+// Rows that can't be removed are never reported as gone, and a table that the function can't count in batches is refused.
+func TestRemovalWithoutProgressIsAnError(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a := bootstrap(t, s, "a")
+	settle(t, db, a)
+	newTable(t, db, "ring", "")
+	newTable(t, db, "parts", " PARTITION BY LIST (workspace_id)")
+	newTable(t, db, "parent", "")
+	exec(t, db.Admin, `CREATE TABLE child () INHERITS (parent)`)
+	must(t, asWorkspace(ctx, db.App, a, `INSERT INTO ring SELECT current_setting('kelso.workspace'), i, CASE i WHEN 1 THEN 2 WHEN 2 THEN 1 WHEN 3 THEN 1 END
+		FROM generate_series(1, 4) i`))
+	sealed(t, s, a, 1)
+	// 3 and 4 are named by nobody; 1 and 2 name each other.
+	n, err := s.RemoveWorkspaceRows(ctx, a, 1, "ring", 10)
+	must(t, err)
+	if n != 2 {
+		t.Errorf("%d rows removed, want 2", n)
+	}
+	_, err = s.RemoveWorkspaceRows(ctx, a, 1, "ring", 10)
+	refusedWith(t, err, "rows of ring remain")
+	for _, tb := range []string{"parts", "parent"} {
+		_, err = s.RemoveWorkspaceRows(ctx, a, 1, tb, 10)
+		refusedWith(t, err, tb+" is partitioned or inherits")
+	}
+}
+
+// Two gateways that remove at the same time take turns: the later one neither fails nor takes the table for empty.
+func TestRemovalsTakeTurns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, s := open(t, 8)
+	a := bootstrap(t, s, "a")
+	settle(t, db, a)
+	newTable(t, db, "later", "")
+	must(t, asWorkspace(ctx, db.App, a, `INSERT INTO later SELECT current_setting('kelso.workspace'), i FROM generate_series(1, 2) i`))
+	sealed(t, s, a, 1)
+	first, err := db.App.Begin(ctx)
+	must(t, err)
+	defer func() { _ = first.Rollback(context.Background()) }()
+	_, err = first.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(a))
+	must(t, err)
+	_, err = first.Exec(ctx, `SELECT kelso_remove_rows($1, 1, 'later', 1)`, string(a))
+	must(t, err)
+	type result struct {
+		n   int64
+		err error
+	}
+	second := make(chan result, 1)
+	go func() {
+		n, err := s.RemoveWorkspaceRows(ctx, a, 1, "later", 1)
+		second <- result{n, err}
+	}()
+	for waits := 0; waits == 0; time.Sleep(5 * time.Millisecond) {
+		must(t, db.Admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+			AND query LIKE '%kelso_remove_rows%'`).Scan(&waits))
+	}
+	must(t, first.Commit(ctx))
+	if r := <-second; r.err != nil || r.n != 1 {
+		t.Errorf("the later removal: %d rows, %v; want 1", r.n, r.err)
+	}
+}
+
+// A new table can belong to the audit log: then its rows wait as the log does.
+func TestANewTableCanWaitForTheLog(t *testing.T) {
+	ctx := context.Background()
+	db, s := open(t, 4)
+	a := bootstrap(t, s, "a")
+	settle(t, db, a)
+	newTable(t, db, "later", "")
+	exec(t, db.Admin, `COMMENT ON TRIGGER kelso_fence ON later IS 'waits for the log: the test says so'`)
+	must(t, asWorkspace(ctx, db.App, a, `INSERT INTO later VALUES (current_setting('kelso.workspace'), 1)`))
+	sealed(t, s, a, 1)
+	_, err := s.RemoveWorkspaceRows(ctx, a, 1, "later", 1)
+	refusedWith(t, err, "the audit log stays until")
+	plain(t, db, `UPDATE workspace_fences SET log_after = now() - interval '1 second' WHERE workspace_id = $1`, string(a))
+	n, err := s.RemoveWorkspaceRows(ctx, a, 1, "later", 1)
+	must(t, err)
+	if n != 1 {
+		t.Errorf("%d rows removed once the log's time is over, want 1", n)
+	}
+}
+
 // What a gateway had begun before the mark, or does without knowing of it, is refused when it goes on.
 func TestLateWritesAreRefused(t *testing.T) {
 	ctx := context.Background()

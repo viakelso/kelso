@@ -316,6 +316,10 @@ can't, so a pool's store doesn't open with it.
     installs can get migrations in different orders, and would end with different versions. The table still needs its place in
     the order of removal (`store/removal.go`); a test fails without it. Rows that must outlive the workspace say so in the
     table's migration: `COMMENT ON TRIGGER kelso_fence ON <table> IS 'stays: <reason>'`. The function then refuses them.
+    Rows that belong to the audit log say `'waits for the log: <reason>'` and go with it. Neither kind may refer to a table
+    whose rows go earlier. The function takes no partitioned or inherited table, and none that isn't the schema owner's.
+    Rows that refer to each other in a circle, in one table or over several, have no order in which they can go: a migration
+    that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
   - This guards against bugs, wrong ids and late writers. A gateway that was taken over has both logins and could take the
     steps itself, but no sooner than the times allow.
 
