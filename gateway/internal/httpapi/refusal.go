@@ -64,6 +64,7 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	if p != nil {
 		f["principal"] = string(p.ID)
 		f["chain"] = map[string]any{"root": string(p.Root()), "leaf": string(p.Chain.Leaf())}
+		audit.AddAccess(f, p.Access)
 		if p.Session != "" {
 			f["session"] = string(p.Session)
 		}

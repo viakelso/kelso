@@ -176,7 +176,7 @@ func (w *world) leasesEnd() {
 }
 
 func (w *world) call(id core.CallID) callstart.Call {
-	return callstart.Call{ID: id, Principal: core.Principal{Workspace: w.wsp, ID: "agt_a", Session: "ses_a", ClientID: "cli_a",
+	return callstart.Call{ID: id, Principal: core.Principal{Workspace: w.wsp, ID: "agt_a", Session: "ses_a", ClientID: "cli_a", Access: "fam_a",
 		Chain: core.Chain{IDs: []core.PrincipalID{"usr_a", "agt_a"}}}, Connection: core.ConnectionRef{ID: "con_a", Connector: "github"},
 		Op: "github.issue.create@1", Tier: "op", Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r1"}}}
 }
@@ -285,7 +285,7 @@ func TestLostCall(t *testing.T) {
 	if len(e) != before-1 {
 		t.Error("the entry doesn't name its workspace once")
 	}
-	want := map[string]any{"kind": "call", "event": "call.failed", "call": "call_lost", "session": "ses_a", "client_id": "cli_a",
+	want := map[string]any{"kind": "call", "event": "call.failed", "call": "call_lost", "session": "ses_a", "client_id": "cli_a", "access": "fam_a",
 		"connection": "con_a", "connector": "github", "op": "github.issue.create@1", "tier": "op", "broker": "brk_a", "approval": "apr_a",
 		"decision": map[string]any{"outcome": "allow", "rules": []any{"r1"}}, "result": map[string]any{"status": "unknown"},
 		"refusal": map[string]any{"code": "gateway_restart", "step": "execute"}, "grant": "74776f", "grants": []any{"6f6e65", "74776f"},

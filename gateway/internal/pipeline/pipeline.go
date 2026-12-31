@@ -1071,6 +1071,7 @@ func (r *run) opTier() (op, tier string) {
 // entry builds the common part of an audit entry for this call (12 Entry shape).
 func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	f := map[string]any{"call": string(r.call), "chain": audit.ChainField(r.pr.Chain)}
+	audit.AddAccess(f, r.pr.Access)
 	if r.pr.Session != "" {
 		f["session"] = string(r.pr.Session)
 	}

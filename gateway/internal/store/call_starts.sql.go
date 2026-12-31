@@ -60,18 +60,18 @@ const callStartInsert = `-- name: CallStartInsert :execrows
 
 WITH linked AS (
   UPDATE idempotency_keys k SET call_id = $4::text, expires_at = NULL
-  WHERE k.workspace_id = $18 AND k.principal_id = $20::text AND k.key = $19::text
-    AND k.request_hash = $21::bytea AND k.response_status IS NULL
+  WHERE k.workspace_id = $19 AND k.principal_id = $21::text AND k.key = $20::text
+    AND k.request_hash = $22::bytea AND k.response_status IS NULL
     AND (k.call_id IS NULL OR k.call_id = $4::text)
   RETURNING k.key
 )
 INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id,
-                         session_id, client_id, chain, op, tier, outcome, rules, grants, started_at)
+                         session_id, client_id, access, chain, op, tier, outcome, rules, grants, started_at)
 SELECT w.workspace_id, $1, $2::text, $3, $4::text, $5, $6, $7, $8,
-       $9, $10, $11::text[], $12, $13, $14, $15::text[],
-       ARRAY[$16::bytea], $17::timestamptz
-FROM workspaces w WHERE w.workspace_id = $18
-  AND CASE WHEN $19::text IS NULL OR EXISTS (SELECT 1 FROM linked) THEN kelso_lease_live($2::text) ELSE false END
+       $9, $10, $11, $12::text[], $13, $14, $15, $16::text[],
+       ARRAY[$17::bytea], $18::timestamptz
+FROM workspaces w WHERE w.workspace_id = $19
+  AND CASE WHEN $20::text IS NULL OR EXISTS (SELECT 1 FROM linked) THEN kelso_lease_live($2::text) ELSE false END
 `
 
 type CallStartInsertParams struct {
@@ -85,6 +85,7 @@ type CallStartInsertParams struct {
 	ApprovalID   *string
 	SessionID    *string
 	ClientID     *string
+	Access       *string
 	Chain        []string
 	Op           string
 	Tier         string
@@ -117,6 +118,7 @@ func (q *Queries) CallStartInsert(ctx context.Context, arg CallStartInsertParams
 		arg.ApprovalID,
 		arg.SessionID,
 		arg.ClientID,
+		arg.Access,
 		arg.Chain,
 		arg.Op,
 		arg.Tier,
@@ -225,7 +227,7 @@ DELETE FROM call_starts s
 WHERE s.workspace_id = $1 AND NOT kelso_lease_live(s.executor) AND s.id IN (
   SELECT t.id FROM call_starts t WHERE t.workspace_id = $1 AND t.id = $2 AND t.executor = $3::text
   FOR UPDATE SKIP LOCKED)
-RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at
+RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at, access
 `
 
 // Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
@@ -259,6 +261,7 @@ func (q *Queries) CallStartTake(ctx context.Context, workspaceID string, iD stri
 			&i.Rules,
 			&i.Grants,
 			&i.StartedAt,
+			&i.Access,
 		); err != nil {
 			return nil, err
 		}
@@ -271,7 +274,7 @@ func (q *Queries) CallStartTake(ctx context.Context, workspaceID string, iD stri
 }
 
 const callStartTakeOwn = `-- name: CallStartTakeOwn :many
-DELETE FROM call_starts WHERE workspace_id = $1 AND id = $2 RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at
+DELETE FROM call_starts WHERE workspace_id = $1 AND id = $2 RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at, access
 `
 
 // Takes a call that this gateway itself has given up. No row: its end is recorded after all.
@@ -303,6 +306,7 @@ func (q *Queries) CallStartTakeOwn(ctx context.Context, workspaceID string, iD s
 			&i.Rules,
 			&i.Grants,
 			&i.StartedAt,
+			&i.Access,
 		); err != nil {
 			return nil, err
 		}

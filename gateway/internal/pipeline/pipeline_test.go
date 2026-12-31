@@ -72,7 +72,7 @@ func TestAllowedReadRunsEveryStepInOrder(t *testing.T) {
 			t.Errorf("call entry lacks %q: %v", k, f)
 		}
 	}
-	if f["op"] != "github.repo.get@1" || f["call"] != string(resp.Call) {
+	if f["op"] != "github.repo.get@1" || f["call"] != string(resp.Call) || f["access"] != "fam_root" {
 		t.Errorf("entry %v", f)
 	}
 }
@@ -257,7 +257,7 @@ func TestRefusalIsLoggedWhenTheCallerIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = w.p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: "github.repo.get", Input: in})
-	if es := w.audit.Entries(); kelso.CodeOf(err) != problem.PolicyDenied || len(es) != 1 || es[0].Event != "call.refused" {
+	if es := w.audit.Entries(); kelso.CodeOf(err) != problem.PolicyDenied || len(es) != 1 || es[0].Event != "call.refused" || es[0].Fields["access"] != "fam_root" {
 		t.Fatalf("%v, entries %+v", err, es)
 	}
 }
