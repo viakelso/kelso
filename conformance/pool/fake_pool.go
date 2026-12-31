@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,8 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/poolwire"
 )
 
@@ -71,6 +74,9 @@ func StartPool(t testing.TB, g PoolGateway) *FakePool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.Equal(grant.TrustBundleHash(res.GetTrustBundle()), g.TrustBundleHash) {
+		t.Fatal("the registration brings another trust bundle than the token")
+	}
 	p.cert = res.GetCertificate()
 	p.Start(t)
 	t.Cleanup(func() { p.Stop(t) })
@@ -81,7 +87,7 @@ func (p *FakePool) gateway() Target { return Target{URL: p.g.URL, RootCAs: p.g.R
 
 // Target is the pool as the cases see it.
 func (p *FakePool) Target() PoolTarget {
-	return PoolTarget{Stop: p.Stop, Start: p.Start, SignIn: p.SignIn, Holds: p.Holds, Gone: p.Gone}
+	return PoolTarget{Stop: p.Stop, Start: p.Start, Connect: p.Connect, SignIn: p.SignIn, Holds: p.Holds, Gone: p.Gone}
 }
 
 // Start runs the pool on what it has stored.
@@ -130,6 +136,9 @@ func (p *FakePool) Stop(testing.TB) {
 	defer p.mu.Unlock()
 	p.run = nil
 }
+
+// Connect does nothing: this store keeps an order for a name that it doesn't know.
+func (p *FakePool) Connect(testing.TB, string, map[string][]string) {}
 
 // SignIn stores a credential in a store that is in use.
 func (p *FakePool) SignIn(t testing.TB, workspace, connection, slot string) uint64 {
@@ -243,7 +252,8 @@ func (p *FakePool) receive(r *poolRun, l *poolLink, fr *brokerv1.PoolGatewayFram
 		p.enrol(l, m.Enrol)
 	case *brokerv1.PoolGatewayFrame_Binding:
 		s, b := p.named(l, m.Binding.GetStore()), m.Binding
-		if s != nil && poolwire.ValidBinding(b.GetCertificate(), b.GetTrustBundle(), b.GetGroupConfig()) && certifies(b.GetCertificate(), s.keys.public()) {
+		if s != nil && poolwire.ValidBinding(b.GetCertificate(), b.GetTrustBundle(), b.GetGroupConfig()) && certifies(b.GetCertificate(), s.keys.public()) &&
+			p.trusts(b.GetTrustBundle(), b.GetCertificate(), s.ref.GetWorkspace()) && names(b.GetGroupConfig()) {
 			isNew := !s.bound
 			s.bound, s.cert = true, b.GetCertificate()
 			if isNew {
@@ -285,6 +295,29 @@ func certifies(der, key []byte) bool {
 	}
 	pub, ok := c.PublicKey.(ed25519.PublicKey)
 	return ok && bytes.Equal(pub, key)
+}
+
+// trusts reports whether the bundle is this gateway's for the workspace, and its CA issued the certificate.
+func (p *FakePool) trusts(bundle, certificate []byte, workspace string) bool {
+	tb, _, err := grant.DecodeTrustBundle(bundle, grant.TrustBundleHash(bundle))
+	if err != nil || tb.Wsp != workspace || !bytes.Equal(tb.GatewayIdentity, p.g.Identity) {
+		return false
+	}
+	ca, err := x509.ParseCertificate(tb.BrokerCA)
+	if err != nil {
+		return false
+	}
+	c, err := x509.ParseCertificate(certificate)
+	return err == nil && c.CheckSignatureFrom(ca) == nil
+}
+
+// names reports whether a group config names a group.
+func names(config []byte) bool {
+	var c struct {
+		V     uint   `cbor:"v"`
+		Group string `cbor:"group"`
+	}
+	return dcbor.Unmarshal(config, &c) == nil && c.V == 1 && strings.HasPrefix(c.Group, "bgr_")
 }
 
 // named returns the store that all three parts of ref name. For a removed one it answers so and returns nil.

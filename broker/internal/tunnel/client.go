@@ -104,6 +104,9 @@ type Config struct {
 	// MaxRequestCeiling is the same for the size of a request body (Welcome.max_request_body): each execution in flight
 	// holds one. 0: none beyond tunnelwire.MaxMaxRequest.
 	MaxRequestCeiling uint64
+	// Permit, when set, is asked before each connection and gives what Hello.pool_permit names. It waits until the pool may
+	// open this store's tunnel (37 Before a store is used).
+	Permit func(ctx context.Context) ([]byte, error)
 }
 
 // Client keeps the tunnel to the gateway up: it dials (checking the gateway identity on every connection), sends
@@ -307,6 +310,13 @@ var (
 
 // session runs one tunnel connection. It reports whether the gateway welcomed the broker.
 func (cl *Client) session(ctx context.Context) (bool, error) {
+	var permit []byte
+	if cl.c.Permit != nil {
+		var err error
+		if permit, err = cl.c.Permit(ctx); err != nil {
+			return false, err
+		}
+	}
 	if err := cl.c.Certificates.Renew(ctx, cl.c.Gateway); err != nil {
 		cl.c.Log.Warn("tunnel: certificate renewal failed", "err", err)
 	}
@@ -341,7 +351,7 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 	s.bodies.setWindow(tunnelwire.Window(ResponseSize(0, cl.c.MaxResponseCeiling)))
 	go s.write()
 
-	if err := s.hello(); err != nil {
+	if err := s.hello(permit); err != nil {
 		return false, err
 	}
 	if err := s.welcome(sctx); err != nil {
@@ -610,7 +620,7 @@ func (s *session) keysetRequest(r *brokerv1.KeysetRequest) bool {
 	return s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_KeysetRequest{KeysetRequest: r}})
 }
 
-func (s *session) hello() error {
+func (s *session) hello(permit []byte) error {
 	c := s.cl.c
 	digest, _, err := c.State.Digest()
 	if err != nil {
@@ -618,7 +628,7 @@ func (s *session) hello() error {
 	}
 	h := &brokerv1.Hello{BrokerId: c.BrokerID, Version: c.Version, ProtocolVersions: []uint32{ProtocolMajor},
 		StateDigest: digest[:], Manifests: c.State.ManifestRefs(), StoreMode: "local", MaxInflight: c.MaxInflight,
-		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol}
+		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol, PoolPermit: permit}
 	if c.Watch != nil {
 		h.WatchProtocol = watch.Protocol
 	}

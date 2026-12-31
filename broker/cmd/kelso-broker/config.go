@@ -31,6 +31,8 @@ type config struct {
 	// GatewayIdentity is the pinned gateway identity (kelso-gw:…); it moves forward after a verified rotation and
 	// is reset by `trust repin --gateway-identity`.
 	GatewayIdentity string `json:"gateway_identity"`
+	// Pool: the folder holds a broker pool (pool.go), and no workspace or group is its own.
+	Pool bool `json:"pool,omitempty"`
 	// JoinGatewayIdentity is the gateway identity the broker joined under; the short authentication string covers
 	// it and never changes.
 	JoinGatewayIdentity string `json:"join_gateway_identity"`
@@ -79,6 +81,9 @@ func parseHash(s string) ([]byte, error) {
 
 func loadConfig(dir string) (*config, error) {
 	b, err := os.ReadFile(filepath.Join(dir, configFile)) //nolint:gosec // G304: the operator's state directory
+	if errors.Is(err, os.ErrNotExist) && exists(filepath.Join(dir, storeEnrolment)) {
+		return nil, errPoolStore
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no broker in %s: set KELSO_BROKER_HOME (an install's is in etc/broker/broker.env) or "+
 			"pass --state-dir, or run kelso-broker join first", dir)

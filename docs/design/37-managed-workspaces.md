@@ -1129,7 +1129,7 @@ possible for later.
 
 The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
-are fixed; pool and gateway aren't built.
+are fixed, and [the pool](#the-pools-host) is built. The gateway's side isn't, so no gateway takes a pool yet.
 
 - **The pool's certificate is good for `Pool` only,** and a store's for its tunnel only. The pool has no rights in the
   workspace it was paired from.
@@ -1179,6 +1179,46 @@ credential in it can still be destroyed.
 that is confused, lies or comes from an old copy. A fake of each side passes its own suite. Gateway and pool must pass
 theirs before the gateway enrols, orders or removes anything.
 
+### The pool's host
+
+`kelso-broker pool` sets a pool up, runs it and shows it. A pool has a folder of its own, which a broker's can't become, and
+the other way round:
+
+| In the pool's folder | What it is |
+|---|---|
+| `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
+| `pool.db` | the register: the apps and limits the host set, and every enrolment |
+| `keyring` | the keys of all stores |
+| `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
+| `stores/<workspace>/` | a store with its own identity, certificate and settings |
+
+- **A new pool takes nobody.** The host names each managing app (`pool managing-app allow`), or allows ordinary workspaces
+  (`pool ordinary allow`). Refusing one later ends no store.
+- **A place in the register comes before anything else of a store:** before its folder, its identity and its keys. A crash at any
+  step goes on there and makes nothing twice. A store that is bound is never made anew. A removed one keeps its row, so an
+  old copy of its folder is removed again and not used.
+- **The host's limits** (`pool limits set`) bound the stores, the enrolments under way, and the disk space that stays free.
+  Beyond them an enrolment is refused (`CODE_POOL_FULL`) before anything is stored.
+- **Every store has a lane of its own.** One whose disk doesn't answer holds up itself and no other. How much may wait, for one
+  store and for all, is bounded; an order that finds no place is refused, and the gateway sends it again. What waits for a
+  connection that has ended is taken back, so a store that hangs doesn't use up the places of all while the pool reconnects.
+- **A few stores at a time work on a list.** After the pool connected, every store has one of up to 4 MiB to send and one to
+  carry out. All of them at once would need gigabytes. A store that hangs meanwhile gives its turn back after 10 seconds.
+- **The key file and the register are shared.** If a write to one of them doesn't end within 30 seconds, no store can work, so
+  the pool ends its tunnels and the process. A pool that is asked to stop waits no longer than that either, whatever hangs. It
+  keeps its lock until the process is gone, so that no second pool begins beside a write that may still happen. Whatever runs
+  the pool must start it again.
+- **What keeps a store closed is said in `pool status`.** The host can then put the right file back, go on without what the
+  missing keys opened (`pool store accept`), remove one damaged credential (`pool store remove-credential`), or take in a
+  store that an older register doesn't know, or takes for a new one (`pool store adopt`). None of these is offered to the gateway.
+- **An enrolment that the gateway doesn't want is dropped only if its store was never used.** The register alone can't tell, because
+  it may be older than the store. So the pool looks at the store's file and its keys first. A store that was used, or that can't be
+  read, stays closed with everything it has until the host decides.
+- **A store's folder takes a broker's commands** while the pool runs (`kelso-broker --state-dir … connection list`). What
+  belongs to all stores, such as the gateway's identity, is changed at the pool (`pool repin`).
+- Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
+  ([After a restore](#after-a-restore)).
+
 ### After a restore
 
 A backup brings old data back. For managed workspaces that is a question of security: an old database forgets stops,
@@ -1207,8 +1247,8 @@ credentials that were destroyed since.
 - **A key is destroyed only when the file explains it.** The store stays held if the key backend doesn't have its key, or
   has one that the file can't account for: then the store or the backend is older than the other, and going on would make
   the newer file unreadable for good. The file accounts for its own key, older versions of it, and the one it wrote down
-  before it asked for it. Only the host can decide to go on. What the other keys opened is lost then, and those accounts
-  must be connected again. Another key with the same name is noticed too, and so is a credential that needs another key
+  before it asked for it. Only the host can decide to go on. A credential whose key the backend doesn't have is lost then,
+  and its account must be connected again. Another key with the same name is noticed too, and so is a credential that needs another key
   than the store's. A store in use that finds this out is held again.
 - **A missing or empty file isn't made anew.** Creating a store is a step of its own, at its enrolment. A new file whose
   key space already has a key waits for the host.
@@ -1218,7 +1258,8 @@ credentials that were destroyed since.
   form and agree. The host reads the reason. A store in use looks at the same things before every key change, and at
   the checksum over its numbers, keys, slots and withdrawn consents before every write, so that no write makes damage
   look right. If something doesn't fit, it is held, unless that is only a credential's row: then no key changes until
-  an order covers it or the host has removed it.
+  an order covers it or the host has removed it. The error names its connection and slot. If the row's own name is
+  damaged, only the store as a whole can be removed.
 - **After an older file went on, the newer one is lost at the next key change.** An older file whose key the newer one still
   has is explained, so it goes on by itself, and every destruction, replaced sign-in or deletion there ends the newer file.
   So a newer file that was set aside is never put back once the older one was in use.

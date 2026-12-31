@@ -165,7 +165,7 @@ func (s *Store) Standing() (Standing, error) {
 // again: then a damaged credential doesn't stop the orders, only the key change and with it their confirmation.
 //
 // It destroys no key that the file doesn't explain (checkKeys) and changes nothing in a damaged file (ErrCorrupt). newKey is
-// the host's decision to go on after ErrKeyUnknown with a new key, without what the others open.
+// the host's decision to go on after ErrKeyUnknown with a new key, without what no key in the backend opens.
 func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	if !s.managed {
 		return ErrNotManaged
@@ -180,6 +180,9 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	if !lost && !goesOn(err) {
 		return s.holdIf(err)
 	}
+	if lost {
+		s.held.Store(true) // until the new key is there, also if it was in use
+	}
 	var order uint64
 	if err := s.update(func(t *Tx) error {
 		// With a higher number at the gateway this file is the older one, and a newer file may have what the orders name.
@@ -192,9 +195,15 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 			if o.UpTo > word.Highest {
 				return fmt.Errorf("%w: an order beyond the highest number", ErrInvalid)
 			}
+			had := t.stored(o.Connection, o.Slot)
 			seen, err := t.retireUpTo(o.Connection, o.Slot, o.UpTo)
 			if err != nil {
 				return err
+			}
+			if had && !t.stored(o.Connection, o.Slot) {
+				if err := t.setWent(o.Connection, o.Slot, o.UpTo); err != nil {
+					return err
+				}
 			}
 			change = change || seen == orderNew
 			if seen == orderStranger {
@@ -228,6 +237,44 @@ func (s *Store) CatchUp(ctx context.Context, word Standing, newKey bool) error {
 	}
 	s.held.Store(false)
 	return nil
+}
+
+// Unwritten returns the orders that took a credential away in CatchUp and that nobody has written down yet. The store itself can't:
+// what else depends on a credential isn't in use then.
+func (t *Tx) Unwritten() ([]Order, error) {
+	var out []Order
+	err := t.tx.Bucket(bucketGenerations).ForEach(func(k, _ []byte) error {
+		con, slot, _ := strings.Cut(string(k), "\x00")
+		r, err := t.slotRow(con, slot)
+		if err == nil && r.Went > 0 {
+			out = append(out, Order{con, slot, r.Went})
+		}
+		return err
+	})
+	return out, err
+}
+
+// Written ends what Unwritten says of these orders.
+func (t *Tx) Written(orders []Order) error {
+	for _, o := range orders {
+		if err := t.setWent(o.Connection, o.Slot, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Tx) setWent(con, slot string, upTo uint64) error {
+	r, err := t.slotRow(con, slot)
+	if err != nil {
+		return err
+	}
+	r.Went = upTo
+	return t.putSlotRow(r)
+}
+
+func (t *Tx) stored(con, slot string) bool {
+	return t.tx.Bucket(bucketCreds).Get(credKey(con, slot)) != nil
 }
 
 // putStrangers remembers the orders that leave no row, all by one digest, so that names nobody knows can't fill the store. It

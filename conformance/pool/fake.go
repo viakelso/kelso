@@ -10,10 +10,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base32"
+	"encoding/json"
 	"errors"
 	"maps"
 	"math/big"
@@ -29,15 +31,22 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/poolwire"
 	"viakelso.com/kelso/pkg/sas"
 )
 
 // Fake is a gateway that keeps everything in memory.
 type Fake struct {
-	t   testing.TB
-	srv *httptest.Server
+	t    testing.TB
+	srv  *httptest.Server
+	key  ed25519.PrivateKey // the gateway's identity
+	home string             // the workspace that the pool's own trust bundle names
+	// CertLife is how long an issued certificate is valid from now on: an hour, unless a test sets it.
+	CertLife time.Duration
 
 	mu     sync.Mutex
 	cas    map[string]*authority // by what it is for: a workspace, "pool" or "broker"
@@ -51,8 +60,9 @@ type Fake struct {
 }
 
 type authority struct {
-	cert *x509.Certificate
-	key  ed25519.PrivateKey
+	cert   *x509.Certificate
+	key    ed25519.PrivateKey
+	bundle []byte // the trust bundle that names it
 }
 
 type token struct {
@@ -99,10 +109,15 @@ type fakeStore struct {
 // Start runs a fake gateway until the test ends.
 func Start(t testing.TB) *Fake {
 	t.Helper()
-	f := &Fake{t: t, cas: map[string]*authority{}, roots: x509.NewCertPool(), serial: 1, tokens: map[string]*token{}, stores: map[string]*fakeStore{}}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &Fake{t: t, key: key, home: newID("wsp_"), CertLife: time.Hour, cas: map[string]*authority{}, roots: x509.NewCertPool(), serial: 1, tokens: map[string]*token{}, stores: map[string]*fakeStore{}}
 	f.newCA("pool")
 	f.newCA("broker")
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/kelso", f.wellKnown)
 	path, h := brokerv1connect.NewPoolHandler(&poolService{f: f}, connect.WithReadMaxBytes(poolwire.MaxFrame))
 	mux.Handle(path, withPeer(h))
 	path, h = brokerv1connect.NewTunnelHandler(&tunnelService{f: f})
@@ -152,7 +167,57 @@ func (f *Fake) newCA(name string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.cas[name] = &authority{c, key}
+	workspace := name
+	if !strings.HasPrefix(name, "wsp_") {
+		workspace = f.home
+	}
+	f.cas[name] = &authority{cert: c, key: key, bundle: f.trustBundle(workspace, der, f.identity())}
+}
+
+func (f *Fake) identity() []byte { return gatewayid.GID(f.key.Public().(ed25519.PublicKey)) } //nolint:forcetypeassert // Ed25519
+
+func (f *Fake) trustBundle(workspace string, ca, identity []byte) []byte {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	const kid = "gk_1"
+	keyset, err := grant.SignKeyset(context.Background(), cose.Ed25519Signer{Kid: kid, Priv: key}, grant.Keyset{V: 1, Wsp: workspace, Seq: 1,
+		Iat: unix(-time.Hour), Keys: []grant.KeysetKey{{Kid: kid, Alg: grant.AlgEd25519, Pub: pub}}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	b, err := grant.EncodeTrustBundle(grant.TrustBundle{V: 1, Wsp: workspace, Keyset: keyset, BrokerCA: ca, GatewayIdentity: identity})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return b
+}
+
+func unix(from time.Duration) uint64 { return uint64(time.Now().Add(from).Unix()) } //nolint:gosec // G115: after 1970
+
+// groupConfig names a broker group, as a registration and a binding carry it.
+func groupConfig() []byte {
+	b, _ := dcbor.Marshal(map[string]any{"v": 1, "group": newID("bgr_")}) // of strings and numbers: it can't fail
+	return b
+}
+
+// wellKnown proves that the TLS key is the gateway's: a broker looks before it sends anything.
+func (f *Fake) wellKnown(w http.ResponseWriter, _ *http.Request) {
+	origin, err := gatewayid.CanonicalOrigin(f.srv.URL)
+	if err != nil {
+		http.Error(w, "origin", http.StatusInternalServerError)
+		return
+	}
+	spki := sha256.Sum256(f.srv.Certificate().RawSubjectPublicKeyInfo)
+	b, err := gatewayid.SignBinding(context.Background(), gatewayid.NewSigner(f.key), gatewayid.Binding{V: 1, Origin: origin, SPKI: [][]byte{spki[:]},
+		Iat: unix(-time.Minute), Exp: unix(time.Hour)})
+	if err != nil {
+		http.Error(w, "binding", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(gatewayid.Discovery{IdentityPub: f.key.Public().(ed25519.PublicKey), TLSBinding: b}.Encode()) //nolint:forcetypeassert // Ed25519
 }
 
 // Token makes a join token, for a pool or for an ordinary broker.
@@ -162,6 +227,31 @@ func (f *Fake) Token(_ testing.TB, pool bool) string {
 	id := newID("kelso_join_") + "_test"
 	f.tokens[id] = &token{pool: pool}
 	return id
+}
+
+// PoolGateway is this gateway for a pool that is about to join: its token's registration is approved at once.
+func (f *Fake) PoolGateway(t testing.TB) PoolGateway {
+	token, target := f.Token(t, true), f.Target()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens[token].approved = true
+	return PoolGateway{URL: target.URL, RootCAs: target.RootCAs, Token: token, Identity: f.identity(), TrustBundleHash: grant.TrustBundleHash(f.cas["pool"].bundle)}
+}
+
+// Binding is what the gateway answers the offer with, for a test that carries the frames itself.
+func (f *Fake) Binding(t testing.TB, o *brokerv1.StoreOffer) *brokerv1.StoreBinding {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	workspace := o.GetStore().GetWorkspace()
+	if f.cas[workspace] == nil {
+		f.newCA(workspace)
+	}
+	der, err := f.issue(workspace, o.GetCsr(), o.GetIdentityPub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &brokerv1.StoreBinding{Store: o.GetStore(), Certificate: der, TrustBundle: f.cas[workspace].bundle, GroupConfig: groupConfig()}
 }
 
 // Approve is the admin who typed the code of the registration that used the token.
@@ -295,7 +385,7 @@ func (f *Fake) issue(ca string, csrDER, identity []byte) ([]byte, error) {
 	f.serial++
 	a := f.cas[ca]
 	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(f.serial), Subject: csr.Subject,
-		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(f.CertLife), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, a.cert, pub, a.key)
 }
 
@@ -504,7 +594,8 @@ func (f *Fake) offered(l *link, o *brokerv1.StoreOffer) {
 	if s.offer == nil {
 		s.offer, s.pool = o, l.pool
 	}
-	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: der}}})
+	f.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: der,
+		TrustBundle: f.cas[s.workspace].bundle, GroupConfig: groupConfig()}}})
 }
 
 // bound returns the store that a frame names, or refuses the frame.
@@ -606,6 +697,7 @@ func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		res.Certificate, res.Status = der, brokerv1.RegisterResult_STATUS_ACTIVE
+		res.TrustBundle, res.GroupConfig = f.cas[ca].bundle, groupConfig()
 	}
 	return connect.NewResponse(res), nil
 }
@@ -632,7 +724,7 @@ func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[
 	if h == nil || h.GetBrokerId() != id || !s.f.admits(ca, id, h.GetPoolPermit()) {
 		return denied("tunnel")
 	}
-	if err := stream.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{}}}); err != nil {
+	if err := stream.Send(welcome()); err != nil {
 		return err
 	}
 	for {
@@ -640,6 +732,10 @@ func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[
 			return nil //nolint:nilerr // the broker ended it
 		}
 	}
+}
+
+func welcome() *brokerv1.GatewayFrame {
+	return &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{Selected: 1}}}
 }
 
 func (f *Fake) admits(ca, id string, permit []byte) bool {

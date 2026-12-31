@@ -80,6 +80,8 @@ type slotRow struct {
 	Slot    string `cbor:"slot"`
 	Newest  uint64 `cbor:"newest"`  // the newest one ever stored: only a newer one may follow
 	Retired uint64 `cbor:"retired"` // all up to this one
+	// Went is the order in CatchUp that took the credential away, until somebody wrote that down (Unwritten).
+	Went uint64 `cbor:"went,omitempty"`
 }
 
 // Managed reports whether this is a pool's store.
@@ -248,7 +250,7 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 			return orderNew, err
 		}
 	}
-	stored := t.tx.Bucket(bucketCreds).Get(credKey(con, slot)) != nil
+	stored := t.stored(con, slot)
 	rec, known, err := t.Record(con)
 	if err != nil {
 		return orderNew, err
@@ -264,15 +266,16 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 	if err != nil {
 		return orderNew, err
 	}
-	if upTo <= r.Retired {
+	if upTo > r.Retired {
+		r.Retired = upTo
+		if err := t.putSlotRow(r); err != nil {
+			return orderNew, err
+		}
+	} else if !stored || r.Newest > r.Retired {
 		return orderRecorded, nil // and its credential went then
-	}
-	r.Retired = upTo
-	if err := t.putSlotRow(r); err != nil {
-		return orderNew, err
-	}
+	} // else what went then is back in the file
 	// The slot's row says which sign-in it is: the credential's own may be damaged, and goes then too.
-	if !stored || r.Newest > upTo {
+	if !stored || r.Newest > r.Retired {
 		return orderNew, nil
 	}
 	t.goes(con)

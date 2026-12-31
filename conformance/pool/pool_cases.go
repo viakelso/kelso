@@ -30,12 +30,17 @@ type PoolGateway struct {
 	App     string // the only managing app the host allows
 	// Ordinary: the host also allows ordinary workspaces.
 	Ordinary bool
+	// Identity is the gateway identity that the token names, and TrustBundleHash the hash of the bundle that a registration brings.
+	Identity, TrustBundleHash []byte
 }
 
 // PoolTarget is a pool under test, with what its host and its users do.
 type PoolTarget struct {
 	// Stop ends the pool as a crash would, and Start runs it again on what it had stored. It runs from the beginning.
 	Stop, Start func(t testing.TB)
+	// Connect makes connections with these slots, by id, in a store that is in use. A store may answer an order for a name that
+	// it doesn't know without keeping it, since no sign-in can have that name.
+	Connect func(t testing.TB, workspace string, slots map[string][]string)
 	// SignIn stores a credential in a slot of a connection, which has the slots "default" and "stream", of a store that is in
 	// use, and returns its number.
 	SignIn func(t testing.TB, workspace, connection, slot string) uint64
@@ -76,11 +81,10 @@ func RunPool(t *testing.T, start func(*testing.T, PoolGateway) PoolTarget) {
 			f := Start(t)
 			g := &playedGateway{t: t, f: f, script: &script{peers: make(chan *poolPeer, 64), tries: make(chan tunnelTry, 1024), ends: make(chan string, 1024), byLink: map[*link]*poolPeer{}, cut: make(chan struct{})}}
 			f.script = g.script
-			token := f.Token(t, true)
-			f.tokens[token].approved = true
-			target := f.Target()
-			g.app = newID("app_")
-			g.pool = start(t, PoolGateway{URL: target.URL, RootCAs: target.RootCAs, Token: token, App: g.app, Ordinary: tc.ordinary})
+			as := f.PoolGateway(t)
+			as.App, as.Ordinary = newID("app_"), tc.ordinary
+			g.app = as.App
+			g.pool = start(t, as)
 			tc.run(t, g)
 		})
 	}
@@ -136,7 +140,7 @@ func (s *script) tunnel(ctx context.Context, ca string, h *brokerv1.Hello, strea
 	cut := s.cut
 	s.mu.Unlock()
 	s.tries <- tunnelTry{workspace: ca, broker: h.GetBrokerId(), permit: h.GetPoolPermit()}
-	if err := stream.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{}}}); err != nil {
+	if err := stream.Send(welcome()); err != nil {
 		return err
 	}
 	select {
@@ -325,9 +329,17 @@ func (p *poolPeer) certificate(s enrolled) []byte {
 	return der
 }
 
-func (p *poolPeer) bind(ref *brokerv1.StoreRef, certificate []byte) {
-	p.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: certificate}}})
+func (p *poolPeer) binding(s enrolled, certificate []byte) *brokerv1.StoreBinding {
+	p.g.f.mu.Lock()
+	defer p.g.f.mu.Unlock()
+	return &brokerv1.StoreBinding{Store: s.ref, Certificate: certificate, TrustBundle: p.g.f.cas[s.ref.GetWorkspace()].bundle, GroupConfig: groupConfig()}
 }
+
+func (p *poolPeer) sendBinding(b *brokerv1.StoreBinding) {
+	p.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: b}})
+}
+
+func (p *poolPeer) bind(s enrolled, certificate []byte) { p.sendBinding(p.binding(s, certificate)) }
 
 // standing waits for all that a store says of itself.
 func (p *poolPeer) standing(s enrolled) poolwire.List {
@@ -354,7 +366,7 @@ func (p *poolPeer) newStore(app string) enrolled {
 	workspace := newID("wsp_")
 	p.enrol(workspace, app)
 	s := p.offered(workspace, app)
-	p.bind(s.ref, p.certificate(s))
+	p.bind(s, p.certificate(s))
 	if l := p.standing(s); l.Highest != 0 || len(l.Retired) != 0 {
 		p.g.t.Fatalf("a new store stands at %+v", l)
 	}
@@ -450,7 +462,7 @@ func poolOffers(t *testing.T, g *playedGateway) {
 	sameStore(p.offered(workspace, g.app))
 	p = p.again() // and so was the binding: the pool offers it again unasked
 	sameStore(p.offered(workspace, g.app))
-	p.bind(first.ref, p.certificate(first))
+	p.bind(first, p.certificate(first))
 	p.standing(first)
 	for _, bad := range [][2]string{{"", g.app}, {"wsp_x", g.app}, {newID("wsp_"), "app_x"}, {newID("enr_"), g.app}} {
 		p.enrol(bad[0], bad[1])
@@ -480,7 +492,9 @@ func poolBindings(t *testing.T, g *playedGateway) {
 	good := p.certificate(s)
 	for name, ref := range others(s) {
 		t.Log(name)
-		p.bind(ref, good)
+		b := p.binding(s, good)
+		b.Store = ref
+		p.sendBinding(b)
 		p.nothing(s)
 	}
 	k := NewKeys(t)
@@ -488,19 +502,31 @@ func poolBindings(t *testing.T, g *playedGateway) {
 	for name, cert := range map[string][]byte{"another key's certificate": foreign, "no certificate": nil, "no X.509": []byte("x"),
 		"a certificate that is too large": append(slices.Clone(good), make([]byte, poolwire.MaxCertificate)...)} {
 		t.Log(name)
-		p.bind(s.ref, cert)
+		p.bind(s, cert)
 		p.nothing(s)
 	}
-	for name, b := range map[string]*brokerv1.StoreBinding{
-		"a trust bundle that is too large": {TrustBundle: make([]byte, poolwire.MaxTrustBundle+1)},
-		"a group config that is too large": {GroupConfig: make([]byte, poolwire.MaxGroupConfig+1)},
+	other := newID("wsp_")
+	g.f.mu.Lock()
+	g.f.newCA(other)
+	ca, otherCA := g.f.cas[workspace].cert.Raw, g.f.cas[other].cert.Raw
+	g.f.mu.Unlock()
+	for name, change := range map[string]func(*brokerv1.StoreBinding){
+		"no trust bundle":                   func(b *brokerv1.StoreBinding) { b.TrustBundle = nil },
+		"a trust bundle that is too large":  func(b *brokerv1.StoreBinding) { b.TrustBundle = make([]byte, poolwire.MaxTrustBundle+1) },
+		"another workspace's trust bundle":  func(b *brokerv1.StoreBinding) { b.TrustBundle = g.f.trustBundle(other, ca, g.f.identity()) },
+		"another gateway's trust bundle":    func(b *brokerv1.StoreBinding) { b.TrustBundle = g.f.trustBundle(workspace, ca, make([]byte, 32)) },
+		"a trust bundle with another CA":    func(b *brokerv1.StoreBinding) { b.TrustBundle = g.f.trustBundle(workspace, otherCA, g.f.identity()) },
+		"no group config":                   func(b *brokerv1.StoreBinding) { b.GroupConfig = nil },
+		"a group config that is too large":  func(b *brokerv1.StoreBinding) { b.GroupConfig = make([]byte, poolwire.MaxGroupConfig+1) },
+		"a group config that names nothing": func(b *brokerv1.StoreBinding) { b.GroupConfig = []byte{0xa1, 0x61, 'v', 1} },
 	} {
 		t.Log(name)
-		b.Store, b.Certificate = s.ref, good
-		p.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: b}})
+		b := p.binding(s, good)
+		change(b)
+		p.sendBinding(b)
 		p.nothing(s)
 	}
-	p.bind(s.ref, good)
+	p.bind(s, good)
 	p.standing(s)
 }
 
@@ -654,7 +680,7 @@ func poolRemoval(t *testing.T, g *playedGateway) {
 		l := poolwire.List{Highest: n}
 		p.word(s.ref, l, l.Digest(), 0)
 		p.permit(s.ref, newPermit(), 0)
-		p.bind(s.ref, p.certificate(s))
+		p.bind(s, p.certificate(s))
 		p.remove(s.ref, 0)
 		for { // whatever it says to the others, it is that the store is removed
 			fr := heard(p, func(fr *brokerv1.PoolFrame) *brokerv1.PoolFrame { return fr })
@@ -697,7 +723,7 @@ func poolRestarts(t *testing.T, g *playedGateway) {
 	if !same(s.ref, first.ref) || !bytes.Equal(s.offer.GetSealingPub(), first.offer.GetSealingPub()) {
 		t.Fatal("another store for the same workspace")
 	}
-	p.bind(s.ref, p.certificate(s))
+	p.bind(s, p.certificate(s))
 	p.standing(s)
 	restart() // the binding
 	p.standing(s)
@@ -741,7 +767,7 @@ func poolLargeFrames(t *testing.T, g *playedGateway) {
 	_, _ = rand.Read(random)
 	for name, large := range map[string][]byte{"compressed": make([]byte, poolwire.MaxFrame), "not compressible": random} {
 		t.Log(name)
-		p.bind(s.ref, large)
+		p.bind(s, large)
 		p.hungUp()
 		p = g.connection()
 		p.standing(s)
@@ -835,6 +861,7 @@ func poolSlots(t *testing.T, g *playedGateway) {
 	workspace := s.ref.GetWorkspace()
 	n := g.pool.SignIn(t, workspace, conA, stream)
 	orders := []poolwire.Retirement{{Connection: conA, Slot: stream, UpTo: n}, {Connection: conB, Slot: stream, UpTo: n}} // conB has none
+	g.pool.Connect(t, workspace, map[string][]string{conB: {stream}})
 	p = p.again()
 	p.standing(s)
 	p.catchUp(s, poolwire.List{Highest: n, Retired: orders})
@@ -853,14 +880,22 @@ func poolSlots(t *testing.T, g *playedGateway) {
 	}
 }
 
+func slotsOf(l poolwire.List) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range l.Retired {
+		out[r.Connection] = append(out[r.Connection], r.Slot)
+	}
+	return out
+}
+
 // poolFullStore: each word is small enough, but not what a store would have to keep of all of them.
 func poolFullStore(t *testing.T, g *playedGateway) {
 	p := g.connection()
 	s, n := p.inUse(g.app, conA)
+	first := longList(poolwire.MaxList / longList(1).Size())
+	g.pool.Connect(t, s.ref.GetWorkspace(), slotsOf(first))
 	p = p.again()
 	p.standing(s)
-	per := longList(1).Size()
-	first := longList(poolwire.MaxList / per)
 	first.Highest = max(first.Highest, n)
 	p.catchUp(s, first)
 	more := longList(2)
@@ -893,6 +928,8 @@ func poolSlowGateway(t *testing.T, g *playedGateway) {
 	left := map[string]bool{}
 	for range 6 { // over MaxQueue, and what the network holds
 		s := p.newStore(g.app)
+		p.catchUp(s, poolwire.List{})
+		g.pool.Connect(t, s.ref.GetWorkspace(), slotsOf(full))
 		p.catchUp(s, full)
 		left[s.ref.GetEnrolmentId()] = true
 	}
