@@ -1100,8 +1100,8 @@ func containsAll(have, want []string) bool {
 
 // RenameConnection implements core.PolicyStore. A condition is CEL, which this doesn't rewrite: a rule whose `when`
 // names the old label in a string literal is refused (conflict, naming the rule), and the person changes it, for
-// example to the connection id, which a rename keeps. Token constraints and agent configs that name the old label
-// are not policy: they stop matching the connection, and the old label stays reserved to it (admin.RenameConnection).
+// example to the connection id, which a rename keeps. Agent configs that name the old label are not policy: they stop
+// matching the connection, and the old label stays reserved to it (admin.RenameConnection).
 func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from, to string, by core.PrincipalID,
 	within func(q *store.Queries, v core.PolicyVersion) error) (core.PolicyVersion, error) {
 	if !labelRe.MatchString(from) || !labelRe.MatchString(to) || idLike(to) || from == to {

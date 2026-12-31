@@ -182,6 +182,21 @@ export function Devices() {
   );
 }
 
+/** Reach names the connections a login is limited to. An empty list is a limit too: the login reaches none. */
+function Reach({ d }: { d: Item }) {
+  if (!d.connections) return "all you can use";
+  if (!d.connections.length)
+    return (
+      <>
+        none: it reaches no connection.{" "}
+        <Link to="/connect" className="underline underline-offset-2">
+          Give the agent a new login
+        </Link>
+      </>
+    );
+  return d.connections.map((id) => d.connection_labels?.[id] ?? `${id} (you can't use it now)`).join(", ");
+}
+
 function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void; agents?: number; origin?: string }) {
   return (
     <Card data-testid="signed-in" data-id={d.id}>
@@ -219,7 +234,9 @@ function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void;
             ) : null}
           </dd>
           <dt className="text-muted-foreground">Connections</dt>
-          <dd>{d.connections?.length ? d.connections.join(", ") : "all you can use"}</dd>
+          <dd>
+            <Reach d={d} />
+          </dd>
           <dt className="text-muted-foreground">Ends</dt>
           <dd>{d.stopped ? "It has stopped: its work session was closed. Remove it to take it off this list." : d.expires_at ? `${when(d.expires_at)} (${relative(d.expires_at)})` : "—"}</dd>
           {agents ? (

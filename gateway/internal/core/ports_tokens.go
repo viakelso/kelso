@@ -396,27 +396,28 @@ type DeviceAdmin interface {
 
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {
-	ID          PrincipalID
-	Kind        string // "device" | "agent"
-	Name        string
-	Parent      PrincipalID // agents
-	ClientID    string
-	ClientName  string
-	CreatedAt   time.Time
-	LastUsedAt  *time.Time
-	LastAddress string
-	Level       Level
-	Scopes      []string
-	Connections []string // nil: not limited
-	ExpiresAt   *time.Time
-	Families    int
+	ID               PrincipalID
+	Kind             string // "device" | "agent"
+	Name             string
+	Parent           PrincipalID // agents
+	ClientID         string
+	ClientName       string
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	LastAddress      string
+	Level            Level
+	Scopes           []string
+	Connections      []string          // ids; nil: not limited, empty: it reaches none
+	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
+	ExpiresAt        *time.Time
+	Families         int
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
 	Stopped bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string // nil: every connection the user can use
+	Connections []string // ids or labels; nil: every connection the user can use
 	TTL         time.Duration
 	Scopes      []string // nil: the default agent scopes within the user's roles
 	Resources   []string // "api", "mcp"; nil: both

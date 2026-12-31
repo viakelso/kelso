@@ -916,6 +916,9 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The connections of refs (ids or labels) a user can use: shared ones and the user's own personal ones, a disabled one
+	// too, since it may be enabled again.
+	ListUsableConnections(ctx context.Context, workspaceID string, userID string, refs []string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------

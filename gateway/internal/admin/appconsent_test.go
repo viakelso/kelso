@@ -68,7 +68,7 @@ func TestAppSeesOnlyConsentedConnections(t *testing.T) {
 }
 
 // Connection constraints of the caller's token narrow the admin views as they narrow the catalog
-// (tokens.ConnectionAllowed): by id or label, for an app's token over its live consent, and for any other token.
+// (tokens.ConnectionAllowed): for an app's token over its live consent, and for any other token.
 func TestConnectionsFollowTokenConstraints(t *testing.T) {
 	w := newWorld(t)
 	a, b := w.create("work", gen.ShortcutReadOnly, nil), w.create("chat", gen.ShortcutReadOnly, nil)
@@ -85,8 +85,8 @@ func TestConnectionsFollowTokenConstraints(t *testing.T) {
 		"app by id": {Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
 			Chain: core.Chain{IDs: []core.PrincipalID{w.owner}}, App: app, ClientID: app,
 			Constraints: core.Constraints{Connections: []string{a.Id}}},
-		"narrowed token by label": {Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
-			Chain: core.Chain{IDs: []core.PrincipalID{w.owner}}, Constraints: core.Constraints{Connections: []string{"work"}}},
+		"narrowed token": {Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"owner"}, Scopes: roleScopes("owner"),
+			Chain: core.Chain{IDs: []core.PrincipalID{w.owner}}, Constraints: core.Constraints{Connections: []string{a.Id}}},
 	} {
 		as := core.WithPrincipal(w.ctx, p)
 		res, err := w.admin.ListConnections(as, gen.ListConnectionsRequestObject{})

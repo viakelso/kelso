@@ -372,6 +372,13 @@ kelso_constraints={"connections":["github-org"],"ops":["github.issue.*","github.
 kelso_session=ws_…                              (the session the device just created: in its lineage, so joinable)
 ```
 
+**A login's connections are ids.** `connections` takes labels and ids; the gateway resolves them when it makes the login
+and keeps and returns only ids. So the login goes on after a rename, and never reaches a connection that takes a name
+later. An entry that names no connection the user can use, or one outside the parent's list, is refused, with the same
+words for both: a limited token doesn't learn which others exist. Without a list the login reaches every connection the
+user can use, now and later; an empty list is refused, as it can't mean that. A login whose list lost all its entries in
+the update that changed names to ids reaches nothing, and Devices says so. `token.family_created` records the ids.
+
 A single exchange could ask for `kelso_session=new` instead (allowed because the subject is a device; see Work
 sessions), but the session would then be created by that one new family, outside the lineage of the agent's second
 family (`/v1` and `/mcp` are two families), which could not join it. Creating the session as the device first puts

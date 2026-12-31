@@ -1469,6 +1469,40 @@ func (q *Queries) ListTokenFamilyTree(ctx context.Context, workspaceID string, a
 	return items, nil
 }
 
+const listUsableConnections = `-- name: ListUsableConnections :many
+SELECT id, label FROM connections
+WHERE workspace_id = $1 AND status <> 'removed' AND (scope = 'shared' OR owner_user_id = $2::text)
+  AND (id = ANY($3::text[]) OR label = ANY($3::text[]))
+ORDER BY id
+`
+
+type ListUsableConnectionsRow struct {
+	ID    string
+	Label string
+}
+
+// The connections of refs (ids or labels) a user can use: shared ones and the user's own personal ones, a disabled one
+// too, since it may be enabled again.
+func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, userID string, refs []string) ([]ListUsableConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, listUsableConnections, workspaceID, userID, refs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsableConnectionsRow{}
+	for rows.Next() {
+		var i ListUsableConnectionsRow
+		if err := rows.Scan(&i.ID, &i.Label); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserAgents = `-- name: ListUserAgents :many
 SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active'

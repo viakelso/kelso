@@ -125,7 +125,7 @@ func (r record) chain() core.Chain {
 // subject is the approval as eligibility sees it.
 func (r record) subject() Subject {
 	return Subject{
-		Workspace: r.workspace(), Requester: r.chain(), Connection: r.connection(), Label: r.ctx.ConnectionLabel,
+		Workspace: r.workspace(), Requester: r.chain(), Connection: r.connection(),
 		Owner: r.ctx.ConnectionOwner, Op: r.row.Op, Spec: r.spec, Floor: r.ctx.Floor || r.spec.HumanOnly,
 		App: r.ctx.App, Joiners: r.joiners(),
 	}

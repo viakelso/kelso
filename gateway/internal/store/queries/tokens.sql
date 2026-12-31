@@ -503,3 +503,11 @@ WHERE f.workspace_id = @workspace_id AND f.parent_family_id IS NULL AND f.refres
 SELECT * FROM devices
 WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
 FOR UPDATE SKIP LOCKED;
+
+-- name: ListUsableConnections :many
+-- The connections of refs (ids or labels) a user can use: shared ones and the user's own personal ones, a disabled one
+-- too, since it may be enabled again.
+SELECT id, label FROM connections
+WHERE workspace_id = @workspace_id AND status <> 'removed' AND (scope = 'shared' OR owner_user_id = @user_id::text)
+  AND (id = ANY(@refs::text[]) OR label = ANY(@refs::text[]))
+ORDER BY id;

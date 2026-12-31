@@ -385,7 +385,7 @@ export class World {
     this.devices = new Map([["WDJB-MJHT", { user_code: "WDJB-MJHT", client_id: "kelso-cli", client_address: "203.0.113.7", requested_level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], status: "pending", expires_at: iso(now + 600e3) }]]);
     this.signedIn = [
       { id: "dev_laptoplaptoplaptoplaptop", kind: "device", name: "laptop", client_id: "kelso-cli", client_name: "kelso CLI", created_at: iso(now - 86400e3 * 3), last_used_at: iso(now - 600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], expires_at: iso(now + 86400e3 * 27), families: 2 },
-      { id: "agt_triagetriagetriagetriage", kind: "agent", name: "triage", parent: "dev_laptoplaptoplaptoplaptop", created_at: iso(now - 86400e3), last_used_at: iso(now - 3600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "catalog:read"], connections: ["github"], expires_at: iso(now + 4 * 3600e3), families: 1 },
+      { id: "agt_triagetriagetriagetriage", kind: "agent", name: "triage", parent: "dev_laptoplaptoplaptoplaptop", created_at: iso(now - 86400e3), last_used_at: iso(now - 3600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "catalog:read"], connections: [githubID], connection_labels: { [githubID]: "work-github" }, expires_at: iso(now + 4 * 3600e3), families: 1 },
     ];
     this.agents = new Map();
     this.appsWorld.seed(now);
@@ -1528,12 +1528,18 @@ export function handlers(w: World) {
     if (ms < 60e3 || ms > 720 * 3600e3) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
     const scopes = b.scopes ?? ["approvals:wait", "catalog:read", "ops:read", "ops:write"];
     if (scopes.some((x) => (x.startsWith("admin:") && x !== "admin:propose") || x === "approvals:decide")) throw new MockError(403, "insufficient_scope", "scopes beyond what you may give an agent");
+    const picked = b.connections?.map((ref, i) => {
+      const x = w.connections.get(ref) ?? [...w.connections.values()].find((y) => y.label === ref);
+      if (!x || x.status === "removed") throw new MockError(400, "invalid_input", `connections: entry ${i + 1} names no connection you can use`);
+      return x;
+    });
+    const reach = picked ? { connections: picked.map((x) => x.id) } : {};
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
     const expires_at = iso(Date.now() + ms);
-    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...(b.connections ? { connections: b.connections } : {}), expires_at, families: res.length });
-    return { agent: a, scopes, ...(b.connections ? { connections: b.connections } : {}), session: id("wss_"), expires_at, refresh_tokens };
+    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), expires_at, families: res.length });
+    return { agent: a, scopes, ...reach, session: id("wss_"), expires_at, refresh_tokens };
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");

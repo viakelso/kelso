@@ -158,7 +158,7 @@ func TestChooseCountsVisibleAccounts(t *testing.T) {
 	wantProblem(t, err, problem.AccountAmbiguous, "github@mine", "github@oss", "github@work")
 
 	// Token constraints narrow the count: only one connection allowed is the only account.
-	a, err = w.choose(w.principal(core.Constraints{Connections: []string{"oss"}}), routing.AccountRequest{})
+	a, err = w.choose(w.principal(core.Constraints{Connections: []string{string(oss)}}), routing.AccountRequest{})
 	wantAccount(t, a, err, oss, routing.ChosenOnly)
 	// ... and so do its op globs, per connection's op set (an op it doesn't allow counts nowhere).
 	if _, err := w.choose(w.principal(core.Constraints{Ops: []string{"*.list"}}), routing.AccountRequest{}); kelso.CodeOf(err) != problem.NotFound {
@@ -209,7 +209,7 @@ func TestChooseExplicit(t *testing.T) {
 		t.Fatalf("detail %q", e.Detail)
 	}
 	// A connection the token's constraints exclude, or on which they don't allow the op, is unknown: never the other.
-	_, err = w.choose(w.principal(core.Constraints{Connections: []string{"oss"}}), routing.AccountRequest{Connection: "work"})
+	_, err = w.choose(w.principal(core.Constraints{Connections: []string{string(oss)}}), routing.AccountRequest{Connection: "work"})
 	wantProblem(t, err, problem.AccountUnknown, "github@oss")
 	_, err = w.choose(w.principal(core.Constraints{Ops: []string{"github.issue.list"}}),
 		routing.AccountRequest{Connection: "work"})
@@ -247,7 +247,7 @@ func TestChooseWithView(t *testing.T) {
 		_, err = w.choose(p, routing.AccountRequest{View: withDefault(id, view.View{})})
 		wantProblem(t, err, problem.AccountUnknown, "github@oss", "github@work")
 	}
-	_, err = w.choose(w.principal(core.Constraints{Connections: []string{"work"}}),
+	_, err = w.choose(w.principal(core.Constraints{Connections: []string{string(work)}}),
 		routing.AccountRequest{View: withDefault(oss, view.View{})})
 	wantProblem(t, err, problem.AccountUnknown, "github@work")
 
@@ -288,7 +288,7 @@ func TestChooseByActor(t *testing.T) {
 	me := w.add("github", "me", catalog.StatusActive, "")
 	w.conns[len(w.conns)-1].AccountKind = manifest.ActorPerson
 	unknown := w.add("github", "old", catalog.StatusActive, "") // no kind yet: counted as a person
-	a, err := w.choose(w.principal(core.Constraints{Connections: []string{"bot", "me"}}), routing.AccountRequest{})
+	a, err := w.choose(w.principal(core.Constraints{Connections: []string{string(bot), string(me)}}), routing.AccountRequest{})
 	wantAccount(t, a, err, me, routing.ChosenOnly)
 	if a.Kind != manifest.ActorPerson {
 		t.Fatalf("kind %q", a.Kind)
@@ -335,7 +335,7 @@ func TestChooseMeAndBot(t *testing.T) {
 	_, err = w.choose(p, routing.AccountRequest{Connection: "bot"})
 	wantProblem(t, err, problem.ActorMismatch, "github@old", "github@work")
 	// The token's constraints and the view's focus narrow what "me" can name.
-	if _, err := w.choose(w.principal(core.Constraints{Connections: []string{"kelso"}}), routing.AccountRequest{Op: "github.issue.list", Connection: "me"}); kelso.CodeOf(err) != problem.AccountUnknown {
+	if _, err := w.choose(w.principal(core.Constraints{Connections: []string{string(bot)}}), routing.AccountRequest{Op: "github.issue.list", Connection: "me"}); kelso.CodeOf(err) != problem.AccountUnknown {
 		t.Fatalf("me outside the constraints: %v", err)
 	}
 	second := kinded("home", manifest.ActorPerson)

@@ -27,7 +27,7 @@ const connectionGrantedType = "connection.granted"
 // connectionEventAllowed reports whether reader p may receive an event about one connection
 // (connection.state.changed, connection.granted): it holds a scope that
 // lists connections (GET /v1/connections: catalog:read or ops:read) and its token's connection limits, if any, name
-// the event's connection by id or label. A body that doesn't parse is refused.
+// the event's connection. A body that doesn't parse is refused.
 func connectionEventAllowed(p core.Principal, body []byte) bool {
 	if !p.HasScope(core.ScopeCatalogRead) && !p.HasScope(core.ScopeOpsRead) {
 		return false
@@ -38,13 +38,12 @@ func connectionEventAllowed(p core.Principal, body []byte) bool {
 	var ev struct {
 		Data struct {
 			Connection string `json:"connection"`
-			Label      string `json:"label"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &ev) != nil || ev.Data.Connection == "" {
 		return false
 	}
-	return tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(ev.Data.Connection), ev.Data.Label)
+	return tokens.ConnectionAllowed(p.Constraints, core.ConnectionID(ev.Data.Connection))
 }
 
 // item is one delivered event with its position and cursor.

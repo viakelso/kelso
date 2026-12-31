@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,6 +36,9 @@ type MigrateResult struct {
 	// Unknown lists versions recorded as applied that this binary doesn't have: a newer gateway migrated the
 	// database. They are left alone (expand/contract lets N-1 run against N's schema, 16 Upgrades).
 	Unknown []int64
+	// Notes are the warnings the migrations raised (RAISE WARNING): what they couldn't carry over, for the operator to read.
+	// MigrateDSN fills them.
+	Notes []string
 }
 
 // migrationLockKey is the advisory lock that serializes migrations across the cluster. Roles are cluster-wide, so
@@ -211,6 +215,12 @@ func MigrateDSN(ctx context.Context, dsn string, opts Options, fsys fs.FS) (Migr
 		return MigrateResult{}, err
 	}
 	cfg.MaxConns = 1
+	var notes []string
+	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+		if n.SeverityUnlocalized == "WARNING" {
+			notes = append(notes, n.Message)
+		}
+	}
 	if opts.SearchPath != "" {
 		cfg.ConnConfig.RuntimeParams["search_path"] = opts.SearchPath
 	}
@@ -219,5 +229,10 @@ func MigrateDSN(ctx context.Context, dsn string, opts Options, fsys fs.FS) (Migr
 		return MigrateResult{}, fmt.Errorf("store: connect: %w", redact(err))
 	}
 	defer pool.Close()
-	return Migrate(ctx, pool, fsys)
+	res, err := Migrate(ctx, pool, fsys)
+	if err != nil {
+		return res, err
+	}
+	res.Notes = notes
+	return res, nil
 }

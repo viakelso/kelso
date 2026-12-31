@@ -104,6 +104,9 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if parentID != nil {
 		fields["parent"] = *parentID
 	}
+	if len(f.cons.Connections) > 0 { // absent: every connection the person can use
+		fields["connections"] = f.cons.Connections
+	}
 	if f.wsid != "" {
 		fields["session"] = f.wsid
 	}
