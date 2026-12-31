@@ -640,14 +640,26 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	for _, step := range []func() error{
 		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
 		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test") },
+		func() error {
+			if next, err := home.removal.Round(ctx); err == nil {
+				t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)
+			}
+			return nil
+		},
 		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, removal.Confirmed) },
+		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
+		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepOutside}) },
 	} {
 		if err := step(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	// The identity side is sealed first. Without rounds nobody would end the calls that the other side's seal waits for.
 	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	if !served() {
+		t.Error("the workspace gets no more rounds before both sides are sealed")
+	}
+	fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
 	for _, j := range home.backgroundJobs(home.audit) {
 		if j.Name == deletionJob {
 			continue
@@ -656,10 +668,10 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 			t.Errorf("%s: %v", j.Name, err)
 		}
 	}
+	if err := home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepLogKept, Checkpoint: new(string), Keys: json.RawMessage(`[]`)}); err != nil {
+		t.Fatal(err)
+	}
 	if served() {
 		t.Error("the runner still serves the workspace")
-	}
-	if next, err := home.removal.Round(ctx); err == nil {
-		t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)
 	}
 }

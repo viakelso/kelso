@@ -342,8 +342,9 @@ can't, so a pool's store doesn't open with it.
        A managed workspace is `deleted` from here on, and nothing is kept of its `external_id`
        ([37](37-managed-workspaces.md#lifecycle)).
     6. **Log:** when its own time has come, the rest.
-  - A sealed workspace gets no other background work, because every write there is refused. The job belongs to the home
-    workspace, so that a deletion also ends when the workspace has already left the directory.
+  - A workspace gets no other background work once both sides are sealed, because every write there is refused. Until then
+    it goes on, also after the identity side, which is sealed first: it ends the calls that the seal waits for. The job
+    belongs to the home workspace, so that a deletion also ends when the workspace has already left the directory.
   - This guards against bugs, wrong ids and late writers. A gateway that was taken over has both logins and could take the
     steps itself, but no sooner than the times allow.
 

@@ -116,7 +116,9 @@ type Querier interface {
 	// The entries not yet delivered, oldest first, as `kelso-gateway admin audit-outbox` shows them.
 	ListAuditOutboxStatus(ctx context.Context, pageSize int32) ([]ListAuditOutboxStatusRow, error)
 	ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error)
-	// Without those that are sealed for their deletion: every write there is refused, and only the deletion still works on them.
+	// Without those that are sealed for their deletion on both sides, which is when the end of the log is kept: every write there is
+	// refused, and only the deletion still works on them. Sealed on this side alone, a workspace still needs its rounds: they end
+	// the calls and browsers that the other side's seal waits for.
 	ListDirectoryWorkspaces(ctx context.Context) ([]string, error)
 	// Those of the workspaces whose keys a deletion destroyed.
 	ListKeylessWorkspaces(ctx context.Context, workspaces []string) ([]string, error)
