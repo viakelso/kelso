@@ -325,7 +325,10 @@ can't, so a pool's store doesn't open with it.
     Rows that refer to each other in a circle, in one table or over several, have no order in which they can go: a migration
     that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
   - One job takes each deletion from the end of its grace period to the last row, from the record in `workspace_removals`. It
-    writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated:
+    writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated.
+    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the next
+    time, so it doesn't hold them up. The gateway's log names it with the step, and so it does with a deletion that waits
+    for brokers and browser hosts to confirm. The steps are:
     1. **Final:** from here on a restore is refused. Exactly one of the two wins when they meet. Before it, the job signs
        the log to its end once, so that a log for which that fails stops the deletion while the workspace can still be
        restored. A restore begins on the identity side: the other side doesn't know of this step.

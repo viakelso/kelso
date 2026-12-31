@@ -1,10 +1,12 @@
 package removal_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -447,5 +449,66 @@ func TestOneDeletionFails(t *testing.T) {
 	w.gone(b)
 	if w.rows(a)["users"] == "" {
 		t.Error("rows went before the brokers confirmed")
+	}
+}
+
+// The cleanup of the oldest deletion hangs until it is told to stop. The other one ends all the same: in the same round, and
+// also when the first uses up the whole round, because it goes behind the next time. The error says which one hangs and where.
+func TestOneDeletionHangs(t *testing.T) {
+	for name, round := range map[string]time.Duration{"within the round": time.Hour, "for the whole round": time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			a, b := w.workspace("alice"), w.workspace("bob")
+			for _, wsp := range []core.WorkspaceID{a, b} {
+				w.begin(wsp, 0)
+				w.due(wsp, "log")
+			}
+			asked := 0
+			w.cfg.Outside = func(ctx context.Context, wsp core.WorkspaceID) (string, error) {
+				if wsp == a {
+					asked++
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				return removal.Confirmed, nil
+			}
+			r := w.remover()
+			r.SetTimes(round, 3*time.Second)
+			_, err := r.Round(t.Context())
+			if err == nil || !strings.Contains(err.Error(), string(a)+": its turn of 3s ran out: brokers and browser hosts") {
+				t.Fatalf("the round said %v", err)
+			}
+			if round < time.Second { // the first turn used the round up
+				if w.rows(b)["users"] == "" {
+					t.Fatal("the second had a turn after the round's time")
+				}
+				if _, err := r.Round(t.Context()); err != nil {
+					t.Fatalf("the round after: %v", err)
+				}
+			}
+			w.gone(b)
+			if asked != 1 || w.rows(a)["users"] == "" {
+				t.Errorf("the hanging one was asked %d times, its rows: %v", asked, w.rows(a))
+			}
+		})
+	}
+}
+
+// A broker that never confirms is no failure, so nothing else would name the deletion that waits for it. It is said once.
+func TestAnUnconfirmedDeletionIsNamed(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
+	var log bytes.Buffer
+	w.cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
+	r := w.remover()
+	for range 2 {
+		if _, err := r.Round(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(log.String(), "waits for brokers and browser hosts to confirm"); n != 1 || !strings.Contains(log.String(), string(a)) {
+		t.Errorf("said %d times: %s", n, log.String())
 	}
 }

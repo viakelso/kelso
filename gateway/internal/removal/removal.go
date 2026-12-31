@@ -9,6 +9,7 @@
 package removal
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -35,8 +36,12 @@ const (
 // Confirmed is what Config.Outside answers when every broker and browser host confirmed.
 const Confirmed = "confirmed"
 
-// roundTime is how long a round goes on before it leaves the rest to the next one.
-const roundTime = 4 * time.Minute
+const (
+	// roundTime is how long a round begins with further deletions, and turnTime how long it works on one. Together they are
+	// less than the time after which the round itself is ended (jobs.Job.Timeout).
+	roundTime = 3 * time.Minute
+	turnTime  = time.Minute
+)
 
 // Config configures a Remover. All but Outside and Log are required.
 type Config struct {
@@ -49,13 +54,19 @@ type Config struct {
 	// Outside removes what brokers and browser hosts have of the workspace, and is asked until it answers who says that
 	// nothing is left: Confirmed, or the operator who went on without knowing it. "" is not yet. Without it no deletion
 	// gets past its grace period. It must not answer while the workspace has a connection that can be used: closing refuses
-	// no call, so until then a token that is still valid can record one, and the seal would wait for it.
+	// no call, so until then a token that is still valid can record one, and the seal would wait for it. It ends with ctx.
 	Outside func(ctx context.Context, wsp core.WorkspaceID) (by string, err error)
 	Log     *slog.Logger
 }
 
 // Remover deletes workspaces.
-type Remover struct{ cfg Config }
+type Remover struct {
+	cfg         Config
+	round, turn time.Duration
+	turns       int64                      // the turns that ran out so far
+	behind      map[core.WorkspaceID]int64 // whose last turn ran out, with the number of it
+	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a confirmation
+}
 
 // New checks cfg and returns a Remover.
 func New(cfg Config) (*Remover, error) {
@@ -65,7 +76,7 @@ func New(cfg Config) (*Remover, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Remover{cfg: cfg}, nil
+	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{}}, nil
 }
 
 // waits is how a deletion that can't go on by itself says when to look again; 0 is with the pauses of something overdue.
@@ -75,21 +86,40 @@ func (w waits) Error() string { return fmt.Sprintf("removal: goes on in %v", w.i
 
 // Round takes every deletion as far as it goes now, and returns how long until one goes on, as jobs.Job.Run does. It belongs
 // to no single workspace: a workspace that is being deleted leaves the directory before its deletion has ended. One that
-// fails doesn't hold up the others.
+// fails or hangs doesn't hold up the others: each has a time of its own, and one that used it up goes behind them the next
+// time. The error names the workspace and the step. A Remover runs one round at a time.
 func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 	began := time.Now()
 	list, err := r.cfg.Identity.Removals(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("removal: %w", err)
 	}
+	r.order(list)
 	overdue := false
 	var errs []error
-	for _, d := range list {
+	for i, d := range list {
+		wsp := core.WorkspaceID(d.WorkspaceID)
+		if i > 0 && time.Since(began) >= r.round {
+			overdue = true
+			break
+		}
 		var w waits
-		switch err := r.remove(ctx, began.Add(roundTime), d); {
+		ranOut, err := r.turnOf(ctx, d)
+		if delete(r.behind, wsp); ranOut {
+			r.turns++
+			r.behind[wsp] = r.turns
+		}
+		unconfirmed := errors.As(err, &w) && w.in <= 0
+		if unconfirmed && !r.waiting[wsp] {
+			r.cfg.Log.WarnContext(ctx, "workspace deletion waits for brokers and browser hosts to confirm", "workspace", d.WorkspaceID)
+		}
+		if delete(r.waiting, wsp); unconfirmed {
+			r.waiting[wsp] = true
+		}
+		switch {
 		case err == nil:
 			r.cfg.Log.InfoContext(ctx, "workspace deleted", "workspace", d.WorkspaceID)
-		case errors.As(err, &w) && w.in <= 0:
+		case unconfirmed:
 			overdue = true
 		case errors.As(err, &w):
 			if next == 0 || w.in < next {
@@ -109,6 +139,33 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 	return next, nil
 }
 
+// order puts those whose last turn ran out behind the others, the one that has waited longest first.
+func (r *Remover) order(list []store.Removal) {
+	at := func(d store.Removal) int64 { return r.behind[core.WorkspaceID(d.WorkspaceID)] }
+	slices.SortStableFunc(list, func(a, b store.Removal) int { return cmp.Compare(at(a), at(b)) })
+}
+
+// turnOf works on one deletion for as long as its turn lasts, and says whether that ran out.
+func (r *Remover) turnOf(ctx context.Context, d store.Removal) (ranOut bool, err error) {
+	turn, cancel := context.WithTimeout(ctx, r.turn)
+	defer cancel()
+	until := time.Now().Add(r.turn * 3 / 4) // removing rows ends by itself, and is no failure
+	err = r.remove(turn, until, d)
+	if err != nil && turn.Err() != nil && ctx.Err() == nil {
+		err = fmt.Errorf("its turn of %v ran out: %w", r.turn, err)
+	}
+	return err != nil && time.Now().After(until), err
+}
+
+// at names the step in which a deletion failed. One that only waits stays as it is.
+func at(step string, err error) error {
+	var w waits
+	if err == nil || errors.As(err, &w) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", step, err)
+}
+
 // remove does what is left of one deletion. nil is that it has ended.
 func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) error {
 	wsp, gen := core.WorkspaceID(d.WorkspaceID), d.Generation
@@ -117,34 +174,34 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 	}
 	if d.OutsideAt == nil {
 		if err := r.outside(ctx, wsp, d); err != nil {
-			return err
+			return at("brokers and browser hosts", err)
 		}
 	}
 	if d.LogKeptAt == nil {
 		if err := r.seal(ctx, wsp, d); err != nil {
-			return err
+			return at("the seal", err)
 		}
 	}
 	if d.KeysDestroyedAt == nil {
 		if err := r.cfg.Keys.Shred(ctx, wsp); err != nil {
-			return err
+			return at("the keys", err)
 		}
 		if err := r.cfg.Keys.Destroy(ctx, wsp, 0); err != nil {
-			return err
+			return at("the keys", err)
 		}
 		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, gen, store.RemovalNote{Step: store.StepKeys}); err != nil {
-			return err
+			return at("the keys", err)
 		}
 	}
 	if d.RowsRemovedAt == nil {
 		if err := r.rows(ctx, until, wsp, d); err != nil {
-			return err
+			return at("the rows", err)
 		}
 	}
 	if in := d.LogAfter.Sub(d.Now); in > 0 {
 		return waits{in}
 	}
-	return r.log(ctx, until, wsp, d)
+	return at("the audit log's rows", r.log(ctx, until, wsp, d))
 }
 
 // outside makes the deletion final and has everything removed that isn't in the database.
@@ -156,7 +213,7 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 		// A log that can't be signed to its end stops the deletion before the seal. It is found out here, where the workspace can
 		// still be restored.
 		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
-			return err
+			return fmt.Errorf("signing the audit log to its end: %w", err)
 		}
 		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
 			return err
