@@ -125,9 +125,14 @@ This will be the first public release. **There is no upgrade path from an instal
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with
   Slack's direct messages: allowed by name, they don't ask because new messages do. On a personal connection that an
   admin limits in the permission settings, the owner's own rule doesn't do that. The permission shortcuts decide as
-  before. With settings of your own where reading asks and writing is allowed, a write that looks up what a read shows,
-  such as `linear.issue.state.update`, now asks too. `decided_as` in a decision, an approval, an explanation and the
-  audit log names the operation whose rule decided ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+  before. `decided_as` in a decision, an approval, an explanation and the audit log names the operation whose rule
+  decided ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
+- A change to an item follows the rules for the change, not those for reading the item. This is new for issues in
+  Linear, messages, drafts and events in Google, messages and drafts in other mail, and merging a pull request in
+  GitHub: with settings of your own where reading asks and writing is allowed, such a change doesn't ask. A rule that
+  forbids reading the item still refuses a change that has to read it first, but to forbid a change, forbid the change
+  itself. Forwarding a message, sending a draft and setting the attendees of an event pass the text on, so they still
+  follow the rules for reading it.
 - More operations say what they cover, in every connector. A rule or a single action's setting on the plain operation now
   also applies to them:
   - in Google, mail, Mattermost and Telegram, those that send cover the plain way of sending or posting, and

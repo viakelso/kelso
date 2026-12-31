@@ -185,7 +185,7 @@ func TestCoversSteps(t *testing.T) {
 // TestCoversJoin: when the op and what it covers both ask, both rules' approvers hold; a high-risk call asked for only
 // by a rule on the read it covers is still a person's to decide; and the approval counts once for all.
 func TestCoversJoin(t *testing.T) {
-	ix := NewCoverIndex(catalogManifests(t)...)
+	ix := NewCoverIndex(demo(demoOp("github.pull.merge", "write", 4, "github.pull.get"), demoOp("github.pull.get", "read", 1)))
 	merge := desc(op("github.pull.merge", "write", 4, "outward", "irreversible"))
 	p := coversPolicy(t, ix, `
 version: 1
@@ -366,7 +366,7 @@ func TestCoversLeaveTheCallsChecks(t *testing.T) {
 // TestCoversJoinedCoverage: the coverage intersects the approvers of the op and of what it covers, as the decision does:
 // a call nobody can approve is refused, or conditional when a condition decides, and never shown as covered.
 func TestCoversJoinedCoverage(t *testing.T) {
-	ix := NewCoverIndex(catalogManifests(t)...)
+	ix := NewCoverIndex(demo(demoOp("github.pull.merge", "write", 4, "github.pull.get"), demoOp("github.pull.get", "read", 1)))
 	merge := core.OpRef{ID: "github.pull.merge", Version: 1, Kind: "write", Risk: 4, Effects: []string{"outward", "irreversible"}}
 	const dpop = ", when: 'principal.dpop'"
 	for _, c := range []struct{ name, ownWhen, own, coveredWhen, covered, extra, status string }{

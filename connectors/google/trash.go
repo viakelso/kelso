@@ -120,8 +120,8 @@ func trashRun(ctx kit.Ctx, in MessageTrashIn, route string) (LabelsUpdated, erro
 
 // MessageTrash moves a message to the trash (users.messages.trash), never deletes it: Gmail keeps it there for 30
 // days, and google.message.untrash brings it back. Like google.message.labels.update (which refuses the TRASH
-// label), it moves a message under other label-scoped data rules, so it is risk 3 and covers google.message.get;
-// the preview reads the message as that op (a declared read). Repeating it gives the same labels.
+// label), it moves a message under other label-scoped data rules, so it is risk 3; the preview reads the message as
+// google.message.get (a declared read). Repeating it gives the same labels.
 var MessageTrash = kit.Op[MessageTrashIn, LabelsUpdated]{
 	ID: "google.message.trash", Version: 1, Title: "Move mail to the trash",
 	Summary: "Move mail message {id} in {connection} to the trash",
