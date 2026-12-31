@@ -673,7 +673,8 @@ Work counts for the access it was done under, once:
 - content of something that kelso keeps, when it is handed out: an approval with what it would do, a file, the result of
   an earlier call. A list counts too, when it hands out such content.
 
-**Not use:** a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
+**Not use:** what kelso does by itself, such as keeping a scheduled draft from posting or listing a service's MCP tools
+before a call; a renewal, an exchange, a refused request, a read of events that is refused, a failed delivery, a failed or
 repeated decision, a change that changed nothing, a dry run, `GET /v1/me`, the state of connections, lists without such
 content, waiting for an approval that has no result yet, and an open MCP `subscriptions/listen` stream. Clients do these on a timer, with
 nothing behind them.
@@ -688,8 +689,9 @@ no kind of call can be left out. An internal operation that a person has to appr
 counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
 person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
 there are limits the lag is one day. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
-background work. If the gateway ends before that, the use is lost. That matters only for an access that is used less often
-than its limit without use, about once in 30 days: every other one is used again in time. **Not built yet:** the end itself, the limits and the notice.
+background work. If the gateway ends before that, the use is lost, and the access may end too
+early: if its next recorded use comes later than the one before it allows, which is its lag and the limit without use
+after that. With a limit of 30 days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. **Not built yet:** the end itself, the limits and the notice.
 
 ### The clock
 

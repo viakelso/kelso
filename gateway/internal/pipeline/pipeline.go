@@ -288,6 +288,7 @@ type run struct {
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
 	renewal     *Renewal          // a renewal the keeper runs (keep.go)
 	joint       *Ending           // what ends with the call (CallRequest.Ending, ExecuteApproved)
+	forCall     bool              // a tool listing that a tool call makes for itself (mcp.go currentTool)
 	released    string            // the reason a renewal released its item (keep.go recordKeeps)
 	ending      bool              // renewal is ended instead of renewed (keep.go End)
 	start       *callstart.Record // set once the call runs, if Config.Starts is
@@ -821,9 +822,11 @@ func (r *run) filterConnection(ctx context.Context) (screen.Connection, error) {
 	return r.p.filterConnection(ctx, r.pr, r.def)
 }
 
-// using has the run counted as use of its caller's access when its first order is signed.
+// using has the run counted as use of its caller's access when its first order is signed. What kelso does by itself with
+// that access isn't: a renewal or the end of a kept item, which would keep the access alive with nobody behind it, and the
+// listing before a tool call, which may still be refused or wait for an approval.
 func (r *run) using(ctx context.Context) context.Context {
-	if r.p.cfg.Used == nil {
+	if r.p.cfg.Used == nil || r.renewal != nil || r.forCall {
 		return ctx
 	}
 	return accessuse.WhenSigned(ctx, func(ctx context.Context) { r.p.cfg.Used(ctx, r.pr) })

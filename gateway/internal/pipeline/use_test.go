@@ -24,8 +24,8 @@ func TestWhichCallsAreUse(t *testing.T) {
 		{"a raw request", core.OutcomeAllow, 1, func(w *world) (pipeline.CallResponse, error) {
 			return w.raw(core.TierHTTP, reach.Input{Method: "GET", Path: "/repos/acme/api"})
 		}},
-		// Two: the tool's definition is read first, by a run of its own.
-		{"a service's tool", core.OutcomeAllow, 2, func(w *world) (pipeline.CallResponse, error) {
+		// The tool's definition is read first, by a run of its own that isn't use.
+		{"a service's tool", core.OutcomeAllow, 1, func(w *world) (pipeline.CallResponse, error) {
 			return w.callTool("get_me", `{}`, core.ScopeOpsRead, core.ScopeOpsWrite)
 		}},
 		{"denied", core.OutcomeDeny, 0, func(w *world) (pipeline.CallResponse, error) { return w.callOn(w.p, "github.repo.get", repoIn) }},
