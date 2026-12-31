@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/kit/longread"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -57,7 +58,7 @@ func repoRead() kit.AnyOp {
 // readWorld is a world with repoRead whose policy asks for every read, and the input of a read.
 func readWorld(t *testing.T) (*world, map[string]any) {
 	t.Helper()
-	w := newWorldOps(t, nil, []kit.AnyOp{repoRead()}, func(m *manifest.Manifest) {
+	w := newWorldOps(t, func(c *catalog.Connection) { c.Ref.AccountKey = "ann" }, []kit.AnyOp{repoRead()}, func(m *manifest.Manifest) {
 		for i := range m.Ops {
 			if o := &m.Ops[i]; o.ID == "github.issue.list" {
 				o.LongRead, o.Background, o.Identity = true, true, nil
@@ -219,7 +220,6 @@ func TestApprovalOfAReadIsForItsAccount(t *testing.T) {
 	w, in := readWorld(t)
 	w.p = w.with(stands)
 	account := func(key string) { w.conns.list[0].Ref.AccountKey = key }
-	account("ann")
 	r, err := w.approveAndExecute(w.heldPage(in))
 	next := input(in, "cursor", pageOf(t, r, err).Next)
 
@@ -239,4 +239,17 @@ func TestApprovalOfAReadIsForItsAccount(t *testing.T) {
 	account("ann")
 	r, err = w.call("github.issue.list", next)
 	pageOf(t, r, err)
+}
+
+// Two accounts that kelso doesn't know look the same, so then an approval is for one page, and says so.
+func TestApprovalOfAnUnknownAccountIsForOnePage(t *testing.T) {
+	w, in := readWorld(t)
+	w.conns.list[0].Ref.AccountKey = ""
+	id := w.heldPage(in)
+	a, err := w.approvals.Get(t.Context(), w.wsp, id)
+	if err != nil || a.Bind["since"] != in["since"] || strings.Contains(strings.Join(a.Preview.RiskNotes, " "), "whole read") {
+		t.Fatalf("the approval names %v: %+v (%v)", a.Bind, a.Preview, err)
+	}
+	r, err := w.approveAndExecute(id)
+	w.heldPage(input(in, "cursor", pageOf(t, r, err).Next))
 }

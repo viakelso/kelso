@@ -737,6 +737,10 @@ func (l *linter) ops() {
 		if op.LongRead && (op.Kind != KindRead || !op.Background || op.Transfer != nil || len(op.Effects) > 0) {
 			l.add(p+".long_read", "op_long_read", "a long read is a background read without effects and without a file")
 		}
+		if op.LongRead && l.m.Account == nil {
+			// The approval of a whole read holds for one account (39), so without one every page would ask.
+			l.add(p+".long_read", "op_long_read_account", "a long read needs a connector that names its connections' accounts (account)")
+		}
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}

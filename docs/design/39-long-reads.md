@@ -268,6 +268,9 @@ as the approved call.
   asked for by the same chain, login, session and app. A stop of the workspace or its app in between ends it.
 - **It is for one account.** The connection must still be signed in to the account, and lead to the server, that it had when
   the person was asked. If not, the page asks again. A renewed token or a new sign-in of the same account changes nothing.
+  When the broker replaces the pinned id by a [steady one](09-connectors.md#steady-account-ids), a running read asks once
+  more. While kelso doesn't know the account, an approval covers its own page only. So lint takes `long_read` only in a
+  connector that names the account of a connection.
 - **The rules are those of now.** One that forbids the read refuses the page. One that names other approvers than those
   who decided makes it ask again. The rules and the account are checked again before each request, also of the
   first page.

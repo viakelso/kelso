@@ -793,7 +793,8 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 const longReadNote = "one approval for the whole read: it also covers the pages after the first one, each a call of its own, " +
 	"until the read ends, for at most 24 hours"
 
-// holdLongRead makes h the approval of a whole read: the approver sees how far back it goes, and signs that.
+// holdLongRead makes h the approval of a whole read: the approver sees how far back it goes, and signs that. While the
+// connection's account isn't known, it is the approval of one page: nothing could show that the next one is of the same account.
 func (r *run) holdLongRead(ctx context.Context, h *core.HoldRequest) error {
 	if r.p.cfg.Planner == nil {
 		return kelso.New(problem.Internal, "a long read without its preview")
@@ -802,8 +803,10 @@ func (r *run) holdLongRead(ctx context.Context, h *core.HoldRequest) error {
 	if err != nil {
 		return err
 	}
-	pv.RiskNotes = append(pv.RiskNotes, longReadNote)
-	h.LongRead, h.Bind, h.Preview = true, pv.Names, r.maskPreview(ctx, pv)
+	if h.LongRead = r.desc.Connection.AccountKey != ""; h.LongRead {
+		pv.RiskNotes = append(pv.RiskNotes, longReadNote)
+	}
+	h.Bind, h.Preview = pv.Names, r.maskPreview(ctx, pv)
 	return nil
 }
 

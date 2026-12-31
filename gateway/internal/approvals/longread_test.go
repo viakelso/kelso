@@ -32,6 +32,7 @@ func TestCoversPage(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		plain  bool // not a long read
+		noAcct bool // held while the account isn't known
 		status core.ApprovalStatus
 		change func(*world, core.ApprovalID, *core.Descriptor)
 		now    core.ApproverSpec
@@ -66,6 +67,20 @@ func TestCoversPage(t *testing.T) {
 		{name: "another account or server behind the connection", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			d.Connection.AccountKey = "bob"
 		}},
+		{name: "an account that was never known", noAcct: true},
+		{name: "an account known only since", noAcct: true, change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
+			d.Connection.AccountKey = "ann"
+		}},
+		{name: "an account no longer known", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
+			d.Connection.AccountKey = ""
+		}},
+		{name: "an approval that keeps no account", change: func(w *world, id core.ApprovalID, _ *core.Descriptor) {
+			w.exec("UPDATE approvals SET context = context - 'read_account' WHERE id = '" + string(id) + "'")
+		}},
+		{name: "an approval that keeps no account, and none known now", change: func(w *world, id core.ApprovalID, d *core.Descriptor) {
+			w.exec("UPDATE approvals SET context = context - 'read_account' WHERE id = '" + string(id) + "'")
+			d.Connection.AccountKey = ""
+		}},
 		{name: "another op", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			o := *d.Op
 			o.ID = "github.issue.list"
@@ -76,6 +91,9 @@ func TestCoversPage(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			h := hold(w, !c.plain)
+			if c.noAcct {
+				h.Descriptor.Connection.AccountKey = ""
+			}
 			w.policy.Func = asks(approvers, false)
 			a, err := w.svc.Hold(w.ctx, h)
 			if err != nil {

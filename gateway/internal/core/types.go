@@ -319,7 +319,8 @@ type ConnectionRef struct {
 	// "Send as you" applies to them (30 Send as you). In-process only, like AccountKind.
 	AsPerson bool `json:"-"`
 	// AccountKey stands for the account the connection is signed in to and the service's address: it changes with either
-	// of them, and not with a new credential of the same account. In-process only, like AccountKind.
+	// of them, and not with a new credential of the same account. "" while the account isn't known, and then it says
+	// nothing: two connections without one need not be of the same account. In-process only, like AccountKind.
 	AccountKey string `json:"-"`
 	// Ceiling is what the broker reported of the connection's ceiling, nil when the stored ceiling predates the files
 	// field. The pipeline checks uploads against it before any decision. In-process only, like AccountKind.

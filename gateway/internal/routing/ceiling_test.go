@@ -47,7 +47,6 @@ func TestAccountKeyFollowsAccountAndServer(t *testing.T) {
 		same   bool
 	}{
 		"another account":     {change: func(c *store.Connection) { c.AccountID = text("2200") }},
-		"no account":          {change: func(c *store.Connection) { c.AccountID = nil }},
 		"another server":      {change: func(c *store.Connection) { c.Config = []byte(`{"base_url":"https://git.example.org","a":"b"}`) }},
 		"the config reworded": {same: true, change: func(c *store.Connection) { c.Config = []byte(`{"a":"b", "base_url":"https://git.example.com"}`) }},
 		"a new sign-in": {same: true, change: func(c *store.Connection) {
@@ -57,6 +56,17 @@ func TestAccountKeyFollowsAccountAndServer(t *testing.T) {
 	} {
 		if got := key(c.change); (got == first) != c.same {
 			t.Errorf("%s: same key: %v", name, got == first)
+		}
+	}
+}
+
+// Without a known account there is no key that two connections could share.
+func TestNoAccountKeyWithoutAnAccount(t *testing.T) {
+	empty := ""
+	for _, id := range []*string{nil, &empty} {
+		c := store.Connection{ID: "con_1", Connector: "github", AccountID: id, Config: []byte(`{"base_url":"https://git.example.com"}`)}
+		if got := routing.ConnectionOf(c, nil).Ref.AccountKey; got != "" {
+			t.Errorf("a key without an account: %q", got)
 		}
 	}
 }

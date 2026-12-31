@@ -147,6 +147,9 @@ func ConnectionOf(r store.Connection, g *store.BrokerGroup) catalog.Connection {
 // accountKey is core.ConnectionRef.AccountKey. It takes the id the account is pinned by: the one the service's answers use
 // (AccountActsAs) can change, or become known later, for the same account.
 func accountKey(r store.Connection, config map[string]string) string {
+	if deref(r.AccountID) == "" {
+		return ""
+	}
 	b, err := json.Marshal([]any{r.Connector, r.AccountID, config}) // a map's keys are sorted
 	if err != nil {
 		return ""
