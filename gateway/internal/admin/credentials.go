@@ -355,8 +355,9 @@ func explainSealed(err error) error {
 		return err
 	}
 	if ke.Refusal == grant.RefusalEntryUsed {
-		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "The broker got this entry before, so it was " +
-			"not used. Paste the credential again: it can be the same one."}
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Err: err, Detail: "It was not used: this entry was sent " +
+			"before, or the connection got a newer one meanwhile. Check the connection, then enter the credential again if you " +
+			"still want this one."}
 	}
 	if ke.Refusal != grant.RefusalSealMismatch {
 		return err

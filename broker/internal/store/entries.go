@@ -30,9 +30,13 @@ type entryRow struct {
 	V      uint   `cbor:"v"`
 	Change string `cbor:"change"`
 	Number uint64 `cbor:"n"`   // as a consent (NewConsent), given when it first came
-	Before int64  `cbor:"was"` // CredentialMeta.Revision of the slot's credential then, 0 for none
+	Before int64  `cbor:"was"` // CredentialMeta.Revision of the slot's credential then, 0 for none, neverAgain
 	Stored int64  `cbor:"rev"` // of the credential it became, 0 until then
 }
+
+// neverAgain in entryRow.Before is no revision. An empty slot always has 0, so without it an entry that came while the slot was
+// empty could still fill it after somebody deleted what came later.
+const neverAgain = -1
 
 // Entry is what is known of a sealed entry that may be used.
 type Entry struct {
@@ -64,9 +68,9 @@ func (t *Tx) putEntryRow(con, slot string, id EntryID, r entryRow) error {
 	return t.tx.Bucket(bucketEntries).Put(entryKey(con, slot, id), b)
 }
 
-// TakeEntry notes a sealed entry before anything is done with it, so that it can't come again as another one however this one
-// ends. The same change may come again, and is then the same act: it keeps its number, and is refused once the slot has got
-// another credential or a newer entry. A pool's store takes no entries.
+// TakeEntry notes a sealed entry when it comes, before anything is done with it, so that it can't come again as another one
+// however this one ends. The same change may come again, as it does with its grant, and is then the same act: it keeps its
+// number, and is refused once the slot has got another credential or a newer entry. A pool's store takes no entries.
 func (s *Store) TakeEntry(con, slot, change string, id EntryID) (Entry, error) {
 	if s.managed || con == "" || slot == "" || change == "" || strings.ContainsRune(con+slot, 0) {
 		return Entry{}, fmt.Errorf("%w: entry", ErrInvalid)
@@ -121,7 +125,8 @@ func (t *Tx) newerEntry(con, slot string, n uint64) (bool, error) {
 	return false, nil
 }
 
-// StoreEntry runs put, which stores the credential of a taken entry, unless the slot has got another one since it came.
+// StoreEntry runs put, which stores the credential of a taken entry, unless the slot has got another one, or a newer entry,
+// since it came.
 func (t *Tx) StoreEntry(con, slot string, id EntryID, put func() error) error {
 	r, ok, err := t.entryRow(con, slot, id)
 	if err != nil {
@@ -131,7 +136,11 @@ func (t *Tx) StoreEntry(con, slot string, id EntryID, put func() error) error {
 	if err != nil {
 		return err
 	}
-	if !ok || r.Stored != 0 || m.Revision != r.Before {
+	newer, err := t.newerEntry(con, slot, r.Number)
+	if err != nil {
+		return err
+	}
+	if !ok || r.Stored != 0 || m.Revision != r.Before || newer {
 		return ErrEntryUsed
 	}
 	if err := put(); err != nil {
@@ -142,6 +151,33 @@ func (t *Tx) StoreEntry(con, slot string, id EntryID, put func() error) error {
 	}
 	r.Stored = m.Revision
 	return t.putEntryRow(con, slot, id, r)
+}
+
+// endEntries ends the entries of a slot that aren't stored, when its credential is deleted.
+func (t *Tx) endEntries(con, slot string) error {
+	if t.s.managed {
+		return nil
+	}
+	p := con + "\x00" + slot + "\x00"
+	open := map[EntryID]entryRow{} // first, because writing moves the cursor
+	cur := t.tx.Bucket(bucketEntries).Cursor()
+	for k, _ := cur.Seek([]byte(p)); k != nil && strings.HasPrefix(string(k), p); k, _ = cur.Next() {
+		id := EntryID(k[len(p):])
+		r, _, err := t.entryRow(con, slot, id)
+		if err != nil {
+			return err
+		}
+		if r.Stored == 0 {
+			open[id] = r
+		}
+	}
+	for id, r := range open {
+		r.Before = neverAgain
+		if err := t.putEntryRow(con, slot, id, r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteEntries forgets the entries of a connection that is deleted: its id is never used again, so none of them opens.

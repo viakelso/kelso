@@ -1591,14 +1591,18 @@ For high-value credentials, use the local prompt or local OAuth.
 #### A sealed entry is for one change
 
 A seal binds a credential to its place, not to the moment it was entered. So the broker remembers a SHA-256 of each
-sealed entry it gets for a slot, before it does anything else with it. Sealing is random, so the digest says nothing about
-the credential, and the same one entered again is a new entry.
+sealed entry that opens, as soon as its proposal comes and not only with the grant. The entry gets its number then: that of
+the [consent](40-oauth-app-use.md#what-an-entry-cant-do) it is once its credential is stored. So a grant that comes after a
+withdrawal makes no new consent of it. Sealing is random, so the digest says nothing about the credential, and the same one
+entered again is a new entry.
 
 - **The same bytes under another change** are refused with `entry_used`, and the person enters the credential again. This
   holds also when the first change failed.
 - **The same change again,** after a lost answer or a restart, is the one act it was. If its credential is stored, the
-  answer is that, and nothing is stored a second time. If it isn't yet, the change goes on. It is refused too once the
-  slot doesn't hold the same credential as then, or a newer entry has come for it.
+  answer is that, and nothing is stored a second time, also when both run at once. If it isn't yet, the change goes on.
+- **The newer one wins.** An entry is refused too once the slot doesn't hold the same credential as when it came, or a
+  newer entry has come for it, whether that one was stored or not. Deleting the credential on the host ends the entries
+  that aren't stored yet. The person can always enter the credential again.
 - **The digests go with the connection** when the broker deletes it. A store restored from a backup doesn't know the
   newest ones.
 - An entry the gateway never delivered is new to the broker whenever it comes

@@ -1464,7 +1464,8 @@ func TestCredentialSealedForAnotherServer(t *testing.T) {
 	}
 }
 
-// An entry the broker got before: the person is told to paste again, and nothing about servers or versions.
+// An entry that came before or was overtaken: the person is told to look first, because another one may be in place, and nothing
+// about servers or versions.
 func TestCredentialEntryUsedBefore(t *testing.T) {
 	w := newWorld(t)
 	w.create("work", gen.ShortcutReadOnly, nil)
@@ -1474,7 +1475,7 @@ func TestCredentialEntryUsedBefore(t *testing.T) {
 			Sealed: base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))}})
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != grant.RefusalEntryUsed ||
-		!strings.Contains(ke.Detail, "Paste the credential again") || strings.Contains(ke.Detail, "CLI") {
+		!strings.Contains(ke.Detail, "enter the credential again if you still want this one") || strings.Contains(ke.Detail, "CLI") {
 		t.Errorf("%v", err)
 	}
 }

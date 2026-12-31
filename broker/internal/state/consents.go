@@ -133,14 +133,16 @@ func otherConsumer(reason string) *ChangeError {
 	return &ChangeError{Code: grant.RefusalRequestMismatch, Err: ErrOtherConsumer, Reason: reason}
 }
 
-// pasteConsent gives a commit the number of the workspace's consent that entering a token is, unless an app's request entered
-// it. A sealed entry has its number since it came. Another gets one here, before the account probe, so that a withdrawal
-// meanwhile holds.
+// pasteConsent gives a commit the consent that entering a token is, with its number: the workspace's, unless an app's request
+// entered it, and in a managed workspace that of its only consumer, the product. It is nobody's if the list doesn't say which
+// product that is. A sealed entry has its number since it came. Another gets one here, before the account probe, so that a
+// withdrawal meanwhile holds.
 func (s *State) pasteConsent(c *Commit) error {
 	whose, err := s.SignInConsumer(c.Source, c.PastedBy)
-	if err != nil || whose != store.Workspace {
-		return err
+	if err != nil || !whose.Known() || whose != store.Workspace && !s.st.TakesOrders() {
+		return nil
 	}
+	c.pastedAs = whose
 	if c.entry != nil {
 		c.pasted = c.number
 		return nil
@@ -175,12 +177,15 @@ func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appu
 	return appuse.Decide(cred, s.asks(list, signed), appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode), nil
 }
 
-// asks is who uses a connection, as SignInConsumer is who signs in to it.
+// asks is who uses a connection, as SignInConsumer is who signs in to it. In a managed workspace whose product the list doesn't
+// name, or while the list can't be read, that is nobody known, so that a withdrawal of any consumer holds.
 func (s *State) asks(list brokerlocal.HostList, signed string) appuse.Consumer {
 	if s.st.TakesOrders() {
-		if product := list.ProductManagedBy(s.st.ManagingApp()); product != "" {
-			return appuse.Consumer{Kind: appuse.Product, ID: product}
+		product := list.ProductManagedBy(s.st.ManagingApp())
+		if product == "" {
+			return appuse.Consumer{}
 		}
+		return appuse.Consumer{Kind: appuse.Product, ID: product}
 	}
 	switch signed {
 	case "":

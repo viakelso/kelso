@@ -67,7 +67,8 @@ type Commit struct {
 	Consent *store.Consent
 	// PastedBy is whose request entered the token, as the gateway signed it (grant.Action.Consumer).
 	PastedBy string
-	pasted   uint64         // the number of the workspace's consent (pasteConsent), 0 for none
+	pastedAs store.Consumer // whose consent the token is (pasteConsent), with its number
+	pasted   uint64         // 0 for none
 	entry    *store.EntryID // the sealed entry it came as over the tunnel
 	number   uint64         // store.Entry.Number
 }
@@ -432,7 +433,7 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			return err
 		}
 		if c.pasted != 0 {
-			if err := tx.NoteConsent(rec.ID, c.Slot, store.Workspace, c.pasted); err != nil {
+			if err := tx.NoteConsent(rec.ID, c.Slot, c.pastedAs, c.pasted); err != nil {
 				return err
 			}
 		}
@@ -609,6 +610,15 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 		c.Secret = secret
 		res, err := s.commit(ctx, c)
 		clear(secret)
+		if err != nil {
+			// The same change can run twice at once, when it is repeated before its answer came. If the other one has stored it,
+			// that is this one's answer too.
+			if e, eerr := s.st.TakeEntry(g.Con, slot, a.GetChangeId(), id); eerr == nil && e.Stored {
+				if res, err = s.storedBefore(ctx, g.Con, slot); err == nil {
+					return s.Result(g.Con, res), nil
+				}
+			}
+		}
 		if errors.Is(err, errDestination) {
 			// The connection moved while the change was held: to the person who typed the credential that is the same as
 			// a move before it arrived.

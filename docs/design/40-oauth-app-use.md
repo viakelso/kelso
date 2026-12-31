@@ -117,9 +117,12 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   credential. Only a new consent of the same consumer ends it.
 - **A newly pasted token is a new consent of the workspace,** if somebody pastes it who may manage the connection. So
   a connector that takes only pasted tokens recovers. It ends the withdrawal of the workspace's entry, not that of a
-  product. **The act counts, not the token:** the same one pasted again is a new consent too. No consent is a token
-  that an app's request entered, one that was being checked when the withdrawal came, or an [old
-  entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the gateway sends again. *Built.*
+  product that is a guest there. **In a managed workspace it is the consent of the product that manages it,** the only
+  consumer there, and ends that product's withdrawal as a new sign-in does. If the host's list doesn't say which
+  product that is when the token comes, it ends nobody's. **The act counts, not the token:** the same one pasted again
+  is a new consent too. No consent is a token that an app's request entered, one that was being checked when the
+  withdrawal came, or an [old entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the
+  gateway sends again. *Built.*
 - **A restore needs the withdrawal again.** The state lies in the broker's store, and an old copy of that file doesn't
   have it. So a withdrawal names the generation up to which it holds, and can be repeated: the restored store then
   refuses that consent and gives none of those generations again. Who remembers it outside the store and repeats it
@@ -127,9 +130,10 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
 - **A managed workspace has one entry,** for its product.
 - A slot with a credential of its own has a list of its own.
 
-**A pasted token** brings no consent for a product. The paste is the workspace's consent to **everything the token can
-do there,** so nothing is refused because its scopes aren't known. The decision takes it from the token itself, and only
-the workspace's withdrawal stands against it. For a [bound use](#permitted-use) it counts only with an own app, verified
+**A pasted token** brings no consent for a product that is a guest in the workspace. The paste is the workspace's
+consent, or in a managed one its product's, to **everything the token can do there,** so nothing is refused because its
+scopes aren't known. The decision takes it from the token itself, and only the withdrawal of whoever's consent it is
+stands against it. For a [bound use](#permitted-use) it counts only with an own app, verified
 or stated by an owner.
 
 A credential whose list is empty, such as one from before this field, allows nothing for a [bound use](#permitted-use).
@@ -647,7 +651,9 @@ For the first version:
    entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) carries a number of the broker, so that
    one the gateway held back is no consent after a withdrawal. Kept items from before name nobody and need a plan by
    then, because an unknown consumer is refused. The simplest: the renewal of an item that was already accepted goes
-   on.
+   on. Two more things are needed before that: a token that an app's request entered must not count as the workspace's
+   consent, which today only its record leaves out and not the decision; and old rows of sealed entries need an end
+   that lets none of them be used again, because a gateway can add rows without limit.
 4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.

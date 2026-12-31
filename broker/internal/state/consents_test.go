@@ -165,10 +165,11 @@ func TestWhoPastedDecides(t *testing.T) {
 		consentEnv(t, e, false)
 		e.paste(tokenA)
 		withdrawAll(t, e.store, store.Workspace)
+		withdrawAll(t, e.store, plannerProduct) // a guest here, so no paste ends this
 		if _, err := e.putSigned(conA, tokenB, signed); err != nil {
 			t.Fatal(err)
 		}
-		e.mayUse(e.store, "pasted by "+signed, map[string]bool{grant.ConsumerKelso: ends})
+		e.mayUse(e.store, "pasted by "+signed, map[string]bool{grant.ConsumerKelso: ends, "app_1": false})
 	}
 }
 
@@ -207,17 +208,55 @@ func TestMayUseStandalone(t *testing.T) {
 	e.mayUse(e.store, "a product's, without a list", map[string]bool{grant.ConsumerKelso: false})
 }
 
-// In a managed workspace everybody is its product, whatever the gateway signs.
+// In a managed workspace everybody is its product, whatever the gateway signs. If the list doesn't say which that is, nobody is
+// known, and a withdrawal goes on counting.
 func TestMayUseInAManagedWorkspace(t *testing.T) {
 	e, st := newPoolEnv(t, "app_manager")
 	consentEnv(t, e, true)
-	if _, err := e.st.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", ManagingApp: "app_manager"}}}); err != nil {
-		t.Fatal(err)
+	named := brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", ManagingApp: "app_manager"}}}
+	list := func(l brokerlocal.HostList) {
+		t.Helper()
+		if _, err := e.st.SetHostList(l); err != nil {
+			t.Fatal(err)
+		}
 	}
+	list(named)
 	e.signedIn(st, nil, nil, plannerProduct)
 	e.mayUse(st, "its product's", everybody)
+	nobody := map[string]bool{"": false, grant.ConsumerKelso: false, grant.ConsumerPrograms: false, "app_1": false}
 	withdrawAll(t, st, plannerProduct)
-	e.mayUse(st, "withdrawn", map[string]bool{"": false, grant.ConsumerKelso: false, "app_1": false})
+	e.mayUse(st, "withdrawn", nobody)
+
+	// A paste is the consent of the product, the only consumer there is.
+	e.paste(tokenA)
+	e.mayUse(st, "a token pasted since", everybody)
+	withdrawAll(t, st, plannerProduct)
+	for when, change := range map[string]func(){
+		"the list doesn't name the product": func() { list(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner"}}}) },
+		"the list can't be read": func() {
+			if err := st.Update(func(tx *store.Tx) error { return tx.PutMeta("host_list", []byte{0xa1, 0x61, 0x76, 0x02}) }); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		change()
+		e.mayUse(st, "withdrawn, "+when, nobody)
+		e.paste(tokenB)
+		e.mayUse(st, "pasted when "+when, nobody)
+		if err := st.Update(func(tx *store.Tx) error { return tx.PutMeta("host_list", nil) }); err != nil {
+			t.Fatal(err)
+		}
+		list(named)
+		e.mayUse(st, "pasted when "+when+", which it does again", nobody)
+	}
+}
+
+// A pool serves other people's workspaces, whether its list says hosted or not.
+func TestAPoolIsHosted(t *testing.T) {
+	e, st := newPoolEnv(t, "")
+	consentEnv(t, e, false)
+	e.signedIn(st, nil, nil, plannerProduct)
+	e.mayUse(st, "a product's", map[string]bool{"app_1": true, "app_unlisted": false, grant.ConsumerPrograms: false})
 }
 
 // Whose sign-in may replace a credential of which no consent says for whom it is: the workspace's alone, or a product would take
