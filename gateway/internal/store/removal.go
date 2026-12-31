@@ -84,6 +84,12 @@ func (s *Store) RemoveWorkspaceRows(ctx context.Context, wsp ids.WorkspaceID, ge
 	return s.removal(ctx, wsp, `SELECT kelso_remove_rows($1, $2, $3, $4)`, gen, table, limit)
 }
 
+// RemoveLogContent takes the contents, with their salts, from the entries of a sealed workspace's log with these numbers (at
+// most RemovalBatch) and returns how many it took. Whoever calls it has recorded the numbers before.
+func (s *Store) RemoveLogContent(ctx context.Context, wsp ids.WorkspaceID, gen int64, seqs []int64) (int64, error) {
+	return s.removal(ctx, wsp, `SELECT kelso_remove_log_content($1, $2, $3)`, gen, seqs)
+}
+
 // removal calls one of the functions in a transaction of its own and returns its count, if it has one.
 func (s *Store) removal(ctx context.Context, wsp ids.WorkspaceID, call string, args ...any) (n int64, err error) {
 	if t, ok := ctx.Value(joinKey{}).(*openTx); ok && t != nil {

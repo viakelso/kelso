@@ -246,15 +246,19 @@ func (q *Queries) DeleteDeviceAuthorizations(ctx context.Context, workspaceID st
 	return err
 }
 
-const familyRenewed = `-- name: FamilyRenewed :exec
+const familyRenewed = `-- name: FamilyRenewed :one
 UPDATE token_families SET renewed_at = clock_timestamp()
 WHERE workspace_id = $1 AND id = $2
+RETURNING not_after
 `
 
-// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
-func (q *Queries) FamilyRenewed(ctx context.Context, workspaceID string, iD string) error {
-	_, err := q.db.Exec(ctx, familyRenewed, workspaceID, iD)
-	return err
+// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+// was chosen for the family, as it is under the lock.
+func (q *Queries) FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, familyRenewed, workspaceID, iD)
+	var not_after *time.Time
+	err := row.Scan(&not_after)
+	return not_after, err
 }
 
 const getAgent = `-- name: GetAgent :one
@@ -423,7 +427,7 @@ const getLivingAccess = `-- name: GetLivingAccess :one
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
-       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
        extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -447,6 +451,7 @@ type GetLivingAccessRow struct {
 	IdleLifted  bool
 	EndsAt      int64
 	FixedEnd    int64
+	ChosenEnd   int64
 	IdleS       int64
 	ToldEnd     int64
 	GivenAt     int64
@@ -470,6 +475,7 @@ func (q *Queries) GetLivingAccess(ctx context.Context, arg GetLivingAccessParams
 		&i.IdleLifted,
 		&i.EndsAt,
 		&i.FixedEnd,
+		&i.ChosenEnd,
 		&i.IdleS,
 		&i.ToldEnd,
 		&i.GivenAt,
@@ -1122,6 +1128,23 @@ func (q *Queries) InsertWorkSession(ctx context.Context, arg InsertWorkSessionPa
 	return i, err
 }
 
+const liftChosenEnd = `-- name: LiftChosenEnd :execrows
+UPDATE token_families f SET not_after = NULL
+FROM token_families a
+WHERE a.workspace_id = $1 AND a.id = ANY($2::text[]) AND f.workspace_id = a.workspace_id AND f.counts_for = a.id
+  AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL
+`
+
+// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
+// was lent for less keeps its own.
+func (q *Queries) LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error) {
+	result, err := q.db.Exec(ctx, liftChosenEnd, workspaceID, ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const liftIdleLimit = `-- name: LiftIdleLimit :exec
 UPDATE token_families SET idle_lifted = $1
 WHERE workspace_id = $2 AND counts_for = ANY($3::text[]) AND revoked_at IS NULL
@@ -1475,7 +1498,7 @@ const listLivingAccesses = `-- name: ListLivingAccesses :many
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
-       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
        extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -1492,6 +1515,7 @@ type ListLivingAccessesRow struct {
 	IdleLifted  bool
 	EndsAt      int64
 	FixedEnd    int64
+	ChosenEnd   int64
 	IdleS       int64
 	ToldEnd     int64
 	GivenAt     int64
@@ -1516,6 +1540,7 @@ func (q *Queries) ListLivingAccesses(ctx context.Context, workspaceID string, ro
 			&i.IdleLifted,
 			&i.EndsAt,
 			&i.FixedEnd,
+			&i.ChosenEnd,
 			&i.IdleS,
 			&i.ToldEnd,
 			&i.GivenAt,
@@ -1736,6 +1761,35 @@ func (q *Queries) ListTokenFamilyTree(ctx context.Context, workspaceID string, a
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnusedRefreshTokens = `-- name: ListUnusedRefreshTokens :many
+SELECT r.id FROM refresh_tokens r
+JOIN token_families f ON f.workspace_id = r.workspace_id AND f.id = r.family_id
+JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+WHERE r.workspace_id = $1 AND r.used_at IS NULL AND f.revoked_at IS NULL AND a.revoked_at IS NULL
+  AND a.root_principal_id = $2 AND a.principal_id = $3::text
+`
+
+// The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
+func (q *Queries) ListUnusedRefreshTokens(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnusedRefreshTokens, workspaceID, rootPrincipalID, holder)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

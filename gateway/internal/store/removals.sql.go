@@ -51,6 +51,17 @@ func (q *Queries) FenceLogAfter(ctx context.Context, workspaceID string) (FenceL
 	return i, err
 }
 
+const fenceSealedAt = `-- name: FenceSealedAt :one
+SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = $1 AND generation = $2 AND state = 'sealed')
+`
+
+func (q *Queries) FenceSealedAt(ctx context.Context, workspaceID string, generation int64) (bool, error) {
+	row := q.db.QueryRow(ctx, fenceSealedAt, workspaceID, generation)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const removalRevokeFamilies = `-- name: RemovalRevokeFamilies :execrows
 UPDATE token_families SET revoked_at = $1::timestamptz, revoked_reason = 'workspace_deleted'
 WHERE workspace_id = $2 AND revoked_at IS NULL

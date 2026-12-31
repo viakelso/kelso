@@ -141,6 +141,22 @@ SELECT * FROM audit_entries
 WHERE workspace_id = @workspace_id AND kind = 'approval' AND entry ->> 'approval' = @approval::text AND seq IS NOT NULL
 ORDER BY seq;
 
+-- name: ListAuditContentSeqs :many
+-- The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
+SELECT seq::bigint FROM audit_entries
+WHERE workspace_id = @workspace_id AND seq IS NOT NULL AND content IS NOT NULL
+  AND CASE WHEN @connection::text <> '' THEN entry ->> 'connection' = @connection::text ELSE seq = ANY(@seqs::bigint[]) END
+ORDER BY seq
+LIMIT @max_rows;
+
+-- name: ListAuditEntriesAbout :many
+-- The home workspace's sequenced admin entries of one event about another workspace.
+SELECT * FROM audit_entries
+WHERE workspace_id = @workspace_id AND kind = 'admin' AND entry ->> 'event' = @event::text AND entry ->> 'workspace' = @about::text
+  AND seq IS NOT NULL AND seq > @after_seq
+ORDER BY seq
+LIMIT @max_rows;
+
 -- name: ListPasskeyAuditEntries :many
 -- The sequenced passkey.registered entries of one credential (credential_id as in the entry, base64url).
 SELECT * FROM audit_entries

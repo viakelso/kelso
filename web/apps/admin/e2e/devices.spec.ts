@@ -187,6 +187,28 @@ test("a login that is shown once doesn't wait for its end to be known", async ({
   await expect(issued).toContainText("unless it is used before");
 });
 
+test("a chosen end is taken off an agent's login with a confirmation that names the agent", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("One day");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByTestId("agent-end").getByRole("radio", { name: /At a time I choose/ }).check();
+  await page.getByLabel("Login ends after").selectOption("24h");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  await go(page, "/devices");
+  const ends = page.getByTestId("signed-in").filter({ hasText: "One day" }).getByTestId("access-end");
+  await ends.getByRole("button", { name: "Take the end off: One day" }).click();
+  await confirmStepUp(page, "Take the chosen end off a login");
+  await expect(ends).toContainText("unless it is used before");
+  await expect(ends.getByRole("button", { name: "Take the end off: One day" })).toHaveCount(0);
+  const { stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("One day");
+  // No other access has an end that its person chose.
+  await expect(page.getByRole("button", { name: /^Take the end off/ })).toHaveCount(0);
+  await axe(page, "devices without a chosen end");
+});
+
 test("keeping an access until its person ends it takes a confirmation, and letting it end again doesn't", async ({ signedIn: page, mockLog }) => {
   await go(page, "/devices");
   const laptop = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]");

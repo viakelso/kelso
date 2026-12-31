@@ -131,12 +131,18 @@ func (l *memLog) checkpoint() string {
 // verify runs a full verification of the log as it is.
 func (l *memLog) verify(trusted ...string) tlog.Report {
 	l.t.Helper()
+	return l.verifyWith(func(*tlog.VerifierOptions) {}, trusted...)
+}
+
+func (l *memLog) verifyWith(set func(*tlog.VerifierOptions), trusted ...string) tlog.Report {
+	l.t.Helper()
 	var buf bytes.Buffer
 	l.export(&buf, 1)
 	opts := tlog.VerifierOptions{Origin: origin, Keys: l.keys(), Workspace: "wsp_testwspace0000000000000", Complete: true}
 	for _, t := range trusted {
 		opts.Trusted = append(opts.Trusted, tlog.TrustedCheckpoint{SignedNote: t})
 	}
+	set(&opts)
 	rep, err := tlog.VerifyExport(&buf, opts)
 	if err != nil {
 		l.t.Fatal(err)

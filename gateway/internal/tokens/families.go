@@ -166,10 +166,23 @@ func minPtr(a *time.Time, parent *lineage) *time.Time {
 
 // refreshIDs are the ids of the refresh tokens a grant issues. Each has its locator before the grant commits.
 type refreshIDs struct {
-	located []string
+	located []located
 	next    int
+	stale   []string   // whose locator would end before the token
 	expires *time.Time // of the locator of the token that has no id yet, nil for none
 	spent   string     // the token that the grant used up
+}
+
+// located is an id whose locator lives until ends, nil for ever.
+type located struct {
+	id   string
+	ends *time.Time
+}
+
+// outlives reports whether the locator is there for as long as a token that ends at expires. The end of a bearer token moves on with
+// each round, by less than a locator is kept past its own.
+func (l located) outlives(expires *time.Time) bool {
+	return l.ends == nil || expires != nil && !expires.After(l.ends.Add(time.Hour))
 }
 
 // spentLocatorTTL is how long a used refresh token is found: its use ends what was stolen.
@@ -188,16 +201,28 @@ func (s *Service) locatorEnd(bound bool, ceiling *time.Time) *time.Time {
 	return &end
 }
 
-// errNoRefreshID ends a round of withRefreshIDs: the grant is allowed, and needs one more id.
-var errNoRefreshID = errors.New("tokens: a refresh token needs its locator first")
+var (
+	// errNoRefreshID ends a round of withRefreshIDs: the grant is allowed, and needs one more id.
+	errNoRefreshID = errors.New("tokens: a refresh token needs its locator first")
+	// errEndMoved ends a round too: the end of the family was changed after the round had read it.
+	errEndMoved = errors.New("tokens: the end of the access was changed meanwhile")
+)
 
+// take gives the next id. A token that lives longer than the round before said, because its access lost its end meanwhile, needs
+// another: once the locator is gone, nothing finds the token.
 func (r *refreshIDs) take(expires *time.Time) (string, error) {
+	if r.next < len(r.located) && !r.located[r.next].outlives(expires) {
+		for _, l := range r.located[r.next:] {
+			r.stale = append(r.stale, l.id)
+		}
+		r.located = r.located[:r.next]
+	}
 	if r.next == len(r.located) {
 		r.expires = expires
 		return "", errNoRefreshID
 	}
 	r.next++
-	return r.located[r.next-1], nil
+	return r.located[r.next-1].id, nil
 }
 
 // withRefreshIDs runs a grant in a transaction. A locator is on the identity side, whose connections are never waited for
@@ -228,6 +253,9 @@ func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before
 		r.next = 0
 		before()
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
+		if errors.Is(err, errEndMoved) {
+			continue
+		}
 		if !errors.Is(err, errNoRefreshID) {
 			s.settleLocators(ctx, wsp, r, err == nil)
 			return err
@@ -238,7 +266,7 @@ func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before
 				return kelso.Wrap(problem.Internal, err, "")
 			}
 		}
-		r.located = append(r.located, id)
+		r.located = append(r.located, located{id: id, ends: r.expires})
 	}
 }
 
@@ -253,8 +281,12 @@ func (s *Service) settleLocators(ctx context.Context, wsp ids.WorkspaceID, r *re
 	if granted {
 		unused = r.located[r.next:]
 	}
+	drop := r.stale
+	for _, l := range unused {
+		drop = append(drop, l.id)
+	}
 	var err error
-	for _, id := range unused {
+	for _, id := range drop {
 		err = errors.Join(err, s.locators.DropLocator(ctx, store.LocatorRefreshToken, id, wsp))
 	}
 	if granted && r.spent != "" {
@@ -672,11 +704,6 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if err := s.spendOAuth(pr); err != nil {
 			return err
 		}
-		// Only in the round that can commit: an entry of the round before it would be left over, and settling that one
-		// after a failure would drop the entry of the refresh that won.
-		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 && len(fresh.located) > 0 {
-			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
-		}
 		scopes := asked
 		if err := withinCeiling(st, scopes); err != nil {
 			return err
@@ -714,8 +741,11 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if refused != nil { // the transaction rolls back: the refresh token stays unused, for when the access is back
 			return asOAuth(refused)
 		}
-		if err := q.FamilyRenewed(ctx, string(wsp), leaf.ID); err != nil {
+		// It locks the family. Whoever changes its end holds that lock or waits for it, and then sees the new token.
+		if end, err := q.FamilyRenewed(ctx, string(wsp), leaf.ID); err != nil {
 			return oauthInternal(err)
+		} else if (end == nil) != (leaf.NotAfter == nil) || end != nil && !end.Equal(*leaf.NotAfter) {
+			return errEndMoved
 		}
 		if err := s.renewSession(ctx, q, l, stored, s.accessTTL(core.Level(leaf.Level))); err != nil {
 			return asOAuth(err)
@@ -726,6 +756,11 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		}
 		if err := s.touch(ctx, q, wsp, leaf.PrincipalID, req.ClientAddr); err != nil {
 			return err
+		}
+		// Only in the round that can commit: an entry of the round before it would be left over, and settling that one
+		// after a failure would drop the entry of the refresh that won.
+		if leaf.DpopJkt != nil && s.cfg.RefreshGrace > 0 {
+			rotate = s.grace.begin(wsp, id, now, s.cfg.RefreshGrace)
 		}
 		fresh.spent = id
 		m = minted{

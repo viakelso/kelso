@@ -22,6 +22,7 @@ type locators struct {
 	mu   sync.Mutex
 	rows map[string]ids.WorkspaceID
 	fail bool
+	kept []string // the calls of KeepLocator
 }
 
 func (l *locators) AddLocator(_ context.Context, kind store.LocatorKind, id string, wsp ids.WorkspaceID, exp *time.Time) error {
@@ -39,6 +40,17 @@ func (l *locators) AddLocator(_ context.Context, kind store.LocatorKind, id stri
 }
 
 func (l *locators) ExpireLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID, time.Time) error {
+	return nil
+}
+
+func (l *locators) KeepLocator(_ context.Context, _ store.LocatorKind, id string, _ ids.WorkspaceID) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fail {
+		l.fail = false
+		return errors.New("the identity side is away")
+	}
+	l.kept = append(l.kept, id)
 	return nil
 }
 

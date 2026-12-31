@@ -22,6 +22,11 @@ const en = {
   keptApp: "You keep this app until you end it. That stays so when you allow this.",
   onDevices: "The Devices page shows when it ends.",
   stepUp: "Keep an access until you end it",
+  removeEnd: "Take this end off",
+  removeEndLabel: (name: string) => `Take the end off: ${name}`,
+  removeEndTitle: "Take the chosen end off a login",
+  removeEndEffect: "The end you chose",
+  removeEndValue: "goes away. Lack of use still ends it, unless you keep it until you end it, and so does a maximum of whoever runs this gateway",
   soonTitle: "These will stop working for you soon",
   soonBody: "Keep them, or connect them again later.",
   moreDevices: (n: number) => (n === 1 ? "1 more device or agent" : `${n} more devices and agents`),
@@ -55,6 +60,6 @@ export function soonFirst<T extends { access?: AccessEnd | undefined }>(items: T
 }
 
 /** accessChoices are what the page offers for an access: only what would change its end. */
-export function accessChoices(a: AccessEnd): { keep: boolean; untilEnded: boolean; whileUsed: boolean } {
-  return { keep: a.soon && a.unless_used, untilEnded: a.unless_used && !a.until_ended, whileUsed: a.until_ended };
+export function accessChoices(a: AccessEnd): { keep: boolean; untilEnded: boolean; whileUsed: boolean; removeEnd: boolean } {
+  return { keep: a.soon && a.unless_used, untilEnded: a.unless_used && !a.until_ended, whileUsed: a.until_ended, removeEnd: a.chosen === true };
 }

@@ -3,6 +3,7 @@ package tokens
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -15,31 +16,73 @@ import (
 )
 
 // KeepAccess implements core.DeviceAdmin. Only the person may: an agent or an app that could keep itself would never end.
-// The HTTP layer has verified the step-up of core.KeepUntilEnded.
+// The HTTP layer has verified the step-up of core.KeepUntilEnded and core.KeepWithoutChosenEnd.
 func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder string, how core.Keep) (core.AccessEnd, error) {
 	user, err := accountUser(p)
 	if err != nil {
 		return core.AccessEnd{}, err
 	}
+	if how == core.KeepWithoutChosenEnd && ids.Check(ids.PrefixAgent, holder) != nil {
+		return core.AccessEnd{}, errNotFound("access")
+	}
 	var end core.AccessEnd
-	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		found, err := s.keepAll(ctx, q, p, user, holder, how)
-		if err == nil && !found {
-			return errNotFound("access")
-		}
-		if err != nil {
+	kept := map[string]bool{} // the refresh tokens whose locators have no end any more
+	for range keepRounds {
+		err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+			found, err := s.keepAll(ctx, q, p, user, holder, how, kept)
+			if err == nil && !found {
+				return errNotFound("access")
+			}
+			if err != nil {
+				return err
+			}
+			ends, err := accessEnds(ctx, q, p.Workspace, user)
+			end = ends[holder]
 			return err
+		})
+		var behind *locatorsBehind
+		if !errors.As(err, &behind) {
+			return end, asKelso(err)
 		}
-		ends, err := accessEnds(ctx, q, p.Workspace, user)
-		end = ends[holder]
-		return err
-	})
-	return end, asKelso(err)
+		for _, id := range behind.tokens {
+			if err := s.locators.KeepLocator(ctx, store.LocatorRefreshToken, id, p.Workspace); err != nil {
+				return core.AccessEnd{}, asKelso(err)
+			}
+			kept[id] = true
+		}
+	}
+	return core.AccessEnd{}, kelso.New(problem.Conflict, "the agent renews its login at this moment; try again")
+}
+
+// keepRounds is how often KeepAccess begins again, because the holder renewed a login meanwhile, before it gives up.
+const keepRounds = 5
+
+// locatorsBehind takes a longer end back: a refresh token's locator ends with the token (locatorEnd), and those of tokens would go
+// first. Locators are on the identity side, which no transaction here waits for, so they are kept between two rounds.
+type locatorsBehind struct{ tokens []string }
+
+func (*locatorsBehind) Error() string { return "tokens: locators have to be kept first" }
+
+// locatorsKept fails with locatorsBehind unless kept has every refresh token that holder goes on with. The caller has changed the end
+// and so locked the families: a renewal at the same time is either among them, or reads the new end (FamilyRenewed).
+func (s *Service) locatorsKept(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user, holder string, kept map[string]bool) error {
+	if s.locators == nil {
+		return nil
+	}
+	tokens, err := q.ListUnusedRefreshTokens(ctx, string(wsp), &user, holder)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if tokens = slices.DeleteFunc(tokens, func(id string) bool { return kept[id] }); len(tokens) > 0 {
+		return &locatorsBehind{tokens}
+	}
+	return nil
 }
 
 // keepAll keeps every living access that user gave to holder, since the lists show one end for each holder. It reports whether
-// there is one.
-func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principal, user, holder string, how core.Keep) (bool, error) {
+// there is one. kept are the refresh tokens whose locators were kept, for core.KeepWithoutChosenEnd.
+func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principal, user, holder string, how core.Keep,
+	kept map[string]bool) (bool, error) {
 	accesses, err := q.LockLivingAccesses(ctx, string(p.Workspace), &user, holder)
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")
@@ -52,7 +95,26 @@ func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principa
 	if len(accesses) == 0 {
 		return false, nil
 	}
-	if how != core.KeepNow {
+	switch how {
+	case core.KeepWithoutChosenEnd:
+		until, err := keptAlready(ctx, q, p.Workspace, user, holder) // as a new login without an end takes it over
+		if err != nil {
+			return false, err
+		}
+		if n, err := q.LiftChosenEnd(ctx, string(p.Workspace), accesses); err != nil {
+			return false, kelso.Wrap(problem.Internal, err, "")
+		} else if n == 0 {
+			return false, nil
+		}
+		if err := s.locatorsKept(ctx, q, p.Workspace, user, holder, kept); err != nil {
+			return false, err
+		}
+		if until {
+			if err := q.LiftIdleLimit(ctx, true, string(p.Workspace), accesses); err != nil {
+				return false, kelso.Wrap(problem.Internal, err, "")
+			}
+		}
+	case core.KeepUntilEnded, core.KeepByDefault:
 		if err := q.LiftIdleLimit(ctx, how == core.KeepUntilEnded, string(p.Workspace), accesses); err != nil {
 			return false, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -69,7 +131,8 @@ func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principa
 }
 
 // keepAsked says in the audit log what the person asked for: until_ended alone is false for a prolonging and for a restriction.
-var keepAsked = map[core.Keep]string{core.KeepNow: "once", core.KeepUntilEnded: "until_ended", core.KeepByDefault: "while_used"}
+var keepAsked = map[core.Keep]string{core.KeepNow: "once", core.KeepUntilEnded: "until_ended", core.KeepByDefault: "while_used",
+	core.KeepWithoutChosenEnd: "without_chosen_end"}
 
 // keptAlready reports whether user keeps a living access of holder until they end it. A new one takes that over: the lists show
 // one end for each holder, and the holder goes on with the new one.
@@ -147,9 +210,12 @@ func (s *Service) OwnAccess(ctx context.Context, p core.Principal) (*core.Access
 	return out, asKelso(err)
 }
 
-// sameEnd, in seconds, is how far an end may move and still be the one a person was told of. After a pause that no round has counted
-// yet, which takes about an hour, an end moves with the clock, and each look would else find a new one.
-const sameEnd = 2 * 3600
+// alreadyTold reports whether an end is the one that its person was told of, both in seconds since 1970. After a pause that no round
+// has counted yet, which takes about an hour, an end gets later with the clock, and each look would else find a new one. Nothing like
+// that makes an end earlier, so an earlier one is news; the minute is for rounding.
+func alreadyTold(end, told int64) bool {
+	return told != 0 && end >= told-60 && end <= told+2*3600
+}
 
 // NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
 func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID) ([]core.NearEnd, error) {
@@ -169,7 +235,7 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 		}
 		for holder, a := range living {
 			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: names[holder], End: a.end},
-				Family: core.FamilyID(a.row.ID), Told: a.row.ToldEnd != 0 && max(a.row.EndsAt-a.row.ToldEnd, a.row.ToldEnd-a.row.EndsAt) <= sameEnd})
+				Family: core.FamilyID(a.row.ID), Told: alreadyTold(a.row.EndsAt, a.row.ToldEnd)})
 		}
 		return nil
 	})
@@ -311,7 +377,7 @@ func livingAccesses(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, 
 // accessEnd says when one access ends, and whether that is near: a week before, or the last quarter of a time that is shorter
 // than four weeks. A chosen end of less than a day is never near.
 func accessEnd(a store.ListLivingAccessesRow) core.AccessEnd {
-	end := core.AccessEnd{Kept: a.IdleLifted}
+	end := core.AccessEnd{Kept: a.IdleLifted, Chosen: a.ChosenEnd != 0 && ids.Check(ids.PrefixAgent, a.PrincipalID) == nil}
 	if a.EndsAt == 0 {
 		return end
 	}

@@ -32,7 +32,7 @@ func TestAnEndIsToldOnceUntilAUseMovesIt(t *testing.T) {
 	near(1, true)
 	e.usedBefore(agent.Family, 25*day-3*time.Hour, daySec)
 	near(1, false)
-	e.usedBefore(agent.Family, 25*day+3*time.Hour, daySec) // an earlier one is news too
+	e.usedBefore(agent.Family, 25*day+5*time.Minute, daySec) // an earlier one is news, however little: they were told a time that is too late
 	near(1, false)
 	e.usedBefore(agent.Family, 25*day, daySec)
 	storetest.PassTime(t, e.db, 2*24*time.Hour)

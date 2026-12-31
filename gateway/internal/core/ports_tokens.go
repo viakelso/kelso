@@ -442,6 +442,8 @@ const (
 	KeepUntilEnded
 	// KeepByDefault lets the default limit hold again, from now on.
 	KeepByDefault
+	// KeepWithoutChosenEnd takes the end off that the person chose for an agent's login. The other limits hold.
+	KeepWithoutChosenEnd
 )
 
 // AccessEnd is when an access ends if nothing more happens.
@@ -450,6 +452,7 @@ type AccessEnd struct {
 	UnlessUsed bool       // each use moves At
 	Soon       bool       // near enough to tell its person
 	Kept       bool       // KeepUntilEnded
+	Chosen     bool       // the person chose an end for this login of an agent, and may take it off
 }
 
 // SignedInDevice is a device or an agent with what its live families allow.
