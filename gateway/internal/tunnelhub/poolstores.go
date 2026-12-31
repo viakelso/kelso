@@ -315,7 +315,7 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 	case !names(*st, l.p.brk, ref):
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
 	case st.State != brokerpools.StoreActive: // it came back, from a backup
-		if err := l.h.cfg.Pools.CameBack(ctx, core.WorkspaceID(st.WorkspaceID), l.h.cfg.Clock.Now()); err != nil {
+		if still, err := l.cameBack(ctx, ref); err != nil || !still {
 			return nil, err
 		}
 		st.State = brokerpools.StoreRemoving
@@ -325,6 +325,16 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 		return st, nil
 	}
 	return nil, nil //nolint:nilnil // answered
+}
+
+// cameBack notes that the pool has the store that ref names, which was ordered removed. It returns false if that is another by now.
+func (l *poolLink) cameBack(ctx context.Context, ref *brokerv1.StoreRef) (bool, error) {
+	return l.h.cfg.Pools.CameBack(ctx, core.WorkspaceID(ref.GetWorkspace()), l.h.cfg.Clock.Now(), l.meant(ref))
+}
+
+// meant tells the store that ref names from another of its workspace.
+func (l *poolLink) meant(ref *brokerv1.StoreRef) func(brokerpools.Store) bool {
+	return func(st brokerpools.Store) bool { return names(st, l.p.brk, ref) }
 }
 
 // judge returns why an offer for the workspace's store is refused, or 0. The first offer is kept, and the same one again is
@@ -371,7 +381,13 @@ func (l *poolLink) offered(ctx context.Context, o *brokerv1.StoreOffer) error {
 	}
 	if code != 0 {
 		l.refuse(ref, code)
-		return nil
+		if st.State != brokerpools.StoreRemoving || st.MissingAt == nil {
+			return nil
+		}
+		if still, err := l.cameBack(ctx, ref); err != nil || !still { // it said before that it doesn't have it
+			return err
+		}
+		return l.askAgain(ctx, ref.GetWorkspace())
 	}
 	// Whatever can fail for the workspace comes before its store is bound for good.
 	bundle, _, ca, err := h.trust.bundle(ctx, wsp)
@@ -574,9 +590,7 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 // removed takes the pool's word that nothing is left of a store. It counts also when the gateway ordered nothing: a gateway from a
 // backup has forgotten its order.
 func (l *poolLink) removed(ctx context.Context, ref *brokerv1.StoreRef) error {
-	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), func(st brokerpools.Store) bool {
-		return names(st, l.p.brk, ref)
-	})
+	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
 	if err != nil {
 		return err
 	}
@@ -621,7 +635,12 @@ func (l *poolLink) refused(ctx context.Context, ref *brokerv1.StoreRef, code bro
 	}
 	l.note("the pool refuses", wsp, "code", code.String())
 	if code == brokerv1.StoreRefusal_CODE_NOT_HERE {
-		return l.h.cfg.Pools.Missing(ctx, core.WorkspaceID(wsp), l.h.cfg.Clock.Now())
+		return l.h.cfg.Pools.Missing(ctx, core.WorkspaceID(wsp), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
+	}
+	if st.State == brokerpools.StoreRemoving && st.MissingAt != nil { // any other answer takes that one back
+		if _, err := l.cameBack(ctx, ref); err != nil {
+			return err
+		}
 	}
 	if code == brokerv1.StoreRefusal_CODE_UNAVAILABLE || code == brokerv1.StoreRefusal_CODE_POOL_FULL {
 		l.later(wsp, 0, func(ctx context.Context) error { return l.askAgain(ctx, wsp) })

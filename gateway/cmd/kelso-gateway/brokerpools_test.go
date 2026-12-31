@@ -95,7 +95,9 @@ func TestBrokerPoolCommands(t *testing.T) {
 	fix.Exec(`INSERT INTO `+db.IdentitySchema+`.pool_stores (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
 		VALUES ($1, $2, 'app_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'removing', 'enr_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'brk_aaaaaaaaaaaaaaaaaaaaaaaaaa', '\x00', now(), now())`, wsp, id)
 	refused("hasn't said", "settle", "--workspace", wsp, "--yes")
-	fix.Exec(`UPDATE `+db.IdentitySchema+`.pool_stores SET missing_at = now() WHERE workspace_id = $1`, wsp)
+	fix.Exec(`UPDATE `+db.IdentitySchema+`.pool_stores SET missing_at = now(), missing_epoch = 1 WHERE workspace_id = $1`, wsp)
+	refused("hasn't said", "settle", "--workspace", wsp, "--yes") // that was at another connection of the pool
+	fix.Exec(`UPDATE `+db.IdentitySchema+`.broker_pools SET epoch = 1 WHERE id = $1`, id)
 	if out := cli(t, "admin", "broker-pools", "stores"); !strings.Contains(out, wsp) || !strings.Contains(out, "doesn't have it") {
 		t.Fatalf("stores: want the one that its pool doesn't have\n%s", out)
 	}

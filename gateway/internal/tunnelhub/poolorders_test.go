@@ -97,6 +97,11 @@ func (p *poolWorld) inUse(managed bool) (pool *fakeBroker, c *poolClient, worksp
 
 func (p *poolWorld) connection(wsp core.WorkspaceID, brk core.BrokerID, id string) {
 	p.t.Helper()
+	p.connectionAs(wsp, brk, id, "active")
+}
+
+func (p *poolWorld) connectionAs(wsp core.WorkspaceID, brk core.BrokerID, id, status string) {
+	p.t.Helper()
 	p.qIn(wsp, func(q *store.Queries) error {
 		b, err := q.BrokerGet(p.ctx, string(wsp), string(brk))
 		if err != nil || len(b) != 1 {
@@ -104,7 +109,7 @@ func (p *poolWorld) connection(wsp core.WorkspaceID, brk core.BrokerID, id strin
 		}
 		_, err = q.ConnectionInsert(p.ctx, store.ConnectionInsertParams{WorkspaceID: string(wsp), ID: id, Label: id[:8], Connector: "github",
 			BrokerGroupID: &b[0].GroupID, BrokerID: &b[0].ID,
-			ConnectorMajor: 1, Scope: "shared", Config: json.RawMessage(`{}`), Status: "active", Health: "ok", Origin: "tunnel", Now: time.Now()})
+			ConnectorMajor: 1, Scope: "shared", Config: json.RawMessage(`{}`), Status: status, Health: "ok", Origin: "tunnel", Now: time.Now()})
 		return err
 	})
 }
@@ -790,6 +795,14 @@ func TestTheEndOfAStore(t *testing.T) {
 	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
+	const conC = "con_cccccccccccccccccccccccccc"
+	p.connectionAs(wsp, brk, conC, "pending")
+	p.qIn(wsp, func(q *store.Queries) error {
+		if _, err := q.ConnectionEnd(p.ctx, time.Now(), string(wsp), conA); err != nil { // this ends nothing at the service
+			return err
+		}
+		return q.ConnectionAbandon(p.ctx, time.Now(), string(wsp), conC) // the broker never made it one
+	})
 	end := func() {
 		t.Helper()
 		if err := p.hub.EndStore(p.ctx, wsp); err != nil {
@@ -846,17 +859,8 @@ func TestTheOperatorSettlesAStore(t *testing.T) {
 	if err := settle(); kelso.CodeOf(err) != problem.InvalidInput {
 		t.Errorf("a store that its pool hasn't answered for: %v", err)
 	}
-	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: brokerv1.StoreRefusal_CODE_NOT_HERE}}})
-	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if w, err := p.pools().Waiting(p.ctx); err != nil || len(w) != 1 {
-			t.Fatalf("%+v %v, want the one store", w, err)
-		} else if w[0].PoolStore.MissingAt != nil {
-			break
-		}
-		if time.Now().After(limit) {
-			t.Fatal("the operator can't see that the pool doesn't have the store")
-		}
-	}
+	c.notHere(ref)
+	p.missing(true)
 	p.ends(wsp, false)
 	if err := settle(); err != nil {
 		t.Fatal(err)
@@ -870,6 +874,70 @@ func TestTheOperatorSettlesAStore(t *testing.T) {
 	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
 	c.told(ref)
 	p.ends(wsp, false) // the operator was wrong
+}
+
+func (c *poolClient) notHere(ref *brokerv1.StoreRef) {
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: brokerv1.StoreRefusal_CODE_NOT_HERE}}})
+}
+
+// missing reads what the operator sees of the one store that waits, until its pool doesn't have it, or has it again.
+func (p *poolWorld) missing(want bool) {
+	p.t.Helper()
+	for limit := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		w, err := p.pools().Waiting(p.ctx)
+		if err != nil || len(w) != 1 {
+			p.t.Fatalf("%+v %v, want the one store", w, err)
+		}
+		if (w[0].PoolStore.MissingAt != nil) == want {
+			return
+		}
+		if time.Now().After(limit) {
+			p.t.Fatalf("the pool doesn't have the store: %t, want %t", !want, want)
+		}
+	}
+}
+
+// A pool said that it doesn't have the store, and names it later: its files were replaced, or its host took the folder in. The
+// operator can't take the store for gone then, until the pool says anew that it doesn't have it.
+func TestAStoreThatItsPoolNamesAgainIsNotSettled(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, c, wsp, brk := p.inUse(true)
+	if err := p.hub.EndStore(p.ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	ref := refOf(wsp, brk)
+	c.told(ref)
+	c.notHere(ref)
+	p.missing(true)
+	refused := func(when string) {
+		t.Helper()
+		if err := p.pools().Settle(p.ctx, wsp, time.Now()); kelso.CodeOf(err) != problem.InvalidInput {
+			t.Fatalf("settled %s: %v", when, err)
+		}
+		p.ends(wsp, false)
+	}
+
+	c = p.connectPool(pool)
+	c.told(ref)
+	refused("with an answer from the pool's connection before")
+	c.notHere(ref)
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	c.told(ref) // the order comes again
+	p.missing(false)
+	refused("after the pool named the store")
+
+	c.notHere(ref)
+	p.missing(true)
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Refusal{Refusal: &brokerv1.StoreRefusal{Store: ref, Code: brokerv1.StoreRefusal_CODE_CONFLICT}}})
+	p.missing(false)
+	refused("after another answer of the pool")
+
+	c.notHere(ref)
+	p.missing(true)
+	if err := p.pools().Settle(p.ctx, wsp, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p.ends(wsp, true)
 }
 
 // Of a revoked pool nobody hears any more.

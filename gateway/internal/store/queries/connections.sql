@@ -322,4 +322,5 @@ FROM held WHERE connections.workspace_id = @workspace_id AND connections.id = he
 RETURNING connections.id;
 
 -- name: ConnectionsAtBroker :one
-SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed';
+-- Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
+SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND NOT (status = 'removed' AND label = id);

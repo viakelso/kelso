@@ -421,7 +421,7 @@ func (q *Queries) PoolStoreForget(ctx context.Context, workspaceID string) error
 }
 
 const poolStoreGet = `-- name: PoolStoreGet :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1
 `
 
 func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -446,6 +446,7 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 			&i.Follows,
 			&i.GoneEpoch,
 			&i.GoneAt,
+			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
 		); err != nil {
@@ -460,7 +461,7 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 }
 
 const poolStoreGone = `-- name: PoolStoreGone :exec
-UPDATE pool_stores SET state = 'removed', missing_at = NULL, gone_epoch = $1::bigint,
+UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = $1::bigint,
                        gone_at = CASE WHEN gone_epoch = $1::bigint THEN gone_at ELSE $2::timestamptz END,
                        changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE $2::timestamptz END
 WHERE workspace_id = $3
@@ -485,7 +486,7 @@ func (q *Queries) PoolStoreKeepFormer(ctx context.Context, now time.Time, worksp
 }
 
 const poolStoreLock = `-- name: PoolStoreLock :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
 `
 
 func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -510,6 +511,7 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 			&i.Follows,
 			&i.GoneEpoch,
 			&i.GoneAt,
+			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
 		); err != nil {
@@ -524,27 +526,30 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 }
 
 const poolStoreMissing = `-- name: PoolStoreMissing :exec
-UPDATE pool_stores SET missing_at = coalesce(missing_at, $1::timestamptz) WHERE workspace_id = $2 AND state = 'removing'
+UPDATE pool_stores SET missing_epoch = $1::bigint, missing_at = CASE WHEN missing_epoch = $1::bigint THEN missing_at ELSE $2::timestamptz END
+WHERE workspace_id = $3 AND state = 'removing'
 `
 
-func (q *Queries) PoolStoreMissing(ctx context.Context, now time.Time, workspaceID string) error {
-	_, err := q.db.Exec(ctx, poolStoreMissing, now, workspaceID)
+// Said again at the same epoch, it keeps its time.
+func (q *Queries) PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreMissing, epoch, now, workspaceID)
 	return err
 }
 
 const poolStoreRemoveAgain = `-- name: PoolStoreRemoveAgain :exec
-UPDATE pool_stores SET state = 'removing', gone_epoch = NULL, gone_at = NULL, settled_at = NULL, changed_at = $1::timestamptz
-WHERE workspace_id = $2 AND state = 'removed' AND enrolment_id IS NOT NULL
+UPDATE pool_stores SET state = 'removing', missing_epoch = NULL, missing_at = NULL, gone_epoch = NULL, gone_at = NULL, settled_at = NULL,
+                       changed_at = CASE WHEN state = 'removing' THEN changed_at ELSE $1::timestamptz END
+WHERE workspace_id = $2 AND state IN ('removing', 'removed') AND enrolment_id IS NOT NULL
 `
 
-// A removed store that is there again, or that the pool hasn't called gone at its present connection.
+// A store that is there after all, or that the pool hasn't called gone at its present connection.
 func (q *Queries) PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error {
 	_, err := q.db.Exec(ctx, poolStoreRemoveAgain, now, workspaceID)
 	return err
 }
 
 const poolStoreSettle = `-- name: PoolStoreSettle :exec
-UPDATE pool_stores SET state = 'removed', missing_at = NULL, settled_at = $1::timestamptz, changed_at = $1::timestamptz
+UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, settled_at = $1::timestamptz, changed_at = $1::timestamptz
 WHERE workspace_id = $2 AND state = 'removing'
 `
 
@@ -580,7 +585,7 @@ func (q *Queries) PoolStoreWant(ctx context.Context, workspaceID string, poolID 
 }
 
 const poolStoresOpen = `-- name: PoolStoresOpen :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_at, settled_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
 `
 
 // What the pool is still to be asked for.
@@ -606,6 +611,7 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 			&i.Follows,
 			&i.GoneEpoch,
 			&i.GoneAt,
+			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
 		); err != nil {
@@ -620,13 +626,14 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 }
 
 const poolStoresWaiting = `-- name: PoolStoresWaiting :many
-SELECT s.workspace_id, s.pool_id, s.app_id, s.state, s.enrolment_id, s.broker_id, s.sealing_pub, s.created_at, s.changed_at, s.follows, s.gone_epoch, s.gone_at, s.missing_at, s.settled_at, p.status AS pool_status FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.workspace_id, s.pool_id, s.app_id, s.state, s.enrolment_id, s.broker_id, s.sealing_pub, s.created_at, s.changed_at, s.follows, s.gone_epoch, s.gone_at, s.missing_epoch, s.missing_at, s.settled_at, p.status AS pool_status, p.epoch AS pool_epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.state IN ('wanted', 'removing') ORDER BY s.changed_at, s.workspace_id
 `
 
 type PoolStoresWaitingRow struct {
 	PoolStore  PoolStore
 	PoolStatus string
+	PoolEpoch  int64
 }
 
 // The stores that their pool still has to make or remove.
@@ -652,9 +659,11 @@ func (q *Queries) PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow
 			&i.PoolStore.Follows,
 			&i.PoolStore.GoneEpoch,
 			&i.PoolStore.GoneAt,
+			&i.PoolStore.MissingEpoch,
 			&i.PoolStore.MissingAt,
 			&i.PoolStore.SettledAt,
 			&i.PoolStatus,
+			&i.PoolEpoch,
 		); err != nil {
 			return nil, err
 		}

@@ -1036,7 +1036,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   pool's present store are gone. The pool has said so at its present connection. After another one it isn't known until the pool has
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
-  or aren't known to be: none is yet, as the next point says.
+  or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
@@ -1289,8 +1289,8 @@ binding yet, and names every store that is removed.
   gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
   takes the store in (`pool store adopt`).
 - **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
-  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. That is in the workspace's audit
-  log with the reason. If a pool names the store later, the order to remove it comes again.
+  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. The pool must have said so at its
+  present connection, and nothing else of the store since. The settlement is in the workspace's audit log with the reason. If a pool names the store later, the order to remove it comes again.
 - **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
   operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
   has to be revoked first. When a store is asked for again:

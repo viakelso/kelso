@@ -1438,9 +1438,10 @@ func (q *Queries) ConnectionStopNoted(ctx context.Context, workspaceID string, i
 }
 
 const connectionsAtBroker = `-- name: ConnectionsAtBroker :one
-SELECT count(*) FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed'
+SELECT count(*) FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND NOT (status = 'removed' AND label = id)
 `
 
+// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
 func (q *Queries) ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error) {
 	row := q.db.QueryRow(ctx, connectionsAtBroker, workspaceID, brokerID)
 	var count int64

@@ -212,8 +212,9 @@ type Querier interface {
 	// Before PoolStoreForget. A store that was never offered leaves nothing.
 	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
-	PoolStoreMissing(ctx context.Context, now time.Time, workspaceID string) error
-	// A removed store that is there again, or that the pool hasn't called gone at its present connection.
+	// Said again at the same epoch, it keeps its time.
+	PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// A store that is there after all, or that the pool hasn't called gone at its present connection.
 	PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
