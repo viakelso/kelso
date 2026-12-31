@@ -71,6 +71,17 @@ func (c *AppCeiling) Outside(d Descriptor) string {
 	return ""
 }
 
+// Including returns the ceiling with op on its list, for a read that belongs to a call on the list: one a write
+// makes as part of itself, or the item its answer shows. The connector and the permissions still count. Nil stays nil.
+func (c *AppCeiling) Including(op string) *AppCeiling {
+	if c == nil {
+		return nil
+	}
+	with := *c
+	with.Operations = append(slices.Clone(c.Operations), op)
+	return &with
+}
+
 // Loosest is the strictest of the ceiling's permissions for the categories, and the category that gives it. A category
 // that isn't known is refused.
 func (c *AppCeiling) Loosest(categories []string) (Outcome, string) {

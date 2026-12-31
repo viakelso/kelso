@@ -453,6 +453,8 @@ type evaluated struct {
 //	top_direct                              each op's own entry: it relaxes that op's ask from the settings, and never
 //	                                        lifts the ask of another one, as an allow doesn't
 //	taint gate                              both: it looks at effects (a public sink, a write), which are shared
+//	the permissions of an app's ceiling     both: they speak about what a call does, and no setting by name is an answer
+//	                                        to them
 //	files                                   own only: the file is the call's, and so is the transfer's direction
 //	hard invariants                         own only: see hardInvariants
 //	approver sets that intersect to nobody  both: they come from the rules

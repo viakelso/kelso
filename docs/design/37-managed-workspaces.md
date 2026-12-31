@@ -607,7 +607,10 @@ at once.
 called.** They are checked against the operation called, like the operations of a token, and not against what that
 operation [covers](07-policy-model.md#covered-ops). A pattern is an operation's id, or the beginning of one up to a dot
 and then `*`. kelso's own operations need their place in the list too: `kelso.browser.open` for opening a browser
-profile, `kelso.content.release` for showing a withheld value. A raw request needs its door and its connector; the
+profile, `kelso.content.release` for showing a withheld value. A read that belongs to a call on the list needs no place
+there: one that a write makes as part of itself, and the item its [answer](07-policy-model.md#covered-ops) shows. The
+connector and the permission for reading hold for both. The lookup of a call's target is a read of its own and needs its
+place, as with a token's operations. A raw request needs its door and its connector; the
 patterns don't narrow what an open door lets through. The permissions speak about what a call does, so they count for
 covered operations too. No permission, per-action override, written rule or approval reaches past the list, and past
 `deny`; past `ask` only an approval does. For opening a [browser profile](38-browser-sessions.md) all four permissions

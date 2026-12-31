@@ -74,7 +74,8 @@ func (p *Pipeline) AuthorizeDownloadRead(ctx context.Context, pr core.Principal,
 // opruntime.WriteReadAuthorizer.
 func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, con core.ConnectionID, opID string,
 	version int, input json.RawMessage, writeTargets map[string][]string) (bool, error) {
-	pr.Constraints.Ops = nil // the write's call covers its declared read ops; connection constraints still apply
+	pr.Constraints.Ops = nil                // the write's call covers its declared read ops; connection constraints still apply
+	pr.Ceiling = pr.Ceiling.Including(opID) // likewise; its connectors and permissions still apply
 	if core.IsRenewal(ctx) {
 		pr.Ceiling = nil // a draft that isn't moved on posts by itself, whatever its app may do by now
 	}

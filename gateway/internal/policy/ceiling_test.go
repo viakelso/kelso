@@ -189,6 +189,26 @@ func TestTheCeilingAndCovers(t *testing.T) {
 	}
 }
 
+// An operation that somebody set by name keeps that against the workspace's category for what it covers, but not against the
+// ceiling's.
+func TestTheCeilingAndCoversSetByName(t *testing.T) {
+	a, c := demoOp("github.a.update", "write", 2, "github.c.post"), demoOp("github.c.post", "write", 3)
+	c.Effects = []string{"outward"}
+	p := coversPolicy(t, NewCoverIndex(demo(a, c)), "version: 1\nconnections: { github-org: {} }\npermissions: { "+
+		everyCategory(core.OutcomeAsk, nil)+", services: { github-org: { ops: { github.a.update: { permission: allow, categories: [write] } } } } }\n")
+	for _, outward := range []core.Outcome{core.OutcomeAllow, core.OutcomeAsk, core.OutcomeDeny} {
+		for _, whose := range []func(*core.Descriptor){func(*core.Descriptor) {}, direct} {
+			got := decide(p, desc(op(a.ID, a.Kind, a.Risk), managedBy(func(cl *core.AppCeiling) {
+				cl.Operations, cl.Outward = []string{a.ID}, outward
+			}), whose))
+			if got.Outcome != outward || (outward != core.OutcomeAllow) != slices.Equal(got.DecidedAs, []string{c.ID}) ||
+				(outward == core.OutcomeDeny) != (got.CeilingOut == manifest.CategoryOutward) {
+				t.Errorf("outward set to %s by the ceiling: %+v", outward, got)
+			}
+		}
+	}
+}
+
 // What a session read never changes the answer to a direct call, a written rule included, and is recorded all the same. For a
 // derived token it counts, and only the operator turns that off.
 func TestTaintInAManagedWorkspace(t *testing.T) {
