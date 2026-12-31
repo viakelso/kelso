@@ -1049,6 +1049,15 @@ type ManagingAppKey struct {
 	RetiredAt  *time.Time
 }
 
+type McpUsage struct {
+	WorkspaceID  string
+	ConnectionID string
+	Server       string
+	Day          string
+	Consumer     string
+	Used         int64
+}
+
 type Membership struct {
 	AccountID   string
 	WorkspaceID string

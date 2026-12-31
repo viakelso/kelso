@@ -1099,6 +1099,14 @@ type Querier interface {
 	// Serializes rotations of one workspace and purpose until the end of the transaction. A row lock isn't enough: the
 	// rows change status under it, and READ COMMITTED re-checks the WHERE clause against the new version.
 	LockWorkspaceKeyPurpose(ctx context.Context, workspaceID string, purpose string) error
+	// Calls to MCP servers with a daily limit (09 A daily limit). Every query runs inside store.WithWorkspace and also filters by
+	// @workspace_id.
+	// Calls of tools that count @weight times together.
+	MCPUsageAdd(ctx context.Context, arg MCPUsageAddParams) error
+	// The days before @keep_from of every connection, a removed one too.
+	MCPUsagePrune(ctx context.Context, workspaceID string, keepFrom string) error
+	// Every connection's counts from the day @since on, with the connector: a limit may be one for several connections.
+	MCPUsageSince(ctx context.Context, workspaceID string, since string) ([]MCPUsageSinceRow, error)
 	// Claims the delivery of an identity-side audit outbox entry to this workspace's log, in the transaction that appends
 	// it: 0 rows when it was delivered before, so it isn't appended twice.
 	MarkAuditOutboxDelivered(ctx context.Context, workspaceID string, outboxID int64, now time.Time) (int64, error)

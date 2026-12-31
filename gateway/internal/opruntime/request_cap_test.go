@@ -41,7 +41,7 @@ type capEnv struct {
 	bpriv  ed25519.PrivateKey
 }
 
-func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string, clock ...core.Clock) *capEnv {
+func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string, alter ...func(*opruntime.Config)) *capEnv {
 	t.Helper()
 	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m})
 	if err != nil {
@@ -73,8 +73,8 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 			json.RawMessage, map[string][]string) (bool, error) {
 			return true, nil
 		})}
-	if len(clock) > 0 {
-		cfg.Clock = clock[0]
+	for _, f := range alter {
+		f(&cfg)
 	}
 	rt, err := opruntime.New(cfg)
 	if err != nil {

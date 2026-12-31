@@ -531,6 +531,10 @@ message ExecResult {
   // background read, once none of the connection's has got through for long: for how many minutes. Empty otherwise.
   string refusal_detail = 11;
   ReceiptOpening receipt_opening = 12; // beside a receipt v4
+  // Of an MCP action: how many times the broker sent the tool's own request (tools/call), so not the session's others. 2
+  // when it was repeated after a renewed sign-in. Unset when the broker doesn't say. The gateway only counts with it (09 A
+  // daily limit).
+  optional uint32 calls_sent = 13;
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker

@@ -5488,8 +5488,32 @@ export interface components {
             broker: components["schemas"]["ConnectionHealthBroker"];
             calls: components["schemas"]["ConnectionHealthCalls"];
             watches: components["schemas"]["ConnectionHealthWatches"];
+            /** @description For each MCP server of the service that has a daily limit, about how much of it is used today. Absent when none has. */
+            usage?: components["schemas"]["ConnectionHealthUsage"][];
             /** @description Most severe first. */
             issues: components["schemas"]["ConnectionHealthIssue"][];
+        };
+        /** @description An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other software may use the same app there, and the workspace's connections may use one app or several. */
+        ConnectionHealthUsage: {
+            /** @description The server's id, empty for the connector's only one. */
+            server: string;
+            /** @description The calls a day that the service allows. */
+            limit: number;
+            /** @description This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost. */
+            used?: number;
+            /** @description The same for all connections of the workspace to this service together. With few connections it tells how much the others used. */
+            used_by_all?: number;
+            /** @description When the day of the limit ends. */
+            resets_at: components["schemas"]["Time"];
+            /** @description Where the service names the limit. */
+            source: string;
+            /** @description For whom this connection's calls were, most first. */
+            callers: components["schemas"]["ConnectionHealthCaller"][];
+        };
+        ConnectionHealthCaller: {
+            /** @description kelso, programs or an app's id; empty when it isn't known. */
+            consumer: string;
+            used: number;
         };
         /** @description The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code). */
         ConnectionHealthProbe: {
@@ -5560,10 +5584,10 @@ export interface components {
         };
         ConnectionHealthIssue: {
             /**
-             * @description sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+             * @description daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
              * @enum {string}
              */
-            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared";
+            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared" | "daily_limit_near";
             /** @enum {string} */
             severity: "error" | "warning" | "info";
             /** @description What is wrong */

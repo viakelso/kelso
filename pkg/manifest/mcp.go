@@ -111,6 +111,8 @@ type MCP struct {
 	// is (Slack's server takes user tokens only): "Send as you" applies to its outward tools. Empty: calls speak as
 	// the connection's account. The servers of a connector agree on it: the connection is chosen before the tool is known.
 	Actor string `json:"actor,omitempty"`
+	// Daily is how many calls a day the service allows on this server (daily.go); nil when it names no such limit.
+	Daily *DailyLimit `json:"daily,omitempty"`
 }
 
 // MCP.Client: the sign-in uses the connection's app client, or one of its own that somebody enters.
@@ -463,6 +465,7 @@ func (l *linter) mcp() {
 
 // mcpServer lints one server: an https URL inside the fence of its slot, known variants and a valid header.
 func (l *linter) mcpServer(at string, s *MCP) {
+	l.dailyLimit(at+".daily", s.Daily)
 	slot, own := s.CredentialSlot(), l.m.SignInSlot(s)
 	if !validIdent(slot) || brokerlocal.IsAppSlot(slot) {
 		l.add(at+".slot", "mcp_slot", "a slot name other than app")

@@ -151,7 +151,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 	}()
 	var status uint
-	writeSent := false        // a request that may write reached the service
+	writeSent := false // a request that may write reached the service
+	var called uint32  // how often the tool's own request went out
+	frame.CallsSent = &called
 	var limited time.Duration // the server's last answer was 429: how long to wait
 	acct := ck.rec.Account
 	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
@@ -186,6 +188,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			resp, err = do()
 		}
 		first = false
+		if r.Call {
+			called += timesSent(resp, err)
+		}
 		if r.Write {
 			var oe *OutboundError
 			// Any answer counts, a 401 too: nothing says that a server checks the sign-in before it runs the tool.
@@ -256,6 +261,20 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
 	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
 	return Result{Frame: frame}
+}
+
+// timesSent is how many requests of one Outbound.Do reached the service, or may have.
+func timesSent(resp *Response, err error) uint32 {
+	var n uint32
+	var oe *OutboundError
+	failed := errors.As(err, &oe)
+	if !failed || oe.Sent {
+		n++
+	}
+	if (failed && oe.Repeated) || (resp != nil && resp.Repeated) {
+		n++
+	}
+	return n
 }
 
 // retryAfter is how long a 429 asks to wait (Retry-After, in seconds or as a time), at least a second and at most a day; a

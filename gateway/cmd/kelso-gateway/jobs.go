@@ -56,6 +56,8 @@ type dues map[string]time.Duration
 // also clean up. The list is made before the services are: a job looks up its own when it runs.
 func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	const (
+		mcpUsageDays = 35 // how long the calls to servers with a daily limit are kept (09 A daily limit)
+
 		sweep = time.Minute
 		slow  = 5 * time.Minute // for a job that waits for brokers or services, or has much to do
 	)
@@ -193,6 +195,11 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("watch batches", time.Hour, dues{"watch_batches.accepted_at": events.BatchRetention, "write_marks.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.intake.Prune(ctx, wsp); return err }),
 		local("delivery markers", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error { return g.authn.PruneMarkers(ctx, wsp) }),
+		local("MCP usage", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error {
+			return g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				return q.MCPUsagePrune(ctx, string(wsp), g.clock.Now().AddDate(0, 0, -mcpUsageDays).Format(time.DateOnly))
+			})
+		}),
 	}
 	for i := range all {
 		all[i].Run = unlessDeleting(all[i].Run)

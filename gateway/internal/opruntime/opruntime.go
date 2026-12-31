@@ -128,6 +128,7 @@ type Config struct {
 	ContentTags ContentTagKeys       // nil: ops that tag content fail
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock
+	Usage       MCPUsage             // optional: counts the calls to servers with a daily limit
 	Issuer      string               // grant iss: the gateway's canonical origin
 	Timeout     time.Duration        // default DefaultTimeout
 	// OnReceiptError is told when a receipt doesn't verify (the call already ran; alerting, not a refusal).

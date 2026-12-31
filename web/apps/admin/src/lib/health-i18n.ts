@@ -35,6 +35,15 @@ const en = {
     lastError: "Last error",
     rateLimit: "Rate limit",
     watches: "Watches",
+    dailyLimit: (server: string) => (server ? `Daily limit of the service (${server})` : "Daily limit of the service"),
+  },
+  usage: {
+    estimate: (used: number | undefined, all: number | undefined, limit: number) =>
+      `${used === undefined ? `kelso has counted no calls today; the limit is ${limit}` : `about ${used} of ${limit} calls today`}${(all ?? 0) > (used ?? 0) ? `, about ${all} with the workspace's other connections to this service` : ""}`,
+    resets: (rel: string) => ` · starts again ${rel}`,
+    caller: (who: string, n: number) => `${({ kelso: "kelso's pages", programs: "people's programs", "": "not known" } as Record<string, string>)[who] ?? who}: ${n}`,
+    source: "The service names its limit at",
+    note: "Counted by kelso. The service may count differently, and other software may use the same app there.",
   },
   credential: { ok: "working", missing: "none stored", rejected: "refused by the service", unknown: "not checked yet" } satisfies Record<Report["credential"]["state"], string>,
   source: { oauth: "signed in (OAuth)", pasted: "pasted token", unknown: "" } satisfies Record<Report["credential"]["source"], string>,

@@ -3068,6 +3068,39 @@
           ],
           "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
         },
+        "daily": {
+          "type": "object",
+          "description": "how many calls a day the service allows on this server; kelso counts against it as an estimate and refuses nothing",
+          "properties": {
+            "calls": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "whose midnight ends the day, as an IANA name"
+            },
+            "weights": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "description": "tools that count more than once, by name"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "where the service says so"
+            }
+          },
+          "required": [
+            "calls",
+            "time_zone",
+            "url"
+          ],
+          "additionalProperties": false
+        },
         "identity": {
           "description": "slack 1.23.0: who signed in to the server, by JSON pointers into its sign-in's token answer, one per account.id pointer and in its order; the broker refuses a sign-in that isn't the connection's pinned account.",
           "type": "array",
