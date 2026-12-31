@@ -87,6 +87,7 @@ func (p *poolWorld) inUse(managed bool) (pool *fakeBroker, c *poolClient, worksp
 	c = p.connectPool(pool)
 	ws, app := p.want(p.t, managed)
 	c.wanted(ws)
+	p.offerAgain = func(c *poolClient) { c.offer(s.poolKeys(p.t), enrolment, ws, app) }
 	ref := c.offer(s.poolKeys(p.t), enrolment, ws, app)
 	c.binding()
 	c.catchUp(ref)
@@ -933,6 +934,26 @@ func TestAStoreThatItsPoolNamesAgainIsNotSettled(t *testing.T) {
 	refused("after another answer of the pool")
 
 	c.notHere(ref)
+	p.missing(true)
+	p.offerAgain(c)
+	if f := c.next(); f.GetRefusal().GetCode() != brokerv1.StoreRefusal_CODE_REMOVED {
+		t.Fatalf("%v, want the offer refused", f)
+	}
+	c.told(ref)
+	p.missing(false)
+	refused("after the pool offered the store")
+
+	c.notHere(ref)
+	p.missing(true)
+	// Another gateway only now handles what the pool said at its connection before.
+	before, is := int64(c.epoch)-1, func(brokerpools.Store) bool { return true } //nolint:gosec // counts up from 1
+	if err := p.pools().Missing(p.ctx, wsp, before, time.Now(), is); err != nil {
+		t.Fatal(err)
+	}
+	p.missing(true)
+	if noted, err := p.pools().CameBack(p.ctx, wsp, before, time.Now(), is); noted || err != nil {
+		t.Errorf("a store named at a connection that is over: noted %t, %v", noted, err)
+	}
 	p.missing(true)
 	if err := p.pools().Settle(p.ctx, wsp, time.Now()); err != nil {
 		t.Fatal(err)

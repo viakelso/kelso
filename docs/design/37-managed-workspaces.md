@@ -1295,8 +1295,9 @@ binding yet, and names every store that is removed.
   gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
   takes the store in (`pool store adopt`).
 - **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
-  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. The pool must have said so at its
-  present connection, and nothing else of the store since. The settlement is in the workspace's audit log with the reason. If a pool names the store later, the order to remove it comes again.
+  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. In the first case
+  the pool must have said so at its present connection, and nothing else of the store since. The settlement is in the workspace's audit
+  log with the reason. If a pool names the store later, the order to remove it comes again.
 - **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
   operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
   has to be revoked first. When a store is asked for again:

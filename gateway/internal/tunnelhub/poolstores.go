@@ -327,9 +327,10 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 	return nil, nil //nolint:nilnil // answered
 }
 
-// cameBack notes that the pool has the store that ref names, which was ordered removed. It returns false if that is another by now.
+// cameBack notes that the pool has the store that ref names, which was ordered removed. It returns false if that is another
+// by now, or the pool has a newer connection.
 func (l *poolLink) cameBack(ctx context.Context, ref *brokerv1.StoreRef) (bool, error) {
-	return l.h.cfg.Pools.CameBack(ctx, core.WorkspaceID(ref.GetWorkspace()), l.h.cfg.Clock.Now(), l.meant(ref))
+	return l.h.cfg.Pools.CameBack(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
 }
 
 // meant tells the store that ref names from another of its workspace.
