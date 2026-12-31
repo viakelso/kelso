@@ -30,7 +30,7 @@ const (
 	// MaxAuditPage is the largest page AuditEntries asks for.
 	MaxAuditPage = 1000
 	// maxEntriesBody has room for the largest page of the largest entries, each with its proof and hashes.
-	maxEntriesBody = MaxAuditPage * (tlog.MaxEntryBytes + 16<<10)
+	maxEntriesBody = MaxAuditPage * (tlog.MaxEntryBytes + tlog.MaxContentBytes + 16<<10)
 	// maxProofHashes bounds a proof: an RFC 6962 consistency proof has at most 2·log2(size) hashes.
 	maxProofHashes = 2 * 64
 )

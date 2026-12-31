@@ -1002,16 +1002,21 @@ type AuditQuery struct {
 
 // AuditRecord is one sequenced entry as served (12 Entry shape plus its hashes).
 type AuditRecord struct {
-	Seq    uint64          `json:"seq"`
-	Kind   AuditKind       `json:"kind"`
-	Time   time.Time       `json:"time"`
-	Entry  json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
-	Salt   []byte          `json:"salt,omitempty"`
-	Commit []byte          `json:"commit"`
-	Leaf   []byte          `json:"leaf"`
-	Prev   []byte          `json:"prev"`  // the chain value including this entry
-	State  string          `json:"state"` // present | pruned | erased
-	// Redacted: Entry is what this reader may see of the committed body, and Salt is withheld (audit.Scoped).
+	Seq   uint64          `json:"seq"`
+	Kind  AuditKind       `json:"kind"`
+	Time  time.Time       `json:"time"`
+	Entry json.RawMessage `json:"entry,omitempty"` // nil once pruned or erased
+	Salt  []byte          `json:"salt,omitempty"`
+	// Content is the entry's second part (12 The entry), which Entry commits to with ContentSalt; nil for an entry from
+	// before the split. What describes the entry can be in either part: audit.Body has both.
+	Content     json.RawMessage `json:"content,omitempty"`
+	ContentSalt []byte          `json:"content_salt,omitempty"`
+	Commit      []byte          `json:"commit"`
+	Leaf        []byte          `json:"leaf"`
+	Prev        []byte          `json:"prev"`  // the chain value including this entry
+	State       string          `json:"state"` // present | pruned | erased
+	// Redacted: Entry and Content are what this reader may see of the committed parts, and both salts are withheld
+	// (audit.Scoped).
 	Redacted bool `json:"redacted,omitempty"`
 	// Inclusion proves the entry in the tree of a checkpoint, when the response names one (approval evidence).
 	Inclusion *AuditProof `json:"inclusion,omitempty"`

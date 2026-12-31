@@ -160,8 +160,11 @@ This will be the first public release. **There is no upgrade path from an instal
   so before you sign. An app that decides for its user rejects such a request without `st_hash`, which a reject no
   longer needs. Before, one touch over about 14 or more requests, or over fewer large ones, left entries without
   the evidence. They stay as they are, and `kelso audit verify-approval` can't prove those decisions. An entry can now
-  have 64 KiB, and names a decision's statement only inside its evidence, so update the CLI together with the gateway:
-  an older one can't verify new entries.
+  have 192 KiB, and names a decision's statement only inside its evidence.
+- An entry of the audit log has two parts: what happened, and in `content` everything that describes it, such as summaries,
+  hosts and evidence. This prepares deleting the second without the first; nothing deletes it alone yet. Exports,
+  `/v1/audit/entries` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
+  entries, so update the CLI together with the gateway.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep

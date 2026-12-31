@@ -68,6 +68,7 @@ func (s *Service) verifyUpstreamStepUp(ctx context.Context, p core.Principal, bi
 		f := map[string]any{"user": string(p.Root()), "principal": string(p.ID), "binder": bind,
 			"method": string(core.ConfirmUpstream), "summary": deref(ch.Summary), "request_hash": b64(requestHash[:]),
 			"challenge_id": ch.ID, "expires_at": ch.ExpiresAt}
+		stepUpConnection(f, ch)
 		for _, e := range ev {
 			if e.Kind == evidence.KindUpstream {
 				f["iss"], f["sub"] = e.Issuer, e.Subject

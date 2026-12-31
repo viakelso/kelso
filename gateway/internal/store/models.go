@@ -213,6 +213,8 @@ type AuditEntry struct {
 	EraseReason *string
 	PrunedAt    *time.Time
 	Body        []byte
+	Content     []byte
+	ContentSalt []byte
 }
 
 type AuditHead struct {

@@ -578,7 +578,7 @@ func TestTokenOfAnotherWorkspaceAtHome(t *testing.T) {
 	// A refusal is on the record of the caller's workspace, not of the one the gateway is configured with.
 	refused := func(s *side) int {
 		return fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
-			AND entry->'refusal'->>'code' = 'unauthenticated' AND entry->>'principal' IS NOT NULL`,
+			AND entry->'refusal'->>'code' = 'unauthenticated' AND convert_from(content, 'UTF8')::jsonb->>'principal' IS NOT NULL`,
 			string(s.cfg.Workspace), httpapi.EventRequestRefused)
 	}
 	if a := send(bob, http.MethodGet, "/v1/me", "", nil); a.code != http.StatusUnauthorized {

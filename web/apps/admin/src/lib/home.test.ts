@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@kelso/sdk-ts";
 
-import { auditPages, auditPageSize, auditSince, brokerSummary, setupSteps, duration, healthSummary, listPages, listPageSize, mayRead, mergeEvents, notableEvents, recentChanges, subjectOf, pendingSummary, readPages, sessionLeft, watchProblems } from "./home";
+import { auditPages, auditPageSize, auditSince, brokerSummary, setupSteps, duration, healthSummary, listPages, listPageSize, mayRead, mergeEvents, notableEvents, recentChanges, subjectOf, pendingSummary, readPages, sessionLeft, watchProblems, wholeEntry } from "./home";
 
 const approval = (id: string, created_at: string) => ({ id, created_at }) as Schemas["Approval"];
 const broker = (id: string, status: Schemas["BrokerStatus"], connected?: boolean) => ({ id, status, connected }) as Schemas["Broker"];
@@ -56,6 +56,19 @@ describe("watchProblems", () => {
     // A known reason reads as words with its code after it; an unknown one is the code.
     expect(p[1]!.text).toBe("slow: over its share of the connection's poll budget (poll_budget)");
     expect(p[0]!.text).toBe("failing: something_new");
+  });
+});
+
+describe("wholeEntry", () => {
+  it("joins both parts, inside an object that lies in both", () => {
+    const e = { entry: { event: "x", result: { status: "ok" } }, content: { label: "gh", result: { ms: 4 } } };
+    expect(wholeEntry(e)).toEqual({ event: "x", label: "gh", result: { status: "ok", ms: 4 } });
+    expect(wholeEntry({ entry: { event: "x", label: "old" } })).toEqual({ event: "x", label: "old" });
+    expect(wholeEntry({})).toBeUndefined();
+  });
+  it("lets a change be named by the label in its content", () => {
+    const e = { ...entry(1, "admin", { event: "connection.created", connection: "con_a" }), content: { label: "gh" } };
+    expect(notableEvents([e])[0]).toMatchObject({ subject: "gh" });
   });
 });
 

@@ -46,9 +46,20 @@ type FileObject struct {
 // CodeGatewayRestart is the refusal code of a call whose gateway ended before it knew the outcome.
 const CodeGatewayRestart = "gateway_restart"
 
-// ParseFileObject reads the file object of a call entry body. ok is false when the body has none or doesn't
-// parse.
-func ParseFileObject(body []byte) (FileObject, bool) {
+// FileObject reads the file object of a checked call record; ok is false when it has none or doesn't parse. An entry with
+// a content has the hosts and the digest there. Everything else is read from the entry alone, because it decides what
+// reconciliation expects and must say the same after the content is deleted.
+func (r Record) FileObject() (f FileObject, ok bool) {
+	f, ok = parseFileObject(r.Entry)
+	if r.Content == nil {
+		return f, ok
+	}
+	c, has := parseFileObject(r.Content)
+	f.Hosts, f.SHA256Source = c.Hosts, c.SHA256Source
+	return f, ok || has
+}
+
+func parseFileObject(body []byte) (FileObject, bool) {
 	var e struct {
 		File   *FileObject `json:"file"`
 		Result struct {

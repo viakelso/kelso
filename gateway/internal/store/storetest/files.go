@@ -60,7 +60,9 @@ func TablesContaining(t testing.TB, db *testkit.DB, needle string) []string {
 	var out []string
 	for _, tb := range tables {
 		var n int
-		q := fmt.Sprintf(`SELECT count(*) FROM %s.%s t WHERE strpos(t::text, $1) > 0`, db.QuotedSchema(),
+		// A bytea column is hex in the row's text.
+		q := fmt.Sprintf(`SELECT count(*) FROM %s.%s t WHERE strpos(t::text, $1) > 0
+			OR strpos(t::text, encode(convert_to($1, 'UTF8'), 'hex')) > 0`, db.QuotedSchema(),
 			pgx.Identifier{tb}.Sanitize())
 		if err := db.Admin.QueryRow(ctx, q, needle).Scan(&n); err != nil {
 			t.Fatalf("%s: %v", tb, err)

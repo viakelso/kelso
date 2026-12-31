@@ -66,7 +66,7 @@ func TestFileEntries(t *testing.T) {
 }
 
 // TestFileFetchedReadsAsACallEntry: reconciliation reads a file.fetched entry like a call entry: the broker, the grant,
-// the receipt hash, the outcome, the op and connection, and its file object.
+// the receipt hash, the outcome, the op and connection from the part that stays, and its file object from both.
 func TestFileFetchedReadsAsACallEntry(t *testing.T) {
 	gid := bytes.Repeat([]byte{0xab}, 16)
 	rh := bytes.Repeat([]byte{0xcd}, 32)
@@ -77,10 +77,12 @@ func TestFileFetchedReadsAsACallEntry(t *testing.T) {
 	if e.Kind != core.AuditCall {
 		t.Fatalf("kind %s", e.Kind)
 	}
-	b, err := json.Marshal(e.Fields)
-	if err != nil {
-		t.Fatal(err)
+	fields := map[string]json.RawMessage{}
+	for k, v := range e.Fields {
+		fields[k], _ = json.Marshal(v)
 	}
+	first, second := split(e.Event, fields)
+	b := encodeMembers(first)
 	ce, ok := tlog.ParseCallEntry(b)
 	if !ok || ce.Broker != "brk_1" {
 		t.Fatalf("ParseCallEntry = %+v %v", ce, ok)
@@ -94,8 +96,8 @@ func TestFileFetchedReadsAsACallEntry(t *testing.T) {
 	if _, ex, ok := tlog.Executions(b, 7); !ok || len(ex) != 1 || ex[0].Op != "chat.file.download@1" || ex[0].Con != "con_chat" {
 		t.Fatalf("Executions = %+v %v", ex, ok)
 	}
-	fo, ok := tlog.ParseFileObject(b)
-	if !ok || len(fo.Hosts) != 1 {
-		t.Fatalf("ParseFileObject = %+v %v", fo, ok)
+	fo, ok := tlog.Record{Entry: b, Content: encodeMembers(second)}.FileObject()
+	if !ok || len(fo.Hosts) != 1 || fo.SHA256Source == "" {
+		t.Fatalf("FileObject = %+v %v", fo, ok)
 	}
 }

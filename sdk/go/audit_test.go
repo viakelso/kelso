@@ -104,7 +104,7 @@ func TestParseApprovalEvidence(t *testing.T) {
 func TestAuditEntriesReadsTheLargestPage(t *testing.T) {
 	raw, body := entryJSON(t)
 	large := `{"s":"` + strings.Repeat("a", tlog.MaxEntryBytes-len(`{"s":""}`)) + `"}`
-	item := strings.Replace(raw, string(body), large, 1)
+	item := strings.Replace(raw, string(body), large+`,"content":{"s":"`+strings.Repeat("a", tlog.MaxContentBytes-len(`{"s":""}`))+`"}`, 1)
 	hash := strings.SplitN(strings.SplitN(raw, `"hashes":[`, 2)[1], `]`, 2)[0]
 	item = strings.Replace(item, `"hashes":[`+hash, `"hashes":[`+strings.Repeat(hash+",", 63)+hash, 1)
 	page := `{"complete":true,"pending":0,"items":[` + strings.Repeat(item+",", MaxAuditPage-1) + item + `]}`
@@ -112,7 +112,8 @@ func TestAuditEntriesReadsTheLargestPage(t *testing.T) {
 	defer srv.Close()
 	c := newClient(t, &as{t: t, srv: srv}, NewMemoryTokenStore(&Tokens{Refresh: "rt-x", Access: map[string]AccessToken{ResourceAPI: {Token: "at-1", Expiry: time.Now().Add(time.Hour)}}}))
 	got, err := c.AuditEntries(t.Context(), 0, MaxAuditPage)
-	if err != nil || len(got.Records) != MaxAuditPage || len(got.Records[MaxAuditPage-1].Entry) != tlog.MaxEntryBytes {
+	if err != nil || len(got.Records) != MaxAuditPage || len(got.Records[MaxAuditPage-1].Entry) != tlog.MaxEntryBytes ||
+		len(got.Records[MaxAuditPage-1].Content) != tlog.MaxContentBytes {
 		t.Fatalf("a page of %d bytes: %v", len(page), err)
 	}
 }
