@@ -56,13 +56,16 @@ This will be the first public release. **There is no upgrade path from an instal
   their connection has then. A broker from before that can't read credentials stored by this version: after going back to
   one, delete and enter them again, or return to this version, which reads them again. What the older broker stored
   meanwhile is bound at the next start of this one.
-- The broker records which OAuth app made a credential, and for whom the person agreed to it. Nothing is refused
-  because of it yet. After going back to a broker from before that, the credentials that signed in or renewed since
-  can't be read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
+- The broker records which OAuth app made a credential, and for whom the person agreed to it. If the
+  caller may not use the credential, nothing is sent: the new error `use_not_permitted` (403) says why in `reason` and
+  in its text who can change it, and a watch's source says it too. If you run kelso for yourself, this refuses
+  nothing. After going back to a broker from before that, the credentials that signed in or renewed since can't be
+  read: delete them there and sign in again, or return to this version. Pasted tokens aren't affected.
 - `kelso-broker host-list apply` says which apps belong to which product, on a host that serves several. It only decides
   what the broker records about a sign-in. An install without a list needs none.
 - `"hosted": true` in the list of `kelso-broker host-list apply` says that the broker serves other people's workspaces.
-  Nothing depends on it yet. If you run kelso for yourself, you set nothing.
+  A credential that somebody made for one product is then refused to everybody else. If you run kelso for yourself, you
+  set nothing.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
@@ -258,9 +261,14 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
+- A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
+  `--until-ended`, for example for an agent that works rarely. The lists of devices and connected apps say in `access` when each
+  ends. A new login of the same device, agent or app is kept as well, unless an end is chosen for it. An agent login from the
+  web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent without one, and `until_ended` says
+  whether it is kept.
 - When an app's work session ends, after a day without use or after 7 days, the next
   renewal starts another one with the same taint. The same holds for an agent with a login from the web admin (`kelso agent
-  import`), which now works until the end chosen for it, up to 30 days. A login that had stopped earlier than that, because its
+  import`), which now works on until it ends as the others do or at the end chosen for it. A login that had stopped earlier than that, because its
   session had run out, works again at its next renewal: remove the agent if you don't want that. A session that was closed
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.

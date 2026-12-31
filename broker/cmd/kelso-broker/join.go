@@ -131,8 +131,12 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		reg.Broker, reg.SAS = id.BrokerID(), code
 		_, _ = fmt.Fprintf(stdout, "Broker:  %s\nSAS:     %s\nGateway: %s (%s)\n\n", id.BrokerID(), code, origin,
 			gatewayid.Fingerprint(gid))
-		_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
-			"broker waiting from this host; the gateway checks it against this broker. The admin page never shows the SAS.")
+		if in.Pool {
+			_, _ = fmt.Fprintf(stdout, "To approve this pool, run on the gateway's host:\nkelso-gateway admin broker-pools approve --pool %s --sas %s\n", id.BrokerID(), code)
+		} else {
+			_, _ = fmt.Fprintln(stdout, "To approve this broker, sign in to the admin, open Brokers and type the SAS above into the card of the\n"+
+				"broker waiting from this host; the gateway checks it against this broker. The admin page never shows the SAS.")
+		}
 		hash, err := parseHash(p.TrustBundleHash)
 		if err != nil {
 			return nil, err
@@ -141,7 +145,11 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		defer registered(nil)
 		j := &tunnel.Join{Gateway: gw, ID: id, Token: p.Token, TrustBundleHash: hash, Version: version, Pool: in.Pool,
 			HostClaims: hostClaims(), Poll: opts.joinPoll, Pending: func() {
-				_, _ = fmt.Fprintln(stdout, "Waiting for an admin to approve this broker…")
+				who, what := "an admin", "broker"
+				if in.Pool {
+					who, what = "the gateway's operator", "pool"
+				}
+				_, _ = fmt.Fprintf(stdout, "Waiting for %s to approve this %s…\n", who, what)
 				if in.RegisterOnly {
 					registered(errRegistered)
 				}
@@ -156,7 +164,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		return res, err
 	}
 	fresh := pendingJoin{V: 1, Gateway: origin, GatewayIdentity: gatewayid.Fingerprint(gid), Token: in.Token,
-		TokenID: tokenID, TrustBundleHash: in.TrustBundleHash}
+		TokenID: tokenID, TrustBundleHash: in.TrustBundleHash, Pool: in.Pool}
 	var res *tunnel.Joined
 	// An earlier join of this identity that was interrupted while it waited for approval left its join token here:
 	// the gateway bound that token to this identity, so the join resumes with it (and its SAS, the one the admin page
@@ -171,7 +179,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		if err != nil {
 			_, _ = fmt.Fprintf(stdout, "The gateway refused the earlier join (%v); joining with the new token.\n\n", err)
 			if tunnel.Revoked(err) {
-				if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+				if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
 					return err
 				}
 			}
@@ -183,10 +191,15 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		}
 		res, err = attempt(id, fresh)
 		if err != nil && tunnel.Revoked(err) {
-			if id, err = replaceIdentity(dir, joined, stdout); err != nil {
+			if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
 				return err
 			}
 			res, err = attempt(id, fresh)
+		}
+		if err != nil && tunnel.Denied(err) && in.Pool {
+			return fmt.Errorf("%w\nCheck that the join token is new and unused, and from the gateway this pool %s was paired with "+
+				"(kelso-gateway admin broker-pools list). Don't revoke a pool that has stores: it stays revoked, and their accounts "+
+				"would have to be connected again", err, id.BrokerID())
 		}
 		if err != nil && tunnel.Denied(err) {
 			if joined { // an active broker joins again with any token, and revoking it would cost its accounts
@@ -260,6 +273,7 @@ type pendingJoin struct {
 	Token           string `json:"token"`
 	TokenID         string `json:"token_id"`
 	TrustBundleHash string `json:"trust_bundle_hash"`
+	Pool            bool   `json:"pool,omitempty"`
 }
 
 func loadPendingJoin(dir string) (pendingJoin, bool) {
@@ -315,7 +329,10 @@ func savePendingJoin(dir string, p pendingJoin) error {
 // replaceIdentity sets aside an identity the gateway revoked before it ever joined, so the join can start again with
 // a new one; the admin then approves a new broker with a new SAS. A broker that has joined keeps its identity: an
 // admin revoked it on purpose.
-func replaceIdentity(dir string, joined bool, stdout io.Writer) (*tunnel.Identity, error) {
+func replaceIdentity(dir string, joined, pool bool, stdout io.Writer) (*tunnel.Identity, error) {
+	if joined && pool {
+		return nil, tunnel.ErrPoolRevoked
+	}
 	if joined {
 		return nil, tunnel.ErrRevoked
 	}

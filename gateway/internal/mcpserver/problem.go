@@ -20,6 +20,7 @@ type Problem struct {
 	Code    string  `json:"code"`
 	Detail  *string `json:"detail,omitempty"`
 	Refusal *string `json:"refusal,omitempty"`
+	Reason  *string `json:"reason,omitempty"` // use_not_permitted: why
 	// DecidedBy is DecidedBy of the REST API.
 	DecidedBy  *DecidedBy `json:"decided_by,omitempty"`
 	Call       *string    `json:"call,omitempty"`
@@ -61,7 +62,7 @@ func problemOf(err error) Problem {
 	}
 	p := Problem{Type: ProblemType + string(code), Title: inf.Title, Status: inf.Status, Code: string(code)}
 	if code != problem.Internal {
-		p.Detail, p.Refusal = nonEmpty(ke.Detail), nonEmpty(ke.Refusal)
+		p.Detail, p.Refusal, p.Reason = nonEmpty(ke.Detail), nonEmpty(ke.Refusal), nonEmpty(ke.Reason)
 	}
 	if d := ke.DecidedBy(); d != nil {
 		p.DecidedBy = &DecidedBy{Layer: string(d.Layer), Rule: d.Rule, ChangedBy: d.ChangedBy, Caller: d.Caller}
@@ -187,6 +188,8 @@ func line(p Problem) string {
 			s += " (" + d + ")"
 		}
 		s += "."
+	case problem.UseNotPermitted: // the detail says who can change it
+		s = with(p.Title) + ". Don't retry; tell the user."
 	case problem.UnknownOutcome:
 		s = "The write may or may not have happened. Check its effect before retrying."
 	case problem.BrokerRefused:

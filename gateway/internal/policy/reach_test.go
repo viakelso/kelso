@@ -166,8 +166,8 @@ func TestKeptReach(t *testing.T) {
 			t.Fatal(err)
 		}
 		eff, errs := p.WithPersonal([]PersonalConnection{con})
-		if len(errs) > 0 || eff.AnyToolDefinition("mine") != any || !eff.AnyToolDefinition("team") {
-			t.Errorf("%s: any definition %v, %v, %v", when, eff.AnyToolDefinition("mine"), eff.AnyToolDefinition("team"), errs)
+		if len(errs) > 0 || eff.AnyToolDefinition(core.ConnectionRef{Label: "mine"}) != any || !eff.AnyToolDefinition(core.ConnectionRef{Label: "team"}) {
+			t.Errorf("%s: any definition %v, %v, %v", when, eff.AnyToolDefinition(core.ConnectionRef{Label: "mine"}), eff.AnyToolDefinition(core.ConnectionRef{Label: "team"}), errs)
 		}
 	}
 	check("kept", con, core.OutcomeDeny, false)

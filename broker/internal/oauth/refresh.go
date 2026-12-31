@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Refresh errors. None carries a token.
@@ -288,6 +289,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
 		Scopes: scopes, ClientID: cur.ClientID, Variant: cur.Variant, Generation: cur.Generation}
 	nc.App, nc.Consents = renewedApp(cur, is.app)
+	nc.Consents = renewedScopes(nc.Consents, scopes, ownScopes(mf.Manifest, old.Client))
 	got, err := st.CommitRenewed(ctx, nc, cur.Version, cur.Fingerprint)
 	switch {
 	case err == nil:
@@ -322,6 +324,25 @@ func renewedApp(cur store.Credential, used store.App) (*store.App, []store.Conse
 		return &used, nil
 	}
 	return &used, cur.Consents
+}
+
+// renewedScopes adds to each consent the scopes that a renewal names and the sign-in would have brought it (ownScopes): a
+// service may name them only then. It takes none away.
+func renewedScopes(of []store.Consent, granted []string, mine func(string) bool) []store.Consent {
+	of = slices.Clone(of)
+	for i, e := range of {
+		had := brokerlocal.ScopesOf(e.Scopes, e.NoScopes)
+		all := manifest.AgreedOf(had, granted, mine)
+		for _, s := range had {
+			if granted != nil && !slices.Contains(all, s) {
+				all = append(all, s)
+			}
+		}
+		if all != nil {
+			of[i].Scopes, of[i].NoScopes = all, brokerlocal.NoScopes(all)
+		}
+	}
+	return of
 }
 
 // renew posts the refresh: an MCP server's own sign-in with its own client at its own endpoint (mcp.go), any other

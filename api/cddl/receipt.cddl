@@ -76,7 +76,8 @@ receipt-v4 = {
 receipt-content = {
   rh: bstr .size 32,
   respd: bstr .size 32,
-  ? acct: tstr .size (1..512),     ; no control characters
+  ? acct: tstr .size (1..512),     ; no control characters. An id pinned before this rule that breaks it is left out,
+                                   ; and the opening then reads like one of a connection without a known account
   ? hosts: [+ tstr]                ; a file step's only, as in version 3
 }
 

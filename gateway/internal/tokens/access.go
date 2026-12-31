@@ -268,8 +268,9 @@ var (
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
 	errInactive = kelso.New(problem.AuthorizationInactive,
-		"nobody used this access for as long as this kelso allows; "+wayBack+". Who runs kelso sets that "+
-			"time with KELSO_ACCESS_IDLE_DEFAULT and KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
+		"nobody used this access for as long as this kelso allows; "+wayBack+". Keep the new one with kelso devices keep "+
+			"--until-ended if it is used rarely. Who runs kelso sets that time with KELSO_ACCESS_IDLE_DEFAULT and "+
+			"KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
 		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
 			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")

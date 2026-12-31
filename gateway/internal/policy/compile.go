@@ -421,7 +421,7 @@ func (c *compiledRule) callMatches(d *core.Descriptor) bool {
 // doorMatches reports whether the matchers on the connection, the tier and the action hold for d.
 func (c *compiledRule) doorMatches(d *core.Descriptor) bool {
 	conn := d.Connection
-	if c.connLabels != nil && !c.connLabels[conn.Label] && !c.connLabels[string(conn.ID)] {
+	if c.connLabels != nil && !c.connLabels.names(conn) {
 		return false
 	}
 	return c.connectors.ok(conn.Connector) && c.connScopes.ok(conn.Scope) && c.connEnvs.ok(conn.Env) &&

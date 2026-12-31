@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"errors"
 	"testing"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -73,6 +74,8 @@ func TestFileFailure(t *testing.T) {
 		{grant.RefusalFenceViolation, false, refused, grant.RefusalFenceViolation},
 		{grant.RefusalSSRFBlocked, false, refused, grant.RefusalSSRFBlocked},
 		{grant.RefusalRouteMismatch, false, refused, grant.RefusalRouteMismatch},
+		{grant.RefusalUseNotPermitted, false, refused, grant.RefusalUseNotPermitted},
+		{grant.RefusalStoreUnavailable, false, refused, grant.RefusalStoreUnavailable},
 		{grant.RefusalResponseTooLarge, true, refused, grant.RefusalResponseTooLarge},
 		{grant.RefusalUpstreamError, false, failed, grant.RefusalUpstreamError}, // no credential, a failed lookup
 		{grant.RefusalUpstreamError, true, failed, grant.RefusalUpstreamError},
@@ -85,6 +88,32 @@ func TestFileFailure(t *testing.T) {
 	} {
 		if st, code := fileFailure(tt.code, tt.sent); st != tt.st || code != tt.want {
 			t.Errorf("%s sent=%v: %s %s, want %s %s", tt.code, tt.sent, st, code, tt.st, tt.want)
+		}
+	}
+}
+
+// An upload that was refused before anything was sent keeps its code and reason, or the caller tries it again for ever. Once
+// bytes left, nothing says that it was refused.
+func TestUploadFailure(t *testing.T) {
+	refused, failed, unknown := brokerv1.ExecResult_REFUSED, brokerv1.ExecResult_FAILED, brokerv1.ExecResult_UNKNOWN_OUTCOME
+	const why = "not_authorized_for_consumer"
+	for _, tt := range []struct {
+		err          error
+		verified     bool
+		st           brokerv1.ExecResult_Status
+		code, detail string
+	}{
+		{&OutboundError{Code: grant.RefusalUseNotPermitted, Detail: why}, false, refused, grant.RefusalUseNotPermitted, why},
+		{&OutboundError{Code: grant.RefusalCredentialMissing}, false, refused, grant.RefusalCredentialMissing, ""},
+		{&OutboundError{Code: grant.RefusalFenceViolation}, false, refused, grant.RefusalFenceViolation, ""},
+		{&OutboundError{Code: grant.RefusalUpstreamError}, false, failed, grant.RefusalUpstreamError, ""},
+		{&OutboundError{Code: grant.RefusalUseNotPermitted, Detail: why, Sent: true}, true, unknown, grant.RefusalUpstreamError, ""},
+		{&OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, false, failed, grant.RefusalUpstreamError, ""},
+		{errors.New("anything"), true, unknown, grant.RefusalUpstreamError, ""},
+	} {
+		var f brokerv1.ExecResult
+		if uploadFailure(&f, tt.err, tt.verified); f.GetStatus() != tt.st || f.GetRefusal() != tt.code || f.GetRefusalDetail() != tt.detail {
+			t.Errorf("%v, verified %v: %v", tt.err, tt.verified, &f)
 		}
 	}
 }

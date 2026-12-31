@@ -56,7 +56,7 @@ func (s *PollScheduler) IdleFolders() []mail.IdleFolder {
 		if op, ok := m.Router.Op(spec.Op); !ok || op.Kind != manifest.KindRead {
 			continue
 		}
-		out = append(out, mail.IdleFolder{Con: r.Con, Slot: slot, Folder: folder, Sources: []string{r.ID},
+		out = append(out, mail.IdleFolder{Con: r.Con, Slot: slot, Folder: folder, Sources: []string{r.ID}, For: []string{r.For()},
 			Cap: time.Duration(r.CapS) * time.Second})
 	}
 	return out

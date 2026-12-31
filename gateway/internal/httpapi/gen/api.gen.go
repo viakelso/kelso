@@ -824,19 +824,19 @@ func (e ChangeSetKind) Valid() bool {
 
 // Defines values for ChangeSetDiffLinesOp.
 const (
-	Empty ChangeSetDiffLinesOp = " "
-	Minus ChangeSetDiffLinesOp = "-"
-	Plus  ChangeSetDiffLinesOp = "+"
+	ChangeSetDiffLinesOpEmpty ChangeSetDiffLinesOp = " "
+	ChangeSetDiffLinesOpMinus ChangeSetDiffLinesOp = "-"
+	ChangeSetDiffLinesOpPlus  ChangeSetDiffLinesOp = "+"
 )
 
 // Valid indicates whether the value is a known member of the ChangeSetDiffLinesOp enum.
 func (e ChangeSetDiffLinesOp) Valid() bool {
 	switch e {
-	case Empty:
+	case ChangeSetDiffLinesOpEmpty:
 		return true
-	case Minus:
+	case ChangeSetDiffLinesOpMinus:
 		return true
-	case Plus:
+	case ChangeSetDiffLinesOpPlus:
 		return true
 	default:
 		return false
@@ -972,6 +972,27 @@ func (e ChangeSetItemInputMethod) Valid() bool {
 	case ChangeSetItemInputMethodPOST:
 		return true
 	case ChangeSetItemInputMethodPUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeSetPolicyChangeLinesOp.
+const (
+	ChangeSetPolicyChangeLinesOpEmpty ChangeSetPolicyChangeLinesOp = " "
+	ChangeSetPolicyChangeLinesOpMinus ChangeSetPolicyChangeLinesOp = "-"
+	ChangeSetPolicyChangeLinesOpPlus  ChangeSetPolicyChangeLinesOp = "+"
+)
+
+// Valid indicates whether the value is a known member of the ChangeSetPolicyChangeLinesOp enum.
+func (e ChangeSetPolicyChangeLinesOp) Valid() bool {
+	switch e {
+	case ChangeSetPolicyChangeLinesOpEmpty:
+		return true
+	case ChangeSetPolicyChangeLinesOpMinus:
+		return true
+	case ChangeSetPolicyChangeLinesOpPlus:
 		return true
 	default:
 		return false
@@ -2170,6 +2191,7 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUseNotPermitted            ErrorCode = "use_not_permitted"
 	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
 	ErrorCodeUserUnknown                ErrorCode = "user_unknown"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
@@ -2370,6 +2392,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeUpstreamHostsChanged:
 		return true
 	case ErrorCodeUpstreamUnavailable:
+		return true
+	case ErrorCodeUseNotPermitted:
 		return true
 	case ErrorCodeUserDisabled:
 		return true
@@ -4485,6 +4509,21 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	}
 }
 
+// AccessEnd When an access ends if nothing more happens.
+type AccessEnd struct {
+	// EndsAt Absent when it doesn't end by itself.
+	EndsAt *Time `json:"ends_at,omitempty"`
+
+	// Soon ends_at is near: a week away, or less for an access that lasts less than four.
+	Soon bool `json:"soon"`
+
+	// UnlessUsed Each use moves ends_at. If false it is a chosen end or a maximum.
+	UnlessUsed bool `json:"unless_used"`
+
+	// UntilEnded The user keeps it until they end it.
+	UntilEnded bool `json:"until_ended"`
+}
+
 // Account The person's account (29 Account). It carries no verified address yet.
 type Account struct {
 	DisplayName string `json:"display_name"`
@@ -4523,7 +4562,9 @@ type AgentLogin struct {
 
 	// Connections Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
-	ExpiresAt   Time      `json:"expires_at"`
+
+	// ExpiresAt The chosen end; absent when none was.
+	ExpiresAt *Time `json:"expires_at,omitempty"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -4531,6 +4572,9 @@ type AgentLogin struct {
 
 	// Session The work session the families share.
 	Session *string `json:"session,omitempty"`
+
+	// UntilEnded The user keeps it until they end it: they asked for it, or they keep another login of this agent already and chose no end for this one.
+	UntilEnded bool `json:"until_ended"`
 }
 
 // AgentPage defines model for AgentPage.
@@ -5387,9 +5431,12 @@ type ChangeSet struct {
 	Loosens   bool                `json:"loosens"`
 
 	// Notes The proposer's words.
-	Notes      *string        `json:"notes,omitempty"`
-	ProposedBy ChangeSetActor `json:"proposed_by"`
-	SetupMode  *string        `json:"setup_mode,omitempty"`
+	Notes *string `json:"notes,omitempty"`
+
+	// PolicyChangesByOthers Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any.
+	PolicyChangesByOthers *[]ChangeSetPolicyChange `json:"policy_changes_by_others,omitempty"`
+	ProposedBy            ChangeSetActor           `json:"proposed_by"`
+	SetupMode             *string                  `json:"setup_mode,omitempty"`
 
 	// Status A proposal is proposed, then confirmed while its items are applied, then applied (or failed at an item);
 	// or denied, expired, or superseded by a narrowed set. A set still confirmed ten minutes after its confirmation
@@ -5534,6 +5581,28 @@ type ChangeSetNarrow struct {
 	Keep []int `json:"keep"`
 }
 
+// ChangeSetPolicyChange defines model for ChangeSetPolicyChange.
+type ChangeSetPolicyChange struct {
+	At Time   `json:"at"`
+	By string `json:"by"`
+
+	// Lines What it changed in the policy, line by line; only for an admin, and only in the answer for one set.
+	Lines *[]struct {
+		Op   ChangeSetPolicyChangeLinesOp `json:"op"`
+		Text string                       `json:"text"`
+	} `json:"lines,omitempty"`
+
+	// Name The name of the person, when by is one of the workspace.
+	Name *string `json:"name,omitempty"`
+
+	// PreviousVersion The version active before it; absent when there was none.
+	PreviousVersion *int `json:"previous_version,omitempty"`
+	Version         int  `json:"version"`
+}
+
+// ChangeSetPolicyChangeLinesOp defines model for ChangeSetPolicyChange.Lines.Op.
+type ChangeSetPolicyChangeLinesOp string
+
 // ChangeSetProposal defines model for ChangeSetProposal.
 type ChangeSetProposal struct {
 	// Base The active policy version's ETag the items build on.
@@ -5557,6 +5626,9 @@ type ChangeSetStatus string
 // ChangeSetUndo defines model for ChangeSetUndo.
 type ChangeSetUndo struct {
 	Items *[]int `json:"items,omitempty"`
+
+	// UndoOthers Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused.
+	UndoOthers *bool `json:"undo_others,omitempty"`
 }
 
 // Checkpoint defines model for Checkpoint.
@@ -5937,7 +6009,9 @@ type ConnectedAccount struct {
 
 // ConnectedApp defines model for ConnectedApp.
 type ConnectedApp struct {
-	App string `json:"app"`
+	// Access The app's access; absent when none lives, so that the app has to be connected again.
+	Access *AccessEnd `json:"access,omitempty"`
+	App    string     `json:"app"`
 
 	// Connections Connection ids the app may use - the ones the user left ticked or added, and those that joined by a rule.
 	Connections []string `json:"connections"`
@@ -8436,6 +8510,9 @@ type Problem struct {
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	Reason *string `json:"reason,omitempty"`
+
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`
 
@@ -8802,7 +8879,9 @@ type SignedApprovalDecisions = bool
 
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
-	ClientId *string `json:"client_id,omitempty"`
+	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
+	Access   *AccessEnd `json:"access,omitempty"`
+	ClientId *string    `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9552,6 +9631,9 @@ type DPoPHeader = string
 // FileHandlePath defines model for FileHandlePath.
 type FileHandlePath = string
 
+// HolderPath defines model for HolderPath.
+type HolderPath = string
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
@@ -10089,8 +10171,11 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
-	Ttl string `json:"ttl"`
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // CreateAgentLoginParams defines parameters for CreateAgentLogin.
@@ -10360,6 +10445,12 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// KeepAccessUntilEndedParams defines parameters for KeepAccessUntilEnded.
+type KeepAccessUntilEndedParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // AddMyAppConnectionParams defines parameters for AddMyAppConnection.
@@ -11850,6 +11941,15 @@ type ServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+	// (POST /v1/me/accesses/{holder}/keep)
+	KeepAccess(w http.ResponseWriter, r *http.Request, holder HolderPath)
+	// KeepAccessWhileUsed Let an access end again when it isn't used.
+	// (DELETE /v1/me/accesses/{holder}/until_ended)
+	KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request, holder HolderPath)
+	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+	// (PUT /v1/me/accesses/{holder}/until_ended)
+	KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request, holder HolderPath, params KeepAccessUntilEndedParams)
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(w http.ResponseWriter, r *http.Request)
@@ -18015,6 +18115,108 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// KeepAccess operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccess(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccess(w, r, holder)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KeepAccessWhileUsed operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccessWhileUsed(w, r, holder)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KeepAccessUntilEnded operation middleware
+func (siw *ServerInterfaceWrapper) KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "holder" -------------
+	var holder HolderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "holder", r.PathValue("holder"), &holder, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "holder", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params KeepAccessUntilEndedParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepAccessUntilEnded(w, r, holder, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMyApps operation middleware
 func (siw *ServerInterfaceWrapper) ListMyApps(w http.ResponseWriter, r *http.Request) {
 
@@ -19718,6 +19920,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/passkeys/{passkey}", wrapper.RemovePasskey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/devices", wrapper.ListSignedInDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/devices/{principal}/revoke", wrapper.RevokeSignedInDevice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/keep", wrapper.KeepAccess)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessUntilEnded)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/notifications", wrapper.DeleteNotificationSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/notifications", wrapper.GetNotificationSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/notifications", wrapper.PutNotificationSettings)
@@ -26815,6 +27020,124 @@ func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeRespons
 	return err
 }
 
+type KeepAccessRequestObject struct {
+	Holder HolderPath `json:"holder"`
+}
+
+type KeepAccessResponseObject interface {
+	VisitKeepAccessResponse(w http.ResponseWriter) error
+}
+
+type KeepAccess200JSONResponse AccessEnd
+
+func (response KeepAccess200JSONResponse) VisitKeepAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessdefaultApplicationProblemPlusJSONResponse) VisitKeepAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessWhileUsedRequestObject struct {
+	Holder HolderPath `json:"holder"`
+}
+
+type KeepAccessWhileUsedResponseObject interface {
+	VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error
+}
+
+type KeepAccessWhileUsed200JSONResponse AccessEnd
+
+func (response KeepAccessWhileUsed200JSONResponse) VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessWhileUseddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessWhileUseddefaultApplicationProblemPlusJSONResponse) VisitKeepAccessWhileUsedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessUntilEndedRequestObject struct {
+	Holder HolderPath `json:"holder"`
+	Params KeepAccessUntilEndedParams
+}
+
+type KeepAccessUntilEndedResponseObject interface {
+	VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error
+}
+
+type KeepAccessUntilEnded200JSONResponse AccessEnd
+
+func (response KeepAccessUntilEnded200JSONResponse) VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse) VisitKeepAccessUntilEndedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMyAppsRequestObject struct {
 }
 
@@ -29104,6 +29427,15 @@ type StrictServerInterface interface {
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// KeepAccess Keep an access that would soon end for lack of use; it counts as used now.
+	// (POST /v1/me/accesses/{holder}/keep)
+	KeepAccess(ctx context.Context, request KeepAccessRequestObject) (KeepAccessResponseObject, error)
+	// KeepAccessWhileUsed Let an access end again when it isn't used.
+	// (DELETE /v1/me/accesses/{holder}/until_ended)
+	KeepAccessWhileUsed(ctx context.Context, request KeepAccessWhileUsedRequestObject) (KeepAccessWhileUsedResponseObject, error)
+	// KeepAccessUntilEnded Keep an access until the user ends it, used or not.
+	// (PUT /v1/me/accesses/{holder}/until_ended)
+	KeepAccessUntilEnded(ctx context.Context, request KeepAccessUntilEndedRequestObject) (KeepAccessUntilEndedResponseObject, error)
 	// ListMyApps Apps the caller has connected (consented to).
 	// (GET /v1/me/apps)
 	ListMyApps(ctx context.Context, request ListMyAppsRequestObject) (ListMyAppsResponseObject, error)
@@ -34034,6 +34366,85 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepAccess operation middleware
+func (sh *strictHandler) KeepAccess(w http.ResponseWriter, r *http.Request, holder HolderPath) {
+	var request KeepAccessRequestObject
+
+	request.Holder = holder
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccess(ctx, request.(KeepAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccess")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessResponseObject); ok {
+		if err := validResponse.VisitKeepAccessResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepAccessWhileUsed operation middleware
+func (sh *strictHandler) KeepAccessWhileUsed(w http.ResponseWriter, r *http.Request, holder HolderPath) {
+	var request KeepAccessWhileUsedRequestObject
+
+	request.Holder = holder
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccessWhileUsed(ctx, request.(KeepAccessWhileUsedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccessWhileUsed")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessWhileUsedResponseObject); ok {
+		if err := validResponse.VisitKeepAccessWhileUsedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepAccessUntilEnded operation middleware
+func (sh *strictHandler) KeepAccessUntilEnded(w http.ResponseWriter, r *http.Request, holder HolderPath, params KeepAccessUntilEndedParams) {
+	var request KeepAccessUntilEndedRequestObject
+
+	request.Holder = holder
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.KeepAccessUntilEnded(ctx, request.(KeepAccessUntilEndedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepAccessUntilEnded")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepAccessUntilEndedResponseObject); ok {
+		if err := validResponse.VisitKeepAccessUntilEndedResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

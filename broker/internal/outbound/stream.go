@@ -120,6 +120,8 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 		if err != nil {
 			return nil, err
 		}
+	} else if err := o.permitSlot(ctx, c); err != nil {
+		return nil, err
 	}
 	client := &http.Client{Transport: o.streams.upgrade, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return netguard.ErrRedirect // a socket URL is never followed elsewhere

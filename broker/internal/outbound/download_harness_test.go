@@ -194,6 +194,7 @@ func (s *svc) reset() {
 
 // fworld is a broker without a tunnel for file steps: real store, state, outbound, leak scan and executor.
 type fworld struct {
+	out      *outbound.Outbound
 	t        *testing.T
 	ctx      context.Context
 	env      *fakes.Env
@@ -332,6 +333,7 @@ func newFWorld(t *testing.T) *fworld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out.SetPermits(sta)
 	sta.SetGatewayFileProtocol(grant.FileProtocol) // a gateway that speaks the file protocol (Welcome.file_protocol)
 	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
 	gk := cose.Ed25519Signer{Kid: "gk_1", Priv: gpriv}
@@ -348,7 +350,7 @@ func newFWorld(t *testing.T) *fworld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fworld{t: t, ctx: ctx, env: env, svc: s, state: sta, exec: ex, limiter: lim, gk: gk, brokerID: brk,
+	return &fworld{t: t, ctx: ctx, env: env, svc: s, out: out, state: sta, exec: ex, limiter: lim, gk: gk, brokerID: brk,
 		brokerPK: idPub, resolver: res, receipts: rl}
 }
 

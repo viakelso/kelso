@@ -8,6 +8,30 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 )
 
+// ManagingApp adds an active managing app.
+func ManagingApp(t testing.TB, db *testkit.DB, app string) {
+	t.Helper()
+	execAdmin(t, db, `INSERT INTO `+identityTable(db, "managing_apps")+` (id, name, status, automation, mint_taint_floor, steering, scopes, connectors,
+		operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour,
+		destructions_per_hour, without_grace, created_at, changed_at)
+		VALUES ($1, 'Board', 'active', 'interactive', 'none', 'off', '{}', '{}', '{}', false, false, false, 'allow', 'allow', 'ask', 'ask', -1, -1, false,
+			now(), now())`, app)
+}
+
+// OutboxEvents are the events of the audit entries that wait on the identity side, in their order.
+func OutboxEvents(t testing.TB, db *testkit.DB) []string {
+	t.Helper()
+	rows, err := db.Admin.Query(t.Context(), `SELECT entry->>'event' FROM `+identityTable(db, "audit_outbox")+` ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // Manage makes the managing app app run the workspace, on both sides, as an active one.
 func Manage(t testing.TB, db *testkit.DB, wsp, app string) {
 	t.Helper()

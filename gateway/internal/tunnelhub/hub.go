@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -100,6 +101,8 @@ type Config struct {
 	Locators Locators  // finds the workspace of a join token and of a broker CA
 	Data     DataKeys  // seals the broker CA keys
 	Grant    GrantKeys // the grant keys the keyset publishes
+	// Pools are the broker pools and whose stores they hold. nil: this gateway takes no pool.
+	Pools *brokerpools.Records
 	// GID is the gateway identity hash (ADR-0025) the trust bundle carries.
 	GID []byte
 	// State receives StateReports; optional.
@@ -169,6 +172,7 @@ type Hub struct {
 	lateAsks  map[sessionKey]lateAsk  // service.go
 	attempts  uint64                  // how many attempts to open a session began
 	approverF func(ctx context.Context, wsp core.WorkspaceID) (brokerlocal.ApproverSet, error)
+	links     map[core.BrokerID]*poolLink // poollink.go
 }
 
 // sessionKey names a session. A broker id alone doesn't: it is the hash of a key, which can be registered in several
@@ -348,7 +352,7 @@ func New(cfg Config) (*Hub, error) {
 		cfg.ResponseMemory = responseMemory(cfg.MaxResponse)
 	}
 	h := &Hub{cfg: cfg, responses: newMemory(cfg.ResponseMemory), sessions: map[sessionKey]*session{},
-		refusals: map[sessionKey]*refusal{}, lateAsks: map[sessionKey]lateAsk{}}
+		refusals: map[sessionKey]*refusal{}, lateAsks: map[sessionKey]lateAsk{}, links: map[core.BrokerID]*poolLink{}}
 	h.trust = newTrust(cfg)
 	return h, nil
 }

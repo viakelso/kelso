@@ -39,6 +39,7 @@ type member struct {
 	runner Runner
 	end    context.CancelFunc // of runner's Run
 	ended  chan struct{}
+	anew   bool // the host gave up what the store held, so its next binding makes it although there are keys (Reset)
 }
 
 func (t *member) ref() *brokerv1.StoreRef {
@@ -214,8 +215,14 @@ func (p *Pool) open(ctx context.Context, t *member, create bool) error {
 	if f.group == "" {
 		return fmt.Errorf("%w: the store has no binding", errFiles)
 	}
+	path := filepath.Join(p.folder(t.workspace), storeFile)
+	if !create { // the binding looked itself
+		if _, err := store.Look(path); err != nil {
+			return fmt.Errorf("%w: %w", errFiles, err)
+		}
+	}
 	enrolment := p.c.Register.Enrolment(p.read(t))
-	st, err := store.Open(ctx, store.Options{Path: filepath.Join(p.folder(t.workspace), storeFile), KeyWrapper: p.keys, Workspace: t.workspace,
+	st, err := store.Open(ctx, store.Options{Path: path, KeyWrapper: p.keys, Workspace: t.workspace,
 		BrokerGroup: f.group, Managed: true, Enrolment: &enrolment, Create: create})
 	if err != nil {
 		switch {
@@ -470,14 +477,8 @@ func (p *Pool) finishRemoval(t *member) error {
 	e := p.read(t)
 	err := func() error {
 		p.halt(t)
-		space := keywrap.WorkspaceID(e.KeySpace)
-		if p.hasKeys(space) {
-			if err := p.keys.ScheduleDestroy(p.lifetime(), space, 0); err != nil {
-				return fmt.Errorf("pool: destroy the keys of a removed store: %w", err)
-			}
-			if p.hasKeys(space) {
-				return errors.New("pool: the key backend still has keys of a removed store")
-			}
+		if err := p.destroyKeys(e); err != nil {
+			return err
 		}
 		if err := removeFolder(p.folder(t.workspace)); err != nil {
 			return err
@@ -492,6 +493,21 @@ func (p *Pool) finishRemoval(t *member) error {
 		p.set(t, func() { t.entry.State = Removed })
 	}
 	return err
+}
+
+// destroyKeys destroys the keys of a store that goes for good. Its key space can't have others afterwards.
+func (p *Pool) destroyKeys(e Entry) error {
+	space := keywrap.WorkspaceID(e.KeySpace)
+	if !p.hasKeys(space) {
+		return nil
+	}
+	if err := p.keys.ScheduleDestroy(p.lifetime(), space, 0); err != nil {
+		return fmt.Errorf("pool: destroy the keys of a removed store: %w", err)
+	}
+	if p.hasKeys(space) {
+		return errors.New("pool: the key backend still has keys of a removed store")
+	}
+	return nil
 }
 
 func (p *Pool) hasKeys(space keywrap.WorkspaceID) bool {

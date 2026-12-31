@@ -29,8 +29,8 @@ const week = 7 * 24 * time.Hour
 // identityFenced are the tables of the identity side that a workspace's marks guard: those with a column that names one,
 // except the record itself, the install's row, the managing app's row of the workspace, which becomes "deleted" after the
 // seal, and what only names an invite or an enrolment code.
-var identityFenced = strings.Fields(`account_emails account_passkeys audit_outbox credential_locators memberships session_grants
-	workspace_directory`)
+var identityFenced = strings.Fields(`account_emails account_passkeys audit_outbox credential_locators memberships pool_stores
+	session_grants workspace_directory`)
 
 // Without its trigger a table would take a late write of a deleted workspace, and nobody would remove that row again.
 func TestEveryTableHasItsFence(t *testing.T) {

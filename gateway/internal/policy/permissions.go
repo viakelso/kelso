@@ -623,7 +623,7 @@ func (p *Policy) permissionRule(d *core.Descriptor, norm normalised, cats []stri
 	if p.perms == nil {
 		return permissionResult{}
 	}
-	label := d.Connection.Label
+	label := entryKey(d.Connection)
 	if _, ok := p.doc.Connections[label]; !ok {
 		return permissionResult{} // refused anyway (hard.no_connection_policy)
 	}

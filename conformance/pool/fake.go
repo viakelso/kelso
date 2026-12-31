@@ -53,6 +53,7 @@ type Fake struct {
 	roots  *x509.CertPool
 	serial int64
 	tokens map[string]*token
+	gone   map[string]bool // the revoked brokers and pools
 	epoch  uint64
 	link   *link   // the pool's present connection
 	script *script // a case plays the gateway's part (pool_cases.go), nil otherwise
@@ -66,9 +67,9 @@ type authority struct {
 }
 
 type token struct {
-	pool     bool
-	identity []byte // bound by the first Register
-	approved bool
+	pool              bool
+	identity, sealing []byte // bound by the first Register
+	approved, used    bool
 }
 
 type link struct {
@@ -113,7 +114,7 @@ func Start(t testing.TB) *Fake {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &Fake{t: t, key: key, home: newID("wsp_"), CertLife: time.Hour, cas: map[string]*authority{}, roots: x509.NewCertPool(), serial: 1, tokens: map[string]*token{}, stores: map[string]*fakeStore{}}
+	f := &Fake{t: t, key: key, home: newID("wsp_"), CertLife: time.Hour, cas: map[string]*authority{}, roots: x509.NewCertPool(), serial: 1, tokens: map[string]*token{}, gone: map[string]bool{}, stores: map[string]*fakeStore{}}
 	f.newCA("pool")
 	f.newCA("broker")
 	mux := http.NewServeMux()
@@ -266,6 +267,15 @@ func (f *Fake) Approve(t testing.TB, tok, _ string) {
 	}
 }
 
+// Revoke ends a pool or a broker for good.
+func (f *Fake) Revoke(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gone[id] = true; f.link != nil && f.link.pool == id {
+		f.link.end(errRevoked)
+	}
+}
+
 // Want makes a workspace and asks the pool for its store.
 func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 	f.mu.Lock()
@@ -400,18 +410,23 @@ func withPeer(h http.Handler) http.Handler {
 	})
 }
 
-// peer says which CA signed the client's certificate, and for which broker. The CA decides, not the certificate's names.
-func (f *Fake) peer(ctx context.Context) (ca, broker string, pub ed25519.PublicKey) {
+// peer says which CA signed the client's certificate, and for which broker. The CA decides, not the certificate's names. One that has
+// expired counts only where it is renewed.
+func (f *Fake) peer(ctx context.Context, renews bool) (ca, broker string, pub ed25519.PublicKey) {
 	c, _ := ctx.Value(peerKey{}).(*x509.Certificate)
 	if c == nil {
 		return "", "", nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	at := time.Now()
+	if renews && at.After(c.NotAfter) {
+		at = c.NotAfter
+	}
 	for name, a := range f.cas {
 		roots := x509.NewCertPool()
 		roots.AddCert(a.cert)
-		if _, err := c.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
+		if _, err := c.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: at, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
 			pub, _ := c.PublicKey.(ed25519.PublicKey)
 			return name, grant.BrokerID(pub), pub
 		}
@@ -419,12 +434,14 @@ func (f *Fake) peer(ctx context.Context) (ca, broker string, pub ed25519.PublicK
 	return "", "", nil
 }
 
+var errRevoked = denied("broker revoked")
+
 func denied(why string) error { return connect.NewError(connect.CodePermissionDenied, errors.New(why)) }
 
 type poolService struct{ f *Fake }
 
 func (s *poolService) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
-	ca, _, pub := s.f.peer(ctx)
+	ca, _, pub := s.f.peer(ctx, true)
 	if ca != "pool" {
 		return nil, denied("not a pool")
 	}
@@ -434,6 +451,9 @@ func (s *poolService) RenewCertificate(ctx context.Context, req *connect.Request
 func (f *Fake) renew(ca string, pub ed25519.PublicKey, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone[grant.BrokerID(pub)] {
+		return nil, errRevoked
+	}
 	der, err := f.issue(ca, req.Msg.GetCsr(), pub)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -443,7 +463,7 @@ func (f *Fake) renew(ca string, pub ed25519.PublicKey, req *connect.Request[brok
 
 func (s *poolService) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.PoolFrame, brokerv1.PoolGatewayFrame]) error {
 	f := s.f
-	ca, id, _ := f.peer(ctx)
+	ca, id, _ := f.peer(ctx, false)
 	if ca != "pool" {
 		return denied("not a pool")
 	}
@@ -672,6 +692,15 @@ func toWire(rs []poolwire.Retirement) []*brokerv1.Retirement {
 	return out
 }
 
+func signedBy(csrDER, identity []byte) bool {
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil || csr.CheckSignature() != nil {
+		return false
+	}
+	pub, ok := csr.PublicKey.(ed25519.PublicKey)
+	return ok && bytes.Equal(pub, identity)
+}
+
 type tunnelService struct{ f *Fake }
 
 func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv1.RegisterRequest]) (*connect.Response[brokerv1.RegisterResult], error) {
@@ -682,10 +711,25 @@ func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	k := f.tokens[m.GetJoinToken()]
-	if k == nil || k.pool != m.GetPool() || k.identity != nil && !bytes.Equal(k.identity, m.GetIdentityPub()) {
+	if k != nil && !k.used && k.pool == m.GetPool() && f.gone[grant.BrokerID(m.GetIdentityPub())] && signedBy(m.GetCsr(), m.GetIdentityPub()) {
+		return nil, errRevoked
+	}
+	if k == nil || k.used || k.pool != m.GetPool() ||
+		k.identity != nil && (!bytes.Equal(k.identity, m.GetIdentityPub()) || !bytes.Equal(k.sealing, m.GetSealingPub())) {
 		return nil, denied("join token")
 	}
-	k.identity = m.GetIdentityPub()
+	if k.identity == nil {
+		for _, o := range f.tokens { // an approved key joins again as what it was approved for, and a waiting one keeps its token
+			if !bytes.Equal(o.identity, m.GetIdentityPub()) {
+				continue
+			}
+			if !o.approved || o.pool != k.pool || !bytes.Equal(o.sealing, m.GetSealingPub()) || !signedBy(m.GetCsr(), m.GetIdentityPub()) {
+				return nil, denied("join token")
+			}
+			k.approved = true
+		}
+	}
+	k.identity, k.sealing = m.GetIdentityPub(), m.GetSealingPub()
 	res := &brokerv1.RegisterResult{BrokerId: grant.BrokerID(m.GetIdentityPub()), Status: brokerv1.RegisterResult_STATUS_PENDING}
 	if k.approved {
 		ca := "broker"
@@ -696,6 +740,7 @@ func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
+		k.used = true
 		res.Certificate, res.Status = der, brokerv1.RegisterResult_STATUS_ACTIVE
 		res.TrustBundle, res.GroupConfig = f.cas[ca].bundle, groupConfig()
 	}
@@ -703,7 +748,7 @@ func (s *tunnelService) Register(_ context.Context, req *connect.Request[brokerv
 }
 
 func (s *tunnelService) RenewCertificate(ctx context.Context, req *connect.Request[brokerv1.RenewCertificateRequest]) (*connect.Response[brokerv1.RenewCertificateResult], error) {
-	ca, _, pub := s.f.peer(ctx)
+	ca, _, pub := s.f.peer(ctx, true)
 	if ca == "" || ca == "pool" {
 		return nil, denied("not a broker")
 	}
@@ -712,7 +757,7 @@ func (s *tunnelService) RenewCertificate(ctx context.Context, req *connect.Reque
 
 // Connect admits a tunnel and then keeps it until the broker ends it.
 func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[brokerv1.BrokerFrame, brokerv1.GatewayFrame]) error {
-	ca, id, _ := s.f.peer(ctx)
+	ca, id, _ := s.f.peer(ctx, false)
 	first, err := stream.Receive()
 	if err != nil {
 		return err

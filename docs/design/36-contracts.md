@@ -79,7 +79,7 @@ with another meaning.
 | Path | What | Designed in |
 |---|---|---|
 | `api/proto/kelso/broker/v1/tunnel.proto` | the tunnel service and its messages, with the reserved numbers | [06](06-broker-protocol-and-grants.md#messages) |
-| `api/proto/kelso/broker/v1/pool.proto`, `pkg/poolwire` | a broker pool's own service, the message an offer is signed over, and the digest a store catches up with (planned) | [37](37-managed-workspaces.md#pool-and-gateway) |
+| `api/proto/kelso/broker/v1/pool.proto`, `pkg/poolwire` | a broker pool's own service, the message an offer is signed over, and the digest a store catches up with | [37](37-managed-workspaces.md#pool-and-gateway) |
 | `api/cddl/grant.cddl`, `pkg/grant` | grant, request descriptor, credential action, keyset, trust bundle, refusal codes. `appr` holds each evidence map inline, so `pkg/grant` never imports `pkg/evidence`; nil containers encode as empty, never null | [06](06-broker-protocol-and-grants.md#grant-format) |
 | `api/cddl/approval.cddl`, `pkg/evidence` | approval statement, batch, evidence (passkey, upstream) | [08](08-approvals.md), [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | `api/cddl/receipt.cddl` | broker receipts, versions 1 and 2 | [06](06-broker-protocol-and-grants.md), [12](12-audit-log.md) |

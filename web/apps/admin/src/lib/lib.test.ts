@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
@@ -87,6 +89,9 @@ describe("errors", () => {
     expect(describeError(bare)).toBe("Someone changed this in the meantime. Reload and try again.");
     const race = new ApiError(409, { type: "about:blank", title: "Conflict", status: 409, code: "conflict", detail: "If-Match does not match the active policy version" } as Schemas["Problem"]);
     expect(describeError(race)).toBe("Someone changed this in the meantime. Reload and try again.");
+    // The page knows a race by the gateway's own words: reworded there, they would be shown as they are.
+    const gateway = readFileSync(new URL("../../../../../gateway/internal/policy/store.go", import.meta.url), "utf8");
+    expect(gateway).toContain(`kelso.New(problem.Conflict, "${race.problem!.detail}")`);
   });
 
   it("says what a transient failure with a detail waits for", () => {
@@ -97,6 +102,11 @@ describe("errors", () => {
   it("adds what to do to a pinned-account refusal: the gateway names the connection that holds it", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "account_pinned_elsewhere", detail: "Held by work-github (con_x); remove that connection first." } as Schemas["Problem"]);
     expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
+  });
+
+  it("says who can change a use that isn't permitted, and the code not at all", () => {
+    const e = new ApiError(403, { type: "about:blank", title: "Use not permitted", status: 403, code: "use_not_permitted", refusal: "use_not_permitted", reason: "app_not_verified", detail: "whoever may reconnect the account signs in again" } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("This use of the connection isn't permitted. Whoever may reconnect the account signs in again.");
   });
 
   it("names the server a credential's check couldn't reach: the network, not the password", () => {

@@ -1,0 +1,540 @@
+package tunnelhub
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/poolwire"
+	"viakelso.com/kelso/pkg/sas"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// This file is a workspace's store in a pool: whose it is, what it has to catch up with, and when its tunnel is let in
+// (37 Pool and gateway). The identity side has the pool's epoch and the store's enrolment. The workspace side has the numbers,
+// the orders and the permit, all in one place, because no transaction spans both: a permit is given in the transaction that
+// compares what the store carried out with what is known at that moment. It counts while its epoch is the pool's present one.
+
+// prefixEnrolment is that of an enrolment id, which a store's broker row has in place of a join token's.
+const prefixEnrolment = "enr_"
+
+// poolBrokerGroups are the names of the group that a store's broker is in: the first one that is free, or whose group requires no
+// assurance. A store has none, and policy takes what the group requires for what its brokers have.
+func poolBrokerGroups(yield func(string) bool) {
+	if !yield("default") || !yield("broker-pool") {
+		return
+	}
+	for i := 2; yield(fmt.Sprintf("broker-pool-%d", i)); i++ {
+	}
+}
+
+var (
+	errNoPermit    = connect.NewError(connect.CodePermissionDenied, errors.New("no permit of the pool's present connection"))
+	errStoreGone   = connect.NewError(connect.CodePermissionDenied, errors.New("the pool doesn't hold this store any more"))
+	errPoolsKey    = connect.NewError(connect.CodePermissionDenied, errors.New("the key is a broker pool's"))
+	errStoreTaken  = errors.New("tunnelhub: another broker or store has the key, or the store is revoked")
+	errPermitStale = errors.New("tunnelhub: a newer connection gave a permit")
+)
+
+func ofPool(b store.Broker) bool { return strings.HasPrefix(b.JoinTokenID, prefixEnrolment) }
+
+// poolStoreStands checks that the pool still holds the store that row is the broker of, and returns the epoch of the pool's
+// newest connection. An ordinary broker's key must not be a pool's in the same workspace: Register asks that too, but the two are
+// kept on two sides that share no transaction, so a key that joins twice at once gets both.
+func (h *Hub) poolStoreStands(ctx context.Context, row store.Broker) (epoch int64, err error) {
+	if h.cfg.Pools == nil {
+		if ofPool(row) {
+			return 0, errStoreGone
+		}
+		return 0, nil
+	}
+	if !ofPool(row) {
+		switch pool, err := h.cfg.Pools.Get(ctx, core.BrokerID(row.ID)); {
+		case err != nil:
+			return 0, errStore
+		case pool != nil && pool.WorkspaceID == row.WorkspaceID:
+			return 0, errPoolsKey
+		}
+		return 0, nil
+	}
+	epoch, ok, err := h.cfg.Pools.Holds(ctx, core.WorkspaceID(row.WorkspaceID), core.BrokerID(row.ID))
+	if err != nil {
+		return 0, errStore
+	}
+	if !ok {
+		return 0, errStoreGone
+	}
+	return epoch, nil
+}
+
+// checkPermit lets the tunnel of a pool's store in only with the permit that its pool got for it in its newest connection. Every
+// other broker has none.
+func (h *Hub) checkPermit(ctx context.Context, row store.Broker, permit []byte) error {
+	epoch, err := h.poolStoreStands(ctx, row)
+	if err != nil {
+		return err
+	}
+	if !ofPool(row) {
+		if len(permit) > 0 {
+			return errNoPermit
+		}
+		return nil
+	}
+	var known []store.StoreStanding
+	if err := h.cfg.Tx(ctx, core.WorkspaceID(row.WorkspaceID), func(q *store.Queries) (err error) {
+		known, err = q.StoreStandingGet(ctx, row.WorkspaceID)
+		return err
+	}); err != nil {
+		return errStore
+	}
+	if len(known) != 1 || known[0].BrokerID != row.ID || known[0].Epoch == nil || *known[0].Epoch != epoch || len(known[0].Permit) != poolwire.NonceSize ||
+		subtle.ConstantTimeCompare(known[0].Permit, permit) != 1 {
+		return errNoPermit
+	}
+	return nil
+}
+
+// WantStore asks a pool for the store of a workspace that has none. The app that runs the workspace, if any, stays the store's.
+func (h *Hub) WantStore(ctx context.Context, wsp core.WorkspaceID, pool core.BrokerID) error {
+	if h.cfg.Pools == nil {
+		return errNoPools
+	}
+	var app string
+	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		side, err := q.GetManagedSide(ctx, string(wsp))
+		if app = side.Manager; err != nil {
+			return err
+		}
+		have, err := q.StoreStandingGet(ctx, string(wsp))
+		if err != nil || len(have) == 0 {
+			return err
+		}
+		if rows, err := q.BrokerGet(ctx, string(wsp), have[0].BrokerID); err != nil {
+			return err
+		} else if len(rows) != 1 || rows[0].Status != "active" {
+			return kelso.New(problem.Conflict, "the workspace's store was revoked")
+		}
+		return nil
+	}); kelso.CodeOf(err) == problem.Conflict {
+		return err
+	} else if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := h.cfg.Pools.Want(ctx, wsp, pool, app, h.cfg.Clock.Now()); err != nil {
+		return err
+	}
+	h.lookAgain(pool)
+	return nil
+}
+
+// RemoveStore orders a managed workspace's store removed for good, with every credential and key in it. The store of an ordinary
+// workspace is its host's to remove.
+func (h *Hub) RemoveStore(ctx context.Context, wsp core.WorkspaceID) error {
+	if h.cfg.Pools == nil {
+		return errNoPools
+	}
+	st, err := h.cfg.Pools.Remove(ctx, wsp, h.cfg.Clock.Now())
+	if err != nil {
+		return err
+	}
+	if st.BrokerID != nil {
+		h.Disconnect(wsp, core.BrokerID(*st.BrokerID))
+	}
+	h.lookAgain(core.BrokerID(st.PoolID))
+	return nil
+}
+
+// RecordOrder records that every sign-in of a slot up to a number is destroyed. In an ordinary workspace only the number is kept,
+// so that it isn't given again. It is an error when no more orders can be kept: nothing is recorded then.
+func (h *Hub) RecordOrder(ctx context.Context, wsp core.WorkspaceID, connection, slot string, upTo uint64) error {
+	_, err := h.learn(ctx, wsp, poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: upTo}}})
+	switch {
+	case errors.Is(err, poolwire.ErrTooMuch):
+		return kelso.New(problem.Conflict, "the workspace has as many orders as its store can keep")
+	case errors.Is(err, poolwire.ErrInvalid):
+		return kelso.New(problem.InvalidInput, "connection, slot or number")
+	case errors.Is(err, brokerpools.ErrUnknown):
+		return err
+	case store.IsDeleting(err):
+		return kelso.New(problem.Conflict, "the workspace is being deleted")
+	case err != nil:
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return nil
+}
+
+// known reads what the store has to have heard, under the lock on its row.
+func known(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (store.StoreStanding, poolwire.List, error) {
+	rows, err := q.StoreStandingLock(ctx, string(wsp))
+	if err != nil {
+		return store.StoreStanding{}, poolwire.List{}, err
+	}
+	if len(rows) != 1 {
+		return store.StoreStanding{}, poolwire.List{}, brokerpools.ErrUnknown
+	}
+	orders, err := q.CredentialOrders(ctx, string(wsp))
+	l := poolwire.List{Highest: uint64(rows[0].Highest), Retired: make([]poolwire.Retirement, 0, len(orders))} //nolint:gosec // G115: >= 0 by the schema
+	for _, o := range orders {
+		l.Retired = append(l.Retired, poolwire.Retirement{Connection: o.ConnectionID, Slot: o.Slot, UpTo: uint64(o.UpTo)}) //nolint:gosec // G115: > 0 by the schema
+	}
+	return rows[0], l, err
+}
+
+// learn adds a list to what is known of the workspace's store, all of it or nothing, and returns what is known then.
+func (h *Hub) learn(ctx context.Context, wsp core.WorkspaceID, l poolwire.List) (poolwire.List, error) {
+	var out poolwire.List
+	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		row, have, err := known(ctx, q, wsp)
+		if err != nil {
+			return err
+		}
+		if row.Ordinary {
+			l.Retired = nil
+		}
+		out = poolwire.List{Highest: max(have.Highest, l.Highest), Retired: slices.Clone(have.Retired)}
+		at := make(map[[2]string]int, len(out.Retired))
+		for i, r := range out.Retired {
+			at[[2]string{r.Connection, r.Slot}] = i
+		}
+		put := store.CredentialOrdersPutParams{WorkspaceID: string(wsp), Now: h.cfg.Clock.Now()}
+		for _, r := range l.Retired {
+			k := [2]string{r.Connection, r.Slot}
+			if i, ok := at[k]; !ok {
+				at[k] = len(out.Retired)
+				out.Retired = append(out.Retired, r)
+			} else if r.UpTo > out.Retired[i].UpTo {
+				out.Retired[i].UpTo = r.UpTo
+			} else {
+				continue
+			}
+			put.ConnectionIds, put.Slots = append(put.ConnectionIds, r.Connection), append(put.Slots, r.Slot)
+			put.UpTos = append(put.UpTos, int64(r.UpTo)) //nolint:gosec // G115: Check bounds it
+		}
+		if err := out.Check(); err != nil {
+			return err
+		}
+		if len(put.Slots) > 0 {
+			if err := q.CredentialOrdersPut(ctx, put); err != nil {
+				return err
+			}
+		}
+		if out.Highest > have.Highest {
+			return q.StoreHighest(ctx, int64(out.Highest), string(wsp)) //nolint:gosec // G115: Check bounds it
+		}
+		return nil
+	})
+	return out, err
+}
+
+func names(st brokerpools.Store, pool core.BrokerID, ref *brokerv1.StoreRef) bool {
+	return st.PoolID == string(pool) && st.EnrolmentID != nil && *st.EnrolmentID == ref.GetEnrolmentId() && st.BrokerID != nil && *st.BrokerID == ref.GetBrokerId()
+}
+
+// bound returns the store that a frame is about. For one that isn't this, or may not go on, it answers itself and returns nil.
+func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpools.Store, error) {
+	st, err := l.h.cfg.Pools.Store(ctx, core.WorkspaceID(ref.GetWorkspace()))
+	switch {
+	case err != nil:
+		return nil, err
+	case st == nil || st.EnrolmentID == nil:
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_UNKNOWN)
+	case !names(*st, l.p.brk, ref):
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
+	case st.State != brokerpools.StoreActive: // it came back, from a backup
+		st.State = brokerpools.StoreRemoving
+		delete(l.asked, st.WorkspaceID)
+		l.ask(*st)
+	default:
+		return st, nil
+	}
+	return nil, nil //nolint:nilnil // answered
+}
+
+// judge returns why an offer for the workspace's store is refused, or 0. The first offer is kept, and the same one again is
+// answered alike.
+func (l *poolLink) judge(st brokerpools.Store, o *brokerv1.StoreOffer) brokerv1.StoreRefusal_Code {
+	ref := o.GetStore()
+	switch {
+	case st.State == brokerpools.StoreRemoving || st.State == brokerpools.StoreRemoved:
+		return brokerv1.StoreRefusal_CODE_REMOVED
+	case st.PoolID != string(l.p.brk) || st.AppID != o.GetApp() || ref.GetBrokerId() != grant.BrokerID(o.GetIdentityPub()),
+		st.EnrolmentID != nil && (!names(st, l.p.brk, ref) || !bytes.Equal(st.SealingPub, o.GetSealingPub())):
+		return brokerv1.StoreRefusal_CODE_CONFLICT
+	}
+	return 0
+}
+
+// offered takes the pool's offer of a store.
+func (l *poolLink) offered(ctx context.Context, o *brokerv1.StoreOffer) error {
+	h, ref := l.h, o.GetStore()
+	wsp, brk := core.WorkspaceID(ref.GetWorkspace()), core.BrokerID(ref.GetBrokerId())
+	st, err := h.cfg.Pools.Store(ctx, wsp)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_UNKNOWN)
+		return nil
+	}
+	if !poolwire.VerifyOffer(poolwire.Offer{Pool: string(l.p.brk), Epoch: uint64(l.epoch), Nonce: l.nonce, Enrolment: ref.GetEnrolmentId(), //nolint:gosec // G115: counts up from 1
+		Workspace: ref.GetWorkspace(), Broker: ref.GetBrokerId(), App: o.GetApp(), Identity: o.GetIdentityPub(), Sealing: o.GetSealingPub(),
+		SealingSig: o.GetSealingPubSig(), CSR: o.GetCsr()}, o.GetSignature()) ||
+		!sas.VerifySealingKey(o.GetIdentityPub(), o.GetSealingPub(), o.GetSealingPubSig()) {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_BAD_SIGNATURE)
+		return nil
+	}
+	code := l.judge(*st, o)
+	if code == 0 && !validCSR(o.GetCsr(), brk, o.GetIdentityPub()) {
+		code = brokerv1.StoreRefusal_CODE_CONFLICT
+	}
+	if code != 0 {
+		l.refuse(ref, code)
+		return nil
+	}
+	// Whatever can fail for the workspace comes before its store is bound for good.
+	bundle, _, ca, err := h.trust.bundle(ctx, wsp)
+	if err != nil {
+		return err
+	}
+	if row, err := h.brokerRow(ctx, wsp, brk); err == nil && row.JoinTokenID != ref.GetEnrolmentId() {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT) // the key is a broker's of the workspace
+		return nil
+	} else if err != nil && kelso.CodeOf(err) != problem.NotFound {
+		return err
+	}
+	if code, err = l.keep(ctx, o); err != nil {
+		return err
+	} else if code != 0 {
+		l.refuse(ref, code)
+		return nil
+	}
+	group, err := l.storeBroker(ctx, o)
+	if errors.Is(err, errStoreTaken) {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	der, err := h.issue(ctx, wsp, ca, brk, o.GetIdentityPub(), o.GetCsr(), nil)
+	if err != nil {
+		return err
+	}
+	gc, err := groupConfig(group)
+	if err != nil {
+		return err
+	}
+	l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: der,
+		TrustBundle: bundle, GroupConfig: gc}}})
+	return nil
+}
+
+// keep binds the workspace to the offer, unless it is bound already. It returns why the offer is refused, or 0.
+func (l *poolLink) keep(ctx context.Context, o *brokerv1.StoreOffer) (code brokerv1.StoreRefusal_Code, err error) {
+	ref := o.GetStore()
+	err = l.h.cfg.Pools.Bind(ctx, brokerpools.Offer{Workspace: core.WorkspaceID(ref.GetWorkspace()), Pool: l.p.brk, Enrolment: ref.GetEnrolmentId(),
+		Broker: core.BrokerID(ref.GetBrokerId()), SealingPub: o.GetSealingPub()}, l.h.cfg.Clock.Now(), func(st brokerpools.Store) bool {
+		code = l.judge(st, o)
+		return code == 0
+	})
+	switch {
+	case errors.Is(err, brokerpools.ErrUnknown):
+		return brokerv1.StoreRefusal_CODE_UNKNOWN, nil
+	case errors.Is(err, brokerpools.ErrTaken):
+		return brokerv1.StoreRefusal_CODE_CONFLICT, nil
+	}
+	return code, err
+}
+
+// storeBroker makes the store a broker of its workspace, unless it is one already, and returns its group.
+func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (group string, err error) {
+	h, ref, now := l.h, o.GetStore(), l.h.cfg.Clock.Now()
+	wsp := ref.GetWorkspace()
+	code, err := sas.Derive(o.GetIdentityPub(), o.GetSealingPub(), h.cfg.GID, ref.GetEnrolmentId())
+	if err != nil {
+		return "", err
+	}
+	err = h.cfg.Tx(ctx, core.WorkspaceID(wsp), func(q *store.Queries) error {
+		bs, err := q.BrokerGet(ctx, wsp, ref.GetBrokerId())
+		if err != nil {
+			return err
+		}
+		if len(bs) == 1 {
+			if group = bs[0].GroupID; bs[0].JoinTokenID != ref.GetEnrolmentId() || bs[0].Status != "active" { // revoked is for good
+				return errStoreTaken
+			}
+			return nil
+		}
+		if group, err = storeGroup(ctx, q, wsp, now); err != nil {
+			return err
+		}
+		if _, err := q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: wsp, ID: ref.GetBrokerId(), GroupID: group,
+			IdentityPub: o.GetIdentityPub(), SealingPub: o.GetSealingPub(), SealingPubSig: o.GetSealingPubSig(), Status: "active",
+			Assurance: "none", Version: l.version, Sas: code, HostClaims: json.RawMessage(`{}`), JoinTokenID: ref.GetEnrolmentId(),
+			JoinGid: h.cfg.GID, Now: now}); err != nil {
+			return err
+		}
+		return q.StoreStandingAdd(ctx, wsp, ref.GetBrokerId(), o.GetApp() == "")
+	})
+	return group, err
+}
+
+func storeGroup(ctx context.Context, q *store.Queries, wsp string, now time.Time) (id string, err error) {
+	for name := range poolBrokerGroups {
+		gs, err := q.BrokerGroupGet(ctx, wsp, name)
+		if err != nil {
+			return "", err
+		}
+		if len(gs) == 0 {
+			g, err := q.BrokerGroupInsert(ctx, store.BrokerGroupInsertParams{WorkspaceID: wsp, ID: ids.New(ids.PrefixBrokerGroup), Name: name,
+				Labels: json.RawMessage(`{}`), RequiredAssurance: "none", Now: now})
+			return g.ID, err
+		}
+		if gs[0].RequiredAssurance == "none" {
+			return gs[0].ID, nil
+		}
+	}
+	return "", nil // the names don't end
+}
+
+// stands takes over what a held store knows, and answers with everything that it has to catch up with.
+func (l *poolLink) stands(ctx context.Context, ref *brokerv1.StoreRef, list poolwire.List) error {
+	st, err := l.bound(ctx, ref)
+	if err != nil || st == nil {
+		return err
+	}
+	word, err := l.h.learn(ctx, core.WorkspaceID(ref.GetWorkspace()), list)
+	if errors.Is(err, poolwire.ErrTooMuch) || errors.Is(err, poolwire.ErrInvalid) {
+		l.refuse(ref, listRefusal(err))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	l.sendWord(ref, word)
+	return nil
+}
+
+// caughtUp gives the store its permit, if the word it carried out is still all that is known. Otherwise it gets a new word.
+func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest []byte) error {
+	st, err := l.bound(ctx, ref)
+	if err != nil || st == nil {
+		return err
+	}
+	if !l.saidWord(ref.GetWorkspace(), digest) {
+		l.refuse(ref, brokerv1.StoreRefusal_CODE_INVALID)
+		return nil
+	}
+	var permit []byte
+	var word poolwire.List
+	err = l.h.cfg.Tx(ctx, core.WorkspaceID(ref.GetWorkspace()), func(q *store.Queries) error {
+		row, list, err := known(ctx, q, core.WorkspaceID(ref.GetWorkspace()))
+		if err != nil {
+			return err
+		}
+		if word = list; !bytes.Equal(word.Digest(), digest) {
+			return nil
+		}
+		if row.Epoch != nil && *row.Epoch == l.epoch {
+			permit = row.Permit // a tunnel may be connecting with it
+			return nil
+		}
+		fresh := make([]byte, poolwire.NonceSize)
+		_, _ = rand.Read(fresh) // crypto/rand.Read never fails (Go 1.24+)
+		n, err := q.StorePermit(ctx, fresh, l.epoch, ref.GetWorkspace())
+		if err == nil && n == 0 {
+			err = errPermitStale
+		}
+		permit = fresh
+		return err
+	})
+	switch {
+	case errors.Is(err, errPermitStale):
+		l.end(errOlderLink)
+		return nil
+	case err != nil:
+		return err
+	case permit == nil:
+		l.sendWord(ref, word)
+		return nil
+	}
+	l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Permit{Permit: &brokerv1.StorePermit{Store: ref, Permit: permit}}})
+	return nil
+}
+
+// removed takes the pool's word that nothing is left of a store. It counts also when the gateway ordered nothing: a gateway from a
+// backup has forgotten its order.
+func (l *poolLink) removed(ctx context.Context, ref *brokerv1.StoreRef) error {
+	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.h.cfg.Clock.Now(), func(st brokerpools.Store) bool {
+		return names(st, l.p.brk, ref)
+	})
+	if err != nil {
+		return err
+	}
+	if gone {
+		delete(l.words, ref.GetWorkspace())
+		delete(l.asked, ref.GetWorkspace())
+		l.h.Disconnect(core.WorkspaceID(ref.GetWorkspace()), core.BrokerID(ref.GetBrokerId()))
+	}
+	return nil
+}
+
+// refused hears why the pool didn't do something. What it may do later is asked again; the rest is for the pool's host, and is
+// asked again when the pool connects.
+func (l *poolLink) refused(ctx context.Context, ref *brokerv1.StoreRef, code brokerv1.StoreRefusal_Code) error {
+	wsp := ref.GetWorkspace()
+	st, err := l.h.cfg.Pools.Store(ctx, core.WorkspaceID(wsp))
+	if err != nil {
+		return err
+	}
+	if st == nil || st.PoolID != string(l.p.brk) || ref.GetEnrolmentId() != "" && !names(*st, l.p.brk, ref) {
+		return nil
+	}
+	l.note("the pool refuses", wsp, "code", code.String())
+	if code == brokerv1.StoreRefusal_CODE_UNAVAILABLE || code == brokerv1.StoreRefusal_CODE_POOL_FULL {
+		l.later(wsp, 0, func(ctx context.Context) error { return l.askAgain(ctx, wsp) })
+	}
+	return nil
+}
+
+// askAgain sends what the store is waiting for: the wish for it, the order to remove it, or its word.
+func (l *poolLink) askAgain(ctx context.Context, wsp string) error {
+	st, err := l.h.cfg.Pools.Store(ctx, core.WorkspaceID(wsp))
+	if err != nil || st == nil {
+		return err
+	}
+	if st.State != brokerpools.StoreActive {
+		delete(l.asked, wsp)
+		l.ask(*st)
+		return nil
+	}
+	if l.words[wsp] == nil {
+		return nil
+	}
+	var word poolwire.List
+	if err := l.h.cfg.Tx(ctx, core.WorkspaceID(wsp), func(q *store.Queries) (err error) {
+		_, word, err = known(ctx, q, core.WorkspaceID(wsp))
+		return err
+	}); err != nil {
+		return err
+	}
+	l.sendWord(refOf(*st), word)
+	return nil
+}

@@ -56,6 +56,7 @@ import (
 	"viakelso.com/kelso/broker/internal/watch"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/clock"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -155,12 +156,17 @@ type Host struct {
 	// reconcileGate, when set (tests), runs before each reconcile: it can hold the stored sources back from the
 	// runners.
 	reconcileGate func()
+	// may is runner.permit; a test of the queues, which has no state, sets another.
+	may func(context.Context, *runner, source) error
 
 	mu    sync.Mutex
 	all   []brokerlocal.SourceRecord
 	runs  map[streamKey]*runner
-	stuck map[string]bool // hosted sources reported failing (ReasonStreamUnavailable)
-	wg    sync.WaitGroup
+	stuck map[string]string // hosted sources reported failing, and why (ReasonStreamUnavailable, use_not_permitted)
+	// dropped holds the sources that lost a batch because their consumer may not use the connection. It is here because the
+	// stream may end before they get another one, which reports the gap.
+	dropped map[string]bool
+	wg      sync.WaitGroup
 }
 
 // streamKey is one stream of one connection.
@@ -186,7 +192,8 @@ func New(c Config) (*Host, error) {
 	if c.Guard == nil {
 		c.Guard = NewGuard(c.Outbound)
 	}
-	return &Host{c: c, reg: c.Guard.reg, wake: make(chan struct{}, 1), runs: map[streamKey]*runner{}, stuck: map[string]bool{}}, nil
+	return &Host{c: c, reg: c.Guard.reg, wake: make(chan struct{}, 1), runs: map[streamKey]*runner{}, stuck: map[string]string{}, dropped: map[string]bool{},
+		may: func(ctx context.Context, r *runner, s source) error { return r.permit(ctx, s) }}, nil
 }
 
 // Guard returns the host's guard (Config.Guard): while a long-poll stream holds a bot's updates, a call on the
@@ -255,15 +262,32 @@ type stream struct {
 	slot string
 }
 
-// desired returns the streams the live sources need, with their sources, and the live hosted sources (read by a
-// stream only) whose stream can't run.
-func (h *Host) desired() (map[streamKey][]brokerlocal.SourceRecord, []string) {
+// permit refuses what a stream brings a source whose consumer may not use the connection: neither the credential in the
+// stream's slot nor the connection's own, which reads what the stream only announces.
+func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *state.Manifest, op, slot string) error {
+	var scopes []string
+	if o, ok := m.Router.Op(op); ok {
+		scopes = o.Scopes
+	}
+	for _, sl := range slices.Compact([]string{slot, brokerlocal.SlotDefault}) {
+		if err := h.c.State.PermitSlot(ctx, rec.Con, sl, []string{rec.For()}, scopes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// desired returns the streams the live sources need, with their sources, and why live hosted sources (read by a stream
+// only) get nothing. One whose consumer may not use the connection stays on a stream that others need, because a long poll
+// waits for the sources it doesn't know (awaitsSource); emit drops what is for it.
+func (h *Host) desired(ctx context.Context) (map[streamKey][]brokerlocal.SourceRecord, map[string]string) {
 	h.mu.Lock()
 	all := slices.Clone(h.all)
 	h.mu.Unlock()
 	now := uint64(max(h.c.Clock.Now().Unix(), 0))
 	out := map[streamKey][]brokerlocal.SourceRecord{}
-	var stuck []string
+	stuck := map[string]string{}
+	permitted := map[streamKey]bool{}
 	for _, rec := range all {
 		if rec.Removal() || rec.Exp <= now {
 			continue
@@ -281,41 +305,73 @@ func (h *Host) desired() (map[streamKey][]brokerlocal.SourceRecord, []string) {
 			// No stream, or its credential slot is empty: the source is polled at its cap, unless only a stream
 			// reads it, which then can't be served.
 			if watch.Hosted(m.Manifest, spec) {
-				stuck = append(stuck, rec.ID)
+				stuck[rec.ID] = ReasonStreamUnavailable
 			}
 			continue
 		}
 		k := streamKey{con: rec.Con, stream: st.Kind}
+		if err := h.permit(ctx, rec, m, spec.Op, slotOf(st)); state.Code(err) == grant.RefusalUseNotPermitted {
+			if !watch.Hosted(m.Manifest, spec) {
+				continue // polled at its cadence, where the poll's own credential decides
+			}
+			stuck[rec.ID] = grant.RefusalUseNotPermitted
+		} else {
+			permitted[k] = true
+		}
 		out[k] = append(out[k], rec)
+	}
+	for k := range out {
+		if !permitted[k] {
+			delete(out, k)
+		}
 	}
 	return out, stuck
 }
 
 // reportStuck reports the hosted sources whose stream can't run as failing, and clears the report of those that
 // left the list.
-func (h *Host) reportStuck(ids []string) {
+func (h *Host) reportStuck(now map[string]string) {
 	h.mu.Lock()
-	now := map[string]bool{}
 	var set, clr []string
-	for _, id := range ids {
-		now[id] = true
-		if !h.stuck[id] {
+	for id, why := range now {
+		if h.stuck[id] != why {
 			set = append(set, id)
 		}
 	}
 	for id := range h.stuck {
-		if !now[id] {
+		if now[id] == "" {
 			clr = append(clr, id)
 		}
 	}
 	h.stuck = now
 	h.mu.Unlock()
 	for _, id := range set {
-		h.c.Scheduler.StreamStatus(id, watch.StateFailing, ReasonStreamUnavailable, 0)
+		h.c.Scheduler.StreamStatus(id, watch.StateFailing, now[id], 0)
 	}
 	for _, id := range clr {
 		h.c.Scheduler.StreamStatus(id, "", "", 0)
 	}
+}
+
+// reasonsStuck returns what reportStuck told last.
+func (h *Host) reasonsStuck() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stuck // replaced, never changed
+}
+
+func (h *Host) setDropped(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropped[id] = true
+}
+
+func (h *Host) takeDropped(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d := h.dropped[id]
+	delete(h.dropped, id)
+	return d
 }
 
 // hasCredential reports whether a connection's slot holds a credential.
@@ -343,7 +399,7 @@ func (h *Host) reconcile(ctx context.Context) {
 	if gate != nil {
 		gate()
 	}
-	want, stuck := h.desired()
+	want, stuck := h.desired(ctx)
 	h.reportStuck(stuck)
 	h.mu.Lock()
 	runs := slices.Collect(maps.Values(h.runs))
@@ -353,6 +409,9 @@ func (h *Host) reconcile(ctx context.Context) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	maps.DeleteFunc(h.dropped, func(id string, _ bool) bool {
+		return !slices.ContainsFunc(h.all, func(rec brokerlocal.SourceRecord) bool { return rec.ID == id })
+	})
 	for k, r := range h.runs {
 		if _, ok := want[k]; !ok || ctx.Err() != nil {
 			r.cancel()

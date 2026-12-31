@@ -549,6 +549,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/accesses/{holder}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep an access that would soon end for lack of use; it counts as used now.
+         * @description An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
+         *     It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
+         *     starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
+         *     (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
+         *     lent ones are not_found.
+         */
+        post: operations["keepAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/accesses/{holder}/until_ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep an access until the user ends it, used or not.
+         * @description As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
+         *     does a maximum of whoever runs kelso.
+         */
+        put: operations["keepAccessUntilEnded"];
+        post?: never;
+        /**
+         * Let an access end again when it isn't used.
+         * @description Takes back keepAccessUntilEnded. The time without use starts now.
+         */
+        delete: operations["keepAccessWhileUsed"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/notifications": {
         parameters: {
             query?: never;
@@ -789,7 +838,7 @@ export interface paths {
          *     itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
          *     gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
          *     user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-         *     may give an agent) and the connection constraint asked for, ending ttl after now at the latest. The answer
+         *     may give an agent) and the connection constraint asked for, and the end asked for. The answer
          *     carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
          *     import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
          */
@@ -1738,7 +1787,9 @@ export interface paths {
          *     policy goes back to the version active before the set (change_set_stale when someone changed it since).
          *     Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
          *     stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
-         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are.
+         *     recorded as made is undone too. Items whose undo is manual are listed and left as they are. When others
+         *     changed the policy during a setup mode (policy_changes_by_others of the set), the undo is refused
+         *     (change_set_stale) and names those changes, until undo_others says that they are to be undone too.
          */
         post: operations["undoChangeSet"];
         delete?: never;
@@ -4102,7 +4153,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -4126,6 +4177,8 @@ export interface components {
             approval?: string;
             /** @description The broker refusal code */
             refusal?: string;
+            /** @description use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added. */
+            reason?: string;
             decided_by?: components["schemas"]["DecidedBy"];
             /**
              * @description Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
@@ -4598,11 +4651,25 @@ export interface components {
             connections?: string[];
             /** @description The work session the families share. */
             session?: string;
-            expires_at: components["schemas"]["Time"];
+            /** @description The chosen end; absent when none was. */
+            expires_at?: components["schemas"]["Time"];
+            /** @description The user keeps it until they end it: they asked for it, or they keep another login of this agent already and chose no end for this one. */
+            until_ended: boolean;
             /** @description The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again. */
             refresh_tokens: {
                 [key: string]: string;
             };
+        };
+        /** @description When an access ends if nothing more happens. */
+        AccessEnd: {
+            /** @description Absent when it doesn't end by itself. */
+            ends_at?: components["schemas"]["Time"];
+            /** @description Each use moves ends_at. If false it is a chosen end or a maximum. */
+            unless_used: boolean;
+            /** @description ends_at is near: a week away, or less for an access that lasts less than four. */
+            soon: boolean;
+            /** @description The user keeps it until they end it. */
+            until_ended: boolean;
         };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
@@ -4630,6 +4697,8 @@ export interface components {
             families?: number;
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
+            /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
+            access?: components["schemas"]["AccessEnd"];
         };
         CLIDownloadList: {
             /** @description The release the files belong to */
@@ -6202,6 +6271,23 @@ export interface components {
             decided_at?: components["schemas"]["Time"];
             superseded_by?: string;
             setup_mode?: string;
+            /** @description Policy versions that others made active while the setup mode was open and that its undo would undo too, in their order; absent without any. */
+            policy_changes_by_others?: components["schemas"]["ChangeSetPolicyChange"][];
+        };
+        ChangeSetPolicyChange: {
+            version: number;
+            /** @description The version active before it; absent when there was none. */
+            previous_version?: number;
+            by: string;
+            /** @description The name of the person, when by is one of the workspace. */
+            name?: string;
+            at: components["schemas"]["Time"];
+            /** @description What it changed in the policy, line by line; only for an admin, and only in the answer for one set. */
+            lines?: {
+                /** @enum {string} */
+                op: " " | "+" | "-";
+                text: string;
+            }[];
         };
         ChangeSetActor: {
             principal: string;
@@ -6228,6 +6314,8 @@ export interface components {
         };
         ChangeSetUndo: {
             items?: number[];
+            /** @description Undo the policy changes in policy_changes_by_others too. Without it an undo that would is refused. */
+            undo_others?: boolean;
         };
         SetupModeOpen: {
             /** @description The agent's id. */
@@ -6920,6 +7008,8 @@ export interface components {
             connections: string[];
             rules: components["schemas"]["ConsentRules"];
             consented_at: components["schemas"]["Time"];
+            /** @description The app's access; absent when none lives, so that the app has to be connected again. */
+            access?: components["schemas"]["AccessEnd"];
         };
         /** @description Grant rules (27 Connection grant rules for apps) - connector ids. A connection of a listed connector that the user themselves adds later joins the app's grant without a new consent. A new rule names a connector this gateway knows (invalid_input otherwise). On a consent decision they replace the rules before; absent keeps them. */
         ConsentRules: string[];
@@ -7707,6 +7797,8 @@ export interface components {
         WatchPath: string;
         SubscriptionPath: string;
         FileHandlePath: string;
+        /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+        HolderPath: string;
         AppPath: string;
         IdentityProviderPath: string;
         UserPath: string;
@@ -8461,6 +8553,81 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    keepAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When it ends now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnd"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    keepAccessUntilEnded: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When it ends now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnd"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    keepAccessWhileUsed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When it ends now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnd"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getNotificationSettings: {
         parameters: {
             query?: never;
@@ -8842,8 +9009,10 @@ export interface operations {
                 "application/json": {
                     /** @description Connection labels the agent may use. Absent - every connection the user can use. */
                     connections?: string[];
-                    /** @description Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
-                    ttl: string;
+                    /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
+                    ttl?: string;
+                    /** @description Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */
+                    until_ended?: boolean;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */
                     resources?: ("api" | "mcp")[];

@@ -577,6 +577,7 @@ func (h *harness) open() {
 		Prober: prober{}, Signer: h.signer, Now: h.clk.Now, Sources: h.srcs}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.out.SetPermits(h.state)
 	if h.rl, err = receipts.New(st, h.signer, receipts.Options{Now: h.clk.Now}); err != nil {
 		h.t.Fatal(err)
 	}

@@ -25,6 +25,10 @@ var ErrCertificateExpired = errors.New("tunnel: the broker certificate has expir
 var ErrRevoked = errors.New("an admin revoked this broker, and it stays revoked. To use this host again, set the broker's " +
 	"folder aside, join a new broker with a new join token and connect its accounts again")
 
+// ErrPoolRevoked is ErrRevoked for a broker pool, which only the gateway's operator can pair and revoke.
+var ErrPoolRevoked = errors.New("the gateway's operator revoked this broker pool, and it stays revoked, with all its stores. " +
+	"A new pool needs a folder of its own and a new token (kelso-gateway admin broker-pools token)")
+
 // Certificates holds the broker's current client certificate and renews it over mTLS with RenewCertificate. The
 // private key never leaves the broker: the request carries a CSR only.
 type Certificates struct {
@@ -141,6 +145,9 @@ func (c *Certificates) Renew(ctx context.Context, gw *Gateway) error {
 		resp, err = brokerv1connect.NewPoolClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
 	} else {
 		resp, err = brokerv1connect.NewTunnelClient(conn.Client(), conn.Origin(), connect.WithGRPC()).RenewCertificate(ctx, req)
+	}
+	if Revoked(err) && c.pool {
+		return ErrPoolRevoked
 	}
 	if Revoked(err) {
 		return ErrRevoked

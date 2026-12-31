@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -280,5 +281,99 @@ func TestChangeSetUndoOfTheFirstPolicyWithoutDefaultsIsRefused(t *testing.T) {
 	c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+v.Id, nil).json(&got)
 	if active == 0 || c.activeVersion() != active || got.Items[0].Status != "applied" {
 		t.Fatalf("after the refused undo: active %d (was %d), item %s", c.activeVersion(), active, got.Items[0].Status)
+	}
+}
+
+// Undo all of a setup mode goes back to the policy from before the mode's first change. What somebody else chose meanwhile
+// isn't undone without a word: the undo stops and names it, and goes on when the person asks for that too. A choice from
+// before the mode's first change stays in any case, and one made after the mode's end is never undone.
+func TestSetupModeUndoNamesWhatOthersChanged(t *testing.T) {
+	const theirs, first, last = "theirs", "full-access", "trusted-writes" // theirs is read-only, chosen by the owner directly
+	for _, tc := range []struct {
+		name  string
+		steps []string
+		after bool // somebody chooses read-only after the end
+		asks  bool
+		want  string // the settings after the undo that is asked for everything
+	}{
+		{"between two changes of the mode", []string{first, theirs, last}, false, true, "approve-writes"},
+		{"after the mode's last change", []string{first, theirs}, false, true, "approve-writes"},
+		{"before the mode's first change", []string{theirs, first}, false, false, "read-only"},
+		{"by nobody", []string{first, last}, false, false, "approve-writes"},
+		{"after the end", []string{first}, true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ps *policy.Store
+			c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+				ps = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
+				cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps, ps
+			})
+			now := func() core.PermissionsView {
+				v, err := ps.Permissions(context.Background(), c.wsp, nil, "en")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			choose := func(shortcut string) {
+				if _, err := ps.PutPermissions(context.Background(), c.wsp, c.owner, json.RawMessage(`{"shortcut":"`+shortcut+`"}`), nil, now().ETag, true, "en"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			choose("approve-writes")
+			m := c.openMode()
+			for _, s := range tc.steps {
+				if s == theirs {
+					choose("read-only")
+				} else if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": s}, "If-Match", now().ETag); r.code != http.StatusOK {
+					t.Fatalf("%s in the mode: %d %s", s, r.code, r.body)
+				}
+			}
+			if r := c.send(c.web(), http.MethodPost, "/v1/admin/setup-mode/end", nil); r.code != http.StatusOK {
+				t.Fatalf("end: %d %s", r.code, r.body)
+			}
+			if tc.after {
+				choose("read-only")
+			}
+			undo := func(body map[string]any) resp {
+				return c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+m.ChangeSet+"/undo", body, "Kelso-Step-Up", stepUpHeader())
+			}
+			set := func() (v gen.ChangeSet) {
+				c.send(c.web(), http.MethodGet, "/v1/admin/change-sets/"+m.ChangeSet, nil).json(&v)
+				return v
+			}
+			if tc.asks {
+				left := now()
+				r := undo(map[string]any{})
+				wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
+				if v := set(); now().Version != left.Version || v.Items[0].Status != "applied" {
+					t.Fatalf("the refused undo left version %d (was %d), item %s", now().Version, left.Version, v.Items[0].Status)
+				}
+				if tc.after {
+					wantProblem(t, undo(map[string]any{"undo_others": true}), http.StatusConflict, problem.ChangeSetStale)
+					if now().Version != left.Version {
+						t.Fatal("a choice made after the mode's end was undone")
+					}
+					return
+				}
+				by := set().PolicyChangesByOthers
+				if by == nil || len(*by) != 1 || (*by)[0].By != string(c.owner) || *(*by)[0].Name != "The Owner" || (*by)[0].At.IsZero() ||
+					(*by)[0].Lines == nil || len(*(*by)[0].Lines) == 0 {
+					t.Fatalf("the set names %+v", by)
+				}
+				if s := string(r.body); !strings.Contains(s, "The Owner") || !strings.Contains(s, "activated version "+strconv.Itoa((*by)[0].Version)+" at 2026-12-13T") {
+					t.Fatalf("the refusal doesn't say who changed what and when: %s", s)
+				}
+			} else if by := set().PolicyChangesByOthers; by != nil {
+				t.Fatalf("nothing of others would be undone, but the set names %+v", *by)
+			}
+			body := map[string]any{}
+			if tc.asks {
+				body["undo_others"] = true
+			}
+			if r := undo(body); r.code != http.StatusOK || now().Shortcut != tc.want {
+				t.Fatalf("undo: %d %s; settings %s, want %s", r.code, r.body, now().Shortcut, tc.want)
+			}
+		})
 	}
 }

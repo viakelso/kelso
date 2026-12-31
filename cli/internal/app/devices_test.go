@@ -48,6 +48,39 @@ func TestDevicesListAndRevoke(t *testing.T) {
 	}
 }
 
+// An agent that works rarely is kept from the CLI: once, until its person ends it (with a confirmation), and back. Without the
+// top level nothing changes, and a holder without an access of its own is an error, not a success that kept nothing.
+func TestDevicesKeep(t *testing.T) {
+	h := newHarness(t)
+	agt, lent := "agt_cccccccccccccccccccccccccc", "agt_dddddddddddddddddddddddddd"
+	soon := time.Now().Add(48 * time.Hour)
+	h.g.SignedIn = []gen.SignedInDevice{
+		{Id: agt, Kind: gen.SignedInDeviceKindAgent, Name: "nightly", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now(),
+			Access: &gen.AccessEnd{EndsAt: &soon, UnlessUsed: true, Soon: true}},
+		{Id: lent, Kind: gen.SignedInDeviceKindAgent, Name: "lent", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: time.Now()},
+	}
+	h.login()
+	if r := h.run("devices", "keep", agt); r.code != 4 || !h.g.SignedIn[0].Access.Soon {
+		t.Fatalf("without the top level: %d %s", r.code, r.err)
+	}
+	h.loginAdmin()
+	if r := h.run("devices", "keep", agt); r.code != 0 || !strings.Contains(r.err, "unless it is used before") || h.g.SignedIn[0].Access.Soon {
+		t.Fatalf("once: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--until-ended"); r.code != 0 || !strings.Contains(r.err, "until you end it") || !h.g.SignedIn[0].Access.UntilEnded {
+		t.Fatalf("until ended: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--while-used"); r.code != 0 || h.g.SignedIn[0].Access.UntilEnded {
+		t.Fatalf("while used: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", agt, "--while-used", "--until-ended"); r.code != 2 {
+		t.Fatalf("both: %d %s", r.code, r.err)
+	}
+	if r := h.run("devices", "keep", lent); r.code == 0 {
+		t.Fatal("kept an agent that is only lent")
+	}
+}
+
 func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]string) string {
 	t.Helper()
 	k, err := dpop.Generate()
@@ -103,6 +136,23 @@ func TestAgentImport(t *testing.T) {
 	}
 	if r := h.run("agent", "import", bare, "--out", filepath.Join(t.TempDir(), "b"), "--gateway-identity", h.g.Fingerprint()); r.code != 0 {
 		t.Fatalf("identity from the flag: %d %s", r.code, r.err)
+	}
+	// A login without a chosen end has no date, not one in the year 1.
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	delete(f, "expires_at")
+	if b, err = json.Marshal(f); err != nil {
+		t.Fatal(err)
+	}
+	r = h.run("agent", "import", writeFile(t, "endless.json", string(b)), "--out", filepath.Join(t.TempDir(), "e"), "--json")
+	if r.code != 0 || strings.Contains(r.out, "expires_at") || !strings.Contains(r.out, "config_dir") {
+		t.Fatalf("without a chosen end: %d %s\n%s", r.code, r.err, r.out)
 	}
 	other := "kelso-gw:" + strings.Repeat("a", 52)
 	if r := h.run("agent", "import", file, "--out", filepath.Join(t.TempDir(), "c"), "--gateway-identity", other); r.code != 4 || !strings.Contains(r.err, "differs") {

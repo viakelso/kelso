@@ -35,7 +35,10 @@ var (
 	errDropped = errors.New("pool: the enrolment was dropped")
 	// errUsed is returned for a store that the register doesn't know as bound, and that may hold something all the same: the
 	// register is from an older backup. The host decides.
-	errUsed = fmt.Errorf("%w: the register is older than the store, which was used since (pool store adopt)", errFiles)
+	errUsed = fmt.Errorf("%w: the register is older than the store (pool store adopt)", errFiles)
+	// errLost is returned for a store that isn't there or isn't whole, although it was used or may have been. The host decides.
+	errLost = fmt.Errorf("%w: the store itself is missing or damaged. Put its files back and take it in (pool store adopt), or begin it "+
+		"anew without what it held (pool store reset)", errFiles)
 	// errBinding is returned for a binding that isn't this store's. Nothing was changed.
 	errBinding = errors.New("pool: not a binding of this store")
 )
@@ -102,7 +105,7 @@ func (p *Pool) prepare(t *member) (*files, error) {
 		e = p.read(t)
 	}
 	if id.BrokerID() != e.Broker {
-		return nil, fmt.Errorf("%w: another store's identity", errFiles)
+		return nil, fmt.Errorf("%w: another store's identity (pool store adopt, if it is this workspace's)", errFiles)
 	}
 	want := enrolmentNote{V: 1, Pool: p.c.Identity.BrokerID(), Workspace: e.Workspace, ID: e.ID, App: e.App, Broker: e.Broker, KeySpace: e.KeySpace}
 	var have enrolmentNote
@@ -139,43 +142,64 @@ func (p *Pool) prepare(t *member) (*files, error) {
 	return f, nil
 }
 
-// unused returns nil if the store never held anything. The register alone can't tell: it may be older than the store. The keys are
-// made when a store first catches up, so they tell it also when the store's file is lost. The store must not be open.
-func (p *Pool) unused(workspace, space string) error {
-	if p.hasKeys(keywrap.WorkspaceID(space)) {
+// unused returns nil if the enrolment's store never held anything. The register alone can't tell: it may be older than the store, and
+// even name an enrolment before the one whose folder this is. The keys are made when a store first catches up, so they tell it
+// also when the store's file is lost. The store must not be open.
+func (p *Pool) unused(e Entry) error {
+	dir := p.folder(e.Workspace)
+	var n enrolmentNote
+	if err := readJSON(filepath.Join(dir, enrolmentFile), &n); err == nil && (n.ID != e.ID || n.KeySpace != e.KeySpace) {
 		return errUsed
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: enrolment: %w", errFiles, err)
 	}
-	never, err := store.Unused(filepath.Join(p.folder(workspace), storeFile))
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUsed, err)
-	}
-	if !never {
+	has, err := store.Look(filepath.Join(dir, storeFile))
+	switch keys := p.hasKeys(keywrap.WorkspaceID(e.KeySpace)); {
+	case errors.Is(err, store.ErrCorrupt):
+		return fmt.Errorf("%w: %w", errLost, err)
+	case err != nil:
+		return fmt.Errorf("%w: %w", errFiles, err)
+	case has == store.Nothing && keys:
+		return errLost
+	case has == store.Used || keys:
 		return errUsed
 	}
 	return nil
 }
 
-// drop forgets an enrolment that holds nothing yet, and returns errUsed for one that may. The store's file goes first: while there
-// is one, prepare takes a missing identity for a loss.
+// removeStore removes the file of a store that isn't open.
+func (p *Pool) removeStore(workspace string) error {
+	dir := p.folder(workspace)
+	err := os.Remove(filepath.Join(dir, storeFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return errors.Join(err, syncDir(dir))
+}
+
+// drop forgets an enrolment that holds nothing yet, or whose store the host gave up, and returns an error for one that may hold
+// something. The store's file goes first: while there is one, prepare takes a missing identity for a loss.
 func (p *Pool) drop(t *member) error {
 	p.halt(t)
-	if err := p.unused(t.workspace, p.read(t).KeySpace); err != nil {
+	e := p.read(t)
+	if err := p.unused(e); t.anew && errors.Is(err, errLost) {
+		if err := p.destroyKeys(e); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if err := p.removeStore(t.workspace); err != nil {
 		return err
 	}
 	dir := p.folder(t.workspace)
-	err := os.Remove(filepath.Join(dir, storeFile))
-	if err == nil {
-		err = syncDir(dir)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	if err := removeFolder(dir); err != nil {
 		return err
 	}
 	if err := p.c.Register.Drop(t.workspace); err != nil {
 		return err
 	}
+	t.anew = false
 	p.set(t, func() { t.entry = Entry{} })
 	return nil
 }
@@ -209,8 +233,8 @@ func (p *Pool) takeBinding(t *member, m *brokerv1.StoreBinding) error {
 	if err != nil {
 		return err
 	}
-	if p.read(t).State == Reserved && t.st == nil {
-		if err := p.unused(t.workspace, p.read(t).KeySpace); err != nil {
+	if e := p.read(t); e.State == Reserved && t.st == nil && !t.anew {
+		if err := p.unused(e); err != nil {
 			return err
 		}
 	}
@@ -242,6 +266,7 @@ func (p *Pool) takeBinding(t *member, m *brokerv1.StoreBinding) error {
 	if err := p.c.Register.Bind(t.workspace); err != nil {
 		return err
 	}
+	t.anew = false
 	p.set(t, func() { t.entry.State = Bound })
 	return nil
 }

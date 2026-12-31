@@ -85,6 +85,15 @@ func TestReplayKeepsReachedService(t *testing.T) {
 	}
 }
 
+// A replay says why a use wasn't permitted, as the first answer did: who can change it depends on that.
+func TestReplayKeepsTheReason(t *testing.T) {
+	o, _ := outcomeOf(nil, &kelso.Error{Code: problem.UseNotPermitted, Approval: "apr_1", Refusal: "use_not_permitted", Reason: "app_not_verified"})
+	_, err := (&Server{}).replay(context.Background(), core.Principal{}, o)
+	if p := problemOf(err); p.Code != "use_not_permitted" || p.Reason == nil || *p.Reason != "app_not_verified" {
+		t.Errorf("replayed %+v", p)
+	}
+}
+
 // A replay names the place that decided, without the rule, as its detail doesn't repeat it. A first answer that kept the
 // rule from the caller had no place, and its replay doesn't make one up.
 func TestReplayKeepsTheLayer(t *testing.T) {

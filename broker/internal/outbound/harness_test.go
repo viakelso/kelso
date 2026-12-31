@@ -159,6 +159,7 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 		t.Fatal(err)
 	}
 	out.SetRefresher(om)
+	out.SetPermits(s)
 	s.SetRenewer(om.Prepare)
 	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
 	gk := cose.Ed25519Signer{Kid: "gk_1", Priv: gpriv}
@@ -321,3 +322,10 @@ func (w *world) receipt(r verify.Result) grant.Receipt {
 	}
 	return rc
 }
+
+// anybody lets everybody use every credential, for a test that has a store but no state.
+type anybody struct{}
+
+func (anybody) Permit(store.Credential, []string, []string) error { return nil }
+
+func (anybody) PermitSlot(context.Context, string, string, []string, []string) error { return nil }

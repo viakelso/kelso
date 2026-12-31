@@ -152,37 +152,79 @@ func (p *Pool) RemoveCredential(ctx context.Context, workspace, connection, slot
 }
 
 // Adopt takes a store's folder into the register when the register is from an older backup than the store: it doesn't know the
-// folder, or from before the store was used.
+// folder, or from before the store was used, or it names an earlier enrolment.
 func (p *Pool) Adopt(ctx context.Context, workspace string) error {
+	return p.takeIn(ctx, workspace, func(have Entry) (Entry, bool, error) {
+		e, err := p.noted(workspace)
+		if err != nil {
+			return Entry{}, false, err
+		}
+		switch err := p.unused(e); {
+		case errors.Is(err, errUsed): // whether its files fit together shows when it is opened
+			e.State = Bound
+		case err != nil:
+			return Entry{}, false, err
+		case e.ID == have.ID:
+			return Entry{}, false, fmt.Errorf("%w: the store was never used, and its enrolment goes on", ErrConflict)
+		}
+		return e, false, nil
+	})
+}
+
+// Reset gives up what a lost store held. The same enrolment goes on with a new one, whose first key is the end of the old ones. It
+// is refused for a store that can still be opened.
+func (p *Pool) Reset(ctx context.Context, workspace string) error {
+	return p.takeIn(ctx, workspace, func(have Entry) (Entry, bool, error) {
+		e, err := p.noted(workspace)
+		if errors.Is(err, fs.ErrNotExist) && have.State == Reserved {
+			e, err = have, nil // from before the note was written
+		}
+		if err != nil {
+			return Entry{}, false, err
+		}
+		if err := p.unused(e); err == nil {
+			return Entry{}, false, fmt.Errorf("%w: the store was never used, so there is nothing to give up", ErrConflict)
+		} else if !errors.Is(err, errLost) {
+			return Entry{}, false, err
+		}
+		return e, true, p.removeStore(workspace)
+	})
+}
+
+// takeIn lets the host decide about a store that the register doesn't have as bound. decide gets what the register has, and returns
+// the enrolment to go on with and whether its store is to be made anew.
+func (p *Pool) takeIn(ctx context.Context, workspace string, decide func(have Entry) (Entry, bool, error)) error {
 	if !workspaceForm.MatchString(workspace) {
 		return fmt.Errorf("%w: workspace", ErrInvalid)
 	}
 	err := p.inLane(ctx, workspace, func(t *member) error { // the lane may have the store open
-		switch e := p.read(t); {
-		case e.State >= Removing:
+		have := p.read(t)
+		switch {
+		case have.State >= Removing:
 			return ErrRemoved
-		case e.State != Reserved:
+		case have.State != Reserved:
 			return fmt.Errorf("%w: the register has the store already", ErrConflict)
 		}
 		p.halt(t)
-		e, err := p.enrolled(workspace)
+		e, anew, err := decide(have)
 		if err != nil {
 			return err
 		}
-		if e.State != Bound {
-			return fmt.Errorf("%w: the store was never used, and its enrolment goes on", ErrConflict)
+		if e.ID != have.ID || e.State != have.State {
+			if err := p.c.Register.Adopt(e); err != nil {
+				return err
+			}
+			p.set(t, func() { t.entry = e })
 		}
-		if err := p.c.Register.Adopt(e); err != nil {
-			return err
-		}
-		p.set(t, func() { t.entry = e })
+		t.anew = anew
+		p.set(t, func() { t.accept = anew }) // the new store lacks what the gateway knows of the old one
 		p.trouble(t, nil)
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	e, err := p.enrolled(workspace)
+	e, anew, err := decide(Entry{})
 	if err != nil {
 		return err
 	}
@@ -196,16 +238,19 @@ func (p *Pool) Adopt(ctx context.Context, workspace string) error {
 		t = &member{workspace: workspace, ready: make(chan struct{})}
 		p.members[workspace] = t
 	}
-	t.entry = e
-	if l := p.link; l != nil {
-		p.postLocked(t, job{link: l, do: func() { p.present(l, t) }})
-	}
+	t.entry, t.accept = e, anew
+	l := p.link
+	p.postLocked(t, job{do: func() {
+		t.anew = anew
+		if l != nil {
+			p.present(l, t)
+		}
+	}})
 	return nil
 }
 
-// enrolled is the enrolment that a store's folder tells of: bound, unless the store was certainly never used. Whether the files fit
-// together shows when it is opened.
-func (p *Pool) enrolled(workspace string) (Entry, error) {
+// noted is the enrolment that a store's folder tells of, as one that isn't bound.
+func (p *Pool) noted(workspace string) (Entry, error) {
 	var n enrolmentNote
 	if err := readJSON(filepath.Join(p.folder(workspace), enrolmentFile), &n); err != nil {
 		return Entry{}, fmt.Errorf("%w: enrolment: %w", errFiles, err)
@@ -214,9 +259,6 @@ func (p *Pool) enrolled(workspace string) (Entry, error) {
 		return Entry{}, fmt.Errorf("%w: the folder is another workspace's or another pool's", errFiles)
 	}
 	e := n.entry()
-	e.State = Bound
-	if p.unused(workspace, e.KeySpace) == nil {
-		e.State = Reserved
-	}
+	e.State = Reserved
 	return e, nil
 }

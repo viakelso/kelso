@@ -749,7 +749,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page and in the CLI; *later* also through [their own
   channel](../adr/0054-approval-notifications.md). The CLI says it on a terminal with any command, at most once a day,
-  and names the agent. *Keep* counts as a use now. *Keep until I end it* lifts the default and takes a confirmation.
+  and names the agent. *Keep* counts as a use now. *Keep until I end it* lifts the default and takes a confirmation. It
+  holds for the holder's next logins too: a new login of the same device, agent or app takes it over from a living one that
+  the same person keeps, unless an end is chosen for the new one.
   Only the person can do either, never the app or the agent. The notice ships in the same release as the end.
 - **The agent says it too,** if the access is its own; a lent one is always near its end and says nothing. While an end
   is near, the agent's answers carry its date and a sentence to pass on to the person, once a day; `kelso mcp` and the
@@ -780,7 +782,7 @@ If a refresh token had an end of its own, an access that says "never" would stil
   access that never ends.
 
 **Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own stricter
-limit, *keep* and *keep until I end it*, the page, the CLI and the notice. One function in the database, `kelso_family_end`, says when a family
+limit, the page and the notice. *Keep* and *keep until I end it* are in the API and the CLI (`kelso devices keep`). One function in the database, `kelso_family_end`, says when a family
 ends; the check of a request, the background work and all that is shown read it, and no table stores a date that it works
 out. So a request that comes before the background work is refused with the same reason as one after it.
 
@@ -963,7 +965,9 @@ Done once, in the migration, and not again at a later start:
   Without one it is paused until one uses it.
 - **A chosen or absolute end isn't moved.**
 - **Agents from before stay lent** and keep today's limits: at most 7 days until a person starts their next session. The
-  grace of 7 days is long enough for each of them. At that moment the CLI offers to give the agent an access of its own.
+  grace of 7 days is long enough for each of them. Nothing makes a lent agent independent by itself: it would then
+  outlive the sign-in that lent it. Whoever wants that gives it [a login of its own](#an-agents-own-access), with one touch and at
+  any time.
 - **Agent logins from the web admin** are roots already. They keep the end that was chosen, and their session now goes
   on until then, also one that had run out by time before the update.
 - File links from before keep the old binding for the 10 minutes they live.

@@ -524,15 +524,14 @@ func (r DataRule) screenRule() screen.DataRule {
 // this would equal. The partitions of the call are the caller's.
 func (p *Policy) FilterConnection(con core.ConnectionRef) (c screen.Connection, ok bool) {
 	c = screen.Connection{ID: string(con.ID), Label: con.Label, Connector: con.Connector, Mode: string(DefaultMode)}
-	names := func(x string) bool { return x != "" && (x == con.Label || x == string(con.ID)) }
 	for _, r := range p.content.rules {
-		if r.connection == "" || names(r.connection) {
+		if r.connection == "" || namesConnection(r.connection, con) {
 			c.Rules = append(c.Rules, r.rule)
 			ok = true
 		}
 	}
 	for _, l := range p.content.locks {
-		if l.Connection == "*" || names(l.Connection) {
+		if l.Connection == "*" || namesConnection(l.Connection, con) {
 			c.Locks = append(c.Locks, l)
 			ok = true
 		}
@@ -557,11 +556,10 @@ func (p *Policy) ModeOf(con core.ConnectionRef) Mode {
 	if m == nil {
 		return ""
 	}
-	if s, found := m.Connections[con.Label]; found && con.Label != "" {
-		return s.Mode
-	}
-	if s, found := m.Connections[string(con.ID)]; found && con.ID != "" {
-		return s.Mode
+	for _, n := range connectionNames(con) {
+		if s, found := m.Connections[n]; found {
+			return s.Mode
+		}
 	}
 	return m.Default
 }
@@ -582,7 +580,7 @@ func (p *Policy) DataRules(con core.ConnectionRef) []DataRule {
 	}
 	for _, r := range p.doc.Masking.Rules {
 		c := r.Match.Connection
-		if c == "" || c == con.Label || (con.ID != "" && c == string(con.ID)) {
+		if c == "" || namesConnection(c, con) {
 			out = append(out, r)
 		}
 	}
