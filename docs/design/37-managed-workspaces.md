@@ -989,6 +989,35 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
   refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
+- **Every sign-in is numbered at the gateway before anybody can use it.** Before the broker is sent a credential for a slot, or
+  begins a sign-in there, the gateway keeps the place for that slot's order; without one nothing is sent. The number that the
+  broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
+  sign-in begins.
+- **An order names the next number, not the highest one that is known.** So it covers a sign-in that began meanwhile and whose
+  number hasn't arrived yet: whoever began that one is told to begin another, also when a further one began since.
+- **What a store reports is no order.** Before it is used it says up to where each slot is retired, and for a slot in use that is
+  the number before its credential. The gateway keeps that and repeats it, but it ends no sign-in that is under way.
+- **An order covers whatever is in the slot, also a sign-in that the gateway knows nothing of:** one from after the backup that the
+  gateway came back from, or one that the pool's host set itself. A slot stays ordered destroyed until the gateway has numbered a
+  sign-in there again. Until then its order is raised to the highest number that the store reports at a connection of the pool. The
+  store also answers an order with the number of a newer sign-in that it still holds. Such an answer confirms nothing, and the order
+  is raised to that number. So a credential that the host sets in such a slot goes too, at the latest at the pool's next connection:
+  whoever wants the account back signs in through the gateway.
+- **A sign-in that the gateway lets in after an order isn't the order's,** also while its number isn't known yet. The gateway
+  keeps each one that is under way, with its slot, the slot's newest order and the time it began. Meanwhile the order holds with
+  its number and isn't raised. If the store says that it holds a newer number, or is about to be used again, the order stays
+  open and is sent again. A sign-in is settled when its number is stored or the broker refused it. One whose answer never comes,
+  because it was lost or the gateway stopped, is given up four minutes after it began: twice the longest wait for a broker.
+  Others that begin later don't change that. From then on the order is raised over what the slot holds, as above.
+- **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
+  them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
+  store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool
+  connected again doesn't count. When nobody has ever confirmed an order for an hour, the gateway's log says so. It isn't
+  part of the readiness check: a pool that is away must not take the gateway out of service for everybody else.
+- The gateway signs an order also for a workspace that is stopped or being deleted, since it gives nobody access.
+- **The numbers can be used up,** by about two million orders in more than two days. That is accepted: whoever can send so many
+  can destroy every credential anyway. Such a store takes no new sign-in, and the way out is
+  [the workspace's next store](#pool-and-gateway).
 - **Repeating an order is always allowed,** also when it was confirmed before. After a [restore](#after-a-restore) that is
   how a product makes sure. An order changes the store key also when the broker finds nothing to delete, because a newer
   file may hold the credential under the same key. Only if this file had the order recorded, and changed its key after
@@ -1179,8 +1208,9 @@ possible for later.
 The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
 are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
-before a store is used. But nothing at the gateway asks a pool for a store, orders anything destroyed or removes a store yet. So
-a pool can be paired, and then holds nothing.
+before a store is used, the numbers of the sign-ins, the orders to [destroy a credential](#destroying-a-credential), and a
+workspace's next store. But nothing at the gateway asks a pool for a store, and nothing a person does orders a credential destroyed or
+a store removed yet. So a pool can be paired, and then holds nothing.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
@@ -1196,9 +1226,9 @@ audit log. Whether a renewal is late follows from the certificate that was shown
 the pool is there too.
 
 Its stores come back with it, and like every broker they [follow the changes of the grant key](06-broker-protocol-and-grants.md#gateway-keys)
-that they missed. **One case has no way back yet:** a key was revoked while the store was away, or changed under a gateway from before
-that rule. The store then connects but refuses every call. A broker would join again with `--rejoin`. A store has no join, and
-`pool repin` changes only the gateway's identity.
+that they missed. In one case they can't: a key was revoked while the store was away, or changed under a gateway from before that rule.
+The store then connects but refuses every call. A broker would join again with `--rejoin`. A store has no join, so
+[the pool's host decides it](#the-pools-host) for all of them (`pool repin --grant-keys`).
 
 **One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
 what the key is there: a pool, a store or a broker, never two of them. A key that joins as a pool and as a broker at the same moment
@@ -1244,12 +1274,23 @@ binding yet, and names every store that is removed.
   gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
-- **A workspace can't get a second store yet.** Its admin may revoke the store like any broker, and the operator may revoke the
-  pool. Each is final, and the gateway then refuses to ask for a store again. A store's file can also be lost. The gateway doesn't
-  know that: for it the store is still there, and asking again changes nothing.
-- **What has to come before any workspace is given a store:** a new store after the old one is gone, in which the accounts are
-  connected again, while the old one stays out; and a way for a store to trust the gateway's keys again after one was revoked while
-  it was away.
+- **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
+  operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
+  has to be revoked first. When a store is asked for again:
+
+  | The old store | What the gateway does |
+  |---|---|
+  | works | nothing: it stays the workspace's store |
+  | was revoked, and its pool is there | it orders the old one removed, and asks for the next one when the pool has said that nothing is left of it |
+  | is removed | it asks for the next one at once |
+  | is in a pool that was revoked | it asks another pool at once; nobody can say what became of the old one |
+
+  At the same pool the request names the old enrolment, and the pool makes a next store only if exactly that one is removed there.
+  So a gateway from an older backup can't make a pool give up a store that is in use. The next store has an identity, keys and an
+  enrolment of its own, and its numbers and orders begin anew: the old ones were for the old store, which stays out for good at both
+  sides, also when a backup of the pool brings it back. An order that the old store never confirmed stays unknown; only the removal
+  of the whole store ends that. **The accounts are connected again,** as new connections, because a connection belongs to one
+  broker for good. A workspace that is being deleted gets no other store.
 - An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
   either.
 
@@ -1314,6 +1355,10 @@ the other way round:
   read, stays closed with everything it has until the host decides.
 - **A store's folder takes a broker's commands** while the pool runs (`kelso-broker --state-dir … connection list`). What
   belongs to all stores, such as the gateway's identity, is changed at the pool (`pool repin`).
+- **A store trusts new grant keys only if a key signed them that it trusts, or if its host says so.** When a key was revoked while the
+  pool was off, its stores connect but refuse every call. A store can't join again, so `pool repin --grant-keys` has every store take
+  the keys that the gateway's next binding brings. The gateway proves its identity to the pool for that, as at the first binding; if
+  the identity may be stolen too, it is replaced first. Credentials, consents and keys that the host revoked stay as they are.
 - Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
   ([After a restore](#after-a-restore)).
 

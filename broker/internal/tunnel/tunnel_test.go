@@ -707,14 +707,26 @@ func TestARevokedBrokerWithAnExpiredCertificateSaysSo(t *testing.T) {
 }
 
 // One whose certificate is still in date hears it when its session ends, not only at its next renewal.
+// A pool's store can't join again, so it isn't told to.
 func TestARevokedBrokerSaysSoAtItsNextSession(t *testing.T) {
-	gw := tunneltest.Start(t)
-	log := &lines{}
-	b := newBroker(t, gw, func(c *tunnel.Config) { c.Log = slog.New(slog.NewTextHandler(log, nil)) })
-	gw.Session(t)
-	gw.Revoke(b.joined.BrokerID)
-	gw.DropAll()
-	waitFor(t, func() bool { return strings.Contains(log.String(), "an admin revoked this broker") })
+	for want, set := range map[string]func(*tunnel.Config){
+		"an admin revoked this broker": func(*tunnel.Config) {},
+		"an admin revoked this workspace's store": func(c *tunnel.Config) {
+			if c.Certificates != nil { // newBrokerStore looks at what the options set
+				c.Certificates.ForStore()
+			}
+		},
+	} {
+		t.Run(want, func(t *testing.T) {
+			gw := tunneltest.Start(t)
+			log := &lines{}
+			b := newBroker(t, gw, func(c *tunnel.Config) { c.Log = slog.New(slog.NewTextHandler(log, nil)); set(c) })
+			gw.Session(t)
+			gw.Revoke(b.joined.BrokerID)
+			gw.DropAll()
+			waitFor(t, func() bool { return strings.Contains(log.String(), want) })
+		})
+	}
 }
 
 // A gateway may refuse a broker before its Hello is written, and the send that fails then has no reason. The log has it all

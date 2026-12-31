@@ -39,6 +39,7 @@ var credentialEvents = map[string]string{
 	"connection.credential_rotate":  "rotate",
 	"connection.credential_delete":  "delete",
 	"connection.credential_disable": "disable",
+	"connection.credential_destroy": "destroy",
 	"connection.checked":            "check",
 	"connection.oauth_begun":        "oauth.begin",
 	"connection.oauth_completed":    "oauth.complete",

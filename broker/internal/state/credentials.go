@@ -549,10 +549,11 @@ func (s *State) ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.C
 	slot := slotOf(g.Act.Slot)
 	switch a.GetOp() {
 	case OpDestroy:
-		if err := s.destroy(ctx, g.Con, slot, a.GetGeneration()); err != nil {
+		newer, err := s.destroy(ctx, g.Con, slot, a.GetGeneration())
+		if err != nil {
 			return nil, credentialRefusal(err)
 		}
-		return &brokerv1.CredentialResult{Generation: a.GetGeneration()}, nil
+		return &brokerv1.CredentialResult{Generation: a.GetGeneration(), Newer: newer}, nil
 	case OpPut, OpRotate:
 		// put and rotate are the same operation (set the slot from the held change, whether or not it holds a
 		// credential); the gateway names whichever its flow calls it. A connection locked since the change was held

@@ -1539,6 +1539,9 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
 	may := func(ctx context.Context) error {
+		if core.IsDestroying(ctx) {
+			return nil
+		}
 		if wsp != s.home {
 			if err := s.may(ctx, by); err != nil {
 				return err
