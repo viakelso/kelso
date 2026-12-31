@@ -118,7 +118,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("signed-out devices", sweep, dues{"token_families.end": 0}, g.signOutDevices),
 		// Drafts are renewed before they would post, or deleted when their connection ends; and a broker is told of a stop
 		// until it confirms.
-		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter},
+		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter, "browser_runs.over_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
 			func(ctx context.Context, wsp core.WorkspaceID) error {

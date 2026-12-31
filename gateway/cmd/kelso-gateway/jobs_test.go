@@ -257,6 +257,13 @@ func TestAnUnconfirmedStopIsDue(t *testing.T) {
 	due("held back for a draft that is tried later", `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, acts_at, call_id, chain,
 		created_at, ending_since) VALUES ($1, 'con_a', 'o', 'Q1', '{}', now(), now() + interval '30 minutes', now() + interval '30 days', 'call_a', '{usr_a}', now(), now())`,
 		func(next time.Duration) bool { return next > 20*time.Minute })
+	fix.Exec(`DELETE FROM kept_items WHERE workspace_id = $1`, wsp)
+	browser := `INSERT INTO browser_runs (workspace_id, id, provider_id, root, state, holds, sent_at, freed_by, over_at)
+		VALUES ($1, '%s', 'con_a', 'usr_a', 'freed', false, now(), 'usr_a', now() + interval '%s')`
+	due("held back for a browser that may still come", fmt.Sprintf(browser, "brr_a", "30 minutes"),
+		func(next time.Duration) bool { return next > 20*time.Minute })
+	fix.Exec(`DELETE FROM browser_runs WHERE workspace_id = $1`, wsp)
+	due("that browser can't come any more", fmt.Sprintf(browser, "brr_b", "-1 minute"), func(next time.Duration) bool { return next < 0 })
 	due("deleted at the broker", `WITH d AS (DELETE FROM kept_items WHERE workspace_id = $1) UPDATE connections SET record_run = 1, record_revision = 5,
 		absent_run = 1, absent_revision = 5 WHERE workspace_id = $1`, func(next time.Duration) bool { return next == 0 })
 	due("there again", `UPDATE connections SET record_run = 2, record_revision = 1 WHERE workspace_id = $1`,

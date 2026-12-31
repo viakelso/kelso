@@ -619,6 +619,29 @@ func TestSuspendedMachineSendsNothing(t *testing.T) {
 	w.isOver(id, stateReady, "")
 }
 
+// The time for the request can be over although the clock says nothing: storing the start took too long, or its caller is gone.
+func TestStoredTooLateSendsNothing(t *testing.T) {
+	w, f, con := provided(t)
+	f.start = func(Run) (bool, error) { return false, ErrNotSent }
+	w.open(w.agent(w.owner.ID))
+	f.start = nil
+	ctx, hangUp := context.WithCancel(w.ctx)
+	tx := w.cfg.Tx
+	w.cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		err := tx(ctx, wsp, fn)
+		if len(w.runs(con)) == 2 {
+			hangUp()
+		}
+		return err
+	}
+	w.restart()
+	_ = w.s().start(ctx, con) // that it couldn't store the answer either is no matter here
+	w.has(con, "refused", "sending held")
+	if f.sent() != 1 {
+		t.Error("sent after its time")
+	}
+}
+
 // policies runs then after a profile's policy is made.
 type policies struct {
 	in interface {

@@ -880,6 +880,55 @@ func (q *Queries) BrowserRunLock(ctx context.Context, workspaceID string, iD str
 	return items, nil
 }
 
+const browserRunReleased = `-- name: BrowserRunReleased :many
+SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try, gone_by, over_at, uncertain_since FROM browser_runs WHERE workspace_id = $1 AND connection_id = $2::text
+  AND state IN ('ending', 'ended') AND freed_by IS NOT NULL ORDER BY sent_at, id LIMIT 1 FOR UPDATE
+`
+
+// A known browser whose profile a person freed, and that isn't settled yet. The oldest.
+func (q *Queries) BrowserRunReleased(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunReleased, workspaceID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRun{}
+	for rows.Next() {
+		var i BrowserRun
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ProviderID,
+			&i.ConnectionID,
+			&i.SessionID,
+			&i.Number,
+			&i.Root,
+			&i.ExternalID,
+			&i.State,
+			&i.Holds,
+			&i.LimitS,
+			&i.SentAt,
+			&i.StartedAt,
+			&i.SearchedAt,
+			&i.EndedAt,
+			&i.EndReason,
+			&i.FreedBy,
+			&i.Tries,
+			&i.NextTry,
+			&i.GoneBy,
+			&i.OverAt,
+			&i.UncertainSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserRunSet = `-- name: BrowserRunSet :exec
 UPDATE browser_runs SET external_id = $1, state = $2, holds = $3, started_at = $4,
                         searched_at = $5, ended_at = $6, end_reason = $7,

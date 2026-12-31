@@ -178,40 +178,50 @@ func TestRemovingWhileDraftsAreTried(t *testing.T) {
 // Removing a provider's connection never waits. But its broker keeps the credential until no browser is left there, since nothing
 // else can end one. Whoever disables the connection doesn't wait for that.
 func TestRemovingAProviderWithABrowser(t *testing.T) {
-	for _, disable := range []bool{false, true} {
-		t.Run(map[bool]string{false: "the browser ends", true: "disabled after that"}[disable], func(t *testing.T) {
+	for name, c := range map[string]struct {
+		disable bool
+		freedBy *string // the profile, before the browser has ended
+		over    *time.Time
+	}{
+		"the browser ends":               {},
+		"disabled after that":            {disable: true},
+		"freed, and there is no limit":   {freedBy: new("usr_x")},
+		"freed, and it outlived a limit": {freedBy: new("usr_x"), over: new(time.Now().Add(-time.Hour))},
+	} {
+		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
-			c := w.create("work", gen.ShortcutReadOnly, nil)
+			con := w.create("work", gen.ShortcutReadOnly, nil)
 			run := store.BrowserRun{WorkspaceID: string(w.wsp), ID: "brr_1", State: "ending", ExternalID: new("x")}
 			w.q(func(q *store.Queries) error {
-				_, err := q.BrowserRunInsert(w.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: c.Id,
-					Root: string(w.owner), State: run.State, ExternalID: run.ExternalID, SentAt: time.Now(), NextTry: time.Now()})
+				_, err := q.BrowserRunInsert(w.ctx, store.BrowserRunInsertParams{WorkspaceID: run.WorkspaceID, ID: run.ID, ProviderID: con.Id,
+					Root: string(w.owner), State: run.State, ExternalID: run.ExternalID, SentAt: time.Now(), NextTry: time.Now(), OverAt: c.over})
 				return err
 			})
 			becomes := func(state string) {
 				w.q(func(q *store.Queries) error {
-					return q.BrowserRunSet(w.ctx, store.BrowserRunSetParams{WorkspaceID: run.WorkspaceID, ID: run.ID, State: state, ExternalID: run.ExternalID})
+					return q.BrowserRunSet(w.ctx, store.BrowserRunSetParams{WorkspaceID: run.WorkspaceID, ID: run.ID, State: state, ExternalID: run.ExternalID, FreedBy: c.freedBy})
 				})
 			}
+			becomes("ending")
 			if v := w.remove("work"); v.Status != gen.ConnectionStatusRemoved {
 				t.Fatalf("it is %s", v.Status)
 			}
-			if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusActive {
+			if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(con.Id)) || w.broker.records[con.Id].Status != brokerlocal.StatusActive {
 				t.Fatal("the broker was told while a browser still runs")
 			}
-			if disable {
-				if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: c.Id}); err != nil {
+			if c.disable {
+				if _, err := w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: con.Id}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				becomes("ended")
-				if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) {
+				if w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(con.Id)) {
 					t.Fatal("the broker was told before the profile was saved")
 				}
 				becomes("saved")
-				w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id))
+				w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(con.Id))
 			}
-			if got := w.broker.records[c.Id].Status; got != brokerlocal.StatusDisabled {
+			if got := w.broker.records[con.Id].Status; got != brokerlocal.StatusDisabled {
 				t.Fatalf("at the broker: %s", got)
 			}
 		})

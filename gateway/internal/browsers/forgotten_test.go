@@ -309,6 +309,28 @@ func TestTwoGatewaysFindTheSameBrowser(t *testing.T) {
 	}
 }
 
+// That a late browser is gone says nothing about the one of the session that ends at the same time.
+func TestLateBrowserSettlesOnlyItself(t *testing.T) {
+	w, f, con := provided(t)
+	f.start = func(Run) (bool, error) { return false, errLost }
+	w.open(w.agent(w.owner.ID))
+	w.round(f.over(askedLimit))
+	f.start = nil
+	p := w.agent(w.owner.ID)
+	id := w.open(p)
+	w.longSession()
+	f.stuck = errLost
+	f.runs = append(f.runs, w.mine("late", f.asked[0].ID, "external"))
+	w.round(searchEvery)
+	if err := w.s().Close(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	f.runs = f.runs[:1] // the late one has ended, and the session's own runs on
+	w.round(longestPause)
+	w.has(con, "saved", "ending held")
+	w.isOver(id, stateEnding, "closed")
+}
+
 // Nobody uses the provider's connection any more, and the start that a person freed is carried out after all. It is found and
 // ended. Nothing new starts there.
 func TestLateBrowserAtAProviderThatIsOff(t *testing.T) {
@@ -338,6 +360,72 @@ func TestFreedStartAtARemovedProviderWithoutALimit(t *testing.T) {
 	f.longest = 0
 	w.freedWhileOff(f, "removed")
 	w.stillNeeded("false")
+}
+
+// A known browser is ended through its connection also when that was removed and a person has freed the profile: until the
+// provider confirms it, or a person says so, whatever the provider's limit says. A new session in the profile isn't meant by that word.
+func TestFreedProfileOfAKnownBrowserAtARemovedProvider(t *testing.T) {
+	for name, c := range map[string]struct {
+		longest time.Duration
+		unsaid  error
+		saving  bool
+		says    bool
+	}{
+		"no limit, and no answer":              {0, errLost, false, false},
+		"it runs on past its limit":            {6 * time.Hour, nil, false, false},
+		"it isn't saved":                       {6 * time.Hour, nil, true, false},
+		"nobody answers, and a person says it": {0, errLost, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, f, con := provided(t)
+			f.longest, f.unsaid, f.saving = c.longest, c.unsaid, c.saving
+			if !c.saving {
+				f.stuck = errLost
+			}
+			p := w.agent(w.owner.ID)
+			if err := w.s().Close(w.ctx, p, w.open(p)); err != nil {
+				t.Fatal(err)
+			}
+			w.round(0)
+			w.exec("UPDATE connections SET status = 'removed' WHERE label = 'acme'")
+			if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+				t.Fatal(err)
+			}
+			w.round(1000 * time.Hour)
+			w.stillNeeded("true")
+			if c.says {
+				if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.stuck, f.unsaid, f.saving = nil, nil, false
+				w.round(longestPause)
+				w.round(firstLook)
+			}
+			w.has(con, "saved")
+			w.stillNeeded("false")
+			w.refused(w.s().SayEnded(w.ctx, w.owner, "shop"), problem.Conflict)
+		})
+	}
+}
+
+// A person says that the old browser has ended, and not the one of the session that has the profile by now.
+func TestSaidOfTheReleasedBrowser(t *testing.T) {
+	w, f, con := provided(t)
+	f.stuck, f.unsaid = errLost, errLost
+	p := w.agent(w.owner.ID)
+	if err := w.s().Close(w.ctx, p, w.open(p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	id := w.open(w.agent(w.owner.ID))
+	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	w.has(con, "saved", "running held")
+	w.isOver(id, stateReady, "")
 }
 
 func (w *world) freedWhileOff(f *pretend, status string) string {

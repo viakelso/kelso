@@ -73,6 +73,10 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
                             WHERE k.workspace_id = x.workspace_id AND k.connection_id = x.id AND k.left_code IS NULL)
                     OR kelso_browsers_left(x.workspace_id, x.id, now())))
   UNION ALL
+  SELECT 'browser_runs.over_at' AS name, min(x.over_at) AS at FROM browser_runs x -- then kelso_browsers_left lets go of its connection
+    WHERE 'browser_runs.over_at' = ANY ($1::text[]) AND x.workspace_id = $2
+      AND x.state = 'freed' AND x.freed_by IS NOT NULL AND x.over_at > now()
+  UNION ALL
   SELECT 'connection_activity.rate_limited_until' AS name, min(x.rate_limited_until) AS at FROM connection_activity x
     WHERE 'connection_activity.rate_limited_until' = ANY ($1::text[]) AND x.workspace_id = $2
       AND x.rate_limited_until > $3::timestamptz

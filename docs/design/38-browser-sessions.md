@@ -432,7 +432,9 @@ disable it at once. The page then names the sessions that may still run.
 
 **Built so far:** removing a connection, or its owner leaving, never waits in kelso. The broker is told only when no browser runs
 there or may still come, and every profile is saved. Until then the gateway uses the connection only to find and end browsers.
-After a person released a profile that lasts only as long as the provider guarantees an end, or the key would be kept for good.
+That goes on after a person released the profile, until the provider confirms it or a person says that the browser has ended. Only
+a start whose browser nobody ever saw doesn't keep the key for good: after a release it counts as long as the provider's guarantee
+says that it may still run, and not at all without one.
 Disabling a connection tells the broker at once, so what still runs there can only be ended after it is enabled again, or at the
 provider.
 

@@ -24,12 +24,13 @@ CREATE FUNCTION kelso_browser_open(state text, freed_by text, gone_by text, over
   RETURN gone_by IS NULL AND (state IN ('sending', 'unclear', 'running', 'ending')
     OR (state = 'freed' AND freed_by IS NOT NULL AND coalesce(over_at > at, true)));
 -- Whether the credential of a provider's connection is still needed, to find and end browsers and to see their profiles saved.
--- After a person freed the profile only for as long as the provider guarantees an end, or a removed connection would keep its
--- credential for good.
+-- A known browser needs it until its end and saving are settled, also after a person freed its profile. A start whose browser
+-- nobody ever saw, and whose profile a person freed, only for as long as the provider guarantees that it is over, or a removed
+-- connection would keep its credential for good.
 CREATE FUNCTION kelso_browsers_left(workspace text, provider text, at timestamptz) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE
   RETURN EXISTS (SELECT 1 FROM browser_runs r WHERE r.workspace_id = workspace AND r.provider_id = provider
     AND (r.state = 'ended' OR kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, at))
-    AND (r.freed_by IS NULL OR r.over_at > at));
+    AND (r.state <> 'freed' OR r.over_at > at));
 
 -- As in 0037, but a person can also free a profile whose browser is known and never confirmed to have ended or saved.
 -- +goose StatementBegin
