@@ -482,6 +482,9 @@ message CredentialResult {
   // Whether account_id is the account's own (CredentialSlotState.account_id_steady).
   optional bool account_id_steady = 17;
   string variant = 18; // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
+  // destroy: the number of the newer sign-in that the slot still holds, 0 when it holds none. The order didn't reach it: a
+  // gateway that didn't number it since the order orders again, up to this number.
+  uint64 newer = 19;
 }
 
 message ExecResult {

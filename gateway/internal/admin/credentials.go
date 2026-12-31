@@ -120,17 +120,20 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	wsp := a.cfg.Workspace
 	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
+	var began *int64
 	if begins {
-		if err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot); err != nil {
+		ordered, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
+		if err != nil {
 			return nil, execution{}, err
 		}
+		began = &ordered
 	}
 	r, ex, err := a.credentialIn(ctx, wsp, who, brk, con, act, ca)
 	if err == nil && (begins || act.Op == "oauth.complete") {
 		// Also when the caller has gone: the broker has the sign-in.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
 		defer cancel()
-		if err := a.cfg.Hub.SignInNumbered(sctx, wsp, brk, con, act.Slot, r.GetGeneration()); err != nil {
+		if err := a.cfg.Hub.SignInNumbered(sctx, wsp, brk, con, act.Slot, began, r.GetGeneration()); err != nil {
 			return nil, ex, err
 		}
 	}

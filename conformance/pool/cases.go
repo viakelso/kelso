@@ -646,13 +646,15 @@ func word(t *testing.T, tg Target) {
 		}
 		return digest
 	}
-	c.sendCaughtUp(s, expect(9, retired(conA, 5), retired(conB, 7)))
+	// The store may hold a sign-in under a number that the gateway didn't know, so the order covers all there are. The other
+	// slot was only reported.
+	c.sendCaughtUp(s, expect(9, retired(conA, 9), retired(conB, 7)))
 	c.permit(s)
 	// The store comes back from a backup, and what was confirmed counts no more: the keys may have come back too.
 	c.end()
 	c = tg.connect(t, k, cert)
 	c.sendStanding(s, poolwire.List{Highest: 1})
-	expect(9, retired(conA, 5), retired(conB, 7))
+	expect(9, retired(conA, 9), retired(conB, 7))
 }
 
 func ordinaryStore(t *testing.T, tg Target) {
@@ -837,8 +839,8 @@ func nextStore(t *testing.T, tg Target) {
 	n.cert = c.bound(n)
 	c.sendStanding(n, poolwire.List{})
 	word, digest := c.hear(n)
-	if word.Highest < highest || len(word.Retired) != 0 {
-		t.Fatalf("the new store hears %+v, want the highest number and no order of the old one", word)
+	if word.Highest != 0 || len(word.Retired) != 0 {
+		t.Fatalf("the new store hears %+v, want neither the numbers nor an order of the old one", word)
 	}
 	c.sendCaughtUp(n, digest)
 	permit := c.permit(n)
@@ -906,7 +908,7 @@ func orderMeanwhile(t *testing.T, tg Target) {
 	c.refused(brokerv1.StoreRefusal_CODE_INVALID)
 	c.sendStanding(s, poolwire.List{Highest: 5})
 	l, _ := c.hear(s)
-	if want := (poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5), retired(conB, 4)}}); !bytes.Equal(l.Digest(), want.Digest()) {
+	if want := (poolwire.List{Highest: 5, Retired: []poolwire.Retirement{retired(conA, 5), retired(conB, 5)}}); !bytes.Equal(l.Digest(), want.Digest()) {
 		t.Fatalf("word %+v, want %+v", l, want)
 	}
 }
@@ -1054,12 +1056,12 @@ func fullStore(t *testing.T, tg Target) {
 	if err := tg.Order(t, s.ref.GetWorkspace(), conB, slot, 5); err == nil {
 		t.Error("an order is taken that can't be kept")
 	}
-	tg.order(t, s.ref.GetWorkspace(), conA, slot, 6) // this one needs no more room
+	tg.order(t, s.ref.GetWorkspace(), conA, slot, 10) // this one needs no more room
 	c.sendStanding(s, poolwire.List{Highest: 9, Retired: []poolwire.Retirement{retired(conB, 3)}})
 	c.refused(brokerv1.StoreRefusal_CODE_TOO_MUCH)
 	c.sendStanding(s, poolwire.List{Highest: 9})
 	l, digest := c.hear(s)
-	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 6)) {
+	if len(l.Retired) != len(full.Retired)+1 || !slices.Contains(l.Retired, retired(conA, 10)) {
 		t.Fatalf("%d orders, want %d with the last one", len(l.Retired), len(full.Retired)+1)
 	}
 	c.sendCaughtUp(s, digest)

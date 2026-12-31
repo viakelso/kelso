@@ -60,7 +60,7 @@ func (a *Admin) SendOrders(ctx context.Context, wsp core.WorkspaceID) (left bool
 // sendOrder sends one order and logs what came of it. done: the store carried it out, and that is noted.
 func (a *Admin) sendOrder(ctx context.Context, wsp core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order) (done bool, err error) {
 	who := actor{chain: []string{string(destroyer)}, id: destroyer, p: core.Principal{Workspace: wsp, ID: destroyer, Kind: ids.KindService}}
-	_, ex, err := a.credentialIn(core.WithDestroying(ctx), wsp, who, of.Broker, o.Connection,
+	r, ex, err := a.credentialIn(core.WithDestroying(ctx), wsp, who, of.Broker, o.Connection,
 		grant.Action{K: grant.ActionCredential, Op: "destroy", Slot: o.Slot, Gen: o.UpTo},
 		&brokerv1.CredentialAction{Op: "destroy", Slot: o.Slot, Generation: o.UpTo})
 	if ex.gid == nil || kelso.CodeOf(err) == problem.BrokerUnavailable {
@@ -75,5 +75,5 @@ func (a *Admin) sendOrder(ctx context.Context, wsp core.WorkspaceID, of tunnelhu
 	}); err != nil || lerr != nil {
 		return false, errors.Join(err, lerr)
 	}
-	return a.cfg.Hub.OrderConfirmed(ctx, wsp, of, o)
+	return a.cfg.Hub.OrderConfirmed(ctx, wsp, of, o, r.GetNewer())
 }

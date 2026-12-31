@@ -695,6 +695,7 @@ type CredentialOrder struct {
 	Slot           string
 	UpTo           int64
 	ChangedAt      time.Time
+	Ordered        int64
 	ConfirmedEpoch *int64
 	ConfirmedAt    *time.Time
 }
@@ -1278,7 +1279,7 @@ type SignInPlace struct {
 	WorkspaceID  string
 	ConnectionID string
 	Slot         string
-	Ordered      int64
+	After        int64
 }
 
 type Source struct {

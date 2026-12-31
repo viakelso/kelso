@@ -40,6 +40,35 @@ func (q *Queries) CredentialOrderConfirm(ctx context.Context, arg CredentialOrde
 	return result.RowsAffected(), nil
 }
 
+const credentialOrderGet = `-- name: CredentialOrderGet :many
+SELECT up_to, ordered FROM credential_orders WHERE workspace_id = $1 AND connection_id = $2 AND slot = $3
+`
+
+type CredentialOrderGetRow struct {
+	UpTo    int64
+	Ordered int64
+}
+
+func (q *Queries) CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error) {
+	rows, err := q.db.Query(ctx, credentialOrderGet, workspaceID, connectionID, slot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CredentialOrderGetRow{}
+	for rows.Next() {
+		var i CredentialOrderGetRow
+		if err := rows.Scan(&i.UpTo, &i.Ordered); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const credentialOrders = `-- name: CredentialOrders :many
 SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = $1 ORDER BY connection_id, slot
 `
@@ -102,27 +131,29 @@ func (q *Queries) CredentialOrdersForget(ctx context.Context, workspaceID string
 }
 
 const credentialOrdersPut = `-- name: CredentialOrdersPut :exec
-INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at)
-SELECT s.workspace_id, o.connection_id, o.slot, o.up_to, $1::timestamptz
-FROM store_standings s, (SELECT unnest($2::text[]) AS connection_id, unnest($3::text[]) AS slot, unnest($4::bigint[]) AS up_to) o
-WHERE s.workspace_id = $5
+INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at, ordered)
+SELECT s.workspace_id, o.connection_id, o.slot, o.up_to, $1::timestamptz, $2::bigint
+FROM store_standings s, (SELECT unnest($3::text[]) AS connection_id, unnest($4::text[]) AS slot, unnest($5::bigint[]) AS up_to) o
+WHERE s.workspace_id = $6
 ON CONFLICT (workspace_id, connection_id, slot) DO UPDATE SET up_to = EXCLUDED.up_to, changed_at = EXCLUDED.changed_at,
-  confirmed_epoch = NULL, confirmed_at = NULL
+  confirmed_epoch = NULL, confirmed_at = NULL, ordered = credential_orders.ordered + EXCLUDED.ordered
 WHERE credential_orders.up_to < EXCLUDED.up_to
 `
 
 type CredentialOrdersPutParams struct {
 	Now           time.Time
+	Times         int64
 	ConnectionIds []string
 	Slots         []string
 	UpTos         []int64
 	WorkspaceID   string
 }
 
-// An order never gets lower, and a higher one isn't confirmed.
+// An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
 func (q *Queries) CredentialOrdersPut(ctx context.Context, arg CredentialOrdersPutParams) error {
 	_, err := q.db.Exec(ctx, credentialOrdersPut,
 		arg.Now,
+		arg.Times,
 		arg.ConnectionIds,
 		arg.Slots,
 		arg.UpTos,
@@ -131,16 +162,48 @@ func (q *Queries) CredentialOrdersPut(ctx context.Context, arg CredentialOrdersP
 	return err
 }
 
-const signInPlaceAdd = `-- name: SignInPlaceAdd :exec
-INSERT INTO sign_in_places (workspace_id, connection_id, slot, ordered) VALUES ($1, $2, $3, $4)
+const credentialOrdersRaise = `-- name: CredentialOrdersRaise :execrows
+UPDATE credential_orders o SET up_to = $1, changed_at = $2::timestamptz, confirmed_epoch = NULL, confirmed_at = NULL
+WHERE o.workspace_id = $3 AND o.ordered > 0 AND o.up_to < $1
+  AND ($4::text = '' OR o.connection_id = $4 AND o.slot = $5::text)
+  AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
+    AND p.slot = o.slot AND p.after >= o.ordered)
 `
 
-func (q *Queries) SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, ordered int64) error {
+type CredentialOrdersRaiseParams struct {
+	UpTo         int64
+	Now          time.Time
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+}
+
+// Raises what somebody ordered to up_to, in one slot or, without a connection, in all of them. A slot in which the gateway
+// numbered a sign-in since the order stays as it is: that one isn't ordered destroyed.
+func (q *Queries) CredentialOrdersRaise(ctx context.Context, arg CredentialOrdersRaiseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, credentialOrdersRaise,
+		arg.UpTo,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Slot,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const signInPlaceAdd = `-- name: SignInPlaceAdd :exec
+INSERT INTO sign_in_places (workspace_id, connection_id, slot, after) VALUES ($1, $2, $3, $4)
+`
+
+func (q *Queries) SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, after int64) error {
 	_, err := q.db.Exec(ctx, signInPlaceAdd,
 		workspaceID,
 		connectionID,
 		slot,
-		ordered,
+		after,
 	)
 	return err
 }
@@ -154,14 +217,28 @@ func (q *Queries) SignInPlaceDrop(ctx context.Context, workspaceID string, conne
 	return err
 }
 
+const signInPlaceNumbered = `-- name: SignInPlaceNumbered :exec
+UPDATE sign_in_places SET after = $1 WHERE workspace_id = $2 AND connection_id = $3 AND slot = $4
+`
+
+func (q *Queries) SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error {
+	_, err := q.db.Exec(ctx, signInPlaceNumbered,
+		after,
+		workspaceID,
+		connectionID,
+		slot,
+	)
+	return err
+}
+
 const signInPlaces = `-- name: SignInPlaces :many
-SELECT connection_id, slot, ordered FROM sign_in_places WHERE workspace_id = $1
+SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = $1
 `
 
 type SignInPlacesRow struct {
 	ConnectionID string
 	Slot         string
-	Ordered      int64
+	After        int64
 }
 
 func (q *Queries) SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error) {
@@ -173,7 +250,7 @@ func (q *Queries) SignInPlaces(ctx context.Context, workspaceID string) ([]SignI
 	items := []SignInPlacesRow{}
 	for rows.Next() {
 		var i SignInPlacesRow
-		if err := rows.Scan(&i.ConnectionID, &i.Slot, &i.Ordered); err != nil {
+		if err := rows.Scan(&i.ConnectionID, &i.Slot, &i.After); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -217,10 +294,10 @@ func (q *Queries) StorePermit(ctx context.Context, permit []byte, epoch int64, w
 }
 
 const storeReplace = `-- name: StoreReplace :exec
-UPDATE store_standings SET broker_id = $1, ordinary = $2, permit = NULL, epoch = NULL WHERE workspace_id = $3
+UPDATE store_standings SET broker_id = $1, ordinary = $2, highest = 0, permit = NULL, epoch = NULL WHERE workspace_id = $3
 `
 
-// The workspace's next store. The numbers go on, so none is given twice.
+// The workspace's next store, which gives numbers of its own.
 func (q *Queries) StoreReplace(ctx context.Context, brokerID string, ordinary bool, workspaceID string) error {
 	_, err := q.db.Exec(ctx, storeReplace, brokerID, ordinary, workspaceID)
 	return err

@@ -625,13 +625,17 @@ type Querier interface {
 	CreateWorkspace(ctx context.Context, workspaceID string, name string, slug string) (Workspace, error)
 	// The store carried out one order that was sent to it. No row when a higher one came meanwhile.
 	CredentialOrderConfirm(ctx context.Context, arg CredentialOrderConfirmParams) (int64, error)
+	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
 	// The store carried out every order of the workspace. The first confirmation of an epoch stays.
 	CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
 	// With the store that they were for: the next one has none of its credentials.
 	CredentialOrdersForget(ctx context.Context, workspaceID string) error
-	// An order never gets lower, and a higher one isn't confirmed.
+	// An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
 	CredentialOrdersPut(ctx context.Context, arg CredentialOrdersPutParams) error
+	// Raises what somebody ordered to up_to, in one slot or, without a connection, in all of them. A slot in which the gateway
+	// numbered a sign-in since the order stays as it is: that one isn't ordered destroyed.
+	CredentialOrdersRaise(ctx context.Context, arg CredentialOrdersRaiseParams) (int64, error)
 	// The workspace set for this transaction by WithWorkspace ('' when unset). Owned by Block 0.
 	CurrentWorkspace(ctx context.Context) (string, error)
 	// The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
@@ -1343,8 +1347,9 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
-	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, ordered int64) error
+	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string, after int64) error
 	SignInPlaceDrop(ctx context.Context, workspaceID string, connectionID string, slot string) error
+	SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error
 	SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error)
 	SignInPlacesForget(ctx context.Context, workspaceID string) error
 	// The broker can't take the source before its update. One that no broker polls yet says so and doesn't count as failing, so
@@ -1428,7 +1433,7 @@ type Querier interface {
 	StoreHighest(ctx context.Context, highest int64, workspaceID string) error
 	// No row when a newer connection of the pool gave one already.
 	StorePermit(ctx context.Context, permit []byte, epoch int64, workspaceID string) (int64, error)
-	// The workspace's next store. The numbers go on, so none is given twice.
+	// The workspace's next store, which gives numbers of its own.
 	StoreReplace(ctx context.Context, brokerID string, ordinary bool, workspaceID string) error
 	// What a broker pool's store and the gateway know of each other (37 Before a store is used). Whoever reads or writes orders holds
 	// the lock on the store's row, so that a permit is never given for less than what is known.

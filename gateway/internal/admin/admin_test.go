@@ -122,17 +122,21 @@ type fakeBroker struct {
 	refuses      map[string]string // a connection's order to destroy is refused with this
 }
 
-func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) error {
+func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.signIns = append(f.signIns, fmt.Sprintf("begins %s %s, sent %d", con, slot, len(f.grants)))
-	return f.noPlace
+	return int64(len(f.signIns)), f.noPlace
 }
 
-func (f *fakeBroker) SignInNumbered(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, number uint64) error {
+func (f *fakeBroker) SignInNumbered(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began *int64, number uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.signIns = append(f.signIns, fmt.Sprintf("numbered %s %s %d, sent %d", con, slot, number, len(f.grants)))
+	of := ""
+	if began != nil {
+		of = fmt.Sprintf(" of %d", *began)
+	}
+	f.signIns = append(f.signIns, fmt.Sprintf("numbered %s %s %d%s, sent %d", con, slot, number, of, len(f.grants)))
 	return errors.Join(ctx.Err(), f.ordered)
 }
 
@@ -144,7 +148,7 @@ func (f *fakeBroker) Orders(context.Context, core.WorkspaceID) (tunnelhub.StoreO
 	return out, nil
 }
 
-func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order) (bool, error) {
+func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if of.Epoch != f.orders.Epoch {
@@ -152,6 +156,10 @@ func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tu
 	}
 	for i := range f.orders.Orders {
 		if h := &f.orders.Orders[i]; h.Connection == o.Connection && h.Slot == o.Slot && h.UpTo == o.UpTo {
+			if newer > 0 {
+				h.UpTo = newer
+				return false, nil
+			}
 			now := f.now()
 			h.ConfirmedAt, h.Unheard = &now, false
 			return true, nil

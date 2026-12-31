@@ -57,8 +57,10 @@ func orderErr(err error) error {
 // RecordOrder records that every sign-in of a slot up to a number is destroyed. In an ordinary workspace only the number is kept,
 // so that it isn't given again. It is an error when no more orders can be kept: nothing is recorded then.
 func (h *Hub) RecordOrder(ctx context.Context, wsp core.WorkspaceID, connection, slot string, upTo uint64) error {
-	_, err := h.learn(ctx, wsp, poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: upTo}}})
-	return orderErr(err)
+	return orderErr(h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		_, err := h.learnIn(ctx, q, wsp, poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: upTo}}}, 1, nil)
+		return err
+	}))
 }
 
 // OrderDestroyed orders whatever is in these slots of a connection destroyed, in the caller's transaction, a sign-in under way too.
@@ -78,7 +80,7 @@ func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.Wor
 	for _, s := range slots {
 		l.Retired = append(l.Retired, poolwire.Retirement{Connection: connection, Slot: s, UpTo: l.Highest})
 	}
-	_, err = h.learnIn(ctx, q, wsp, l, func(l poolwire.List) error {
+	_, err = h.learnIn(ctx, q, wsp, l, 1, func(l poolwire.List) error {
 		places, err := q.SignInPlaces(ctx, string(wsp))
 		if err != nil {
 			return err
@@ -127,43 +129,60 @@ func (h *Hub) inStore(ctx context.Context, wsp core.WorkspaceID, brk core.Broker
 
 // SignInBegins is asked before a broker is sent a credential for a slot, or begins a sign-in there. For a pool's store it keeps the
 // place for the slot's order, and is an error if there is none left or the workspace is being deleted: then nothing may be sent.
-func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string) error {
+// ordered is for SignInNumbered.
+func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string) (ordered int64, err error) {
 	if !brokerlocal.ValidConnectionID(connection) || !brokerlocal.ValidSlot(slot) || slot == brokerlocal.SlotApp {
-		return nil // no sign-in is there, and no order can name it
+		return 0, nil // no sign-in is there, and no order can name it
 	}
-	return h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
-		if err := q.SignInPlaceDrop(ctx, string(wsp), connection, slot); err != nil {
-			return err
-		}
-		if err := q.SignInPlaceAdd(ctx, string(wsp), connection, slot, int64(orderedUpTo(have, connection, slot))); err != nil { //nolint:gosec // G115: read from a bigint
+	err = h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
+		var err error
+		if _, ordered, err = orderOf(ctx, q, wsp, connection, slot); err != nil {
 			return err
 		}
 		places, err := q.SignInPlaces(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
+		place := store.SignInPlacesRow{ConnectionID: connection, Slot: slot}
+		if i := placeOf(places, connection, slot); i >= 0 {
+			place = places[i]
+		} else {
+			places = append(places, place)
+		}
+		if err := q.SignInPlaceDrop(ctx, string(wsp), connection, slot); err != nil {
+			return err
+		}
+		if err := q.SignInPlaceAdd(ctx, string(wsp), connection, slot, place.After); err != nil {
+			return err
+		}
 		return room(have, places)
 	})
+	return ordered, err
 }
 
-func orderedUpTo(l poolwire.List, connection, slot string) uint64 {
-	for _, r := range l.Retired {
-		if r.Connection == connection && r.Slot == slot {
-			return r.UpTo
-		}
+func placeOf(places []store.SignInPlacesRow, connection, slot string) int {
+	return slices.IndexFunc(places, func(p store.SignInPlacesRow) bool { return p.ConnectionID == connection && p.Slot == slot })
+}
+
+// orderOf returns up to where a slot's sign-ins are retired, and how many times somebody ordered that.
+func orderOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection, slot string) (upTo uint64, ordered int64, err error) {
+	rows, err := q.CredentialOrderGet(ctx, string(wsp), connection, slot)
+	if err != nil || len(rows) == 0 {
+		return 0, 0, err
 	}
-	return 0
+	return uint64(rows[0].UpTo), rows[0].Ordered, nil //nolint:gosec // G115: > 0 by the schema
 }
 
-// SignInNumbered stores the number that a broker gave a sign-in, before anybody gets its address or hears that it is done. If the
-// slot was ordered destroyed since SignInBegins, the order covers this one too, and that is an error. So is a number that an order
-// covers already: the store hadn't heard of that when it gave the number.
-func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, number uint64) error {
+// SignInNumbered stores the number that a broker gave a sign-in, before anybody gets its address or hears that it is done. began is
+// what SignInBegins returned for this very sign-in, nil when its number was stored before. If somebody ordered the slot destroyed
+// since then, the order covers this one too, and that is an error. So is a number that is retired already: the store hadn't heard
+// of that when it gave the number.
+func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began *int64, number uint64) error {
 	if slot == brokerlocal.SlotApp {
 		return nil
 	}
 	ended := false
-	err := h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
+	err := h.inStore(ctx, wsp, brk, func(q *store.Queries, _ poolwire.List) error {
 		if number == 0 {
 			return kelso.New(problem.UnknownOutcome, "the store gave the sign-in no number")
 		}
@@ -171,16 +190,23 @@ func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(places, func(p store.SignInPlacesRow) bool { return p.ConnectionID == connection && p.Slot == slot })
-		if i < 0 {
+		if placeOf(places, connection, slot) < 0 {
 			return kelso.New(problem.UnknownOutcome, "nothing began in this slot")
 		}
-		l, upTo := poolwire.List{Highest: number}, orderedUpTo(have, connection, slot)
-		since := upTo > uint64(places[i].Ordered) //nolint:gosec // G115: >= 0 by the schema
+		upTo, ordered, err := orderOf(ctx, q, wsp, connection, slot)
+		if err != nil {
+			return err
+		}
+		l, since := poolwire.List{Highest: number}, began != nil && ordered > *began
 		if ended = since || number <= upTo; number > upTo && since {
 			l.Retired = []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: number}}
 		}
-		_, err = h.learnIn(ctx, q, wsp, l, nil)
+		if !ended {
+			if err := q.SignInPlaceNumbered(ctx, ordered, string(wsp), connection, slot); err != nil {
+				return err
+			}
+		}
+		_, err = h.learnIn(ctx, q, wsp, l, 0, nil)
 		return err
 	})
 	if err == nil && ended {
@@ -231,8 +257,9 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 
 // OrderConfirmed notes that the store carried out an order that it got over its tunnel. of is what Orders returned before the order
 // was sent. It reports false, and notes nothing, if the pool connected again since: the store may have come back from a backup in
-// between. So it does if the order has a higher number by now.
-func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of StoreOrders, o Order) (noted bool, err error) {
+// between. So it does if the order has a higher number by now. newer is the number of a newer sign-in that the slot still holds, 0
+// for none: unless the gateway numbered one there since the order, that one is ordered destroyed too, and nothing is noted.
+func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of StoreOrders, o Order, newer uint64) (noted bool, err error) {
 	if of.Epoch == 0 {
 		return false, nil
 	}
@@ -240,6 +267,15 @@ func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of Store
 		st, err := q.StoreStandingLock(ctx, string(wsp))
 		if err != nil || len(st) != 1 || st[0].BrokerID != string(of.Broker) || st[0].Epoch == nil || *st[0].Epoch != of.Epoch {
 			return err
+		}
+		if newer > o.UpTo {
+			if _, err := h.learnIn(ctx, q, wsp, poolwire.List{Highest: newer}, 0, nil); err != nil {
+				return err
+			}
+			if n, err := q.CredentialOrdersRaise(ctx, store.CredentialOrdersRaiseParams{UpTo: int64(newer), Now: h.cfg.Clock.Now(), //nolint:gosec // G115: learnIn checked it
+				WorkspaceID: string(wsp), ConnectionID: o.Connection, Slot: o.Slot}); err != nil || n > 0 {
+				return err
+			}
 		}
 		n, err := q.CredentialOrderConfirm(ctx, store.CredentialOrderConfirmParams{Epoch: of.Epoch, Now: h.cfg.Clock.Now(), WorkspaceID: string(wsp),
 			ConnectionID: o.Connection, Slot: o.Slot, UpTo: int64(o.UpTo)}) //nolint:gosec // G115: from Orders

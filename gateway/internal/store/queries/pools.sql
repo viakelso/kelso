@@ -22,15 +22,27 @@ WHERE workspace_id = @workspace_id AND (epoch IS NULL OR epoch <= @epoch);
 -- name: CredentialOrders :many
 SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = @workspace_id ORDER BY connection_id, slot;
 
+-- name: CredentialOrderGet :many
+SELECT up_to, ordered FROM credential_orders WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
+
 -- name: CredentialOrdersPut :exec
--- An order never gets lower, and a higher one isn't confirmed.
-INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at)
-SELECT s.workspace_id, o.connection_id, o.slot, o.up_to, @now::timestamptz
+-- An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
+INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at, ordered)
+SELECT s.workspace_id, o.connection_id, o.slot, o.up_to, @now::timestamptz, @times::bigint
 FROM store_standings s, (SELECT unnest(@connection_ids::text[]) AS connection_id, unnest(@slots::text[]) AS slot, unnest(@up_tos::bigint[]) AS up_to) o
 WHERE s.workspace_id = @workspace_id
 ON CONFLICT (workspace_id, connection_id, slot) DO UPDATE SET up_to = EXCLUDED.up_to, changed_at = EXCLUDED.changed_at,
-  confirmed_epoch = NULL, confirmed_at = NULL
+  confirmed_epoch = NULL, confirmed_at = NULL, ordered = credential_orders.ordered + EXCLUDED.ordered
 WHERE credential_orders.up_to < EXCLUDED.up_to;
+
+-- name: CredentialOrdersRaise :execrows
+-- Raises what somebody ordered to up_to, in one slot or, without a connection, in all of them. A slot in which the gateway
+-- numbered a sign-in since the order stays as it is: that one isn't ordered destroyed.
+UPDATE credential_orders o SET up_to = @up_to, changed_at = @now::timestamptz, confirmed_epoch = NULL, confirmed_at = NULL
+WHERE o.workspace_id = @workspace_id AND o.ordered > 0 AND o.up_to < @up_to
+  AND (@connection_id::text = '' OR o.connection_id = @connection_id AND o.slot = @slot::text)
+  AND NOT EXISTS (SELECT 1 FROM sign_in_places p WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id
+    AND p.slot = o.slot AND p.after >= o.ordered);
 
 -- name: CredentialOrdersConfirm :exec
 -- The store carried out every order of the workspace. The first confirmation of an epoch stays.
@@ -43,17 +55,20 @@ UPDATE credential_orders SET confirmed_epoch = @epoch::bigint, confirmed_at = @n
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND up_to = @up_to;
 
 -- name: SignInPlaces :many
-SELECT connection_id, slot, ordered FROM sign_in_places WHERE workspace_id = @workspace_id;
+SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = @workspace_id;
 
 -- name: SignInPlaceDrop :exec
 DELETE FROM sign_in_places WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
 
 -- name: SignInPlaceAdd :exec
-INSERT INTO sign_in_places (workspace_id, connection_id, slot, ordered) VALUES (@workspace_id, @connection_id, @slot, @ordered);
+INSERT INTO sign_in_places (workspace_id, connection_id, slot, after) VALUES (@workspace_id, @connection_id, @slot, @after);
+
+-- name: SignInPlaceNumbered :exec
+UPDATE sign_in_places SET after = @after WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
 
 -- name: StoreReplace :exec
--- The workspace's next store. The numbers go on, so none is given twice.
-UPDATE store_standings SET broker_id = @broker_id, ordinary = @ordinary, permit = NULL, epoch = NULL WHERE workspace_id = @workspace_id;
+-- The workspace's next store, which gives numbers of its own.
+UPDATE store_standings SET broker_id = @broker_id, ordinary = @ordinary, highest = 0, permit = NULL, epoch = NULL WHERE workspace_id = @workspace_id;
 
 -- name: CredentialOrdersForget :exec
 -- With the store that they were for: the next one has none of its credentials.

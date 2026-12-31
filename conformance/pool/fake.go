@@ -109,6 +109,7 @@ type fakeStore struct {
 	removing    bool
 	gone        bool // the pool said so
 	former      []*brokerv1.StoreRef
+	ordered     map[[2]string]bool // the slots that somebody ordered destroyed, not those that the store reported
 }
 
 // Start runs a fake gateway until the test ends.
@@ -305,7 +306,7 @@ func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 		app = newID("app_")
 	}
 	f.newCA(workspace)
-	f.stores[workspace] = &fakeStore{workspace: workspace, app: app}
+	f.stores[workspace] = &fakeStore{workspace: workspace, app: app, ordered: map[[2]string]bool{}}
 	f.send(enrol(f.stores[workspace]))
 	return workspace, app
 }
@@ -314,7 +315,26 @@ func (f *Fake) Want(_ testing.TB, managed bool) (workspace, app string) {
 func (f *Fake) Order(_ testing.TB, workspace, con, slot string, upTo uint64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.stores[workspace].learnOf(poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: con, Slot: slot, UpTo: upTo}}})
+	s := f.stores[workspace]
+	if err := s.learnOf(poolwire.List{Highest: upTo, Retired: []poolwire.Retirement{{Connection: con, Slot: slot, UpTo: upTo}}}); err != nil {
+		return err
+	}
+	if s.app != "" {
+		s.ordered[[2]string{con, slot}] = true
+	}
+	return nil
+}
+
+// reported takes over what the store says. No sign-in goes through this gateway, so whatever is in a slot that was ordered destroyed
+// is what the order was for, also under a number that the gateway didn't know.
+func (s *fakeStore) reported(l poolwire.List) error {
+	if err := s.learnOf(l); err != nil {
+		return err
+	}
+	for id := range s.ordered {
+		s.retired[id] = max(s.retired[id], l.Highest)
+	}
+	return nil
 }
 
 // learnOf is learn for what somebody ordered or the store said. An ordinary workspace's store takes no order.
@@ -382,7 +402,7 @@ func (f *Fake) Again(_ testing.TB, workspace string) error {
 	if !s.gone {
 		return errors.New("the store may still be there")
 	}
-	f.stores[workspace] = &fakeStore{workspace: workspace, app: s.app, known: known{highest: s.highest}, former: append(s.former, s.offer.GetStore())}
+	f.stores[workspace] = &fakeStore{workspace: workspace, app: s.app, ordered: map[[2]string]bool{}, former: append(s.former, s.offer.GetStore())}
 	f.send(enrol(f.stores[workspace]))
 	return nil
 }
@@ -711,7 +731,7 @@ func (f *Fake) bound(l *link, ref *brokerv1.StoreRef) *fakeStore {
 func (f *Fake) standing(link *link, s *fakeStore, m *brokerv1.StoreStanding) {
 	l, err := link.heard.Add(m.GetStore().GetEnrolmentId(), m.GetHighest(), fromWire(m.GetRetired()), m.GetPart(), m.GetParts())
 	if err == nil && l != nil {
-		err = s.learnOf(*l)
+		err = s.reported(*l)
 	}
 	switch {
 	case errors.Is(err, poolwire.ErrTooMuch):

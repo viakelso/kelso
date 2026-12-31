@@ -55,12 +55,12 @@ func TestASignInHasItsPlaceAndNumber(t *testing.T) {
 	if err := w.putCredential("work"); err != nil {
 		t.Fatal(err)
 	}
-	said("a credential", "begins @, sent 0", "numbered @ 1, sent 1")
+	said("a credential", "begins @, sent 0", "numbered @ 1 of 1, sent 1")
 	url, err := w.beginOAuth("work")
 	if err != nil {
 		t.Fatal(err)
 	}
-	said("a sign-in", "begins @, sent 1", "numbered @ 2, sent 2")
+	said("a sign-in", "begins @, sent 1", "numbered @ 2 of 1, sent 2")
 	state := strings.TrimPrefix(url, "https://auth.fakes.test/authorize?state=")
 	if _, err := w.admin.OauthCallback(w.as(), gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}}); err != nil {
 		t.Fatal(err)

@@ -708,7 +708,7 @@ func poolRemoval(t *testing.T, g *playedGateway) {
 
 func poolNextStore(t *testing.T, g *playedGateway) {
 	p := g.connection()
-	first, n := p.inUse(g.app, conA)
+	first, _ := p.inUse(g.app, conA)
 	workspace, after := first.ref.GetWorkspace(), first.ref.GetEnrolmentId()
 	p.enrolAfter(workspace, g.app, after)
 	p.refused(brokerv1.StoreRefusal_CODE_CONFLICT) // the pool has it still, so nobody was told that it is gone
@@ -738,14 +738,14 @@ func poolNextStore(t *testing.T, g *playedGateway) {
 		t.Fatal("after a restart the pool offers another one")
 	}
 	p.bind(second, p.certificate(second))
-	if l := p.standing(second); len(l.Retired) != 0 {
+	if l := p.standing(second); l.Highest != 0 || len(l.Retired) != 0 {
 		t.Fatalf("a new store stands at %+v", l)
 	}
-	p.catchUp(second, poolwire.List{Highest: n})
+	p.catchUp(second, poolwire.List{})
 	p.admit(second)
 	p.remove(first.ref, 0) // names a store that is gone, and mustn't reach this one
-	if m := g.pool.SignIn(t, workspace, conA, slot); m <= n {
-		t.Fatalf("number %d after %d", m, n)
+	if m := g.pool.SignIn(t, workspace, conA, slot); m == 0 {
+		t.Fatal("the new store gives a sign-in no number")
 	}
 	g.holds(second, conA, true)
 	p.remove(second.ref, 0)

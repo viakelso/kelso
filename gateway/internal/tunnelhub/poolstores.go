@@ -177,14 +177,27 @@ func known(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (store.S
 	return rows[0], l, err
 }
 
-// learn adds a list to what is known of the workspace's store, all of it or nothing, and returns what is known then.
-func (h *Hub) learn(ctx context.Context, wsp core.WorkspaceID, l poolwire.List) (out poolwire.List, err error) {
-	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) { out, err = h.learnIn(ctx, q, wsp, l, nil); return err })
+// reported takes over what the store says of itself, all of it or nothing, and returns what is known then. That is no order: a
+// slot counts as retired up to the number before the credential that it holds. But what was ordered destroyed before may be there
+// under a number that the gateway didn't know, because the gateway came back from a backup or the pool's host set the credential.
+func (h *Hub) reported(ctx context.Context, wsp core.WorkspaceID, l poolwire.List) (out poolwire.List, err error) {
+	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if _, err := h.learnIn(ctx, q, wsp, l, 0, nil); err != nil {
+			return err
+		}
+		if _, err := q.CredentialOrdersRaise(ctx, store.CredentialOrdersRaiseParams{UpTo: int64(l.Highest), Now: h.cfg.Clock.Now(), //nolint:gosec // G115: learnIn checked it
+			WorkspaceID: string(wsp)}); err != nil {
+			return err
+		}
+		_, out, err = known(ctx, q, wsp)
+		return err
+	})
 	return out, err
 }
 
-// learnIn is learn in the caller's transaction. room, which may be nil, looks at the list as it would be before it is kept.
-func (h *Hub) learnIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, l poolwire.List, room func(poolwire.List) error) (poolwire.List, error) {
+// learnIn adds a list to what is known of the workspace's store and returns what is known then. times is 1 if somebody ordered
+// what the list retires, else 0. room, which may be nil, looks at the list as it would be before it is kept.
+func (h *Hub) learnIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, l poolwire.List, times int64, room func(poolwire.List) error) (poolwire.List, error) {
 	row, have, err := known(ctx, q, wsp)
 	if err != nil {
 		return poolwire.List{}, err
@@ -197,7 +210,7 @@ func (h *Hub) learnIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 	for i, r := range out.Retired {
 		at[[2]string{r.Connection, r.Slot}] = i
 	}
-	put := store.CredentialOrdersPutParams{WorkspaceID: string(wsp), Now: h.cfg.Clock.Now()}
+	put := store.CredentialOrdersPutParams{WorkspaceID: string(wsp), Now: h.cfg.Clock.Now(), Times: times}
 	for _, r := range l.Retired {
 		k := [2]string{r.Connection, r.Slot}
 		if i, ok := at[k]; !ok {
@@ -412,7 +425,7 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 }
 
 // standsFor makes a new broker of a pool the workspace's store. The one before stays out: it is revoked, and its orders go, because
-// this one has none of its credentials. The numbers go on.
+// this one has none of its credentials, and gives numbers of its own.
 func standsFor(ctx context.Context, q *store.Queries, wsp, broker string, ordinary bool) error {
 	have, err := q.StoreStandingLock(ctx, wsp)
 	if err != nil {
@@ -457,7 +470,7 @@ func (l *poolLink) stands(ctx context.Context, ref *brokerv1.StoreRef, list pool
 	if err != nil || st == nil {
 		return err
 	}
-	word, err := l.h.learn(ctx, core.WorkspaceID(ref.GetWorkspace()), list)
+	word, err := l.h.reported(ctx, core.WorkspaceID(ref.GetWorkspace()), list)
 	if errors.Is(err, poolwire.ErrTooMuch) || errors.Is(err, poolwire.ErrInvalid) {
 		l.refuse(ref, listRefusal(err))
 		return nil

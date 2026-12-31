@@ -3,20 +3,22 @@
 -- (docs/design/37-managed-workspaces.md, Destroying a credential, Broker pool).
 
 -- A confirmation counts only while confirmed_epoch is the pool's present epoch: at a later connection the store or its keys
--- may have come back from a backup. A higher up_to is another order, which nobody confirmed.
+-- may have come back from a backup. A higher up_to is another order, which nobody confirmed. ordered is how many times somebody
+-- ordered the slot destroyed, 0 when the store only reported that nothing up to there is left.
 ALTER TABLE credential_orders
+  ADD COLUMN ordered         bigint NOT NULL DEFAULT 0 CHECK (ordered >= 0),
   ADD COLUMN confirmed_epoch bigint CHECK (confirmed_epoch > 0),
   ADD COLUMN confirmed_at    timestamptz,
   ADD CHECK ((confirmed_epoch IS NULL) = (confirmed_at IS NULL));
 
 -- The slots in which a sign-in began. Each keeps the place for its order, so that whatever a store holds can be ordered
--- destroyed. ordered is up to where the slot was ordered destroyed when the newest one began: more than that later means that
--- an order came while its number wasn't known here yet.
+-- destroyed. after is credential_orders.ordered when the gateway last numbered a sign-in there. While it is lower, everything
+-- that the store holds in the slot is from before the newest order, or came without the gateway.
 CREATE TABLE sign_in_places (
   workspace_id  text   NOT NULL,
   connection_id text   NOT NULL,
   slot          text   NOT NULL,
-  ordered       bigint NOT NULL CHECK (ordered >= 0),
+  after         bigint NOT NULL DEFAULT 0 CHECK (after >= 0),
   PRIMARY KEY (workspace_id, connection_id, slot),
   FOREIGN KEY (workspace_id) REFERENCES store_standings (workspace_id)
 );

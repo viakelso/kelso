@@ -994,7 +994,15 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
   sign-in begins.
 - **An order names the next number, not the highest one that is known.** So it covers a sign-in that began meanwhile and whose
-  number hasn't arrived yet: whoever began that one is told to begin another.
+  number hasn't arrived yet: whoever began that one is told to begin another, also when a further one began since.
+- **What a store reports is no order.** Before it is used it says up to where each slot is retired, and for a slot in use that is
+  the number before its credential. The gateway keeps that and repeats it, but it ends no sign-in that is under way.
+- **An order covers whatever is in the slot, also a sign-in that the gateway knows nothing of:** one from after the backup that the
+  gateway came back from, or one that the pool's host set itself. A slot stays ordered destroyed until the gateway has numbered a
+  sign-in there again. Until then its order is raised to the highest number that the store reports at a connection of the pool. The
+  store also answers an order with the number of a newer sign-in that it still holds. Such an answer confirms nothing, and the order
+  is raised to that number. So a credential that the host sets in such a slot goes too, at the latest at the pool's next connection:
+  whoever wants the account back signs in through the gateway.
 - **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
   them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
   store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool
