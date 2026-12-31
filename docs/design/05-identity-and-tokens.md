@@ -43,9 +43,13 @@ certain or what somebody stated, and **what it doesn't know counts as an agent's
 - **It holds for what the app or device does itself.** Agents that an app mints, or that work under a device, stay agents.
 - **It is shown with the time and who made it,** on the app's page and on Devices, and the audit log records it
   (`app.registered`, `app.changed`, `device.use_stated`). Taking it back needs no step-up and holds from the next request.
+- **How long it lasts.** At a device it belongs to that one sign-in: whoever signs in again, on the same machine too, states it
+  again. A machine that goes to somebody else is signed out first. At an app it belongs to the registration: it stays when
+  people connect the app again, when somebody else does, and when the admin who made it leaves or loses the role.
 - **It doesn't stand beside `automation: automated`,** which says that a model may read under the app's token
   ([23](23-events-and-watches.md#taint-who-read-what)). `interactive` alone isn't the statement: such an app may still pass
-  what it reads to a model of its own.
+  what it reads to a model of its own. The database refuses the two together, and an app counts as without an agent only while
+  its automation is `interactive`.
 - **An approval doesn't change the use.** What an agent wrote stays an agent's after a person's yes.
 - **kelso can't check it.** If an app says "no agent" and gives what it reads to a model, or if an agent runs commands with a
   device that its person stated to be without one, kelso doesn't notice. The pages say so where the statement is made.

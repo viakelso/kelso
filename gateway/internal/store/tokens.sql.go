@@ -516,7 +516,8 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, '')::text AS root_status,
-       (CASE WHEN f.app_id IS NULL THEN d.without_agent_at ELSE oc.without_agent_at END IS NOT NULL)::boolean AS without_agent
+       (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
+             ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
 JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
 JOIN workspaces w ON w.workspace_id = f.workspace_id

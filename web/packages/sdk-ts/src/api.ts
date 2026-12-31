@@ -316,9 +316,9 @@ export class Api {
   testNotification = () => this.data<undefined>("testNotification");
   revokeSignedInDevice = (principal: string) => this.data<undefined>("revokeSignedInDevice", { params: { principal } });
   /** stateDeviceWithoutAgent states that no AI agent or model is behind a signed-in device of the caller's (step-up). */
-  stateDeviceWithoutAgent = (principal: string, stepUp: StepUpSigner) => this.data<void>("stateDeviceWithoutAgent", { params: { principal }, stepUp });
+  stateDeviceWithoutAgent = (principal: string, stepUp: StepUpSigner) => this.data<undefined>("stateDeviceWithoutAgent", { params: { principal }, stepUp });
   /** withdrawDeviceWithoutAgent takes that back. */
-  withdrawDeviceWithoutAgent = (principal: string) => this.data<void>("withdrawDeviceWithoutAgent", { params: { principal } });
+  withdrawDeviceWithoutAgent = (principal: string) => this.data<undefined>("withdrawDeviceWithoutAgent", { params: { principal } });
   /** keepAccess counts the access of a device, agent or app as used now, so that lack of use ends it later. */
   keepAccess = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccess", { params: { holder } });
   /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */

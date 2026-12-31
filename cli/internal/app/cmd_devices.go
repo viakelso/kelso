@@ -54,7 +54,7 @@ func init() {
 	register(&command{
 		name: "devices without-agent",
 		summary: "State that no AI agent or model is behind a signed-in CLI, for services that let agents in by another way " +
-			"(needs kelso login --admin; takes a confirmation)",
+			"(needs kelso login --admin; takes a confirmation; kelso can't check it; it lasts for this one sign-in)",
 		examples: []string{"kelso devices without-agent dev_…", "kelso devices without-agent dev_… --off"},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "device", Required: true}}, Flags: []argv.Flag{
 			{Name: "off", Kind: argv.Bool, Help: "take it back: what it does counts as an agent's again"},

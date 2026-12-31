@@ -67,8 +67,8 @@ func init() {
 		{Name: "approval-max-age", Kind: argv.Int, Help: "seconds a signed decision and its step-up may be old " +
 			"(0: the default, 300); raising it widens the app"},
 		{Name: "without-agent", Kind: argv.String, Values: []string{"on", "off"}, Help: "on: you state that no AI agent or " +
-			"model is behind the app, so a service that lets agents in by another way treats it as an ordinary program; needs " +
-			"--automation interactive. Off by default; turning it on widens the app"},
+			"model is behind the app, so a service that lets agents in by another way treats it as an ordinary program. kelso can't " +
+			"check it; it stays until an admin takes it back; needs --automation interactive. Off by default; turning it on widens the app"},
 		{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 	}
 	register(&command{
