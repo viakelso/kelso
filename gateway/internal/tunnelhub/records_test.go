@@ -646,10 +646,8 @@ func TestABrokerWithoutPlacesIsRefused(t *testing.T) {
 		w.join(b)
 		s := w.client(b.tlsCert()).Connect(w.ctx)
 		defer func() { _ = s.CloseRequest(); _ = s.CloseResponse() }()
-		if err := s.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: &brokerv1.Hello{
-			BrokerId: string(b.id), ProtocolVersions: []uint32{1}}}}); err != nil {
-			t.Fatal(err)
-		}
+		sayHello(t, s, &brokerv1.Hello{
+			BrokerId: string(b.id), ProtocolVersions: []uint32{1}})
 		_, err := receive(t, s, "the refusal")
 		refused(t, "run", err)
 	})
