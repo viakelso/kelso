@@ -414,3 +414,83 @@ func TestSharedBudgetCountsTheCost(t *testing.T) {
 		wants(t, g, m, "con_b", t0, 2*time.Second)
 	})
 }
+
+// Background work leaves calls and polls their reserve only if it takes its whole cost, from its connection's budget and
+// from a shared one, and asks for room for all of it.
+func TestBackgroundTakesItsWholeCost(t *testing.T) {
+	for name, shared := range map[string]bool{"own": false, "shared": true} {
+		t.Run(name, func(t *testing.T) {
+			g, m := ceiling.NewGroups(), groupManifest()
+			other := "con_a"
+			if shared {
+				other = "con_b"
+				g.Share("con_a", "app")
+				g.Share("con_b", "app")
+			}
+			if err := g.Background("con_a", m, "core", 3, t0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.CallWithin("con_a", m, "core", 3, "call", t0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if w := ceiling.RetryAfter(g.Background(other, m, "core", 1, t0)); w != 2*time.Second {
+				t.Errorf("waits %v, want 2s", w)
+			}
+		})
+	}
+	t.Run("room", func(t *testing.T) {
+		g, m := ceiling.NewGroups(), groupManifest()
+		if _, err := g.CallWithin("con_a", m, "core", 3, "call", t0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if w := ceiling.RetryAfter(g.Background("con_a", m, "core", 3, t0)); w != time.Second {
+			t.Errorf("waits %v, want 1s", w)
+		}
+	})
+}
+
+// An urgent poll that waits doesn't wait longer for a call that came after it, whatever the call costs, and doesn't run early
+// when that call is taken back.
+func TestUrgentPollIgnoresTheCostOfALaterCall(t *testing.T) {
+	for name, cancel := range map[string]bool{"the call waits": false, "the call is taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			g, m := ceiling.NewGroups(), groupManifest()
+			if _, err := g.CallWithin("con_a", m, "core", 10, "call", t0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if ok, w := g.Poll("con_a", m, "core", 2, true, t0); ok || w != 2*time.Second {
+				t.Fatal(ok, w)
+			}
+			later, err := g.CallWithin("con_a", m, "core", 4, "later", t0, time.Minute)
+			if err != nil || later.Wait != 6*time.Second {
+				t.Fatal(later.Wait, err)
+			}
+			if cancel {
+				later.Cancel()
+				if ok, _ := g.Poll("con_a", m, "core", 2, true, t0); ok {
+					t.Error("the poll ran before its requests were there")
+				}
+			} else if ok, w := g.Poll("con_a", m, "core", 2, true, t0.Add(2*time.Second)); !ok {
+				t.Errorf("the poll waits %v more", w)
+			}
+		})
+	}
+}
+
+// A call that is taken back returns to the shared budget what it took from it, not its whole cost: it may have found less.
+func TestSharedBudgetGetsBackWhatWasTaken(t *testing.T) {
+	g, m := ceiling.NewGroups(), groupManifest()
+	g.Share("con_a", "app")
+	g.Share("con_b", "app")
+	if _, err := g.CallWithin("con_a", m, "core", 8, "first", t0, 0); err != nil {
+		t.Fatal(err)
+	}
+	second, err := g.CallWithin("con_a", m, "core", 4, "second", t0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Cancel() // it had found 2
+	if w := ceiling.RetryAfter(g.Background("con_b", m, "core", 1, t0)); w != 4*time.Second {
+		t.Errorf("waits %v, want 4s", w)
+	}
+}
