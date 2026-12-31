@@ -425,11 +425,15 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 - **A compromised worker** has every profile on it, what people type into it, and the machine's Docker, which on Linux with
   rootful Docker is root. It can invent events and claim that a browser has ended. Its certificate opens nothing at a broker,
   another worker or as a person, and a stream names a session, never an address.
+- **A worker enrols as a broker does,** with the workspace's broker CA. The records keep the two apart: a worker's key opens
+  only the link of workers, and a broker's or a pool's key never opens it. A join token for the same machine carries the
+  fingerprint of the key it is for, so a leaked one is worth nothing; one for another machine needs the code typed by a
+  person who read it there. A compromised gateway can let in a worker of its own.
 - **A lease that ran out** ends access to a worker's browser, and frees its profile only when the worker confirms that the
   browser is gone.
-- **A start whose answer was lost** frees its profile by itself only by a confirmed end or a limit the provider itself enforces.
-  If a person releases the profile after the warning, or a provider breaks its own limit, the start can be carried out after
-  the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
+- **A start or an end without a clear answer** frees its profile by itself only by a confirmed end or a limit the provider
+  itself enforces. If a person releases the profile after the warning, or a provider breaks its own limit, a browser of it
+  can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
   sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
 [38](38-browser-sessions.md#threats) has the full table.

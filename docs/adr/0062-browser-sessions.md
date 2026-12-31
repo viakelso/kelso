@@ -42,9 +42,9 @@ browser, both on Linux and arm64.
    everywhere else. The direct address passes through the gateway, which is a stated exception to what a gateway may see.
 7. **A session has ended when the provider says so,** and no other session gets the profile before that and before the
    profile is saved. A lease that has run out only starts the ending. **A start is sent once and never again,** at every
-   provider. **One exception to one browser at a time:** after a start without a clear answer the profile is free again
-   by itself once the provider itself guarantees that no browser of that start can run any more; no time of kelso's own
-   frees it. Whoever prefers can have it wait for a person. These rules on time don't apply to kelso's own worker: only
+   provider. **One exception to one browser at a time:** after a start or an end without a clear answer the profile is
+   free again by itself once the provider itself guarantees that no browser of it can run any more; no time of kelso's
+   own frees it. Whoever prefers can have it wait for a person. These rules on time don't apply to kelso's own worker: only
    the worker's confirmation that the old browser is gone frees a profile there.
 8. **The gateway ends sessions on the authority of the session's own record,** with an ordinary grant for one fixed request.
    This authority covers ending and reading the status, nothing else. **Searching for forgotten browsers has its own, narrower
@@ -64,10 +64,11 @@ browser, both on Linux and arm64.
   has ended it, and a person has it alone only after the agent's session has ended.
 - A profile can stay blocked for as long as a provider doesn't answer. kelso frees it by itself only when the end is
   confirmed or the provider's own limit rules out a late browser; no time of kelso's own does. A person can free it on
-  their own word, after a warning, except on kelso's own worker, where that would give nobody a browser. If a start
-  without a clear answer is still carried out after such a release, two browsers run in one profile until the late one is
-  found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
-- The first version serves one workspace of a gateway and profiles that were signed in at the provider.
+  their own word, after a warning, except on kelso's own worker, where that would give nobody a browser. If a browser of
+  a start or an end without a clear answer still runs after such a release, two browsers run in one profile until the
+  late one is found and ended, and the one that saves last can replace newer sign-ins. Nobody can bring those back.
+- The first version serves one workspace of a gateway, on kelso's own worker, where people sign in through kelso's live
+  view.
 - Without an absolute time limit at the provider, a browser runs on when kelso is down.
 - A compromised gateway can open profiles within the broker's ceiling and can use the addresses that pass through it.
 - The relay costs a two-way stream in the tunnel, and page contents then pass through the gateway.

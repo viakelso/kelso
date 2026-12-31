@@ -4,8 +4,9 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, enrolment, setup and presence are planned or in review, and so
-> are the tests this text names for them. No worker can enrol yet, and no image is published.
+> Pictures and input, the lease from the gateway's settings, the rule for all public sites (`*`), enrolment, setup and
+> presence are planned or in review, and so are the tests this text names for them. No worker can enrol yet, and no image
+> is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
 streams, files and the journal holds for this provider only. Who may open a profile, the queue and the approval are the same
@@ -56,8 +57,10 @@ and Docker restarts the worker.
 - **What lasts is on volumes.** The worker's certificate, its [memory](#what-the-host-remembers) and its
   [journal](#the-journal) are on a Docker volume of their own, which no browser mounts. A new worker container finds them
   there, stops every browser it finds and continues no session. A worker locks its volume before it touches Docker, so a
-  second one with the same volume ends at once. Two workers on one Docker need different names: one that starts stops
-  every browser of its name. The sockets of each session are in a folder of another
+  second one with the same volume ends at once. Two workers on one Docker, a shared and a personal one or those of two
+  people, need different names: one that starts stops every browser of its name. So setup refuses a name that the
+  containers of another state volume carry. In a workspace a name is a worker's own until that worker is gone for good.
+  The sockets of each session are in a folder of another
   volume, mounted into that session's browser by sub-path. Docker resolves a folder that is bound by its path on its own
   machine, not in the worker, so the worker doesn't bind folders by path.
 - **The machine's own addresses** are refused to browsers. In a container the worker's network interfaces aren't the
@@ -92,6 +95,19 @@ are kept apart in every text, each with one sentence about what stays:
   that holds other people's personal profiles names them first.
 - **Delete:** a profile's data is removed from the machine, only on request, with the profiles' names listed.
 
+**Pause and withdraw go in an order:** nothing new starts, the browsers end, the worker confirms that, and only then its
+certificate ends. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
+lease, and names the profiles that stay uncertain until the worker is back.
+
+**"This worker doesn't come back"** is a statement of whoever may manage the worker, with a step-up, and it is final: its
+key is never accepted again, not even to come back. After it nothing can start in its profiles any more, so their records
+may be closed and deleted. The page says that their data may still be on that machine, and that signing out at the
+services is the only sure way. It is how a profile gets free whose worker is lost with its disk or its key.
+
+**`kelso browser` on the machine deletes a profile's data without the gateway,** also after a withdrawal, and also for
+volumes of no worker it knows. Through the gateway, a profile is deleted without starting a browser; the contract doesn't
+have that message yet.
+
 A worker that hears that its workspace is gone says so in its log and in `kelso browser status`, with the command that
 removes its data. It deletes nothing by itself.
 
@@ -104,7 +120,9 @@ can take over from a person only if they are one of them. A person opens a profi
    and forgets the agent's token. The worker closes every stream of the earlier number and drops what it had not passed on.
 2. The person can type once the worker has reached the new number. Every other viewer stays a viewer. The viewers, the
    person included, get new streams for the new number and go on watching ([Streams](#streams)).
-3. On handing back, the same happens to the person, and the clipboard is emptied. The agent fetches a **new** token.
+3. On handing back, the same happens to the person, and the clipboard is emptied. The worker answers only once Neko has
+   taken control back, which lets go of the keys the person held down. If Neko doesn't, the person's account at Neko is
+   removed; if that fails too, the browser ends. The agent fetches a **new** token.
 
 **The agent's time stands still while a person has control.** This is a setting, on by default. The longest session
 goes on counting.
@@ -119,7 +137,8 @@ control. That is also how a profile starts.
 **What a person sees:** a session is `ending` from the moment its access ended until the worker says that its browser is
 gone. If the worker can't say so, for example because its machine sleeps, the profile is **uncertain**: nobody gets it
 until the worker is back and has cleaned up. That can take long, and it is on purpose: two browsers that write to one
-profile can damage it.
+profile can damage it. A worker that is lost for good frees its profiles only by somebody's statement that it
+[doesn't come back](#setting-up).
 
 Access ends through many doors: a revoked token family, a member who leaves, a removed profile, a changed policy, a
 role taken away. Two mechanisms cover them:
@@ -160,7 +179,8 @@ duration, so the clocks needn't agree. The worker counts from the moment it **as
 the machine sleeps, so that a late answer never makes it longer. It asks after a third of the lease, or of the last
 grant if that was shorter. There is no first lease without asking: a browser gets no way out before the first answer. If
 none comes within one lease, the session ends and the gateway hears that it didn't start. The worker keeps a question
-for one lease, because after that no answer could give any time, so at most three or four per browser. The present code
+for one lease, because after that no answer could give any time, and asks at most once a second, also after a short
+grant. So it keeps at most one question for each second of a lease. The present code
 has the default fixed: 2 minutes, asked every 30 seconds.
 
 **The lease doesn't depend on `kelso-browserd` staying alive.** The deadline is handed to two processes that run without
@@ -199,8 +219,9 @@ misuse, use New sign-in and sign out everywhere at the service.
 The contract is one protobuf service of its own, `kelso.browserhost.v1` (`api/proto/kelso/browserhost/v1/link.proto`,
 a draft that may still change in any way), over the transport the broker tunnel uses
 ([06](06-broker-protocol-and-grants.md#transport)): the worker dials out, HTTP/2, mutual TLS. It isn't added to the
-broker's service. Workers get **their own certificate authority and id prefix** (`brh_`). Each side refuses the
-other kind, and tests try both ways.
+broker's service. Workers get their certificates from the workspace's **broker CA**, with an id prefix of their own
+(`brh_`). **The wall between a worker and a broker is the records:** a key that isn't in them, or is there as something
+else, is refused on every link, and tests try both ways ([Enrolment](#enrolment)).
 
 ### Wanted state
 
@@ -309,7 +330,9 @@ first `Open` of a viewer id registers it for the profile and the session at the 
 registered and alive gets a new stream with a later `Open`: after a higher `Want` of the same session was reached, as
 when control moves, its lease goes on and the worker asks about it for the new number; its older stream closes. So a
 person who watches keeps watching when they take over. A stream or an answer for an older number stays invalid. A viewer
-id that was registered for another profile or session, or has ended, is refused: an ended viewer stays ended.
+id that was registered for another profile or session, or has ended, is refused: an ended viewer stays ended. The gateway
+never uses a viewer id again, so that this holds also where the worker has forgotten the viewer: once its session's
+browser is gone, and after a restart.
 
 | Kind | Worker → gateway | Gateway → worker |
 |---|---|---|
@@ -364,8 +387,11 @@ again: only then it is certain what the disk has.
 
 - **Only enrolment makes this memory.** A worker that finds it missing, or anything in it missing or damaged, doesn't know
   which sessions have run. It starts nothing, says so, and never begins an empty memory by itself. The way out is a new
-  enrolment with an empty folder. A sum over all records shows the damage, because bbolt has none for them. bbolt also goes
-  back to the state before the last change when the page with the newest header is damaged; the worker refuses such a file.
+  memory, not a new identity: the worker enrols again with the same key ([The same machine comes back](#enrolment)), and
+  `kelso browser` empties the memory but keeps the key. If the key is lost too, the profiles of that worker are lost to
+  kelso: their records can only be closed ("doesn't come back") and their data deleted on the machine. A sum over all
+  records shows the damage, because bbolt has none for them. bbolt also goes back to the state before the last change when
+  the page with the newest header is damaged; the worker refuses such a file.
 - **An old copy looks whole, and only the gateway can tell.** So after every start of the worker nothing starts and no event is
   made until the gateway has said, to this process, up to which number it has the worker's events. What is there can be read,
   and everything can be stopped. A worker without its gateway starts nothing anyway.
@@ -388,32 +414,54 @@ again: only then it is certain what the disk has.
 
 ### Enrolment
 
-As for a broker ([06](06-broker-protocol-and-grants.md#registration)), with the broker's CA, renewal and return after a
-long pause: a person makes a join token (one use, 10 minutes, with a step-up), the worker registers with it and pins the
-gateway's identity, and gets a certificate that lasts 24 hours, renews itself and is kept on the worker's own volume. A
-worker belongs to one workspace. What a key may do follows from the records: a worker's key opens only the link of
-browser workers, a broker's or a pool's key never opens it, and no key is both.
+As for a broker ([06](06-broker-protocol-and-grants.md#registration)): a person makes a join token (one use, 10 minutes,
+with a step-up), the worker registers with it and pins the gateway's identity, and gets a certificate from the workspace's
+broker CA that lasts 24 hours, renews itself and is kept on the worker's own volume. A worker belongs to one workspace.
+**What a key may do follows from the records:** a worker's key opens only the link of browser workers, a broker's or a
+pool's key never opens it, and no key is both. A key that isn't in the records, or is there as something else, is refused
+on every link, and tests try each way.
+
+Three things don't carry over from a broker:
+
+- **A worker's id isn't made from its key** (`brh_` and a random part), because a worker that comes back keeps its id.
+- **A worker never throws its identity away,** also not when it hears that it was withdrawn: its key is what brings its
+  profiles back.
+- **Its certificate renews itself however long it was off,** as a broker's. It lapses for good only when the workspace's
+  broker CA was replaced.
 
 There are two ways in, and each protects somebody else:
 
-- **On the same machine** `kelso browser setup` makes a token that says, when it is made, that it is local and for which
-  machine; the step-up names that machine. The command hands it to the worker's container without showing it, and the
-  worker is active at once, with no code to compare: one process holds both ends. The token works once, the list of
-  workers shows from where it registered, and if the start fails the command withdraws the token. This protects the
-  person on their own machine from a step that would only make them compare a code with itself.
-- **On another machine** the token is shown to paste there. The worker waits until a person with the right sees the same
-  short code on both sides and confirms it with a step-up. This protects against a token that leaked or was pasted on
-  the wrong machine: whoever registers first with it still isn't let in.
+- **On the same machine** `kelso browser setup` has the worker's container make its key first, and then a token that carries
+  the key's fingerprint and says that it is local and for which machine; the step-up names that machine. The command hands
+  the token to the container without showing it. Only that key can use it, so a token that leaks is worth nothing, and the
+  worker is active at once with no code to compare: the command holds both ends. A code is left out because it would protect
+  nobody. The token works once, the list of workers shows from where it registered, and if the start fails the command
+  withdraws the token. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
+- **On another machine** the token is shown to paste there. The worker shows a short code, and a person with the right
+  types it on the page and confirms with a step-up. The page never shows the code, as for a broker, because people confirm
+  two codes without looking. This protects against a token that leaked or was pasted on the wrong machine: whoever
+  registers first with it still isn't let in. The code is the broker's; a switch to leave it out, if one ever comes, comes
+  for both.
 
-An owner or admin enrols, approves and withdraws a **shared** worker, which may hold shared profiles and anybody's personal
+An owner or admin enrols, approves and manages a **shared** worker, which may hold shared profiles and anybody's personal
 ones. Any member may enrol a **personal** worker, which holds only their own personal profiles, the same rule as for a
-personal provider, and withdraw it; owners and admins may withdraw any worker.
+personal provider, and manage it. Owners and admins may withdraw any worker, and when a member with a personal worker has
+left, they may say that it doesn't come back. **Whoever runs a shared worker can read every sign-in on it**
+([Profile data on disk](#profile-data-on-disk)), so a person who puts a personal profile on a shared worker reads that,
+with the name of who runs it, at that moment. Personal workers have no restriction beyond that rule.
 
-**The same machine comes back.** When a worker's certificate has lapsed for good, or it was withdrawn by mistake, its
-profiles and their sign-ins are still on its machine. A worker that enrols again from the same state proves it with its old
-key and goes on under its old record, with a new key, if the person who enrols it may manage that worker. After a
-withdrawal that person is told which profiles come back, and confirms. A copied state folder doesn't run beside the
-original: the older key opens nothing once the newer one is there.
+**The same machine comes back.** When a worker was withdrawn by mistake, or its memory was damaged, its profiles and their
+sign-ins are still on its machine. A worker that enrols again with the same key proves it with that key and goes on under
+its old record, if the person who enrols it may manage that worker. After a withdrawal that person is told which profiles
+come back, and confirms.
+
+**A copy of the state** has the same key as the original, for example in a cloned virtual machine. Until one of the two has
+enrolled again, both are the worker and take the connection from each other, as with a stolen certificate
+([Threats](#threats)); after that the older key opens nothing. The copy finds no browser on its own Docker and says so
+truthfully, so the gateway may free a profile whose browser still runs on the original, for up to a lease. Nothing is
+damaged, because the profiles are on two disks, but the sign-ins are there twice. A profile is a volume of its own, not part
+of the state: a worker that got only the state has the records and no data. So `Hello` will say for each profile whether
+the worker has data for it, and the page shows "no sign-in here" for one that has none.
 
 ### Testing both sides apart
 
@@ -542,6 +590,8 @@ The picture and a person's input go over HTTPS through the gateway, with no port
   a minute, and becomes a cookie for one viewer. The secret is in the fragment, so it doesn't reach logs or a `Referer`. A
   link proves that somebody got it, not who they are: if it was stolen, the thief sees the picture, the person's own page
   says that the link was used, and they can end that viewer.
+- A picture is bounded in size before it is sent on (4096 pixels a side, and no more pixels than 4096×2160), not checked in
+  content: the page for watching treats every picture as untrusted.
 - Neko's WebRTC isn't used, so no port, STUN or TURN server is needed, and a viewer who was ended while connecting can't
   keep a picture, as Neko 3.2 allows over WebRTC. WebRTC can come later for a better picture.
 - Neko's chat, file transfer and own accounts are off or unreachable, and Neko's server listens only inside the container.
@@ -596,7 +646,7 @@ kelso doesn't check files for malware or hidden instructions. A downloaded file 
 
 ### The journal
 
-The journal on the worker has two lines per [file](#files) and one per command: time, session, method and the **origin**
+The journal on the worker has two lines per [file](#files) and one or two per command: time, session, method and the **origin**
 of the page. No path, because paths carry names and codes. Never typed text, scripts, page content or pictures. The
 agent chooses the method, session and origin, so each must have a certain form and has an upper length, but within those
 the journal holds what the agent wrote. A command is written **before** it is sent, and when the journal can't be
@@ -674,6 +724,9 @@ profile's people set those about sessions, within what the operator allows.
 | Agent's time stands still while a person has control | workspace | on |
 | Largest file | workspace | 100 MB |
 
+No setting forbids personal workers, and none leaves out the code for a worker on another machine. The code is the
+broker's, and a switch for it, if one comes, comes for brokers and workers alike.
+
 A clean stop gives the browser the time to write its profile first. Nothing holds up an end or a revocation: when the lease
 runs out, the browser ends at once, and a sign-in of the last half minute may be lost (Chromium keeps new cookies in memory
 for up to 30 seconds). An agent that names no length gets 30 minutes.
@@ -692,7 +745,11 @@ for up to 30 seconds). An agent that names no length gets 30 minutes.
 | The browser as a way into the private network | egress proxy, `netguard`, no route, no names | hosts the operator allowed on the machine |
 | `kelso-browserd` crashes or hangs | the deadline runs outside of it; nothing continues after a restart | up to a lease of a browser nobody controls. The profile stays uncertain until the worker confirms |
 | The machine sleeps, or Docker restarts | the deadline counts sleep; a new worker stops what it finds | whether a browser can outlive its lease here isn't tested yet, so time alone frees nothing |
-| A stolen worker certificate **with its key** | own certificate authority; a second connection throws out the first and shows in the audit log; the worker's removal ends it | until the worker is removed, the thief is the worker to the gateway: it gets the agents' CDP messages and what people type from then on, can show false pictures, confirm what isn't true and invent events. It gets no profile that is on the worker's disk, and can't act as a broker or a user |
-| A compromised gateway | the worker's own limits: private addresses, sessions at once, memory and processes | **it can open every profile on every worker with any allowed sites, and read and change what passes through it: CDP, pictures and what people type, passwords included.** There is no ceiling as at the broker |
+| A stolen worker certificate **with its key** | the records: its key opens only the link of workers; a second connection throws out the first and shows in the audit log; the worker's removal ends it | until the worker is removed, the thief is the worker to the gateway: it gets the agents' CDP messages and what people type from then on, can show false pictures, confirm what isn't true and invent events. It gets no profile that is on the worker's disk, and can't act as a broker or a user |
+| A join token for the same machine leaks | it carries the fingerprint of the key the container made; one use, 10 minutes | nothing |
+| A join token for another machine leaks, or is pasted on the wrong one | a person types the code that the worker shows; one use, 10 minutes | a person who types a code they didn't read on that machine lets the wrong worker in, and signs in on it next |
+| A worker enrolled by somebody who shouldn't | only owners and admins enrol shared workers, with a step-up; a personal worker holds only its owner's personal profiles | a member's own worker holds what that member puts there |
+| A copied state folder | the copy and the original take the connection from each other until one enrols again; the audit log shows it | a profile may be freed for up to a lease while its browser runs on the other copy; the sign-ins are on two disks |
+| A compromised gateway | the worker's own limits: private addresses, sessions at once, memory and processes | it can let in a worker of its own and hand it profiles. **It can open every profile on every worker with any allowed sites, and read and change what passes through it: CDP, pictures and what people type, passwords included.** There is no ceiling as at the broker |
 | A compromised worker | its certificate opens nothing at the broker, another worker or as a person; streams name sessions, not addresses | all profiles on it, what people type into it, false records and false ends, and the machine's Docker |
 | A stolen disk or backup | disk encryption, if the operator uses it | all sign-ins |
