@@ -1,8 +1,12 @@
 package removal_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -104,7 +108,7 @@ func TestBegin(t *testing.T) {
 	w.began(a, 2*time.Hour)
 	w.round(time.Second, time.Minute) // and is tried for as long as the workspace can be restored
 	w.kept = 0
-	w.round(removal.Grace-time.Minute, removal.Grace)
+	w.round(removal.LogAgain, removal.LogAgain)
 	if w.last != 0 {
 		t.Error("drafts were given up while there was time")
 	}
@@ -223,7 +227,7 @@ func TestRestore(t *testing.T) {
 		t.Errorf("one that isn't being deleted: %v", err)
 	}
 	w.order(removal.Order{Workspace: a, By: "app_one"})
-	w.round(removal.Grace-time.Minute, removal.Grace)
+	w.round(removal.LogAgain, removal.LogAgain)
 	w.woken.Store(0)
 	w.must(w.remover().Restore(t.Context(), a, "app_one"))
 	if got := w.says(a); got != "open/2 open/2 creating/1" || w.woken.Load() != 1 {
@@ -247,7 +251,7 @@ func TestRestore(t *testing.T) {
 		t.Errorf("deleted again: %s", got)
 	}
 	w.fix.Exec(`UPDATE token_families SET revoked_at = NULL, revoked_reason = NULL`) // as one issued after the restore
-	w.round(removal.Grace-time.Minute, removal.Grace)
+	w.round(removal.LogAgain, removal.LogAgain)
 	if got, want := w.events(a), strings.Join([]string{removal.EventBegun, removal.EventRestored, removal.EventBegun}, " "); got != want {
 		t.Errorf("told the home workspace's log %q, want %q", got, want)
 	}
@@ -294,7 +298,7 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	a := w.workspace("alice")
 	w.used(a)
 	w.must(w.idn.BeginRemoval(t.Context(), a, 1, removal.Grace, 0, "app_one", store.HomeEntry{}))
-	w.round(removal.Grace-time.Minute, removal.Grace)
+	w.round(removal.LogAgain, removal.LogAgain)
 	if got := w.says(a); got != "closed/1 closed/1 deleting/by_app/1/restorable" {
 		t.Errorf("the deletion: %s", got)
 	}
@@ -322,7 +326,7 @@ func TestBeginAndRestoreGoOnAfterACrash(t *testing.T) {
 	w.must(w.remover().Restore(t.Context(), b, "app_one"))
 	for name, step := range map[string]error{
 		"closing":              w.remover().CloseAndStop(t.Context(), list[0]),
-		"ending sign-ins":      w.remover().EndSignIns(t.Context(), list[0]),
+		"ending sign-ins":      w.idn.EndSignIns(t.Context(), a, list[0].Generation),
 		"stopping connections": w.remover().Settle(t.Context(), list[0]),
 	} {
 		if step == nil {
@@ -356,7 +360,7 @@ func TestARestoreMeetsANewOrder(t *testing.T) {
 			}
 		}
 		if i == 0 {
-			w.round(removal.Grace-time.Minute, removal.Grace)
+			w.round(removal.LogAgain, removal.LogAgain)
 			if got := w.says(wsp); got != "closed/3 closed/3 deleting/by_operator/1/restorable" {
 				t.Errorf("the deletion goes on: %s", got)
 			}
@@ -458,6 +462,57 @@ func TestARestoreThatWaitsTooLong(t *testing.T) {
 	}
 	if got := w.says(a); !strings.HasPrefix(got, "closed/1") {
 		t.Errorf("after it: %s", got)
+	}
+}
+
+// A draft waits for the whole grace period, because its broker is away. A log that can't be signed to its end is found out all
+// the same, at once and once, while the workspace can still be restored; also when the log breaks later on.
+func TestAWaitingDraftHidesNoBrokenLog(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	var log bytes.Buffer
+	w.cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
+	pin := filepath.Join(w.pins, string(a)+".pin")
+	saved := pin + ".away"
+	fails := func(r *removal.Remover, told int) {
+		t.Helper()
+		r.SetTimes(time.Minute, time.Minute)
+		if _, err := r.Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) {
+			t.Errorf("the round said %v", err)
+		}
+		if n := strings.Count(log.String(), "restorable_until="); n != told {
+			t.Errorf("said %d times until when it can be restored, want %d: %s", n, told, &log)
+		}
+	}
+	w.kept = 1
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	w.order(removal.Order{Workspace: a, By: "app_one"})
+
+	w.must(os.Rename(pin, saved))
+	r := w.remover()
+	fails(r, 1)
+	if got := w.connections(a); !strings.Contains(got, "active active") {
+		t.Errorf("connections were stopped for a deletion that can't end: %s", got)
+	}
+	time.Sleep(time.Second) // the pause after the failure
+	fails(r, 1)
+	w.must(os.Rename(saved, pin))
+
+	w.round(time.Second, time.Minute)       // the draft holds it up
+	w.began(a, removal.Grace-5*time.Minute) // and does so to the end of the grace period
+	for _, table := range []string{"workspace_fences", w.fix.Ident("workspace_removals")} {
+		w.fix.Exec(`UPDATE `+table+` SET rows_after = now() + interval '5 min' WHERE workspace_id = $1`, string(a))
+	}
+	w.round(time.Second, time.Minute)
+	w.must(os.Rename(pin, saved))
+	fails(w.remover(), 2)
+	if w.last != 0 {
+		t.Error("the draft was given up")
+	}
+	w.must(w.remover().Restore(t.Context(), a, "app_one"))
+	if got := w.says(a); !strings.HasPrefix(got, "open/2 open/2") {
+		t.Errorf("restored: %s", got)
 	}
 }
 

@@ -46,6 +46,9 @@ const (
 	turnTime  = time.Minute
 	// failurePause is the longest pause of a deletion that keeps failing.
 	failurePause = 5 * time.Minute
+	// logAgain is how often the log is tried while only the grace period runs: what makes that fail can be outside the database,
+	// such as the files of the pins, and then nothing else begins a round.
+	logAgain = time.Hour
 )
 
 // Config configures a Remover. All but Outside and Log are required.
@@ -79,6 +82,7 @@ type Remover struct {
 	turns       int64                      // the turns that ran out so far
 	behind      map[core.WorkspaceID]int64 // whose last turn ran out, with the number of it
 	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a confirmation
+	unsigned    map[core.WorkspaceID]bool  // whose log was said to be impossible to sign
 
 	mu   sync.Mutex
 	seen map[string]mark // what the last round knew of, by workspace
@@ -109,7 +113,8 @@ func New(cfg Config) (*Remover, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, failed: map[core.WorkspaceID]*failure{}, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{}}, nil
+	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, failed: map[core.WorkspaceID]*failure{}, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{},
+		unsigned: map[core.WorkspaceID]bool{}}, nil
 }
 
 // waits is how a deletion that can't go on by itself says when to look again; 0 is with the pauses of something overdue.
@@ -206,6 +211,7 @@ func (r *Remover) sees(list []store.Removal) {
 		now[d.WorkspaceID] = markOf(d)
 	}
 	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
+	maps.DeleteFunc(r.unsigned, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	r.seen = now
 }
 
@@ -257,17 +263,24 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 	if d.State == "open" {
 		return at("the restore", r.reopen(ctx, wsp, d))
 	}
+	grace := d.RowsAfter.Sub(d.Now)
 	if d.FinalAt == nil {
+		err := at("closing the workspace", r.closeAndStop(ctx, wsp, d))
+		if grace > 0 { // before the steps that can wait for as long as the grace period lasts
+			err = errors.Join(err, r.tryLog(ctx, wsp, d))
+		}
+		if err != nil {
+			return err
+		}
 		if err := r.prepare(ctx, wsp, d); err != nil {
 			return err
 		}
 	}
-	if in := d.RowsAfter.Sub(d.Now); in > 0 {
-		// A log that can't be signed to its end stops the deletion later on. It is found out while the workspace can be restored.
-		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
-			return at("signing the audit log to its end", err)
+	if grace > 0 {
+		if err := r.tryLog(ctx, wsp, d); err != nil { // with the entries of the steps above
+			return err
 		}
-		return waits{in}
+		return waits{min(grace, logAgain)}
 	}
 	if d.OutsideAt == nil {
 		if err := r.outside(ctx, wsp, d); err != nil {
@@ -301,11 +314,24 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 	return at("the audit log's rows", r.log(ctx, until, wsp, d))
 }
 
-// prepare does what comes before the grace period ends.
-func (r *Remover) prepare(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
-	if err := r.closeAndStop(ctx, wsp, d); err != nil {
-		return at("closing the workspace", err)
+// tryLog signs the audit log to its end during the grace period. A log for which that fails stops the deletion later on, when
+// nothing can be taken back any more, so whoever runs the gateway hears of it while the workspace can still be restored.
+func (r *Remover) tryLog(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	err := r.cfg.Audit.Finish(ctx, wsp)
+	if err == nil {
+		delete(r.unsigned, wsp)
+		return nil
 	}
+	if ctx.Err() == nil && !r.unsigned[wsp] {
+		r.unsigned[wsp] = true
+		r.cfg.Log.ErrorContext(ctx, "a workspace's deletion can't end, because its audit log can't be signed to its end; repair that, or restore the workspace in time",
+			"workspace", string(wsp), "restorable_until", d.RowsAfter.UTC().Format(time.RFC3339), "err", err.Error())
+	}
+	return at("signing the audit log to its end", err)
+}
+
+// prepare does what comes before the grace period ends, once the workspace is closed.
+func (r *Remover) prepare(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	if !d.Settled {
 		if err := r.settle(ctx, wsp, d); err != nil {
 			return at("its running calls", err)

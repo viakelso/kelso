@@ -658,7 +658,7 @@ INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, 
 			}
 		}
 	}
-	if next, err := home.removal.Round(ctx); err != nil || next < removal.Grace-time.Minute {
+	if next, err := home.removal.Round(ctx); err != nil || next < 59*time.Minute || next > time.Hour {
 		t.Errorf("the round after it goes on in %v, %v", next, err)
 	}
 	for _, j := range home.backgroundJobs(home.audit) {
