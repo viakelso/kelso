@@ -364,3 +364,21 @@ func begin(t testing.TB, db *testkit.DB) pgx.Tx {
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 	return tx
 }
+
+// FillFamily gives a family a value of its own in the columns that a new one leaves empty and that say what its person knows of its end.
+func FillFamily(t testing.TB, db *testkit.DB, family string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET told_end = now() + interval '3 days', told_idle_s = 86400, told_count = 3, idle_lifted = true,
+		held_since = now() - interval '1 day', not_before = now() + interval '2 days' WHERE id = $1`, family)
+}
+
+// FamiliesDiffer returns the columns in which the family a and the root one of its principal that waits for a key differ.
+func FamiliesDiffer(t testing.TB, db *testkit.DB, a string) (columns []string) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT array_agg(o.key ORDER BY o.key)
+		FROM token_families f JOIN token_families n ON n.principal_id = f.principal_id AND n.awaits_key AND n.parent_family_id IS NULL,
+		jsonb_each(to_jsonb(f)) o WHERE f.id = $1 AND o.value IS DISTINCT FROM to_jsonb(n) -> o.key`, a).Scan(&columns); err != nil {
+		t.Fatal(err)
+	}
+	return columns
+}

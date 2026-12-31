@@ -160,6 +160,20 @@ func TestAResetHoldsTheWatchesOfAnEndedLogin(t *testing.T) {
 	}
 }
 
+// The access that goes on is the old one in all but its key, also in what its person was told of its end. A new column of
+// token_families fails this until FollowFamily carries it over, or it is named here.
+func TestAResetCarriesEverythingOver(t *testing.T) {
+	e := setup(t)
+	l, k := e.ownAgent(0)
+	p := e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
+	storetest.FillFamily(t, e.db, string(p.Access))
+	e.reset(l.Agent.ID)
+	want := []string{"awaits_key", "counts_for", "id", "revoked_at", "revoked_reason", "wsid"} // its own id, and the next session
+	if got := storetest.FamiliesDiffer(t, e.db, string(p.Access)); !slices.Equal(got, want) {
+		t.Errorf("they differ in %v, want %v", got, want)
+	}
+}
+
 // Neither the reset nor the code is a use: an agent that nobody works with ends when it would have ended.
 func TestAResetIsNoUse(t *testing.T) {
 	e := setup(t)

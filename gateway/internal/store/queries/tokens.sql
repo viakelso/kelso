@@ -752,10 +752,10 @@ ORDER BY f.depth, f.last_used_at DESC NULLS LAST, f.created_at DESC, f.id;
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
   dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid,
-  idle_lifted, told_end, awaits_key)
+  idle_lifted, told_end, held_since, told_idle_s, told_count, awaits_key)
 SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
   constraints_version, wsid, dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable,
-  resource, app_id, managed_kid, idle_lifted, told_end, true
+  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, true
 FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
 
 -- name: FollowUse :exec
