@@ -252,3 +252,30 @@ func TestBrowserRunGoesForward(t *testing.T) {
 	refused(t, w.exec(`UPDATE browser_runs SET external_id = 'y' WHERE id = $1`, id), "")
 	refused(t, w.exec(`UPDATE browser_runs SET sent_at = sent_at + interval '1 hour' WHERE id = $1`, id), "")
 }
+
+// A provider can come in an earlier batch of the removal than its profile, and a run refers to both.
+func TestBrowsersGoWithTheirWorkspace(t *testing.T) {
+	w := newBrowserWorld(t)
+	profile, err := w.profile("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.must(`INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, root, state, holds, sent_at)
+		VALUES ($1, 'brr_1', $2, $3, $4, 'sending', true, now())`, w.wsp, w.shared, profile, w.owner)
+	st, err := store.Open(t.Context(), w.db.AppDSN, store.Options{MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	wsp := ids.WorkspaceID(w.wsp)
+	settle(t, w.db, wsp)
+	sealed(t, st, wsp, 1)
+	removeAll(t, st, wsp, 1, store.RemovalOrder[:slices.Index(store.RemovalOrder, "connections")+1])
+	var left int
+	if err := w.db.Admin.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM connections) + (SELECT count(*) FROM browser_runs)`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Errorf("%d connections and runs stayed", left)
+	}
+}

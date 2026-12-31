@@ -273,6 +273,7 @@ func TestNewReferencesAreNoticed(t *testing.T) {
 // selfReferences are the references of a table to itself, with the reason why no two rows can name each other, directly or
 // around a circle. Such rows could never go: kelso_remove_rows takes a row only after those that name it.
 var selfReferences = map[string]string{
+	"connections(workspace_id, browser_provider_id)": "only one level deep: a provider has a broker group, a browser profile has none, and a trigger lets only the former be named",
 	"token_families(workspace_id, parent_family_id)": "the parent is written when the family is made and never changed, so it is always the older one",
 	"work_sessions(workspace_id, continued_by)":      "written once, and only with a session made in the same transaction, so it is always the newer one",
 }
