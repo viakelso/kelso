@@ -495,6 +495,31 @@ func (q *Queries) KeptRecipients(ctx context.Context, workspaceID string, root s
 	return items, nil
 }
 
+const keptRenewed = `-- name: KeptRenewed :exec
+UPDATE kept_items SET call_id = $1
+WHERE workspace_id = $2 AND connection_id = $3 AND op = $4 AND item = $5
+`
+
+type KeptRenewedParams struct {
+	CallID       string
+	WorkspaceID  string
+	ConnectionID string
+	Op           string
+	Item         string
+}
+
+// The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
+func (q *Queries) KeptRenewed(ctx context.Context, arg KeptRenewedParams) error {
+	_, err := q.db.Exec(ctx, keptRenewed,
+		arg.CallID,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Op,
+		arg.Item,
+	)
+	return err
+}
+
 const keptTold = `-- name: KeptTold :exec
 UPDATE kept_items SET told = $1::text[], attempts = attempts + 1, next_try = $2
 WHERE workspace_id = $3 AND connection_id = $4 AND op = $5 AND item = $6 AND left_code IS NOT NULL
