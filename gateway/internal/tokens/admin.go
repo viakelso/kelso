@@ -77,7 +77,7 @@ func (s *Service) resolveCaller(ctx context.Context, q *store.Queries, p core.Pr
 	}
 	c := &caller{p: p, root: l.root, lin: l}
 	for _, f := range tree {
-		c.family = append(c.family, f.ID)
+		c.family = append(c.family, f.TokenFamily.ID)
 	}
 	return c, nil
 }
@@ -109,14 +109,15 @@ func pageOf(pg core.TokenPage) (string, int32, error) {
 	return pg.Cursor, int32(lim), nil
 }
 
-func familyView(f store.TokenFamily) core.TokenFamily {
+// familyView is f, which ends at end (kelso_family_end; seconds since 1970, 0: never).
+func familyView(f store.TokenFamily, end int64) core.TokenFamily {
 	var cs constraintSet
 	_ = json.Unmarshal(f.Constraints, &cs)
 	v := core.TokenFamily{
 		ID: core.FamilyID(f.ID), Principal: core.PrincipalID(f.PrincipalID), Parent: core.FamilyID(deref(f.ParentFamilyID)),
 		Level: core.Level(f.Level), Scopes: f.Scopes, Constraints: cs.toCore(f.CreatedAt, nil),
 		Session: core.SessionID(deref(f.Wsid)), ClientID: deref(f.ClientID), DPoP: f.DpopJkt != nil,
-		CreatedAt: f.CreatedAt, ExpiresAt: minTime(f.ExpiresAt, f.NotAfter), RevokedAt: f.RevokedAt,
+		CreatedAt: f.CreatedAt, ExpiresAt: endOf(end, nil), RevokedAt: f.RevokedAt,
 	}
 	return v
 }
@@ -129,20 +130,19 @@ func (s *Service) ListFamilies(ctx context.Context, p core.Principal, pg core.To
 	}
 	var out []core.TokenFamily
 	err = s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
-		var rows []store.TokenFamily
 		if c.web {
 			root := string(c.root)
-			rows, err = q.ListTokenFamiliesByRoot(ctx, string(p.Workspace), &root, after, lim+1)
-		} else {
-			rows, err = q.ListTokenFamilyTree(ctx, string(p.Workspace), after, lim+1, string(p.Family))
+			rows, err := q.ListTokenFamiliesByRoot(ctx, string(p.Workspace), &root, after, lim+1)
+			for _, r := range rows {
+				out = append(out, familyView(r.TokenFamily, r.EndsAt))
+			}
+			return internalOrNil(err)
 		}
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
+		rows, err := q.ListTokenFamilyTree(ctx, string(p.Workspace), after, lim+1, string(p.Family))
 		for _, r := range rows {
-			out = append(out, familyView(r))
+			out = append(out, familyView(r.TokenFamily, r.EndsAt))
 		}
-		return nil
+		return internalOrNil(err)
 	})
 	if err != nil {
 		return nil, "", err
@@ -421,4 +421,12 @@ func (s *Service) CloseSession(ctx context.Context, p core.Principal, id core.Se
 		accessuse.Count(ctx)
 	}
 	return err
+}
+
+// internalOrNil is a database error as a problem, nil for none.
+func internalOrNil(err error) error {
+	if err == nil {
+		return nil
+	}
+	return kelso.Wrap(problem.Internal, err, "")
 }

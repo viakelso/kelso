@@ -1,7 +1,8 @@
 # 39. Long reads: everything written in a place since a time
 
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
-> conformance test. No operation uses it yet, and the rest isn't built.
+> conformance test, and so is the [half of a rate group](#budget) for background work, for each connection's own budget.
+> No operation uses them yet, and the rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -369,6 +370,13 @@ A long read takes **at most half** of what the service allows in each
 [rate group](16-operations.md#rate-limits-and-budgets), and only what other calls and due polls don't need. The broker
 enforces it, because it sees every request: the manifest marks the operation as background work, and the mark is part of
 what the broker checks. The broker keeps polls safe from calls already; this does the same for calls.
+
+The mark is `background: true` in the [manifest](09-connectors.md#manifest). The broker looks it up itself, for the
+operation whose route the request matches. It lets such a request through only while the group's bucket keeps half of
+its burst, the part reserved for calls, and what a poll that found no room waits for. All of them together also have a
+bucket of their own at half the rate. A request that finds no room is refused with the wait, also in an approved read:
+it is never [held](06-broker-protocol-and-grants.md#held-requests), since that takes a token ahead of time. A
+raw request on the same route is an ordinary call.
 
 **The half belongs to everything that shares the service's real limit,** not to one connection. All long reads there
 share one half, however many connections and callers there are. It has the same key as the ordinary budget:

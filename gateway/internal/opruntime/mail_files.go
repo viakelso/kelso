@@ -248,7 +248,7 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *
 		return nil, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
-		c.receipt(r.GetReceipt(), gid, rh)
+		c.receipt(r, gid, rh)
 	}
 	c.lastVerb(r.GetStatus(), r.GetMail().GetSmtpCode())
 	if r.GetStatus() == brokerv1.ExecResult_FAILED && r.GetRefusal() == grant.RefusalUploadMismatch {

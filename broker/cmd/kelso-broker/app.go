@@ -165,7 +165,7 @@ func openStore(ctx context.Context, dir string, log *slog.Logger, o store.Option
 // openApp opens a joined broker's state directory. The store is locked while it is open, so only one process (the
 // running broker, or a local command when none runs) has it; openStore says how it waits for another.
 func openApp(ctx context.Context, dir string, opts options) (*app, error) {
-	cfg, id, err := loadBroker(dir)
+	cfg, _, err := loadBroker(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +183,11 @@ func openApp(ctx context.Context, dir string, opts options) (*app, error) {
 	st, err := openStore(ctx, dir, log, store.Options{KeyWrapper: kr, Workspace: cfg.Workspace, BrokerGroup: cfg.Group})
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
+	}
+	cfg, id, err := loadBroker(dir) // as it is now: a join may have ended while this waited for the store
+	if err != nil {
+		_ = st.Close()
+		return nil, err
 	}
 	a := &app{dir: dir, opts: opts, log: log, id: id, st: st, cfg: cfg, boot: time.Now()}
 	if err := a.wire(ctx); err != nil {
@@ -438,6 +443,7 @@ func (a *app) run(ctx context.Context) error {
 		Boot: a.boot, Log: a.log, MinBackoff: a.opts.minBackoff, MaxBackoff: a.opts.maxBackoff,
 		HealthInterval: a.opts.healthInterval, GatewayClock: a.exec.SetGatewayClockAhead,
 		FileProtocol:       a.gatewayFileProtocol, // files.go
+		ReceiptVersion:     a.rl.SetGatewayReads,
 		OAuthCallback:      a.gatewayOAuthCallback,
 		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:      a.exec.SetRequestLimits,

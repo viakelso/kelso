@@ -86,15 +86,23 @@ type issue struct {
 	cv       int32
 	jkt      string // "" for a bearer token
 	clientID string
-	notAfter *time.Time
 	ttl      time.Duration
 }
 
-// mintAccess signs an access token. Its lifetime is ttl, capped by the family's ceiling.
+// within is ttl, or what is left at now until the ceiling if that is less. Both are times of the database's clock (05 The
+// clock): a gateway whose own runs ahead or behind gives a token the same length.
+func within(ttl time.Duration, now time.Time, ceiling *time.Time) time.Duration {
+	if ceiling != nil {
+		return min(ttl, ceiling.Sub(now))
+	}
+	return ttl
+}
+
+// mintAccess signs an access token that lives for ttl.
 func (s *Service) mintAccess(ctx context.Context, in issue) (token string, expiresIn int, err error) {
 	now := s.now()
-	exp := minTime(now.Add(in.ttl), in.notAfter)
-	if !exp.After(now) {
+	exp := now.Add(in.ttl)
+	if in.ttl <= 0 {
 		return "", 0, kelso.New(problem.Unauthenticated, "expired")
 	}
 	c := accessClaims{
@@ -186,6 +194,41 @@ type lineage struct {
 	eff      constraintSet
 	scopes   []string
 	notAfter *time.Time // the earliest ceiling in the chain
+	now      time.Time  // when the chain was read, by the database's clock
+}
+
+// accessEnd is when the access of the lineage ends if nothing more happens, zero for never.
+func (l *lineage) accessEnd() time.Time { return endOf(l.fams[len(l.fams)-1].AccessEnd, l.notAfter) }
+
+// endOf is an end the store gave (seconds since 1970, 0: never), or the ceiling if that comes first.
+func endOf(secs int64, ceiling *time.Time) time.Time {
+	var end time.Time
+	if secs != 0 {
+		end = time.Unix(secs, 0).UTC()
+	}
+	if ceiling != nil && (end.IsZero() || ceiling.Before(end)) {
+		end = *ceiling
+	}
+	return end
+}
+
+// endedBy says why the access of a root family is over by the database's clock, nil while it isn't or when somebody revoked it.
+func endedBy(root store.GetTokenFamilyChainRow) *kelso.Error {
+	switch {
+	case !root.Refreshable: // a top-level session: no access, with an end of its own
+		return nil
+	case root.RevokedAt != nil && root.RevokedReason == string(problem.AuthorizationInactive):
+		return errInactive
+	case root.RevokedAt != nil && root.RevokedReason == string(problem.AuthorizationExpired):
+		return errAccessExpired
+	case root.RevokedAt != nil:
+		return nil
+	case root.PastCeiling:
+		return errAccessExpired
+	case root.AccessEnded:
+		return errInactive
+	}
+	return nil
 }
 
 func (l *lineage) leaf() store.GetTokenFamilyChainRow { return l.fams[0] }
@@ -219,24 +262,29 @@ var (
 	// errUserDisabled is always a lateRefusal: enabling the user brings the lineage back.
 	errUserDisabled = kelso.New(problem.UserDisabled, "")
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
+	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
+	errInactive = kelso.New(problem.AuthorizationInactive,
+		"nobody used this access for 30 days, this gateway's limit; sign in or connect the app again")
+	errAccessExpired = kelso.New(problem.AuthorizationExpired,
+		"this access has reached the end chosen for it; sign in or connect the app again")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )
 
-// loadLineage reads a family and its ancestors and checks every member: not revoked, not past its idle expiry or
-// its ceiling, its principal and the root user active, one root throughout, and a chain that ends at a root family.
-// A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is a
-// disabled root user, or a refusal of the live check (st, read before the transaction), is returned with a lateRefusal;
-// every other fault comes first.
+// loadLineage reads a family and its ancestors and checks every member: not revoked, not over (kelso_family_end), its
+// principal and the root user active, one root throughout, and a chain that ends at a root family.
+// A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is that its
+// access ended by the clock, a disabled root user, or a refusal of the live check (st, read before the transaction), is
+// returned with a lateRefusal; every other fault comes first.
 //
-// A family exchanged from another one of the same principal (05 Resource exchange) stands for the use of it: its own idle
-// expiry is checked, and that of the one above isn't, so a client that renews only the exchanged token keeps its access.
-// An agent's family has another principal and doesn't stand for its parent's.
+// A family exchanged from another one of the same principal (05 Resource exchange) stands for the use of it: what ends the
+// one above alone doesn't count, so a client that renews only the exchanged token keeps its access. An agent's family has
+// another principal and doesn't stand for its parent's.
 func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, st core.Standing) (*lineage, error) {
 	return s.lineageOf(ctx, q, wsp, fam, st, false)
 }
 
-// lineageOf is loadLineage; with idleLeaf the family itself may be past its idle expiry.
+// lineageOf is loadLineage; with idleLeaf the family itself may be over for lack of a renewal, but not its access.
 func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, st core.Standing, idleLeaf bool) (*lineage, error) {
 	rows, err := q.GetTokenFamilyChain(ctx, string(wsp), fam)
 	if err != nil {
@@ -245,13 +293,13 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	if len(rows) == 0 {
 		return nil, errRevoked
 	}
-	now := s.now()
 	root := deref(rows[0].RootPrincipalID)
 	if core.PrincipalID(root).Kind() != ids.KindUser {
 		return nil, errRevoked
 	}
-	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root)}
+	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root), now: rows[0].Now}
 	disabled, noUser := false, false
+	over := endedBy(rows[len(rows)-1])
 	for i, f := range rows {
 		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
 			return nil, errRevoked
@@ -268,15 +316,17 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 			return nil, errRevoked
 		}
 		// The root user's own family has their status as its principal's. Removing a user revokes their families too: of the
-		// two, the live check names the removal.
-		if !noUser && (f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled)) {
+		// two, the live check names the removal. What ended with the access was revoked for the same reason, and its device
+		// signed out.
+		withAccess := over != nil && (f.RevokedAt == nil || f.RevokedReason == string(over.Code))
+		if !noUser && !withAccess && (f.RevokedAt != nil || f.PrincipalStatus != "active" && (f.PrincipalID != root || !disabled)) {
 			return nil, errRevoked
 		}
-		idle := !now.Before(f.ExpiresAt)
+		ended := f.Ended
 		if i == 0 && idleLeaf || i > 0 && rows[i-1].PrincipalID == f.PrincipalID {
-			idle = false
+			ended = f.AccessEnded
 		}
-		if idle || (f.NotAfter != nil && !now.Before(*f.NotAfter)) {
+		if over == nil && ended {
 			return nil, errExpired
 		}
 		var cs constraintSet
@@ -321,6 +371,8 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	switch {
 	case revoked:
 		return nil, errRevoked
+	case over != nil:
+		return l, &lateRefusal{over}
 	case refusal != nil:
 		return l, &lateRefusal{refusal}
 	case noUser: // Check refuses it; if it ever didn't, the family is still over
@@ -411,9 +463,10 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage)
 		ClientID:    deref(leaf.ClientID),
 		App:         string(l.app()),
 		DPoP:        leaf.DpopJkt != nil,
-		Constraints: l.eff.toCore(s.now(), l.notAfter),
+		Constraints: l.eff.toCore(l.now, l.notAfter),
 		CountsFor:   core.FamilyID(leaf.CountsFor),
 		UseDue:      leaf.UseDue,
+		AccessEnds:  l.accessEnd(),
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
@@ -648,6 +701,9 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		case d.Op != nil && !OpAllowed(p.Constraints, d.Op.ID, d.Op.Version):
 			return outsideAuthorization("constraints: op")
 		}
+		if asked := d.Principal.Scopes; len(asked) > 0 {
+			p.Scopes = intersectScopes(p.Scopes, asked)
+		}
 		// The family may have been narrowed since the request: its scopes must still cover the action.
 		if sc := scopeFor(d); sc != "" && !slices.Contains(p.Scopes, sc) {
 			return kelso.New(problem.InsufficientScope, sc)
@@ -656,9 +712,6 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
 		if d.Session.ID != "" && d.Session.ID != p.Session || ws != nil && !s.sessionUsable(*ws, l.root) {
 			return kelso.New(problem.Unauthenticated, "session ended")
-		}
-		if asked := d.Principal.Scopes; len(asked) > 0 {
-			p.Scopes = intersectScopes(p.Scopes, asked)
 		}
 		return nil
 	})

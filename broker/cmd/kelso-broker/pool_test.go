@@ -513,3 +513,16 @@ func TestStuckPoolKeepsItsLock(t *testing.T) {
 		t.Error("the lock is free while the write may still come")
 	}
 }
+
+// A pool has no settings of its own for join's --allow-changes to change, so its setup says where they are instead.
+func TestPoolSetupRefusesAllowChanges(t *testing.T) {
+	h := newHost(t)
+	for _, flag := range []string{"--allow-changes", "-allow-changes=true"} {
+		if _, errs, code := h.cmd("", "pool", "setup", flag); code == 0 || !strings.Contains(errs, "settings apply") {
+			t.Errorf("%s: exit %d: %s", flag, code, errs)
+		}
+	}
+	if exists(filepath.Join(h.dir, identityFile)) {
+		t.Error("a refused setup left an identity")
+	}
+}

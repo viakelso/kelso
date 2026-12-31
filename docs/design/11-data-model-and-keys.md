@@ -18,7 +18,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
 | | `devices`, `agents`, `apps`, `services` | principal records; parent ids; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
-| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, expires_at, revoked_at, counts_for, last_used_at, use_lag_s | — |
+| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |
@@ -294,7 +294,7 @@ can't, so a pool's store doesn't open with it.
 
 ## Deletion and crypto-shredding
 
-- **Workspace deletion** (planned; the database's part is built, nothing starts it yet) removes every row of a workspace,
+- **Workspace deletion** (planned; the database's part and the job are built, nothing starts one yet) removes every row of a workspace,
   the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
   middle of a request, and go on later. So the database keeps two marks for each workspace, and its triggers check them
   before every insert and update, on both sides (`workspace_fences`, and `workspace_removals` in the identity schema):
@@ -325,6 +325,40 @@ can't, so a pool's store doesn't open with it.
     whose rows go earlier. The function takes no partitioned or inherited table, and none that isn't the schema owner's.
     Rows that refer to each other in a circle, in one table or over several, have no order in which they can go: a migration
     that allows it has to bring its own way to resolve it. Tests of the schema fail on each of these.
+  - One job takes each deletion from the end of its grace period to the last row, from the record in `workspace_removals`. It
+    writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated:
+    1. **Final:** from here on a restore is refused. Exactly one of the two wins when they meet. Before it, the job signs
+       the log to its end once, so that a log for which that fails stops the deletion while the workspace can still be
+       restored. A restore begins on the identity side: the other side doesn't know of this step.
+    2. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
+       this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
+       The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.
+    3. **Seal:** waits until every recorded call has ended ([12](12-audit-log.md#before-a-call)). Then the log's last entries
+       get their numbers and a last checkpoint, and both sides are sealed. The record keeps that checkpoint and the log's
+       public keys, and the home workspace's log its size and root hash. So a log that stays, and an export up to that size,
+       can be verified when every key of the workspace is gone.
+    4. **Keys:** disabled, then destroyed. Each gateway then removes its own pin of the log ([12](12-audit-log.md)), also one
+       that was off meanwhile.
+    5. **Rows:** all but the log's. The workspace's own row stays with the log, without its name and settings. Accounts stay, and
+       so do addresses, unverified if only the workspace's provider had vouched for them; a passkey that only it had vouched
+       for goes, and the sign-ins made with it end. The job then looks into every table of the schema for a row that is left.
+       A managed workspace is `deleted` from here on, and nothing is kept of its `external_id`
+       ([37](37-managed-workspaces.md#lifecycle)).
+    6. **Log:** when its own time has come, the rest.
+  - A workspace gets no other background work once both sides are sealed, because every write there is refused. Until then
+    it goes on, also after the identity side, which is sealed first: it ends the calls that the seal waits for. The job
+    belongs to the home workspace, so that a deletion also ends when the workspace has already left the directory.
+  - **A log that can't be signed to its end** stops the deletion of its workspace, because afterwards nobody could tell
+    what it said. A pin from an older backup is no such case: it moves to the stored checkpoint if a pinned key signed
+    that one and it is consistent with the pin. When the pin is lost, or the log isn't what the gateway signed, an
+    operator has to decide: adopt the log as it is, or go on without it, with their name in the record. That command is
+    planned. **Nothing may start a deletion before it exists.**
+  - **How long the log stays** is said when the deletion begins. A sealed log isn't pruned any more, so whoever begins the
+    deletion sees to it that the log doesn't stay longer than the operator keeps the content of entries
+    ([12](12-audit-log.md#retention-pruning-and-erasure)).
+  - **The account of somebody who was only in this workspace** stays, as after leaving the last workspace
+    ([29](29-workspaces-and-teams.md#account)): it is the person's, and they can delete it (planned). Nothing removes
+    it by itself.
   - This guards against bugs, wrong ids and late writers. A gateway that was taken over has both logins and could take the
     steps itself, but no sooner than the times allow.
 
@@ -358,3 +392,5 @@ second implementation, not changed callers. SQLite has no RLS. It is allowed onl
 where the `WithWorkspace` function enforces the workspace in code. Query layer: `sqlc` + `pgx` for Postgres.
 Migrations are plain SQL, versioned and forward-only, with `goose`. Each migration follows expand/contract so that N
 and N-1 gateway versions can run against the same schema during rolling upgrades ([16](16-operations.md#upgrades)).
+The one exception so far is `0035_access_end.sql`, which drops the stored ends that an older gateway reads: every older
+gateway stops before it runs, and none can go back onto this schema.

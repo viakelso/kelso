@@ -50,13 +50,11 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
   SELECT 'file_stages.expires_at' AS name, min(x.expires_at) AS at FROM file_stages x
     WHERE 'file_stages.expires_at' = ANY ($1::text[]) AND x.workspace_id = $2
   UNION ALL
-  SELECT 'token_families.expires_at' AS name, min(x.expires_at) AS at FROM token_families x
-    WHERE 'token_families.expires_at' = ANY ($1::text[]) AND x.workspace_id = $2
-      AND x.revoked_at IS NULL AND x.expires_at > $3::timestamptz
-  UNION ALL
-  SELECT 'token_families.not_after' AS name, min(x.not_after) AS at FROM token_families x
-    WHERE 'token_families.not_after' = ANY ($1::text[]) AND x.workspace_id = $2
-      AND x.revoked_at IS NULL AND x.not_after > $3::timestamptz
+  -- Of the family alone, and of the access with all that was exchanged from it.
+  SELECT 'token_families.end' AS name, min(e.at) AS at FROM token_families x,
+      LATERAL (VALUES (kelso_family_end(x)), (kelso_family_end(x, true))) AS e(at)
+    WHERE 'token_families.end' = ANY ($1::text[]) AND x.workspace_id = $2
+      AND x.revoked_at IS NULL AND e.at > $3::timestamptz AND e.at < 'infinity'
   UNION ALL
   SELECT 'oauth_flows.expires_at' AS name, min(x.expires_at) AS at FROM oauth_flows x
     WHERE 'oauth_flows.expires_at' = ANY ($1::text[]) AND x.workspace_id = $2

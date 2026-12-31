@@ -2,10 +2,12 @@ package pipeline
 
 import (
 	"encoding/hex"
+	"reflect"
 	"slices"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // An entry's receipt is its last grant's own: absent when that request's receipt never came, so reconcile doesn't
@@ -39,6 +41,16 @@ func TestExecutionReceiptIsTheLastGrants(t *testing.T) {
 				t.Fatalf("grant %v", f["grant"])
 			}
 		})
+	}
+}
+
+// What a run got beside its receipts, and for whom it ran, is in its entry: the openings are kept nowhere else.
+func TestExecutionKeepsOpeningsAndConsumer(t *testing.T) {
+	want := []tlog.Opening{{Receipt: "01", Salt: "02", RH: "03", RespD: "04"}}
+	f := map[string]any{}
+	(&run{}).addExecution(f, core.RunResult{Consumer: "app_1", Openings: want})
+	if got, _ := f[tlog.MemberOpenings].([]tlog.Opening); !reflect.DeepEqual(got, want) || f["consumer"] != "app_1" {
+		t.Fatalf("%v", f)
 	}
 }
 

@@ -255,7 +255,7 @@ func (s *Store) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by cor
 		return out, err
 	}
 	widening := len(reasons) > 0
-	out.Changed, out.Widening, out.WideningReasons = &changed, &widening, reasons
+	out.Changed, out.Widening, out.WideningReasons, out.KeepsSettings = &changed, &widening, reasons, v.KeepsSettings
 	return out, nil
 }
 
@@ -279,14 +279,15 @@ func (s *Store) PreviewPermissions(ctx context.Context, wsp core.WorkspaceID, se
 	if err != nil {
 		return out, err
 	}
-	var extra []string
+	var extra personalEffect
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		extra, err = s.personalWideningReasons(ctx, q, wsp, prev, doc, ix)
+		extra, err = s.personalEffect(ctx, q, wsp, prev, doc, ix)
 		return err
 	}); err != nil {
 		return out, err
 	}
-	out.WideningReasons = withPersonalReasons(out.WideningReasons, extra)
+	out.PersonalReasons, out.KeepsSettings = extra.lines, extra.keeps
+	out.WideningReasons = extra.reasonsFor(out.WideningReasons)
 	out.Widening = len(out.WideningReasons) > 0
 	return out, nil
 }

@@ -14,7 +14,7 @@ const en = {
   allConnections: "All connections",
   loadingConnection: "the connection",
   noAccountYet: "no account yet",
-  accountUnknown: "account details not known",
+  accountUnknown: "account name not known",
   // Who a chat connection acts as (AccountWho): "acts as <you>: alex in Acme", "acts as <Owner>: alex" to another
   // viewer, "acts as the person <alex>" when nobody owns it, "acts as the bot <kelso-bot> in Acme".
   who: { person: "acts as ", you: "you", onBehalfOf: "", itsOwner: "its owner", nobodysPerson: "acts as the person ", bot: "acts as the bot ", in: " in " },
@@ -24,6 +24,21 @@ const en = {
     line: "it can read and change everything on the server",
     warning: (service: string) =>
       `This token belongs to a ${service} administrator: it can read and change everything on the server, beyond what the connection is for. Prefer an account that isn't an admin.`,
+  },
+  // What a loosening of the workspace by somebody else left with a personal connection (14 Kept settings).
+  kept: {
+    badge: "keeps its settings",
+    line: "The workspace allows more now; this connection stays as it was.",
+    title: "This connection keeps the settings it had",
+    body: (since: string) => `Somebody else loosened the workspace's settings (${since}). Your personal connection keeps these; what the workspace forbids holds for it too:`,
+    loosenedTitle: "The workspace was loosened",
+    loosened: "Somebody else loosened this for every connection, also for this one. You can set what you want instead in this connection's permissions:",
+    seen: "Got it",
+    others: "It keeps the settings it had when somebody else loosened the workspace. Only its owner can let it follow the workspace again.",
+    follow: "Follow the workspace again",
+    stepUp: (label: string) => `Let ${label} follow the workspace again`,
+    stepUpLabel: "What agents may do",
+    stepUpValue: "what the workspace allows now, instead of the settings it kept",
   },
   // A shared connection holding a person's token that the workspace doesn't allow (chat actors, person_token_shared).
   personShared: {
@@ -112,6 +127,12 @@ const en = {
   },
   preset: {
     label: "Permission shortcut",
+    asWorkspace: "As the workspace",
+    asWorkspaceExplain: "Agents may do here what the workspace's permissions say, also after you change them. Pick a shortcut only if this connection should differ.",
+    openWorkspace: "See what agents may do",
+    workspaceNow: (name: string) => `The workspace's permissions now: ${name}. What an agent's call does`,
+    workspaceCustom: "Custom",
+    workspaceFooter: "Rules of the workspace's policy may ask for more or refuse. The broker's ceiling still caps what the connection can do, whatever the policy allows.",
     explain: (summary: string) => `${summary}. What an agent's call does under`,
     withService: (svc: string) => ` with ${svc}`,
     byCategory: ", by action category:",
@@ -127,7 +148,7 @@ const en = {
     submit: "Adopt with passkey",
     stepUp: "Adopt a connection created at the broker",
     accountUnknown:
-      "kelso doesn't know the details of this account: who it is, whether it is a person's or a bot's, and whether it administers the service. A missing warning doesn't mean that it is no administrator. Press Check now after adopting it, or store the credential again on the broker host first.",
+      "kelso doesn't know the details of this account: who it is, whether it is a person's or a bot's, and whether it administers the service. A missing warning doesn't mean that it is no administrator. Press Check now after adopting it, or store the credential again on the broker host first. Only its owner can check a personal connection. If a check adds nothing, the service gives no name for the account.",
   },
   sealedFor: { only: "The broker takes this only for:", files: "For files it also sends it to:", loading: "Checking where the connection sends it…" },
   fields: { label: "Label", sharedOrPersonal: "Shared or personal", connection: "Connection", connector: "Connector", slot: "Slot", sealedTo: "Sealed to broker", from: "From", to: "To", signIn: "Sign-in", clientId: "Client ID" },
@@ -339,6 +360,8 @@ const en = {
     taken: (label: string) => `Another connection is labelled ${label}. Pick another label, for example ${label}-2.`,
     scopeHint: "Shared: the gateway's members may use it, as the policy allows. Personal: only you and the agents acting for you, whatever the policy says.",
     scopeHintPersonal: "Personal: only you and the agents acting for you, whatever the policy says. Shared connections are added by an owner or admin.",
+    alone: "Only you and the agents acting for you can use this connection. That stays so when others join.",
+    aloneShare: "Share it instead",
     continue: "Continue to confirmation",
     submit: "Create connection",
     stepUp: "Create a connection",

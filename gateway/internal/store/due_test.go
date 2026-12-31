@@ -19,7 +19,7 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	last_sign_in last_test_at last_used_at left_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at
 	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at shredded_at signed_in_at signin_required_at started_at turn_at
 	upstream_ok_at used_at verified_at at auth_time iat
-	credentials_destroyed_at outside_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
+	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at`)
 
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
 // where it is refused when its time is over: no sweep may be what ends it.
@@ -50,9 +50,10 @@ var notDue = map[string]string{
 	"owner_offers.expires_at":                   "refused when accepted",
 	"passkey_enrolments.expires_at":             "refused when used",
 	"pats.expires_at":                           "refused when used",
-	"refresh_tokens.expires_at":                 "refused when used",
 	"session_grants.expires_at":                 "identity side; authn refuses it",
 	"setup_modes.expires_at":                    "counts as closed when read",
+	"token_families.not_after":                  "part of kelso_family_end, by which token_families.end is due",
+	"token_families.not_before":                 "part of kelso_family_end, by which token_families.end is due",
 	"upstream_consumed_tokens.expires_at":       "a used token's id; the token's own exp refuses it later; pruned with the next one",
 	"upstream_events.expires_at":                "a used event's id; pruned with the next one",
 	"upstream_requests.expires_at":              "refused when spent; removed with the next one",

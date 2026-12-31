@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestPersonalWrittenAheadByName(t *testing.T) {
 }
 
 // A pending personal connection (created, not yet in use) counts as one: its own creation writes its entry with
-// whatever shortcut its creator chose, and an activation that widens it before its first call is refused.
+// whatever shortcut its creator chose, and its owner is told what an activation loosens for it before its first call.
 func TestPersonalPendingCounts(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	ctx := context.Background()
@@ -72,7 +73,10 @@ func TestPersonalPendingCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "gh") {
+	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", true); err != nil {
 		t.Fatalf("widening the pending gh: %v", err)
+	}
+	if got, err := e.s.PersonalPolicy(ctx, e.bobP(), id); err != nil || got.Kept == nil || !slices.ContainsFunc(got.Kept.Loosened, func(r string) bool { return strings.Contains(r, "mode") }) {
+		t.Fatalf("the pending gh has no notice: %+v %v", got.Kept, err)
 	}
 }

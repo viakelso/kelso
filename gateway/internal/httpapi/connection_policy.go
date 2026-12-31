@@ -1,7 +1,8 @@
 package httpapi
 
 // The owner's entry of a personal connection (14 Shared and personal connections): GET|PUT
-// /v1/connections/{connection}/policy, its owner only, step-up when it widens.
+// /v1/connections/{connection}/policy, its owner only, step-up when it widens; and POST …/policy/follow, which lets a
+// connection that keeps its settings follow the workspace again.
 
 import (
 	"context"
@@ -19,6 +20,8 @@ type PersonalPolicies interface {
 	PersonalPolicy(ctx context.Context, p core.Principal, con core.ConnectionID) (policy.PersonalPolicyView, error)
 	SetPersonalPolicy(ctx context.Context, p core.Principal, con core.ConnectionID, src []byte, ifMatch string,
 		stepUp func(context.Context) (context.Context, error)) (policy.PersonalPolicyView, policy.Change, error)
+	FollowWorkspace(ctx context.Context, p core.Principal, con core.ConnectionID,
+		stepUp func(context.Context) (context.Context, error)) (policy.PersonalPolicyView, error)
 }
 
 func (s *Server) personalPolicies() (PersonalPolicies, error) {
@@ -46,6 +49,9 @@ func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) 
 	if v.Entry.Shortcut != "" {
 		sc := gen.Shortcut(v.Entry.Shortcut)
 		out.Shortcut = &sc
+	}
+	if v.Kept != nil {
+		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(v.Kept.Kept), Loosened: nonNil(v.Kept.Loosened)}
 	}
 	return out, nil
 }
@@ -110,4 +116,28 @@ func (s *Server) PutPersonalPolicy(ctx context.Context, req gen.PutPersonalPolic
 		return nil, err
 	}
 	return gen.PutPersonalPolicy200JSONResponse(out), nil
+}
+
+// FollowWorkspacePolicy lets a personal connection that keeps its settings follow the workspace again, with the owner's
+// step-up (asked for only when it keeps some).
+func (s *Server) FollowWorkspacePolicy(ctx context.Context, req gen.FollowWorkspacePolicyRequestObject) (gen.FollowWorkspacePolicyResponseObject, error) {
+	pp, err := s.personalPolicies()
+	if err != nil {
+		return nil, err
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := pp.FollowWorkspace(ctx, p, core.ConnectionID(req.Connection), func(ctx context.Context) (context.Context, error) {
+		return s.steppedUp(ctx, p, req.Params.KelsoStepUp)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out, err := genPersonalPolicy(v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.FollowWorkspacePolicy200JSONResponse(out), nil
 }

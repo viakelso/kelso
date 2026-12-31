@@ -42,7 +42,11 @@ func TestCompatWithPrevious(t *testing.T) {
 	// connections only (as for the raw tiers). 1.8.0 adds Gmail's media upload path to the fence
 	// and raises max_upload_bytes to Gmail's 35 MB for the attachment ops, on the same terms. 1.16.0 adds two sign-ins that
 	// ask for less than the first (compat_auth_variant), on the same terms.
-	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened", "compat_files_limit"}
+	// 1.20.0: google.message.labels.update, google.calendar.event.update and google.calendar.event.respond no longer
+	// cover the read of what they change (compat_op_covers), on the same terms; the event's update still does when it
+	// sets the attendees (covers_when).
+	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened", "compat_files_limit",
+		"compat_op_covers", "compat_op_covers", "compat_op_covers"}
 	if !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}

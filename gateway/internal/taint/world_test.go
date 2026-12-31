@@ -288,8 +288,8 @@ func (w *world) actor(app *core.App, kind core.PrincipalKind) core.Principal {
 	// Ids are generated (ids.New) and app ids come from the fake registry: no quoting hazards.
 	w.exec(fmt.Sprintf(`INSERT INTO work_sessions (workspace_id, id, root_principal_id, creator_family_id, taint, conf_max, created_at, last_active_at, expires_at)
 	  VALUES ('%s', '%s', '%s', '%s', 'none', 'public', %s, %s, %s);
-	  INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, wsid, client_id, expires_at, app_id)
-	  VALUES ('%[1]s', '%[4]s', '%[3]s', '%[3]s', 'standard', '%[2]s', %[8]s, %[7]s, %[9]s)`,
+	  INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, wsid, client_id, app_id)
+	  VALUES ('%[1]s', '%[4]s', '%[3]s', '%[3]s', 'standard', '%[2]s', %[8]s, %[9]s)`,
 		w.wsp, ws, w.owner, fam, ts(now), ts(now), ts(now.Add(24*time.Hour)), client, appID))
 	p := core.Principal{Workspace: w.wsp, ID: w.owner, Kind: kind, Level: core.LevelStandard,
 		Scopes: []string{core.ScopeOpsRead, core.ScopeOpsWrite}, Chain: core.Chain{IDs: []core.PrincipalID{w.owner}},

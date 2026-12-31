@@ -100,7 +100,7 @@ func (f *FilterConfig) For(ctx context.Context, wsp core.WorkspaceID, con core.C
 		return screen.Connection{}, core.ErrNoFilterRules
 	}
 	out := c.conn
-	out.Partition = nil
+	out.Partition, out.Shared = nil, con.Scope == "shared"
 	if c.needMailbox && f.conns != nil {
 		rec, err := f.conns.Get(ctx, wsp, string(con.ID))
 		if err != nil {

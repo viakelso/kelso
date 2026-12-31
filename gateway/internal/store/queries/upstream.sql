@@ -201,9 +201,10 @@ WHERE workspace_id = @workspace_id AND id = @id AND events_secret_kref = @old_kr
 SELECT count(*) FROM identity_providers
 WHERE workspace_id = @workspace_id AND events_secret_kref IS NOT NULL AND events_secret_kref <> @keep::text;
 
--- name: UpstreamClock :one
+-- name: DatabaseClock :one
 -- The database's clock, on which signed_in_at and signin_required_at are written: the recheck compares a web
--- session's start (the gateway's clock) with signin_required_at through the difference.
+-- session's start (the gateway's clock) with signin_required_at through the difference. The chosen end of an access is set
+-- and judged by it too (05 The clock).
 SELECT now()::timestamptz AS now FROM workspaces WHERE workspace_id = @workspace_id;
 
 -- name: UpstreamRevokeUserFamilies :many

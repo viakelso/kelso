@@ -411,8 +411,9 @@ receipt-v3 = { v: 3, receipt-common, op: tstr, con: tstr, hosts: [+ tstr] }   ; 
 ```
 
 Brokers emit v3 only for file steps, which only gateways with `file_protocol ≥ 1` request; every other receipt stays
-v2. A receipt log that holds download receipts needs a verifier that knows v3; an older one stops at the first v3
-receipt with "unknown receipt version", which the runbook names.
+v2. To a gateway that reads [`v: 4`](12-audit-log.md#the-receipt) they emit that one instead, for file steps too: it
+says `file: true`, and the hosts are in its opening. A receipt log that holds download receipts needs a verifier that
+knows v3; an older one stops at the first v3 receipt with "unknown receipt version", which the runbook names.
 
 **Rolling upgrades.** Brokers first, then gateways, as for other protocol changes. With several gateway instances,
 an older instance could still run reconcile or read a broker's receipt export after another instance caused v3

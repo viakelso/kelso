@@ -414,7 +414,7 @@ func TestHowACallerStandsNow(t *testing.T) {
 		}
 		_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: fam, PrincipalID: root,
 			RootPrincipalID: &root, Level: "standard", Scopes: []string{core.ScopeOpsRead}, Constraints: []byte(`{}`), Wsid: &ses,
-			ClientID: &client, ExpiresAt: now.Add(time.Hour)})
+			ClientID: &client})
 		return err
 	}); err != nil {
 		t.Fatal(err)

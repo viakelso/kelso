@@ -271,7 +271,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 		notAfter := l.notAfter
 		if cons.TTL > 0 {
-			t := s.now().Add(cons.TTL)
+			t := l.now.Add(cons.TTL)
 			if notAfter != nil && t.After(*notAfter) {
 				return oauthErr("invalid_request", "kelso_constraints: ttl")
 			}
@@ -427,7 +427,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		notAfter := l.notAfter
 		if cons.TTL > 0 {
-			t := s.now().Add(cons.TTL)
+			t := l.now.Add(cons.TTL)
 			if notAfter != nil && t.After(*notAfter) {
 				return oauthErr("invalid_request", "kelso_constraints: ttl")
 			}

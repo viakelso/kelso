@@ -80,12 +80,13 @@ func apiCeiling(raw json.RawMessage) *gen.Ceiling {
 }
 
 // presetCeiling is what a new connection asks for when the admin gives no ceiling: what its permission shortcut can
-// use, read and write unless it is read-only (none: the workspace's settings, which may allow writes). The broker
-// clips it to its creation cap.
+// use, which is everything unless it is read-only (none: the workspace's settings, which may allow writes, requests
+// kelso doesn't recognise and the service's own tools). The broker clips it to its creation cap, read-only unless its
+// host raised it.
 func presetCeiling(shortcut string) brokerlocal.Ceiling {
 	c := brokerlocal.DefaultCreationCap()
 	if shortcut != "read-only" {
-		c.Access = brokerlocal.AccessReadWrite
+		c.Access, c.Raw, c.MCP = brokerlocal.AccessReadWrite, brokerlocal.TierAllow, brokerlocal.TierAllow
 	}
 	return c
 }
@@ -554,6 +555,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	if err := a.withOwnerNames(ctx, out.Items); err != nil {
 		return nil, err
 	}
+	if err := a.withKeptSettings(ctx, out.Items); err != nil {
+		return nil, err
+	}
 	if err := a.withPersonShared(ctx, rows, out.Items); err != nil {
 		return nil, err
 	}
@@ -598,6 +602,27 @@ func (a *Admin) withOwnerNames(ctx context.Context, items []gen.Connection) erro
 		}
 	}
 	return nil
+}
+
+// withKeptSettings fills since when each personal connection keeps the settings it had (keeps_settings_since).
+func (a *Admin) withKeptSettings(ctx context.Context, items []gen.Connection) error {
+	if !slices.ContainsFunc(items, func(c gen.Connection) bool { return c.Scope == "personal" }) {
+		return nil
+	}
+	return a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.PersonalPolicyKeptSince(ctx, string(a.cfg.Workspace))
+		if err != nil {
+			return internal(err)
+		}
+		for _, r := range rows {
+			for i := range items {
+				if items[i].Id == r.ConnectionID && items[i].Scope == "personal" {
+					items[i].KeepsSettingsSince = ptr(r.Since.UTC())
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func compare(a, b string) int {
@@ -649,6 +674,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	if err := a.withOwnerNames(ctx, views); err != nil {
 		return nil, err
 	}
+	if err := a.withKeptSettings(ctx, views); err != nil {
+		return nil, err
+	}
 	view = views[0]
 	if view.Drafts, err = a.draftsWaiting(ctx, c.ID); err != nil {
 		return nil, err
@@ -659,6 +687,10 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 // ListConnectors lists, per broker group, the connectors its active brokers enforce (from their Hello manifests), and
 // the groups themselves: all that a member's new-connection form needs of the brokers, which only admin:brokers lists.
 func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestObject) (gen.ListConnectorsResponseObject, error) {
+	p, err := a.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
 	type key struct{ group, connector string }
 	versions := map[key][]string{}
 	out := gen.ListConnectors200JSONResponse{}
@@ -668,7 +700,7 @@ func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestO
 		Name                 string `json:"name"`
 	}{}
 	conn := connected(a.cfg.Hub, a.cfg.Workspace)
-	err := a.tx(ctx, func(q *store.Queries) error {
+	err = a.tx(ctx, func(q *store.Queries) error {
 		groups, err := q.BrokerGroupList(ctx, string(a.cfg.Workspace))
 		if err != nil {
 			return internal(err)
@@ -697,6 +729,11 @@ func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestO
 	if err != nil {
 		return nil, err
 	}
+	scope, err := a.defaultScope(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out.DefaultScope = gen.ConnectorListDefaultScope(scope)
 	keys := make([]key, 0, len(versions))
 	for k := range versions {
 		keys = append(keys, k)
@@ -910,7 +947,10 @@ func (a *Admin) CreateConnection(ctx context.Context, req gen.CreateConnectionRe
 		return nil, err
 	}
 	body := req.Body
-	s, err := a.newSpec(p, body, body != nil && body.Confirmation != nil)
+	if body != nil && body.Confirmation != nil {
+		ctx = confirmedScope(ctx, *body.Confirmation)
+	}
+	s, err := a.newSpec(ctx, p, body, body != nil && body.Confirmation != nil)
 	if err != nil {
 		return nil, err
 	}

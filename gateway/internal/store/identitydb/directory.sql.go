@@ -35,9 +35,14 @@ func (q *Queries) DropDirectoryWorkspace(ctx context.Context, workspaceID string
 }
 
 const listDirectoryWorkspaces = `-- name: ListDirectoryWorkspaces :many
-SELECT workspace_id FROM workspace_directory ORDER BY workspace_id
+SELECT d.workspace_id FROM workspace_directory d
+WHERE NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = d.workspace_id AND r.log_kept_at IS NOT NULL)
+ORDER BY d.workspace_id
 `
 
+// Without those that are sealed for their deletion on both sides, which is when the end of the log is kept: every write there is
+// refused, and only the deletion still works on them. Sealed on this side alone, a workspace still needs its rounds: they end
+// the calls and browsers that the other side's seal waits for.
 func (q *Queries) ListDirectoryWorkspaces(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, listDirectoryWorkspaces)
 	if err != nil {

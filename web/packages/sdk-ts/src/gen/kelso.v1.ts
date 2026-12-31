@@ -1343,6 +1343,10 @@ export interface paths {
          * Long-poll until the approval is terminal (or timeout); returns the call result once executed.
          * @description A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
          *     with unauthenticated, get a new token and ask again.
+         *
+         *     The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+         *     the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+         *     the service's HTTP status beside it.
          */
         get: operations["waitApproval"];
         put?: never;
@@ -3648,6 +3652,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections/{connection}/policy/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
+         * @description When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
+         *     in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
+         *     the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
+         *     something. A connection that keeps nothing follows already: no step-up is needed.
+         */
+        post: operations["followWorkspacePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/managed-workspaces": {
         parameters: {
             query?: never;
@@ -4072,7 +4099,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -4168,7 +4195,7 @@ export interface components {
         OAuthError: {
             error: string;
             error_description?: string;
-            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
+            /** @description The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; authorization_inactive and authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it. */
             code?: components["schemas"]["ErrorCode"];
             /** @description With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope. */
             detail?: string;
@@ -4292,6 +4319,8 @@ export interface components {
             scope?: string;
             issued_token_type?: string;
             kelso_session?: string;
+            /** @description When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends. */
+            authorization_expires_at?: components["schemas"]["Time"];
             /** @description Only to a managing app: the history the answer was read from. */
             history?: components["schemas"]["HistoryId"];
         };
@@ -4475,6 +4504,8 @@ export interface components {
             account?: components["schemas"]["Account"];
             /** @description A web session's absolute expiry, or when a top-level session (kelso login --admin) ends, the length chosen at its consent; absent for other tokens. */
             session_expires_at?: components["schemas"]["Time"];
+            /** @description When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session. */
+            authorization_expires_at?: components["schemas"]["Time"];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -4543,7 +4574,8 @@ export interface components {
             client_id?: string;
             dpop?: boolean;
             created_at: components["schemas"]["Time"];
-            expires_at: components["schemas"]["Time"];
+            /** @description When it ends if nobody uses or renews it. Left out if it never ends. */
+            expires_at?: components["schemas"]["Time"];
             revoked_at?: components["schemas"]["Time"];
         };
         TokenFamilyPage: components["schemas"]["PageInfo"] & {
@@ -4743,6 +4775,13 @@ export interface components {
             ops: components["schemas"]["CatalogOp"][];
         };
         ConnectorList: {
+            /**
+             * @description The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+             * @enum {string}
+             */
+            default_scope: "shared" | "personal";
+            /** @description What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves. */
+            workspace_permissions?: components["schemas"]["WorkspacePermissions"];
             /** @description The broker groups a connection can go to, with those whose brokers offer no connector yet: what a client needs to ask where a new connection lives, without admin:brokers. */
             broker_groups: {
                 id: string;
@@ -4851,6 +4890,8 @@ export interface components {
             /** @description The broker that holds the connection's record and credentials; absent until a broker has recorded it. */
             broker?: string;
             env?: string;
+            /** @description Personal connections, on GET and list: since when the connection keeps the settings it had, because somebody else loosened the workspace. Absent while it follows the workspace. Its owner lets it follow again (followWorkspacePolicy). */
+            keeps_settings_since?: components["schemas"]["Time"];
             /** @description The digest (SHA-256, hex) of the broker's record of the connection the gateway holds: its fence and slots. Adopting a pending connection names it (ConnectionAdopt.record), so what is adopted is the record shown. Absent until a broker has reported one. */
             record_digest?: string;
             status: components["schemas"]["ConnectionStatus"];
@@ -4984,12 +5025,12 @@ export interface components {
             label: string;
             broker_group: string;
             /**
-             * @default shared
+             * @description Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
              * @enum {string}
              */
-            scope: "shared" | "personal";
+            scope?: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
             ceiling?: components["schemas"]["Ceiling"];
             /** @description The connector's config (its catalog entry's config fields), e.g. {"host": "jira.example.com"}: it decides where the credential is sent. Required by connectors whose fence takes config; refused by the others. */
@@ -5115,7 +5156,7 @@ export interface components {
             /** @enum {string} */
             scope: "shared" | "personal";
             owner?: string;
-            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes. */
+            /** @description A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced). */
             shortcut?: components["schemas"]["Shortcut"];
         };
         /**
@@ -5698,8 +5739,11 @@ export interface components {
             active: boolean;
             /** @description Whether activating it in place of the active version widens the policy and so needs step-up. Always false for the active version itself. */
             widening: boolean;
-            /** @description Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. */
+            /** @description Why activating it widens the active version (widening is true): rule ids, connection labels and sections, never values. The check is a conservative diff, so an added ask rule counts as widening. Of the personal connections, only the caller's own are among them (keeps_settings has the others). */
             widening_reasons?: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they have when this version is activated, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
+            personal_refusal?: components["schemas"]["PersonalRefusal"];
             source?: string;
             document?: components["schemas"]["JSONObject"];
             /** @description Save-time checks this stored version fails, e.g. a matchesTarget value that is no longer in the connector's canonical form after an upgrade. Such rules may not work as written; the version can't be activated, and the active one keeps deciding until a fixed version is saved. */
@@ -5743,16 +5787,23 @@ export interface components {
             lint_omitted?: number;
             fixtures?: components["schemas"]["PolicyFixtureResult"][];
         };
+        /** @description On GET: the version can't be activated by the caller. For other members' personal connections it loosens what only their owners may: more trusted authors, reads that no longer taint, request patterns or pinned tools. */
+        PersonalRefusal: {
+            /** @description The connections by label and what it would loosen for them. */
+            reasons: string[];
+            /** @description It can be once what it newly trusts holds for the shared connections only: draftPolicyRule with kind trust_shared writes that. */
+            trust_shared: boolean;
+        };
         PolicyRuleDraft: {
             /** @description The draft to add to; the active version's source when absent. */
             source?: string;
-            /** @description The connection's label (its entry in the policy). */
-            connection: string;
+            /** @description The connection's label (its entry in the policy); every kind but trust_shared needs it. */
+            connection?: string;
             /**
-             * @description allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes.
+             * @description allow_op: allow one exact op; read_only: refuse writes; ask_writes: ask before writes; trust_shared: what the draft trusts for whole services beyond the active version holds for their shared connections only (trust.connectors.<service>.shared).
              * @enum {string}
              */
-            kind: "allow_op" | "read_only" | "ask_writes";
+            kind: "allow_op" | "read_only" | "ask_writes" | "trust_shared";
             /** @description allow_op: the exact op id. */
             op?: string;
             /** @description Only the calls made through this app: its id (app_...), never its name. */
@@ -5760,7 +5811,7 @@ export interface components {
         };
         PolicyDraft: {
             source: string;
-            /** @description The new rule's id. */
+            /** @description The new rule's id; for trust_shared the section it wrote, empty when there was nothing to move. */
             rule: string;
             path: string;
             line?: number;
@@ -5878,6 +5929,16 @@ export interface components {
             risk: number;
             effects?: ("outward" | "money" | "cost" | "destructive" | "security" | "irreversible")[];
         };
+        /** @description The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse. */
+        WorkspacePermissions: {
+            /** @description The shortcut they match, or "custom". */
+            shortcut: string;
+            read: components["schemas"]["Permission"];
+            write: components["schemas"]["Permission"];
+            outward: components["schemas"]["Permission"];
+            high_risk: components["schemas"]["Permission"];
+            confirm_by?: components["schemas"]["ConfirmBy"];
+        };
         /** @description The policy's permissions section (design 30 Policy shape). The workspace sets all four categories, or a shortcut sets those it leaves out; the stored form has no shortcut keys. */
         PermissionSettings: {
             shortcut?: components["schemas"]["Shortcut"];
@@ -5926,6 +5987,8 @@ export interface components {
             /** @description PUT only: whether the change loosened the settings (and took a step-up). */
             widening?: boolean;
             widening_reasons?: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they had before the change a PUT made, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
         };
         PermissionService: {
             /** @description The connection's label. */
@@ -6168,6 +6231,8 @@ export interface components {
             /** @description Saving the draft loosens the active settings and needs a step-up. */
             widening: boolean;
             widening_reasons: string[];
+            /** @description The labels of other members' personal connections that keep the permission settings they have when the draft is saved, until their owner follows the workspace again (followWorkspacePolicy). */
+            keeps_settings?: string[];
             settings: components["schemas"]["PermissionSettings"];
             categories: components["schemas"]["PermissionCategory"][];
             services: components["schemas"]["PermissionServicePreview"][];
@@ -6647,7 +6712,7 @@ export interface components {
             };
             /** @description The latency the source meets now, as its broker last reported it; absent when unknown. */
             expected_latency_s?: number;
-            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …); never content. */
+            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content. */
             source_reason?: string;
             /** @description When the gateway last accepted a batch of the source; kept on the source row, so pruning old batches keeps it. */
             last_batch_at?: components["schemas"]["Time"];
@@ -7265,6 +7330,15 @@ export interface components {
             /** @description The owner's entries, in the permission settings' shape, for this connection only. */
             rules?: components["schemas"]["JSONObject"][];
             readonly etag?: string;
+            kept?: components["schemas"]["KeptSettings"];
+        };
+        /** @description What a loosening of the workspace by somebody else left here, until the owner follows the workspace again (followWorkspacePolicy). Absent when there was none. */
+        KeptSettings: {
+            since: components["schemas"]["Time"];
+            /** @description The permission settings the connection keeps, each a rule of the entry whose id begins with kept-. */
+            kept: string[];
+            /** @description What else loosened, for this connection as for every other; the owner may set rules of their own. */
+            loosened: string[];
         };
         /** @description The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is. */
         ManagedExternalId: string;
@@ -13199,6 +13273,33 @@ export interface operations {
         };
         responses: {
             /** @description Set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPolicy"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    followWorkspacePolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                /** @description Connection id (con_…) or label. */
+                connection: components["parameters"]["ConnectionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection follows the workspace; the owner's entry without the kept rules. */
             200: {
                 headers: {
                     [name: string]: unknown;

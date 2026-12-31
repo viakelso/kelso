@@ -126,14 +126,27 @@ export class TeamWorld {
     return s;
   }
 
-  /** holds: the two-person rule holds (somebody turned it on). */
+  /** The personal connections for which something loosened as for every other, until their owner has seen it. */
+  loosened = new Set<string>();
+
+  /** manyManagers: there are two active owners or admins, so somebody could approve what another one asks. */
+  private manyManagers(): boolean {
+    return [...this.users.values()].filter((u) => u.status === "active" && u.roles.some((r) => managers.has(r))).length >= 2;
+  }
+
+  /** holds: the two-person rule holds: somebody turned it on, and there is a second owner or admin. */
   holds(): boolean {
-    return this.twoPerson === "on";
+    return this.twoPerson === "on" && this.manyManagers();
   }
 
   /** undecided: there are two active owners or admins and nobody has chosen whether the rule holds. */
   undecided(): boolean {
-    return !this.twoPerson && [...this.users.values()].filter((u) => u.status === "active" && u.roles.some((r) => managers.has(r))).length >= 2;
+    return !this.twoPerson && this.manyManagers();
+  }
+
+  /** The scope a create gets that names none (admin.defaultScope): personal in a workspace of one. */
+  defaultScope(): "shared" | "personal" {
+    return [...this.users.values()].filter((u) => u.status === "active").length === 1 ? "personal" : "shared";
   }
 
   scopes(user: string): string[] {
@@ -280,7 +293,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
 
   // The team settings: the two-person rule and the invite lifetime. A PUT changes one; turning the rule off or
   // lengthening the lifetime widens (step-up), and is held while the rule holds.
-  const settings = (): S["TeamSettings"] => ({ two_person: tw.holds() ? "on" : "off", two_person_undecided: tw.undecided(), invite_ttl: tw.inviteTtl ?? defaultInviteTtl, invite_ttl_default: defaultInviteTtl });
+  const settings = (): S["TeamSettings"] => ({ two_person: tw.twoPerson ?? "off", two_person_undecided: tw.undecided(), invite_ttl: tw.inviteTtl ?? defaultInviteTtl, invite_ttl_default: defaultInviteTtl });
   route("GET", "/v1/admin/settings/team", {}, (c) => (manager(c), settings()));
   route("PUT", "/v1/admin/settings/team", {}, async (c) => {
     const v = manager(c);
@@ -446,9 +459,18 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     tw.policies.set(x.id, p);
     return p;
   };
-  const policyView = (p: { entry: S["PersonalPolicy"]; version: number }) =>
-    new Response(JSON.stringify({ ...p.entry, etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
-  route("GET", "/v1/connections/{connection}/policy", {}, (c) => policyView(personal(c)));
+  const policyView = (p: { entry: S["PersonalPolicy"]; version: number }, x?: S["Connection"]) =>
+    new Response(JSON.stringify({ ...p.entry, ...(x && (x.keeps_settings_since || tw.loosened.has(x.id)) ? { kept: { since: x.keeps_settings_since ?? iso(Date.now()), kept: x.keeps_settings_since ? keptNotice.kept : [], loosened: tw.loosened.has(x.id) ? keptNotice.loosened : [] } } : {}), etag: `"${p.version}"` }), { status: 200, headers: { "Content-Type": "application/json", ETag: `"${p.version}"` } });
+  route("GET", "/v1/connections/{connection}/policy", {}, (c) => policyView(personal(c), conn(c)));
+  route("POST", "/v1/connections/{connection}/policy/follow", {}, async (c) => {
+    const p = personal(c);
+    const x = conn(c);
+    const stepped = await stepUpCheck(d, c, "POST", "/v1/connections/{connection}/policy/follow");
+    if (x.keeps_settings_since && !stepped) throw new MockError(401, "step_up_required");
+    delete x.keeps_settings_since;
+    tw.loosened.delete(x.id);
+    return policyView(p);
+  });
   route("PUT", "/v1/connections/{connection}/policy", {}, async (c) => {
     const p = personal(c);
     const m = c.req.headers.get("If-Match");
@@ -479,16 +501,22 @@ export function endDrafts(cs: S["Connection"][], tried = false): S["ConnectionDr
   return { waiting: 1, deleted, left, ...(at ? { first_posts_at: at } : {}) };
 }
 
+/** keptNotice is what a loosening by somebody else left with a personal connection. */
+export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["rule ask-mails (ask) is gone or less restrictive"] };
+
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { viewer?: "owner" | "member"; personal?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
+  if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
+  if (b.allPersonal) for (const c of d.connections.values()) Object.assign(c, { scope: "personal", owner: ownerID });
   if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
+  if (b.loosened) tw.loosened.add(bobMailID);
   if (b.personal) {
     const gmail = [...d.connections.values()].find((c) => c.connector === "google");
-    d.connections.set(bobMailID, { ...(gmail ?? ({} as S["Connection"])), id: bobMailID, label: "bob-mail", connector: "google", connector_major: 1, scope: "personal", owner: bobID, owner_name: "Bob Member", status: "active", health: "ok", created_at: iso(now - 86400e3) });
+    d.connections.set(bobMailID, { ...(gmail ?? ({} as S["Connection"])), id: bobMailID, label: "bob-mail", connector: "google", connector_major: 1, scope: "personal", owner: bobID, owner_name: "Bob Member", status: "active", health: "ok", created_at: iso(now - 86400e3), ...(b.kept ? { keeps_settings_since: iso(now - 3600e3) } : {}) });
   }
   if (b.dataRules) {
     const doc = d.policy.active().document as { masking?: Record<string, unknown> } | undefined;

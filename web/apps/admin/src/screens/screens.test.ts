@@ -139,7 +139,7 @@ describe("AccountWho", () => {
   });
   it("says that an account's details are unknown, so that no warning isn't read as no administrator", () => {
     const html = (c: Parameters<typeof AccountUnknownWarning>[0]["c"]) => renderToStaticMarkup(createElement(AccountUnknownWarning, { c }));
-    expect(html({ account_id: "1" })).toMatch(/doesn&#x27;t mean that it is no administrator/);
+    expect(html({ account_id: "1" })).toMatch(/doesn&#x27;t mean that it is no administrator.*Only its owner can check a personal connection/);
     for (const known of [{}, { account_id: "1", account_label: "alex" }, { account_id: "1", account_kind: "bot" as const }, { account_id: "1", account_admin: true }]) expect(html(known)).toBe("");
   });
   it("explains a refused shared person account and the ways out", () => {

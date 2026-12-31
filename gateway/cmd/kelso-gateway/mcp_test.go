@@ -163,7 +163,7 @@ func cliCode(t *testing.T, g *gateway, pk proofKey, handle, resource string) str
 		}
 		_, err = q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixFamily),
 			PrincipalID: dev, RootPrincipalID: &user, Level: string(core.LevelStandard), Scopes: []string{core.ScopeOpsRead},
-			Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, ExpiresAt: time.Now().Add(time.Hour), Refreshable: true})
+			Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, Refreshable: true})
 		return err
 	}); err != nil {
 		t.Fatal(err)

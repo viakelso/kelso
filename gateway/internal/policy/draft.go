@@ -22,10 +22,13 @@ const (
 	DraftReadOnly = "read_only"
 	// DraftAskWrites asks before the connection's writes.
 	DraftAskWrites = "ask_writes"
+	// DraftTrustShared moves what the draft trusts for whole services beyond the active version to their shared
+	// connections (ShareTrust); it names no connection and adds no rule.
+	DraftTrustShared = "trust_shared"
 )
 
 // DraftKinds lists the draft kinds in a stable order.
-var DraftKinds = []string{DraftAllowOp, DraftReadOnly, DraftAskWrites}
+var DraftKinds = []string{DraftAllowOp, DraftReadOnly, DraftAskWrites, DraftTrustShared}
 
 // RuleDraft is a structured rule for one connection: what the form asks for. App, when set, narrows the rule to the
 // calls made through that registered app (principal.app; an app id, never a name).

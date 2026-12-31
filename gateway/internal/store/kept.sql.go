@@ -100,7 +100,7 @@ func (q *Queries) KeptDone(ctx context.Context, workspaceID string, connectionID
 }
 
 const keptDue = `-- name: KeptDue :many
-SELECT k.workspace_id, k.connection_id, k.op, k.item, k.input, k.renew_at, k.next_try, k.call_id, k.chain, k.family_id, k.attempts, k.last_error, k.notified_at, k.created_at, k.acts_at, k.ending_since, k.left_code, k.told FROM kept_items k
+SELECT k.workspace_id, k.connection_id, k.op, k.item, k.input, k.renew_at, k.next_try, k.call_id, k.chain, k.family_id, k.attempts, k.last_error, k.notified_at, k.created_at, k.acts_at, k.ending_since, k.left_code, k.told, k.consumer FROM kept_items k
 JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
 WHERE k.workspace_id = $1 AND k.next_try <= $2 AND k.ending_since IS NULL AND c.end_stop IS NULL
 ORDER BY k.next_try, k.connection_id, k.item
@@ -136,6 +136,7 @@ func (q *Queries) KeptDue(ctx context.Context, workspaceID string, now time.Time
 			&i.EndingSince,
 			&i.LeftCode,
 			&i.Told,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -329,7 +330,7 @@ func (q *Queries) KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, er
 }
 
 const keptOf = `-- name: KeptOf :many
-SELECT workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, family_id, attempts, last_error, notified_at, created_at, acts_at, ending_since, left_code, told FROM kept_items
+SELECT workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, family_id, attempts, last_error, notified_at, created_at, acts_at, ending_since, left_code, told, consumer FROM kept_items
 WHERE workspace_id = $1 AND connection_id = ANY($2::text[])
 ORDER BY acts_at NULLS FIRST, connection_id, item
 `
@@ -363,6 +364,7 @@ func (q *Queries) KeptOf(ctx context.Context, workspaceID string, connectionIds 
 			&i.EndingSince,
 			&i.LeftCode,
 			&i.Told,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -411,9 +413,9 @@ func (q *Queries) KeptPend(ctx context.Context, arg KeptPendParams) (int64, erro
 const keptPut = `-- name: KeptPut :exec
 
 INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, acts_at, call_id, chain,
-                        family_id, created_at)
+                        family_id, consumer, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8,
-        $9::text[], $10, $11)
+        $9::text[], $10, $11, $12)
 ON CONFLICT (workspace_id, connection_id, op, item) DO UPDATE
 SET input = EXCLUDED.input, renew_at = EXCLUDED.renew_at, next_try = EXCLUDED.next_try, acts_at = EXCLUDED.acts_at,
     call_id = EXCLUDED.call_id,
@@ -431,6 +433,7 @@ type KeptPutParams struct {
 	CallID       string
 	Chain        []string
 	FamilyID     *string
+	Consumer     string
 	Now          time.Time
 }
 
@@ -449,6 +452,7 @@ func (q *Queries) KeptPut(ctx context.Context, arg KeptPutParams) error {
 		arg.CallID,
 		arg.Chain,
 		arg.FamilyID,
+		arg.Consumer,
 		arg.Now,
 	)
 	return err

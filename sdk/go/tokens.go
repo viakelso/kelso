@@ -2,8 +2,6 @@ package kelso
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -27,26 +25,6 @@ type Tokens struct {
 	// length chosen at the consent, `kelso login --admin --ttl`). The gateway refreshes it, with this client's key
 	// only, until the session ends.
 	TopRefresh map[string]string `json:"top_refresh,omitempty"`
-	// LoginRenewal notes a renewal of Refresh that Client.KeepLogin started and that has no answer yet. A
-	// store must keep it: without it a restart or another process could use a spent token again.
-	LoginRenewal *LoginRenewal `json:"login_renewal,omitempty"`
-}
-
-// LoginRenewal is a started renewal of the login's own refresh token.
-type LoginRenewal struct {
-	Token   string    `json:"token"` // the SHA-256 of the refresh token it was started with; it says nothing about another one
-	Started time.Time `json:"started"`
-	GivenUp bool      `json:"given_up,omitempty"` // the token is never sent again, whatever the clock says
-	Told    bool      `json:"told,omitempty"`     // the user was told (Client.KeepLogin)
-}
-
-// repeatWindow is how long after its start a renewal may be sent. The gateway repeats a lost answer for 30 seconds; the
-// rest is for the request's own time.
-const repeatWindow = 20 * time.Second
-
-func tokenHash(token string) string {
-	h := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(h[:])
 }
 
 // AccessToken is one access token and its expiry.
@@ -67,8 +45,8 @@ func (a AccessToken) valid(now time.Time) bool {
 // of an old one revokes the whole family (05 Refresh tokens), so two processes refreshing at once must not both use
 // the same refresh token; Update is where that is prevented.
 //
-// Both must stop waiting for the lock when ctx ends, and return its error: Client.KeepLogin's stop relies on it. Once fn has
-// run, Update saves its result even if ctx has ended meanwhile, since fn may have used up a refresh token.
+// Both must stop waiting for the lock when ctx ends, and return its error. Once fn has run, Update
+// saves its result even if ctx has ended meanwhile, since fn may have used up a refresh token.
 type TokenStore interface {
 	Load(ctx context.Context) (*Tokens, error)
 	Update(ctx context.Context, fn func(*Tokens) (*Tokens, error)) error
@@ -80,11 +58,6 @@ var ErrSignedOut = errors.New("kelso: not signed in")
 // ErrSessionEnded is the ErrSignedOut of a client whose work session is over, such as an agent that made no request for
 // a day. Signing in again doesn't bring it back: a person gives the agent a new login, or connects the app again.
 var ErrSessionEnded = fmt.Errorf("%w: its work session has ended", ErrSignedOut)
-
-// ErrLoginLost is the ErrSignedOut of a client whose exchanged tokens go on (`kelso mcp`) while the login's own refresh
-// token is no longer used: a renewal was refused for good, or its answer was lost and the token may be used up. The user
-// signs in again for everything else. Agents started with the login go on too.
-var ErrLoginLost = fmt.Errorf("%w: the login couldn't be renewed", ErrSignedOut)
 
 // signedOut is the error for a refresh token the gateway refused for good.
 func signedOut(e *OAuthError) error {
@@ -154,20 +127,6 @@ func (t *Tokens) setAccess(resource string, a AccessToken) {
 	t.Access[resource] = a
 }
 
-// loginDue reports whether the login's own refresh token was last renewed more than loginRenewal ago, by the access tokens
-// that came with it.
-func (t *Tokens) loginDue(now time.Time) bool {
-	if t == nil || t.Refresh == "" || len(t.Exchanged) == 0 {
-		return false
-	}
-	for resource, a := range t.Access {
-		if _, exchanged := t.Exchanged[resource]; !exchanged && now.Before(a.Expiry.Add(loginRenewal)) {
-			return false
-		}
-	}
-	return true
-}
-
 func (t *Tokens) clone() *Tokens {
 	if t == nil {
 		return nil
@@ -188,10 +147,6 @@ func (t *Tokens) clone() *Tokens {
 		for k, v := range t.TopRefresh {
 			c.TopRefresh[k] = v
 		}
-	}
-	if t.LoginRenewal != nil {
-		n := *t.LoginRenewal
-		c.LoginRenewal = &n
 	}
 	if t.Exchanged != nil {
 		c.Exchanged = make(map[string]string, len(t.Exchanged))

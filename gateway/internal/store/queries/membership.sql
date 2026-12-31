@@ -44,6 +44,12 @@ VALUES (@workspace_id, @id, @connection_id, @principal_id, 'read_write');
 -- The ids among @ids of users that are active members of the workspace.
 SELECT id FROM users WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND status = 'active';
 
+-- name: MemberAlone :one
+-- Whether the user is the workspace's only active member.
+SELECT (EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = @workspace_id AND u.id = @user_id::text AND u.status = 'active')
+        AND NOT EXISTS (SELECT 1 FROM users u
+                        WHERE u.workspace_id = @workspace_id AND u.id <> @user_id::text AND u.status = 'active'))::bool AS alone;
+
 -- name: MemberLeave :execrows
 -- The leave procedure's workspace side: the users row stays, with status left (29 Leaving).
 UPDATE users SET status = 'left', left_at = @now::timestamptz, updated_at = @now::timestamptz

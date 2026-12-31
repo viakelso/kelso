@@ -51,7 +51,7 @@ func TestTokenExchangeMintsAgentFamily(t *testing.T) {
 		t.Fatal("op constraints")
 	}
 	// The token can't outlive the 1 h ceiling, refresh or not.
-	e.clock.Advance(61 * time.Minute)
+	e.pass(61 * time.Minute)
 	if _, err := e.verify(r.AccessToken, ak, "/v1"); code(err) != problem.Unauthenticated {
 		t.Fatalf("after ceiling: %v", err)
 	}
@@ -563,8 +563,8 @@ func (e *env) refreshAt(k *tokenstest.Key, rt string) (core.TokenResult, error) 
 	return r, err
 }
 
-// A person who uses only `kelso mcp` renews only its token, and stays signed in past the 30 days of the login: listed, not
-// swept, and signed out like any other device.
+// A person who uses only `kelso mcp` renews only its token, and stays signed in past 30 days with all that the login has:
+// listed, not swept, and signed out like any other device.
 func TestExchangedTokenKeepsTheLogin(t *testing.T) {
 	e := setup(t)
 	dev, dk, dp := e.device("ops:read")
@@ -573,21 +573,22 @@ func TestExchangedTokenKeepsTheLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 8 {
-		e.clock.Advance(5 * 24 * time.Hour)
+		e.pass(5 * 24 * time.Hour)
 		if r, err = e.refreshAt(dk, r.RefreshToken); err != nil {
 			t.Fatal(err)
 		}
+		e.usedBefore(dp.Family, 0, daySec)
 	}
 	p, err := e.verify(r.AccessToken, dk, "/mcp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.refreshAt(dk, dev.RefreshToken); oauthCode(err) != "invalid_grant" {
+	if dev, err = e.refreshAt(dk, dev.RefreshToken); err != nil {
 		t.Fatalf("the login's own refresh token after 40 days: %v", err)
 	}
-	// What was asked with the login's own token, such as an approval that is still open, ended with its 30 days.
+	// What was asked with the login's own token, such as an approval that is still open, goes on too.
 	d := core.Descriptor{Connection: core.ConnectionRef{ID: "con_x", Label: "work"}, Op: &core.OpRef{ID: "github.issue.get", Version: 1, Kind: "read"}}
-	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, dp.Family, d); code(err) != problem.Unauthenticated {
+	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, dp.Family, d); err != nil {
 		t.Fatalf("a request of the login on day 40: %v", err)
 	}
 	if _, err := e.svc.CheckLineage(e.ctx, e.wsp, p.Family, d); err != nil {
@@ -600,7 +601,7 @@ func TestExchangedTokenKeepsTheLogin(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("listed %+v, %v", list, err)
 	}
-	// Revoking the login, though it is past its 30 days, ends what lives on.
+	// Revoking the login ends both.
 	if err := e.svc.RevokeFamily(e.ctx, e.wsp, dp.Family, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -612,24 +613,31 @@ func TestExchangedTokenKeepsTheLogin(t *testing.T) {
 	}
 }
 
-// Without a renewal of its own, an exchanged family runs out like any other.
+// A family that a device exchanged and then forgot ends alone, though the login is used: its holder exchanges again.
 func TestIdleExchangedTokenEnds(t *testing.T) {
 	e := setup(t)
-	dev, dk, _ := e.device("ops:read")
+	dev, dk, dp := e.device("ops:read")
 	r, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.clock.Advance(31 * 24 * time.Hour)
+	e.pass(31 * 24 * time.Hour)
+	e.usedBefore(dp.Family, 0, daySec)
 	if _, err := e.refreshAt(dk, r.RefreshToken); oauthCode(err) != "invalid_grant" {
 		t.Fatalf("after 31 days: %v", err)
 	}
-	if n, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err != nil || n != 1 {
+	if n, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err != nil || n != 0 {
 		t.Fatalf("swept %d, %v", n, err)
+	}
+	if dev, err = e.refreshAt(dk, dev.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.resourceExchange(dev.AccessToken, dk, dev.AccessToken, issuer+"/mcp", ""); err != nil {
+		t.Fatalf("exchanged again: %v", err)
 	}
 }
 
-// Narrowing a login that is past its 30 days still reaches the exchanged family that lives on.
+// Narrowing a login that nothing renewed for 40 days reaches the exchanged family that is in use.
 func TestNarrowingReachesAnIdleLogin(t *testing.T) {
 	e := setup(t)
 	dev, dk, dp := e.device("ops:read ops:write")
@@ -638,7 +646,8 @@ func TestNarrowingReachesAnIdleLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		e.clock.Advance(20 * 24 * time.Hour)
+		e.pass(20 * 24 * time.Hour)
+		e.usedBefore(dp.Family, 0, daySec)
 		if r, err = e.refreshAt(dk, r.RefreshToken); err != nil {
 			t.Fatal(err)
 		}
@@ -655,7 +664,8 @@ func TestNarrowingReachesAnIdleLogin(t *testing.T) {
 	}
 }
 
-// An agent's renewals are no use of the login that started it: the agent ends with that login's 30 days.
+// An agent's renewals are no use of the login that lent it, and end nothing later: it ends with the login, with what it was
+// exchanged from, and without a renewal of its own.
 func TestAgentKeepsNoLogin(t *testing.T) {
 	e := setup(t)
 	dev, dk, dp := e.device("ops:read")
@@ -678,13 +688,13 @@ func TestAgentKeepsNoLogin(t *testing.T) {
 			*r = n
 		}
 	}
-	e.clock.Advance(20 * 24 * time.Hour)
-	step("the first login's agent on day 20", ak, &agent, true)
-	step("the exchanged token on day 20", dk, &r, true)
+	e.pass(20 * 24 * time.Hour)
+	step("the login's agent on day 20", ak, &agent, true)
 	step("the exchanged token's agent on day 20", bk, &below, true)
-	e.clock.Advance(20 * 24 * time.Hour)
-	step("the first login's agent on day 40", ak, &agent, false)
-	step("the exchanged token's agent on day 40", bk, &below, true)
-	e.clock.Advance(20 * 24 * time.Hour)
-	step("the exchanged token's agent after 40 days without its renewal", bk, &below, false)
+	e.usedBefore(dp.Family, 0, daySec)
+	e.pass(20 * 24 * time.Hour)
+	step("the login's agent on day 40, the login used on day 20", ak, &agent, true)
+	step("the exchanged token's agent, that token not renewed for 40 days", bk, &below, false)
+	e.pass(12 * 24 * time.Hour)
+	step("the login's agent on day 52", ak, &agent, false)
 }

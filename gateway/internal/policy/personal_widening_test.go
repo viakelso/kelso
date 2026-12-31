@@ -2,6 +2,8 @@ package policy
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,12 +63,22 @@ func TestPersonalTwoStepStore(t *testing.T) {
 	v1src = strings.Replace(v1src, "  locks:\n    - { connection: mine, never_pass: [otp, auth_link] }\n", "", 1)
 	v1src = strings.Replace(v1src, "domains: [corp.example]", "domains: [corp.example, evil.example]", 1)
 	v1src = strings.Replace(v1src, "mine: { mode: enforce }", "mine: { mode: permissive }", 1)
-	v, err := e.s.Create(context.Background(), e.ta, e.admin, "version: 1\n"+v1src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.s.Activate(context.Background(), e.ta, v.Version, e.admin, "", true); code(err) != problem.PersonalConnection {
+	before := e.decides(t, "mine")
+	// Trust is refused already in the first step, though mine has no entry there.
+	if _, err := e.s.Activate(context.Background(), e.ta, e.create(t, v1src), e.admin, "", true); code(err) != problem.PersonalConnection {
 		t.Fatalf("BYPASS through the store: the first step activated (%v)", err)
+	}
+	v1src = strings.Replace(strings.Replace(v1src, ", evil.example", "", 1), "shortcut: approve-writes", "shortcut: full-access", 1)
+	e.activate(t, v1src, true)
+	if got := e.decides(t, "mine")["github.issue.get standard"]; got != core.OutcomeDeny {
+		t.Fatalf("a version without mine's entry: a read is %s", got)
+	}
+	e.activate(t, strings.Replace(v1src, "team: {}", "team: {}, mine: {}", 1), true)
+	if got := e.decides(t, "mine"); !maps.Equal(got, before) {
+		t.Fatalf("BYPASS through the store: mine decided %v, now %v", before, got)
+	}
+	if k := e.keeps(t); k == nil || !slices.ContainsFunc(k.Loosened, func(r string) bool { return strings.Contains(r, "lock") }) {
+		t.Fatalf("the lock that went isn't in the notice: %+v", k)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/connectors/atlassian"
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/connectors/gitlab"
+	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/connectors/linear"
 	"viakelso.com/kelso/connectors/slack"
@@ -54,6 +55,9 @@ var whenCases = []struct {
 		{"atlassian.jira.issue.labels.update", []string{`,"labels":["a"]`, `,"labels":null`, `,"Labels":["a"]`}, []string{``, `,"assignee":null`}},
 		{"atlassian.jira.issue.assign", []string{`,"assignee":{"accountId":"a"}`, `,"assignee":null`, `,"ASSIGNEE":null`}, []string{``, `,"labels":["a"]`}},
 	}},
+	{"google.calendar.event.update", `{"calendar":"team@example.com","event":"abc123","summary":"t"%s}`, []whenPart{
+		{"google.calendar.event.get", []string{`,"attendees":["new@example.com"]`, `,"attendees":[]`}, []string{``, `,"location":"Room 1"`, `,"send_updates":"none"`}},
+	}},
 	{"slack.file.upload", `{"channel":"C0123456","file":{"stage":"stg_aaaaaaaaaaaaaaaaaaaaaaaaaa"}%s}`, []whenPart{
 		{"slack.message.post", []string{`,"comment":"hi"`, `,"comment":"  "`, `,"comment":"\n"`}, []string{``, `,"comment":""`, `,"title":"t"`}},
 	}},
@@ -80,7 +84,7 @@ type whenPart struct {
 // described is the call of op with input, its arguments as the gateway takes them from the op's own code.
 func described(t *testing.T, connector string, op manifest.Op, input string) core.Descriptor {
 	t.Helper()
-	for _, c := range []kit.Connector{github.Connector(), gitlab.Connector(), linear.Connector(), atlassian.Connector(), slack.Connector()} {
+	for _, c := range []kit.Connector{github.Connector(), gitlab.Connector(), linear.Connector(), atlassian.Connector(), slack.Connector(), google.Connector()} {
 		for _, o := range c.Ops {
 			if o.Definition().ID != op.ID {
 				continue

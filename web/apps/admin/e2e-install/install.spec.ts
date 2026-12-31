@@ -426,6 +426,11 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
         procs.push(tty);
         installer = { waitFor: (re, ms) => tty!.waitFor(re, ms), result: () => tty!.result() };
       }
+      if (tty) {
+        // No answer means no: the connection made below starts read-only.
+        await installer.waitFor(/May connections you add in the browser also change[^]*yes or no \[no\]: $/);
+        tty.write("\n");
+      }
       const enrolURL = (await installer.waitFor(copied("Open:")))[1]!;
       expect(enrolURL).toBe(`${origin}/enrol`);
       const enrolCode = (await installer.waitFor(copiedAfter(/Enrol code \(single use[^)]*\):/)))[1]!;
@@ -459,6 +464,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(out.includes(recoveryKey) || out.includes("kelso-recovery-v1-"), "the installer printed no recovery key").toBe(false);
       login = out.match(copied("Sign in with the CLI:"))![1]!;
       expect(login).toBe(`kelso login --gateway ${origin} --gateway-identity ${gid} --tls-binding-only`);
+      expect(out.includes("May connections you add in the browser also change"), "only a terminal is asked").toBe(!firstViaUnit);
+      expect(out).toContain("They can only read.");
       if (firstViaUnit) {
         // systemd made the log 0644 (UMask=0022); it holds the enrol code, so the installer made it 0600.
         await expectStat("/root/kelso-install.log", "600", "root", "root");

@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/reach"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
@@ -316,5 +318,113 @@ func TestLeavingOutKeepsFailures(t *testing.T) {
 		ContentType: "application/json"})
 	if kelso.CodeOf(err) != problem.UnknownOutcome || len(resp.Output) != 0 {
 		t.Errorf("unknown: %v %s", err, resp.Output)
+	}
+}
+
+// tokenWithAList is a world with the policy of rules, where everything else is allowed, and a caller whose token may call ops
+// only.
+func tokenWithAList(t *testing.T, rules string, ops ...string) (*world, core.Principal) {
+	t.Helper()
+	doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { shortcut: full-access }\n" + rules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.Compile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	src := policy.NewStaticSource()
+	src.Set(w.wsp, p)
+	eng := policy.NewEngine(src)
+	w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+		return eng.Decide(context.Background(), d, dc)
+	}
+	w.router.Func = okJSON(closedIssue)
+	pr := w.principal(core.ScopeOpsRead, core.ScopeOpsWrite, core.ScopeHTTPRaw, core.ScopeGraphQLRaw)
+	pr.Constraints.Ops = ops
+	return w, pr
+}
+
+const (
+	closeTheIssue = `{"owner":"acme","name":"api","number":3,"reason":"completed"}`
+	noIssues      = "rules: [ { id: no-issues, match: { op: { id: [github.issue.get] } }, outcome: deny } ]\n"
+)
+
+// A token's list says what it may call, not what the answer to such a call may show. It catches an answer that loses its
+// content because the read of the item isn't on the list, and one that keeps it although the policy doesn't allow that read.
+func TestAnswerOfATokenWithAList(t *testing.T) {
+	for _, rules := range []string{"", noIssues} {
+		answers := func(what string, out []byte, err error) {
+			t.Helper()
+			if err != nil || strings.Contains(string(out), "vault") != (rules == "") {
+				t.Errorf("%s with the rules %q: %v %s", what, rules, err, out)
+			}
+		}
+		w, pr := tokenWithAList(t, rules, "github.issue.close", "github.repo.get") // the second for the lookup of the target
+		resp, err := w.callAs(pr, "github.issue.close", closeTheIssue)
+		answers("the operation", resp.Output, err)
+		if _, err := w.callAs(pr, "github.issue.get", `{"owner":"acme","name":"api","number":3}`); err == nil {
+			t.Error("reading the issue, which isn't on the list, ran")
+		}
+		// The door and each operation the request may be.
+		w, pr = tokenWithAList(t, rules, "http.raw", "github.issue.close", "github.issue.reopen", "github.issue.update")
+		resp, err = w.p.CallRaw(context.Background(), pipeline.RawCallRequest{Principal: pr, Connection: "work-github", Tier: core.TierHTTP,
+			Input: reach.Input{Method: "PATCH", Path: "/repos/acme/api/issues/3", Body: []byte(`{"state":"closed"}`), ContentType: "application/json"}})
+		answers("a raw request", resp.Output, err)
+	}
+}
+
+// A GraphQL mutation's caller chooses what its answer shows, also items the changed one only leads to. It catches an answer
+// that hands a token with a list what it couldn't read by a call.
+func TestGraphQLAnswerOfATokenWithAList(t *testing.T) {
+	const beyond = `mutation Close { closeIssue(input: {}) { issue { repository { issues(first: 50) { nodes { body } } } } } }`
+	for name, c := range map[string]struct {
+		list  []string
+		shows bool
+	}{
+		"no list":            {nil, true},
+		"the door and close": {[]string{"graphql.raw", "github.graphql.close"}, false},
+		"everything":         {[]string{"*"}, true},
+	} {
+		w, pr := tokenWithAList(t, "", c.list...)
+		w.patterns.list = []manifest.Pattern{{ID: "github.graphql.close", As: manifest.PatternClass{Kind: manifest.KindWrite, Risk: 2},
+			Match: manifest.PatternMatch{GraphQL: &manifest.GraphQLMatch{Type: manifest.GraphQLMutation, Roots: []string{"closeIssue"}}}}}
+		w.router.Func = okJSON(`{"data":{"closeIssue":{"issue":{"repository":{"issues":{"nodes":[{"body":"another secret"}]}}}}}}`)
+		resp, err := w.p.CallRaw(context.Background(), pipeline.RawCallRequest{Principal: pr, Connection: "work-github", Tier: core.TierGraphQL,
+			Input: reach.Input{GraphQL: beyond}})
+		if err != nil || strings.Contains(string(resp.Output), "another secret") != c.shows {
+			t.Errorf("%s: %v %s", name, err, resp.Output)
+		}
+	}
+}
+
+// What an approved write answered is kept, and read again it shows a token with a list the same as the first time, and
+// nothing once a rule forbids the read.
+func TestKeptAnswerOfATokenWithAList(t *testing.T) {
+	const ask = "rules: [ { id: ask-close, match: { op: { id: [github.issue.close] } }, outcome: ask } ]\n"
+	w, pr := tokenWithAList(t, ask, "github.issue.close", "github.repo.get")
+	held, err := w.callAs(pr, "github.issue.close", closeTheIssue)
+	if err != nil || held.Approval == nil {
+		t.Fatalf("not held: %v %+v", err, held)
+	}
+	done, err := w.approveAndExecute(held.Approval.ID)
+	if err != nil || !strings.Contains(string(done.Output), "vault") {
+		t.Fatalf("%v %s", err, done.Output)
+	}
+	a, err := w.approvals.Get(t.Context(), w.wsp, held.Approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		got, ok := w.results.Look(t.Context(), w.wsp, pr, a)
+		if !ok || got.Err != nil || string(got.Response.Output) != string(done.Output) {
+			t.Errorf("read %d: %v %v %s", i+1, ok, got.Err, got.Response.Output)
+		}
+	}
+	denied, _ := tokenWithAList(t, noIssues)
+	w.policy.Func = denied.policy.Func
+	if got, ok := w.results.Look(t.Context(), w.wsp, pr, a); !ok || got.Err != nil || strings.Contains(string(got.Response.Output), "vault") {
+		t.Errorf("with the read forbidden: %v %v %s", ok, got.Err, got.Response.Output)
 	}
 }

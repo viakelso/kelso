@@ -76,8 +76,8 @@ func TestUpstreamDefinitiveAnswerNeedsAFreshSignIn(t *testing.T) {
 func (u *upWorld) insertFamily(user core.UserID) string {
 	u.t.Helper()
 	id := ids.New(ids.PrefixFamily)
-	u.admin(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at)
-		VALUES ($1, $2, $3, $3, 'standard', now() + interval '1 day')`, string(u.wsp), id, string(user))
+	u.admin(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level)
+		VALUES ($1, $2, $3, $3, 'standard')`, string(u.wsp), id, string(user))
 	return id
 }
 

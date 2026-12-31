@@ -26,6 +26,8 @@
 #      `kelso-gateway admin join-token` when the gateway was set up before). Once the owner has enrolled, it approves
 #      exactly this broker on this host, with the short authentication string (SAS) this broker gave it
 #      (`kelso-gateway admin approve-broker`). Then starts the broker.
+#      Before the enrol code is printed it asks whether connections added in the browser may also change things;
+#      without a yes typed at the terminal they are read-only.
 #   6. Offers to create the first connection on this host (`kelso-broker connection add`, `credential set`, then
 #      `oauth start` or a token), applies the ceiling you choose, and tells you to adopt it in the admin page.
 #      The credential never passes through a web page.
@@ -128,6 +130,7 @@ VERIFIER_URL=
 ALLOW_DOWNGRADE=0
 MIN_VERSION=
 TMP=
+GW_STOPPED=
 ECHO_OFF=
 TLS=
 BR_CA=
@@ -160,7 +163,8 @@ Usage: install.sh [options]
   --min-version vX.Y.Z        refuse a release older than this one (a fresh install has no installed version to
                               compare with, so a mirror could otherwise serve an older signed release as the latest)
   --answers-from-stdin        read the prompts' answers from standard input instead of the terminal
-                              (not with `curl … | sh`: there standard input is the script)
+                              (not with `curl … | sh`: there standard input is the script). Connections added in the
+                              browser are then read-only: the question about them is asked only at a terminal
   --insecure-skip-verify      install without verifying the release signatures, for a release built on this machine
                               (only with --release-url file://…)
   --release-url URL           where the release manifest and artefacts are (default: the latest release
@@ -266,6 +270,10 @@ cleanup() {
 	[ -z "$TMP" ] || rm -rf "$TMP"
 	# The provider's client secret, should the installer stop while the host command has it.
 	[ -z "${SECRET_FILE:-}" ] || rm -f "$SECRET_FILE"
+	if [ -n "$GW_STOPPED" ]; then
+		printf '%s\n' "" "The gateway is stopped, and the upgrade isn't finished. Remove the cause and run this installer again; don't start the" \
+			"gateway by hand before that. If nothing was migrated yet, the installer of the release you had brings it back too." >&2
+	fi
 }
 
 # --- prompts -----------------------------------------------------------------------------------------------------
@@ -752,6 +760,8 @@ gateway_up() {
 	curl -fsSk --max-time 5 --connect-to "$HOST:$PORT:$_lh:$_lp" "$ORIGIN/.well-known/kelso" ||
 		curl -fsSk --max-time 5 --haproxy-protocol --connect-to "$HOST:$PORT:$_lh:$_lp" "$ORIGIN/.well-known/kelso"
 }
+
+gateway_down() { ! gateway_up; }
 
 # default_dir: where the install goes when --dir is not given (binary mode as root, binary mode as a user, compose).
 default_dir() {
@@ -1284,6 +1294,14 @@ bin_start() { # bin_start SERVICE: start it, or restart it on an upgrade
 	esac
 }
 
+bin_stop() { # bin_stop SERVICE: stop it (--systemd none: ask for that)
+	case $SYSTEMD in
+	system) systemctl stop "$1" </dev/null ;;
+	user) systemctl --user stop "$1" </dev/null ;;
+	none) say "Stop $1 now, in another terminal (--systemd none)." ;;
+	esac
+}
+
 # --- compose mode --------------------------------------------------------------------------------------------------
 
 install_compose() {
@@ -1414,12 +1432,33 @@ dc_join_token_file() {
 dc_broker() { dc exec -T broker /usr/local/bin/kelso "$@"; }
 dc_start() { dc up -d "${1#kelso-}" </dev/null; }
 
+dc_stop() { dc stop -t 60 "${1#kelso-}" </dev/null; }
+
 gw_init() { if [ "$MODE" = binary ]; then bin_gw_init; else dc_gw_init; fi; }
 broker_join() { if [ "$MODE" = binary ]; then bin_broker_join "$@"; else dc_broker_join "$@"; fi; }
 gw_join_token() { if [ "$MODE" = binary ]; then bin_gw_join_token; else dc_gw_join_token; fi; }
 join_token_file() { if [ "$MODE" = binary ]; then bin_join_token_file "$1"; else dc_join_token_file "$1"; fi; }
 broker() { if [ "$MODE" = binary ]; then bin_broker "$@"; else dc_broker "$@"; fi; }
 start() { if [ "$MODE" = binary ]; then bin_start "$1"; else dc_start "$1"; fi; }
+stop() { if [ "$MODE" = binary ]; then bin_stop "$1"; else dc_stop "$1"; fi; }
+
+# stop_old_gateway: an older gateway must be gone before the migrations: they take away columns that it reads at every
+# request, and it doesn't know how the new one records calls (docs/design/16-operations.md, Upgrades).
+stop_old_gateway() {
+	say "After the migrations an older release can't run on this database: the only way back is a backup from before."
+	say "Stopping the gateway for the upgrade…"
+	stop kelso-gateway || die "the old gateway could not be stopped; nothing was migrated. Stop it, then run the installer again"
+	_by_hand='' _wait=15
+	if [ "$MODE" = binary ] && [ "$SYSTEMD" = none ]; then _by_hand=1 _wait=300; fi
+	# Also when the service has stopped: one that was started by hand would run on.
+	(wait_until "$_wait" "it to stop" gateway_down) 2>/dev/null ||
+		die "a gateway still answers at $ORIGIN; nothing was migrated. Stop it, then run the installer again"
+	GW_STOPPED=1
+	if [ -n "$_by_hand" ]; then
+		say "It answers no more. Waiting for its running calls, which may take 30 seconds…"
+		sleep 35
+	fi
+}
 
 # join_flags: how the broker trusts the gateway's certificate (in compose, a path inside the broker's container).
 join_flags() {
@@ -1557,7 +1596,7 @@ setup_upstream() {
 	ask _ok "Are these your provider's hosts? (yes or no)" no
 	case $_ok in
 	y | yes) ;;
-	*) die "stopped before the provider is stored or the gateway starts: nothing changed. Check the issuer ($UP_ISSUER) and its discovery document, then run the installer again" ;;
+	*) die "stopped before the provider is stored or the gateway starts: the provider is unchanged. Check the issuer ($UP_ISSUER) and its discovery document, then run the installer again" ;;
 	esac
 	_accept=$(printf '%s\n' "$_hosts" | paste -sd, -)
 
@@ -1643,15 +1682,39 @@ join_broker() {
 	section "Joining the broker on this host"
 	[ -z "$_jtid" ] || note "Join token $_jtid (single use), used now."
 	_rc=0
-	join_with "$_tf" --register-only >"$TMP/registered.json" || _rc=$?
+	join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} --register-only >"$TMP/registered.json" || _rc=$?
 	if [ "$_rc" = 0 ] && [ "$(json_str status "$TMP/registered.json")" != joined ]; then
 		approve_own_broker || _rc=$?
-		[ "$_rc" != 0 ] || join_with "$_tf" || _rc=$?
+		[ "$_rc" != 0 ] || join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} || _rc=$?
 	fi
 	rm -f "$_tf"
 	[ "$_rc" = 0 ] || die "kelso-broker join failed"
 	state_set broker joined
 }
+# choose_changes asks whether connections added in the browser may also change things, and sets ALLOW_CHANGES to the
+# join's flag for it. Only a yes typed at a terminal raises the limit: an empty or other answer, --answers-from-stdin
+# (which leaves standard input to the other prompts) and no terminal all keep it read-only.
+choose_changes() {
+	ALLOW_CHANGES=
+	section "Connections you add in the browser"
+	_c=
+	if [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; then
+		say "A connection links kelso to a service such as GitHub or Slack. May connections you add in the browser also change"
+		say "things there, for example send a message or close an issue?"
+		say "No: they can only read. You can allow more later, on this host."
+		say "Yes: your permission settings decide what runs and what asks you first. That includes requests kelso doesn't"
+		say "recognise and the services' own tools. But somebody who breaks into the gateway could then change things too."
+		ask _c "yes or no" no
+	fi
+	case $_c in
+	y | Y | yes | Yes | YES)
+		ALLOW_CHANGES=--allow-changes
+		note "They may also change things."
+		;;
+	*) note "They can only read. You can allow more on this host: per connection with kelso-broker ceiling apply, for new ones with kelso-broker settings apply." ;;
+	esac
+}
+
 # join_with TOKENFILE FLAGS...: kelso-broker join against this gateway.
 join_with() {
 	_jt=$1
@@ -1915,6 +1978,7 @@ main() {
 	# --- 3. kelso-gateway init, then serve ---
 	choose_confirm
 	say ""
+	if [ -n "$(state_get gateway)" ] && [ "$(state_get version)" != "$VERSION" ]; then stop_old_gateway; fi
 	say "Setting up the gateway (kelso-gateway init)…"
 	# Its result is one line of JSON on stdout (read here, then shown in sections); progress such as the migrations
 	# goes to stderr, shown as it is.
@@ -1934,6 +1998,8 @@ main() {
 	# --- 4. the identity provider and the confirmations, before the gateway serves anyone ---
 	if [ "$SIGN_IN" = upstream ]; then setup_upstream; fi
 	setup_confirmations
+	# Asked before the enrol code sends the person to the browser: the join after it doesn't wait for the terminal.
+	[ "$UPGRADE" = 1 ] || choose_changes
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
 			section "Link the owner's sign-in at the identity provider"
@@ -1958,6 +2024,7 @@ main() {
 	start kelso-gateway
 	say "Waiting for the gateway at $ORIGIN…"
 	wait_until 300 "the gateway at $ORIGIN" gateway_up
+	GW_STOPPED=
 
 	if [ "$UPGRADE" = 1 ]; then
 		# The broker joined before: an upgrade keeps its enrolment and restarts it on the new release.

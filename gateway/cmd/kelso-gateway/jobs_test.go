@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/notify"
 	"viakelso.com/kelso/gateway/internal/notify/notifytest"
+	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -83,8 +84,8 @@ var allWork = []work{
 			VALUES ('@w', 'fh_a', 'call_a', '\x00', '\x00', '{}', 1, '@end')`,
 		left: `SELECT count(*) FROM file_handles WHERE workspace_id = $1`, due: "file_handles.expires_at"},
 	{job: "signed-out devices", seed: `INSERT INTO devices (workspace_id, id, user_id) VALUES ('@w', 'dev_a', '@u');
-			INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at) VALUES ('@w', 'fam_a', 'dev_a', '@u', 'standard', '@end')`,
-		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.expires_at"},
+			INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, not_after) VALUES ('@w', 'fam_a', 'dev_a', '@u', 'standard', '@end')`,
+		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.end"},
 	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 			VALUES ('@w', 'con_gone', 'o', 'gone', '{}', now(), now(), 'call_a', '{@u}', now())`,
 		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'gone' AND left_code IS NULL`}, // no broker can end it: it is given up
@@ -153,8 +154,8 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 			all := home.backgroundJobs(home.audit)
 			for _, j := range all {
-				if j.Name != logJob && j.Name != notifyJob && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
-					t.Errorf("nothing is tried of the job %q", j.Name) // the two have tests of their own
+				if !slices.Contains([]string{logJob, notifyJob, deletionJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+					t.Errorf("nothing is tried of the job %q", j.Name) // those have tests of their own
 				}
 			}
 			for _, w := range todo {
@@ -176,6 +177,9 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 						t.Errorf("%s: next round in %s, want %s", w.job, next, most)
 					}
 					table, column, _ := strings.Cut(w.due, ".")
+					if column == "end" { // worked out (kelso_family_end); the seed has a chosen one
+						column = "not_after"
+					}
 					fix.Exec(fmt.Sprintf(`UPDATE %s SET %s = now() - interval '30 days' WHERE %[2]s = $1`, table, column), end)
 				}
 				run(other, all[i])
@@ -612,5 +616,65 @@ func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
 		if out, err := home.idem.Begin(ctx, s.cfg.Workspace, bob, "the-same-key", [32]byte{byte(i)}); err != nil || out == nil || out.Status != 200+i {
 			t.Fatalf("%s's retry: %+v %v", s.owner, out, err)
 		}
+	}
+}
+
+// A gateway learns only within a minute that a workspace is sealed for its deletion. Until then its jobs go on there, and the
+// database refuses what they write; were that a failure, each deletion would make the gateway unready.
+func TestJobsInASealedWorkspace(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, fix, wsp := t.Context(), team.New(t, home.db), other.cfg.Workspace
+	for _, stmt := range strings.Split(strings.NewReplacer("@w", string(wsp), "@u", string(other.ownerID)).Replace(workSeed), ";\n") {
+		if strings.TrimSpace(stmt) != "" {
+			fix.Exec(stmt)
+		}
+	}
+	served := func() bool {
+		t.Helper()
+		listed, err := home.idn.Workspaces(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(listed, wsp)
+	}
+	if !served() {
+		t.Fatal("the runner doesn't serve the workspace")
+	}
+	for _, step := range []func() error{
+		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
+		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test") },
+		func() error {
+			if next, err := home.removal.Round(ctx); err == nil {
+				t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)
+			}
+			return nil
+		},
+		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, removal.Confirmed) },
+		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
+		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepOutside}) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The identity side is sealed first. Without rounds nobody would end the calls that the other side's seal waits for.
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	if !served() {
+		t.Error("the workspace gets no more rounds before both sides are sealed")
+	}
+	fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	for _, j := range home.backgroundJobs(home.audit) {
+		if j.Name == deletionJob {
+			continue
+		}
+		if _, err := j.Run(ctx, wsp); err != nil {
+			t.Errorf("%s: %v", j.Name, err)
+		}
+	}
+	if err := home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepLogKept, Checkpoint: new(string), Keys: json.RawMessage(`[]`)}); err != nil {
+		t.Fatal(err)
+	}
+	if served() {
+		t.Error("the runner still serves the workspace")
 	}
 }

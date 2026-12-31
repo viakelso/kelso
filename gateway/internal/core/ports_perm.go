@@ -53,6 +53,8 @@ type PermissionsView struct {
 	Changed         *bool    `json:"changed,omitempty"`
 	Widening        *bool    `json:"widening,omitempty"`
 	WideningReasons []string `json:"widening_reasons,omitempty"`
+	// KeepsSettings: as PolicyVersion.KeepsSettings, of the change a PUT made.
+	KeepsSettings []string `json:"keeps_settings,omitempty"`
 }
 
 // PermissionService is one connection's resolved settings.
@@ -90,12 +92,16 @@ type PermissionRule struct {
 
 // PermissionsPreview is POST /v1/admin/permissions/preview.
 type PermissionsPreview struct {
-	Summary         string                     `json:"summary"`
-	Shortcut        string                     `json:"shortcut"`
-	Steering        string                     `json:"steering"`
-	SendAsYou       PermissionCategory         `json:"send_as_you"`
-	Widening        bool                       `json:"widening"`
-	WideningReasons []string                   `json:"widening_reasons"`
+	Summary         string             `json:"summary"`
+	Shortcut        string             `json:"shortcut"`
+	Steering        string             `json:"steering"`
+	SendAsYou       PermissionCategory `json:"send_as_you"`
+	Widening        bool               `json:"widening"`
+	WideningReasons []string           `json:"widening_reasons"`
+	KeepsSettings   []string           `json:"keeps_settings,omitempty"` // as PolicyVersion.KeepsSettings
+	// PersonalReasons are why saving loosens each personal connection, whoever owns it: a change set lists them, as
+	// who will confirm it isn't known yet.
+	PersonalReasons []string                   `json:"-"`
 	Settings        json.RawMessage            `json:"settings"`
 	Categories      []PermissionCategory       `json:"categories"`
 	Services        []PermissionServicePreview `json:"services"`

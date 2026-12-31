@@ -786,9 +786,6 @@
           "issue.labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "covers_when": [
         {
           "input": "fields.stateId",
@@ -861,9 +858,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.state.update",
       "idempotency": "natural",
@@ -913,9 +907,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.assignee.update",
       "idempotency": "natural",
@@ -964,9 +955,6 @@
           "labels[*].name"
         ]
       },
-      "covers": [
-        "linear.issue.get"
-      ],
       "effects": [],
       "id": "linear.issue.labels.update",
       "idempotency": "natural",
@@ -1345,7 +1333,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

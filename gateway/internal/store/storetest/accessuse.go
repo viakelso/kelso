@@ -26,6 +26,27 @@ func SetLastUse(t testing.TB, db *testkit.DB, access string, ago time.Duration, 
 		access, ago.Seconds(), lag)
 }
 
+// PassTime makes every token family as if d had gone by since its last use and renewal, for the database's clock, its
+// chosen end included.
+func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET last_used_at = last_used_at - make_interval(secs => $1),
+		renewed_at = renewed_at - make_interval(secs => $1), not_before = not_before - make_interval(secs => $1),
+		not_after = not_after - make_interval(secs => $1)`, d.Seconds())
+}
+
+// NoIdleLimit makes a time without use end no access.
+func NoIdleLimit(t testing.TB, db *testkit.DB) {
+	t.Helper()
+	exec(t, db, `CREATE OR REPLACE FUNCTION kelso_idle_limit() RETURNS interval LANGUAGE sql IMMUTABLE AS 'SELECT NULL::interval'`)
+}
+
+// Unbind takes the key off a token family, as of a client that sends bearer tokens.
+func Unbind(t testing.TB, db *testkit.DB, family string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET dpop_jkt = NULL WHERE id = $1`, family)
+}
+
 // LastUse is how long ago the access was last used, and the lag in seconds it was recorded with.
 func LastUse(t testing.TB, db *testkit.DB, access string) (ago time.Duration, lag int) {
 	t.Helper()
@@ -52,8 +73,8 @@ func MakeFamilyOfApp(t testing.TB, db *testkit.DB, family, like string) (child s
 	t.Helper()
 	exec(t, db, `UPDATE token_families SET app_id = 'app_x' WHERE id = $1`, family)
 	child = ids.New(ids.PrefixFamily)
-	exec(t, db, `INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, root_principal_id, level, depth, expires_at)
-		SELECT workspace_id, $1, principal_id, $2, root_principal_id, level, depth, expires_at FROM token_families WHERE id = $3`,
+	exec(t, db, `INSERT INTO token_families (workspace_id, id, principal_id, parent_family_id, root_principal_id, level, depth)
+		SELECT workspace_id, $1, principal_id, $2, root_principal_id, level, depth FROM token_families WHERE id = $3`,
 		child, family, like)
 	return child
 }
@@ -111,13 +132,38 @@ func HoldFamily(t testing.TB, db *testkit.DB, family string) (release func(revok
 			}
 		}, func() {
 			t.Helper()
-			for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
-				if err := db.Admin.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
-					t.Fatal(err)
-				}
-			}
+			waitForLock(t, db)
 		}
+}
+
+// waitForLock returns once some transaction waits for a lock.
+func waitForLock(t testing.TB, db *testkit.DB) {
+	t.Helper()
+	for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
+		if err := db.Admin.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// HoldFamilyUsed records a use of the access now in a transaction that release commits. waited is that of HoldFamily.
+func HoldFamilyUsed(t testing.TB, db *testkit.DB, access string) (release, waited func()) {
+	t.Helper()
+	tx, err := db.Admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `UPDATE token_families SET last_used_at = clock_timestamp() WHERE id = $1`, access); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}, func() { t.Helper(); waitForLock(t, db) }
 }
 
 // WatchSources makes a connection with three sources: src_a works, src_failing doesn't, and src_over has run out.

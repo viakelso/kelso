@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -56,6 +57,23 @@ func TestDeviceDecisionNarrowsScopes(t *testing.T) {
 		Verdict: "deny", Scopes: []string{"ops:read"}, StepUp: &core.StepUpAssertion{ChallengeID: "cch_test"},
 	}); code(err) != problem.InvalidInput {
 		t.Fatalf("deny with scopes: %v", err)
+	}
+}
+
+// Without a limit an access never ends. It is listed like any other, and without a date.
+func TestAnAccessWithoutAnEndIsListed(t *testing.T) {
+	e := setup(t)
+	_, _, p := e.device("ops:read")
+	storetest.NoIdleLimit(t, e.db)
+	fams, _, err := e.svc.ListFamilies(e.ctx, e.web(e.owner), core.TokenPage{})
+	if err != nil || len(fams) != 1 || !fams[0].ExpiresAt.IsZero() {
+		t.Errorf("the token families: %+v %v", fams, err)
+	}
+	if own, _, err := e.svc.ListFamilies(e.ctx, p, core.TokenPage{}); err != nil || len(own) != 1 {
+		t.Errorf("its own: %+v %v", own, err)
+	}
+	if list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner)); err != nil || len(list) != 1 || list[0].ExpiresAt != nil {
+		t.Errorf("the devices: %+v %v", list, err)
 	}
 }
 
@@ -316,7 +334,7 @@ func TestSweepSignsOutDevicesWithoutLiveFamily(t *testing.T) {
 	sweep(0)
 
 	// A sign-in that lapsed: nothing can refresh it, and it no longer lists.
-	e.clock.Advance(400 * 24 * time.Hour)
+	e.pass(400 * 24 * time.Hour)
 	l, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
 	if err != nil || len(l) != 0 {
 		t.Fatalf("listed after the families ended: %+v, %v", l, err)
@@ -335,9 +353,9 @@ func TestSweepSignsOutDevicesWithoutLiveFamily(t *testing.T) {
 	sweep(0)
 }
 
-// A refresh in flight when the sweep runs keeps the device signed in. The refresh slid its family's idle expiry in a
-// transaction the sweep can't see yet, at the instant the old expiry passed: the sweep must wait for it and read the
-// slid family, not sign the device out from what it read before (and revoke the family the refresh just renewed).
+// A refresh in flight when the sweep runs keeps the device signed in. The refresh renewed its family in a
+// transaction the sweep can't see yet, at the instant the old end passed: the sweep must wait for it and read the
+// renewed family, not sign the device out from what it read before (and revoke the family the refresh just renewed).
 // The refresh then records the device as seen, which takes the device row after the family row: the sweep must take
 // them in the same order, or the two deadlock.
 func TestSweepWaitsForRefreshInFlight(t *testing.T) {
@@ -351,13 +369,14 @@ func TestSweepWaitsForRefreshInFlight(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The sign-in's idle expiry passes as the refresh slides it.
-	e.clock.Advance(fam.ExpiresAt.Sub(e.clock.Now()) + time.Second)
+	// The sign-in, which no key binds, ends by lack of a renewal as the refresh renews it.
+	storetest.Unbind(t, e.db, fam.ID)
+	e.pass(25 * time.Hour)
 	slid, touch, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		done <- e.st.WithWorkspace(e.ctx, e.wsp, func(q *store.Queries) error {
 			now := e.clock.Now()
-			if err := q.SlideTokenFamily(e.ctx, now.Add(24*time.Hour), string(e.wsp), fam.ID); err != nil {
+			if err := q.FamilyRenewed(e.ctx, string(e.wsp), fam.ID); err != nil {
 				return err
 			}
 			close(slid)
@@ -402,7 +421,7 @@ func TestConcurrentSweepsSignOutOnce(t *testing.T) {
 	for range devices {
 		e.device("ops:read")
 	}
-	e.clock.Advance(400 * 24 * time.Hour)
+	e.pass(400 * 24 * time.Hour)
 	counts, errs := make(chan int, 3), make(chan error, 3)
 	for range 3 {
 		go func() {
