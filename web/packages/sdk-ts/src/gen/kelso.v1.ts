@@ -2770,6 +2770,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/browser-hosts/join-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost). */
+        post: operations["createBrowserHostToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/browser-hosts": {
         parameters: {
             query?: never;
@@ -2798,6 +2815,23 @@ export interface paths {
         get: operations["getBrowserHost"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved. */
+        post: operations["approveBrowserHost"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7291,6 +7325,28 @@ export interface components {
              *     "*" stands for every other process, when the cut couldn't be sent.
              */
             unreached: string[];
+        };
+        BrowserHostTokenRequest: {
+            name: string;
+            /**
+             * @description A personal host is the caller's own.
+             * @enum {string}
+             */
+            scope: "personal" | "shared";
+            /** @description For a local token, the machine on which the caller starts the host with it. */
+            machine?: string;
+            /** @description For a local token, the key id (brk_…) of the key that the host made on that machine. */
+            key?: string;
+        };
+        BrowserHostToken: {
+            id: string;
+            /** @description As JoinToken.token. Shown once. */
+            readonly token: string;
+            gateway_url: string;
+            gateway_identity: components["schemas"]["Hash"];
+            trust_bundle_hash: components["schemas"]["Hash"];
+            expires_at: components["schemas"]["Time"];
+            local: boolean;
         };
         /** @enum {string} */
         AuditKind: "call" | "refusal" | "approval" | "content" | "admin" | "auth" | "config" | "staff" | "system";
@@ -12405,6 +12461,35 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    createBrowserHostToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserHostTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The token, with what a host needs to know the gateway. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostToken"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listBrowserHosts: {
         parameters: {
             query?: {
@@ -12441,6 +12526,39 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Host. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHost"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    approveBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The code the host shows. */
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Approved. */
             200: {
                 headers: {
                     [name: string]: unknown;

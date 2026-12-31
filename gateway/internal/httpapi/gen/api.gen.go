@@ -648,6 +648,24 @@ func (e BrowserHostStatus) Valid() bool {
 	}
 }
 
+// Defines values for BrowserHostTokenRequestScope.
+const (
+	BrowserHostTokenRequestScopePersonal BrowserHostTokenRequestScope = "personal"
+	BrowserHostTokenRequestScopeShared   BrowserHostTokenRequestScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostTokenRequestScope enum.
+func (e BrowserHostTokenRequestScope) Valid() bool {
+	switch e {
+	case BrowserHostTokenRequestScopePersonal:
+		return true
+	case BrowserHostTokenRequestScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -5672,6 +5690,39 @@ type BrowserHostPage struct {
 // used yet.
 type BrowserHostStatus string
 
+// BrowserHostToken defines model for BrowserHostToken.
+type BrowserHostToken struct {
+	ExpiresAt Time `json:"expires_at"`
+
+	// GatewayIdentity SHA-256, base64url without padding (43 characters).
+	GatewayIdentity Hash   `json:"gateway_identity"`
+	GatewayUrl      string `json:"gateway_url"`
+	Id              string `json:"id"`
+	Local           bool   `json:"local"`
+
+	// Token As JoinToken.token. Shown once.
+	Token string `json:"token"`
+
+	// TrustBundleHash SHA-256, base64url without padding (43 characters).
+	TrustBundleHash Hash `json:"trust_bundle_hash"`
+}
+
+// BrowserHostTokenRequest defines model for BrowserHostTokenRequest.
+type BrowserHostTokenRequest struct {
+	// Key For a local token, the key id (brk_…) of the key that the host made on that machine.
+	Key *string `json:"key,omitempty"`
+
+	// Machine For a local token, the machine on which the caller starts the host with it.
+	Machine *string `json:"machine,omitempty"`
+	Name    string  `json:"name"`
+
+	// Scope A personal host is the caller's own.
+	Scope BrowserHostTokenRequestScope `json:"scope"`
+}
+
+// BrowserHostTokenRequestScope A personal host is the caller's own.
+type BrowserHostTokenRequestScope string
+
 // Bytes base64url without padding.
 type Bytes = string
 
@@ -10509,6 +10560,25 @@ type ListBrowserHostsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// CreateBrowserHostTokenParams defines parameters for CreateBrowserHostToken.
+type CreateBrowserHostTokenParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp    *StepUpHeader   `json:"Kelso-Step-Up,omitempty"`
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ApproveBrowserHostJSONBody defines body for ApproveBrowserHost for application/json ContentType.
+type ApproveBrowserHostJSONBody struct {
+	// Code The code the host shows.
+	Code string `json:"code"`
+}
+
+// ApproveBrowserHostParams defines parameters for ApproveBrowserHost.
+type ApproveBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11414,6 +11484,12 @@ type RenameBrokerJSONRequestBody = BrokerRename
 
 // NarrowBrokerSettingsJSONRequestBody defines body for NarrowBrokerSettings for application/json ContentType.
 type NarrowBrokerSettingsJSONRequestBody = BrokerSettings
+
+// CreateBrowserHostTokenJSONRequestBody defines body for CreateBrowserHostToken for application/json ContentType.
+type CreateBrowserHostTokenJSONRequestBody = BrowserHostTokenRequest
+
+// ApproveBrowserHostJSONRequestBody defines body for ApproveBrowserHost for application/json ContentType.
+type ApproveBrowserHostJSONRequestBody ApproveBrowserHostJSONBody
 
 // ProposeChangeSetJSONRequestBody defines body for ProposeChangeSet for application/json ContentType.
 type ProposeChangeSetJSONRequestBody = ChangeSetProposal
@@ -12356,9 +12432,15 @@ type ServerInterface interface {
 	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	// (GET /v1/admin/browser-hosts)
 	ListBrowserHosts(w http.ResponseWriter, r *http.Request, params ListBrowserHostsParams)
+	// CreateBrowserHostToken Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	// (POST /v1/admin/browser-hosts/join-tokens)
+	CreateBrowserHostToken(w http.ResponseWriter, r *http.Request, params CreateBrowserHostTokenParams)
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(w http.ResponseWriter, r *http.Request, host string)
+	// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	// (POST /v1/admin/browser-hosts/{host}/approve)
+	ApproveBrowserHost(w http.ResponseWriter, r *http.Request, host string, params ApproveBrowserHostParams)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams)
@@ -14272,6 +14354,66 @@ func (siw *ServerInterfaceWrapper) ListBrowserHosts(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CreateBrowserHostToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateBrowserHostToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateBrowserHostTokenParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBrowserHostToken(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetBrowserHost operation middleware
 func (siw *ServerInterfaceWrapper) GetBrowserHost(w http.ResponseWriter, r *http.Request) {
 
@@ -14289,6 +14431,56 @@ func (siw *ServerInterfaceWrapper) GetBrowserHost(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBrowserHost(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) ApproveBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveBrowserHost(w, r, host, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21964,8 +22156,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/rename", wrapper.RenameBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/move", wrapper.MoveBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/settings", wrapper.NarrowBrokerSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/join-tokens", wrapper.CreateBrowserHostToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts", wrapper.ListBrowserHosts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}", wrapper.GetBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/approve", wrapper.ApproveBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/pause", wrapper.PauseBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/resume", wrapper.ResumeBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/withdraw", wrapper.WithdrawBrowserHost)
@@ -23279,6 +23473,46 @@ func (response ListBrowserHostsdefaultApplicationProblemPlusJSONResponse) VisitL
 	return err
 }
 
+type CreateBrowserHostTokenRequestObject struct {
+	Params CreateBrowserHostTokenParams
+	Body   *CreateBrowserHostTokenJSONRequestBody
+}
+
+type CreateBrowserHostTokenResponseObject interface {
+	VisitCreateBrowserHostTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateBrowserHostToken201JSONResponse BrowserHostToken
+
+func (response CreateBrowserHostToken201JSONResponse) VisitCreateBrowserHostTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBrowserHostTokendefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateBrowserHostTokendefaultApplicationProblemPlusJSONResponse) VisitCreateBrowserHostTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetBrowserHostRequestObject struct {
 	Host string `json:"host"`
 }
@@ -23307,6 +23541,47 @@ type GetBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params ApproveBrowserHostParams
+	Body   *ApproveBrowserHostJSONRequestBody
+}
+
+type ApproveBrowserHostResponseObject interface {
+	VisitApproveBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type ApproveBrowserHost200JSONResponse BrowserHost
+
+func (response ApproveBrowserHost200JSONResponse) VisitApproveBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ApproveBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitApproveBrowserHostResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -32187,9 +32462,15 @@ type StrictServerInterface interface {
 	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
 	// (GET /v1/admin/browser-hosts)
 	ListBrowserHosts(ctx context.Context, request ListBrowserHostsRequestObject) (ListBrowserHostsResponseObject, error)
+	// CreateBrowserHostToken Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	// (POST /v1/admin/browser-hosts/join-tokens)
+	CreateBrowserHostToken(ctx context.Context, request CreateBrowserHostTokenRequestObject) (CreateBrowserHostTokenResponseObject, error)
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(ctx context.Context, request GetBrowserHostRequestObject) (GetBrowserHostResponseObject, error)
+	// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	// (POST /v1/admin/browser-hosts/{host}/approve)
+	ApproveBrowserHost(ctx context.Context, request ApproveBrowserHostRequestObject) (ApproveBrowserHostResponseObject, error)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(ctx context.Context, request PauseBrowserHostRequestObject) (PauseBrowserHostResponseObject, error)
@@ -33733,6 +34014,39 @@ func (sh *strictHandler) ListBrowserHosts(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// CreateBrowserHostToken operation middleware
+func (sh *strictHandler) CreateBrowserHostToken(w http.ResponseWriter, r *http.Request, params CreateBrowserHostTokenParams) {
+	var request CreateBrowserHostTokenRequestObject
+
+	request.Params = params
+
+	var body CreateBrowserHostTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateBrowserHostToken(ctx, request.(CreateBrowserHostTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateBrowserHostToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateBrowserHostTokenResponseObject); ok {
+		if err := validResponse.VisitCreateBrowserHostTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetBrowserHost operation middleware
 func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, host string) {
 	var request GetBrowserHostRequestObject
@@ -33752,6 +34066,40 @@ func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBrowserHostResponseObject); ok {
 		if err := validResponse.VisitGetBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveBrowserHost operation middleware
+func (sh *strictHandler) ApproveBrowserHost(w http.ResponseWriter, r *http.Request, host string, params ApproveBrowserHostParams) {
+	var request ApproveBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	var body ApproveBrowserHostJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ApproveBrowserHost(ctx, request.(ApproveBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveBrowserHostResponseObject); ok {
+		if err := validResponse.VisitApproveBrowserHostResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

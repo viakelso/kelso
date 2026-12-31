@@ -432,10 +432,38 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
 	ListBrowserHosts(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateBrowserHostTokenWithBody Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+	CreateBrowserHostTokenWithBody(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateBrowserHostToken Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+	CreateBrowserHostToken(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetBrowserHost One browser host, for whoever may manage it.
 	//
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveBrowserHostWithBody Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+	ApproveBrowserHostWithBody(ctx context.Context, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+	ApproveBrowserHost(ctx context.Context, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
@@ -4090,11 +4118,79 @@ func (c *Client) ListBrowserHosts(ctx context.Context, params *ListBrowserHostsP
 	return c.Client.Do(req)
 }
 
+// CreateBrowserHostTokenWithBody Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *Client) CreateBrowserHostTokenWithBody(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBrowserHostTokenRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBrowserHostToken Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *Client) CreateBrowserHostToken(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBrowserHostTokenRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetBrowserHost One browser host, for whoever may manage it.
 //
 // Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 func (c *Client) GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBrowserHostRequest(c.Server, host)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveBrowserHostWithBody Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *Client) ApproveBrowserHostWithBody(ctx context.Context, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveBrowserHostRequestWithBody(c.Server, host, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *Client) ApproveBrowserHost(ctx context.Context, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveBrowserHostRequest(c.Server, host, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11571,6 +11667,72 @@ func NewListBrowserHostsRequest(server string, params *ListBrowserHostsParams) (
 	return req, nil
 }
 
+// NewCreateBrowserHostTokenRequest calls the generic CreateBrowserHostToken builder with application/json body
+func NewCreateBrowserHostTokenRequest(server string, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateBrowserHostTokenRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateBrowserHostTokenRequestWithBody constructs an http.Request for the CreateBrowserHostToken method, with any body, and a specified content type
+func NewCreateBrowserHostTokenRequestWithBody(server string, params *CreateBrowserHostTokenParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/join-tokens"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetBrowserHostRequest constructs an http.Request for the GetBrowserHost method
 func NewGetBrowserHostRequest(server string, host string) (*http.Request, error) {
 	var err error
@@ -11600,6 +11762,68 @@ func NewGetBrowserHostRequest(server string, host string) (*http.Request, error)
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveBrowserHostRequest calls the generic ApproveBrowserHost builder with application/json body
+func NewApproveBrowserHostRequest(server string, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveBrowserHostRequestWithBody(server, host, params, "application/json", bodyReader)
+}
+
+// NewApproveBrowserHostRequestWithBody constructs an http.Request for the ApproveBrowserHost method, with any body, and a specified content type
+func NewApproveBrowserHostRequestWithBody(server string, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/approve"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -22037,12 +22261,40 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
 	ListBrowserHostsWithResponse(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error)
 
+	// CreateBrowserHostTokenWithBodyWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+	CreateBrowserHostTokenWithBodyWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error)
+
+	// CreateBrowserHostTokenWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+	CreateBrowserHostTokenWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error)
+
 	// GetBrowserHostWithResponse One browser host, for whoever may manage it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error)
+
+	// ApproveBrowserHostWithBodyWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+	ApproveBrowserHostWithBodyWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error)
+
+	// ApproveBrowserHostWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+	ApproveBrowserHostWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error)
 
 	// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
@@ -26618,6 +26870,54 @@ func (r ListBrowserHostsResponse) ContentType() string {
 	return ""
 }
 
+type CreateBrowserHostTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *BrowserHostToken
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateBrowserHostTokenResponse) GetJSON201() *BrowserHostToken {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateBrowserHostTokenResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateBrowserHostTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateBrowserHostTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateBrowserHostTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateBrowserHostTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetBrowserHostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -26660,6 +26960,54 @@ func (r GetBrowserHostResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHost
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveBrowserHostResponse) GetJSON200() *BrowserHost {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveBrowserHostResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37452,6 +37800,32 @@ func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, 
 	return ParseListBrowserHostsResponse(rsp)
 }
 
+// CreateBrowserHostTokenWithBodyWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *ClientWithResponses) CreateBrowserHostTokenWithBodyWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error) {
+	rsp, err := c.CreateBrowserHostTokenWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserHostTokenResponse(rsp)
+}
+
+// CreateBrowserHostTokenWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *ClientWithResponses) CreateBrowserHostTokenWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error) {
+	rsp, err := c.CreateBrowserHostToken(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserHostTokenResponse(rsp)
+}
+
 // GetBrowserHostWithResponse One browser host, for whoever may manage it.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -37463,6 +37837,32 @@ func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, ho
 		return nil, err
 	}
 	return ParseGetBrowserHostResponse(rsp)
+}
+
+// ApproveBrowserHostWithBodyWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *ClientWithResponses) ApproveBrowserHostWithBodyWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error) {
+	rsp, err := c.ApproveBrowserHostWithBody(ctx, host, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveBrowserHostResponse(rsp)
+}
+
+// ApproveBrowserHostWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *ClientWithResponses) ApproveBrowserHostWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error) {
+	rsp, err := c.ApproveBrowserHost(ctx, host, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveBrowserHostResponse(rsp)
 }
 
 // PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
@@ -43394,6 +43794,39 @@ func ParseListBrowserHostsResponse(rsp *http.Response) (*ListBrowserHostsRespons
 	return response, nil
 }
 
+// ParseCreateBrowserHostTokenResponse parses an HTTP response from a CreateBrowserHostTokenWithResponse call
+func ParseCreateBrowserHostTokenResponse(rsp *http.Response) (*CreateBrowserHostTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateBrowserHostTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BrowserHostToken
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetBrowserHostResponse parses an HTTP response from a GetBrowserHostWithResponse call
 func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -43403,6 +43836,39 @@ func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, e
 	}
 
 	response := &GetBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHost
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveBrowserHostResponse parses an HTTP response from a ApproveBrowserHostWithResponse call
+func ParseApproveBrowserHostResponse(rsp *http.Response) (*ApproveBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveBrowserHostResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

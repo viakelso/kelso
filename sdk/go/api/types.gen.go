@@ -641,6 +641,24 @@ func (e BrowserHostStatus) Valid() bool {
 	}
 }
 
+// Defines values for BrowserHostTokenRequestScope.
+const (
+	BrowserHostTokenRequestScopePersonal BrowserHostTokenRequestScope = "personal"
+	BrowserHostTokenRequestScopeShared   BrowserHostTokenRequestScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostTokenRequestScope enum.
+func (e BrowserHostTokenRequestScope) Valid() bool {
+	switch e {
+	case BrowserHostTokenRequestScopePersonal:
+		return true
+	case BrowserHostTokenRequestScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -5665,6 +5683,39 @@ type BrowserHostPage struct {
 // used yet.
 type BrowserHostStatus string
 
+// BrowserHostToken defines model for BrowserHostToken.
+type BrowserHostToken struct {
+	ExpiresAt Time `json:"expires_at"`
+
+	// GatewayIdentity SHA-256, base64url without padding (43 characters).
+	GatewayIdentity Hash   `json:"gateway_identity"`
+	GatewayUrl      string `json:"gateway_url"`
+	Id              string `json:"id"`
+	Local           bool   `json:"local"`
+
+	// Token As JoinToken.token. Shown once.
+	Token string `json:"token"`
+
+	// TrustBundleHash SHA-256, base64url without padding (43 characters).
+	TrustBundleHash Hash `json:"trust_bundle_hash"`
+}
+
+// BrowserHostTokenRequest defines model for BrowserHostTokenRequest.
+type BrowserHostTokenRequest struct {
+	// Key For a local token, the key id (brk_…) of the key that the host made on that machine.
+	Key *string `json:"key,omitempty"`
+
+	// Machine For a local token, the machine on which the caller starts the host with it.
+	Machine *string `json:"machine,omitempty"`
+	Name    string  `json:"name"`
+
+	// Scope A personal host is the caller's own.
+	Scope BrowserHostTokenRequestScope `json:"scope"`
+}
+
+// BrowserHostTokenRequestScope A personal host is the caller's own.
+type BrowserHostTokenRequestScope string
+
 // Bytes base64url without padding.
 type Bytes = string
 
@@ -10502,6 +10553,25 @@ type ListBrowserHostsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// CreateBrowserHostTokenParams defines parameters for CreateBrowserHostToken.
+type CreateBrowserHostTokenParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp    *StepUpHeader   `json:"Kelso-Step-Up,omitempty"`
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ApproveBrowserHostJSONBody defines body for ApproveBrowserHost for application/json ContentType.
+type ApproveBrowserHostJSONBody struct {
+	// Code The code the host shows.
+	Code string `json:"code"`
+}
+
+// ApproveBrowserHostParams defines parameters for ApproveBrowserHost.
+type ApproveBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11407,6 +11477,12 @@ type RenameBrokerJSONRequestBody = BrokerRename
 
 // NarrowBrokerSettingsJSONRequestBody defines body for NarrowBrokerSettings for application/json ContentType.
 type NarrowBrokerSettingsJSONRequestBody = BrokerSettings
+
+// CreateBrowserHostTokenJSONRequestBody defines body for CreateBrowserHostToken for application/json ContentType.
+type CreateBrowserHostTokenJSONRequestBody = BrowserHostTokenRequest
+
+// ApproveBrowserHostJSONRequestBody defines body for ApproveBrowserHost for application/json ContentType.
+type ApproveBrowserHostJSONRequestBody ApproveBrowserHostJSONBody
 
 // ProposeChangeSetJSONRequestBody defines body for ProposeChangeSet for application/json ContentType.
 type ProposeChangeSetJSONRequestBody = ChangeSetProposal

@@ -8,6 +8,7 @@ AddPasskey -
 AddPasskeyOptions -
 AdoptConnection admin:connections admin:personal_connections
 ApproveBroker admin:brokers
+ApproveBrowserHost admin:brokers admin:personal_connections
 BeginConnectionOAuth admin:connections admin:personal_connections
 BuildApprovalStatement approvals:decide
 BuildClientApprovalStatement approvals:decide
@@ -30,6 +31,7 @@ CreateAccessBundle -
 CreateAgent -
 CreateAgentLogin -
 CreateBrokerGroup admin:brokers
+CreateBrowserHostToken admin:brokers admin:personal_connections
 CreateConfirmation -
 CreateConnection admin:connections admin:personal_connections
 CreateIdentityProvider admin:users

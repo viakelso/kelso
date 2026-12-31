@@ -99,8 +99,8 @@ are kept apart in every text, each with one sentence about what stays:
 let in no more; a withdrawal also ends its certificate. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
 lease, and names the profiles that stay uncertain until the worker is back.
 
-**Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the list and one worker, pause and
-resume, and withdraw. A pause or a withdrawal changes the record first,
+**Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the join token, the list and one
+worker, the approval of the typed code, pause and resume, and withdraw. A pause or a withdrawal changes the record first,
 which also raises the number of the worker's connection, so that nothing the connection says counts any more on any
 gateway. A connection gets its number only from an active worker, in one statement, so one that was let in just before
 the change gets none. Then every gateway process on the database is told to cut the connections numbered below the new
