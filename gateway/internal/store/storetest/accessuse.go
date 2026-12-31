@@ -246,6 +246,24 @@ func AddWatch(t testing.TB, db *testkit.DB, wsp, owner, family, source string, p
 		wsp, ids.New(ids.PrefixWatch), source, owner, family, paused)
 }
 
+// AddPausedWatch makes a watch on src_a of WatchSources, paused for reason, whose owner is principal (a core.Principal as JSON), and
+// returns what it is paused for later.
+func AddPausedWatch(t testing.TB, db *testkit.DB, wsp, owner, principal, reason string) func() string {
+	t.Helper()
+	id := ids.New(ids.PrefixWatch)
+	exec(t, db, `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s,
+		owner_principal_id, chain, root_principal_id, client, principal, status, paused_reason)
+		VALUES ($1, $2, 'con_a', 'k', '{}', '{e}', 'sub_a', 'src_a', 60, $3, ARRAY[$3], $3, 'c', $4::text::jsonb, 'paused', $5)`,
+		wsp, id, owner, principal, reason)
+	return func() (now string) {
+		t.Helper()
+		if err := db.Admin.QueryRow(t.Context(), `SELECT coalesce(paused_reason, '') FROM watches WHERE id = $1`, id).Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+}
+
 // AgeFamily makes a token family as if it was made that long ago.
 func AgeFamily(t testing.TB, db *testkit.DB, family string, ago time.Duration) {
 	t.Helper()

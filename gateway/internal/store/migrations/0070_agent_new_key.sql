@@ -16,11 +16,21 @@ CREATE TABLE agent_key_codes (
 );
 SELECT kelso_workspace_table('agent_key_codes');
 
--- 'reset': the watch belongs to an access of the old key. Only the agent's person lets it go on.
+-- before_reset: the watch is from before its agent's new key, whatever became of the login that made it. Only the agent's person lets
+-- it go on, and it is paused for 'reset' until then.
 ALTER TABLE watches
   DROP CONSTRAINT watches_paused_reason_check,
   ADD CONSTRAINT watches_paused_reason_check CHECK (paused_reason IN ('user', 'policy', 'revoked', 'connection', 'membership',
-                                                                      'source_failing', 'consent', 'stopped', 'reset'));
+                                                                      'source_failing', 'consent', 'stopped', 'reset')),
+  ADD COLUMN before_reset boolean NOT NULL DEFAULT false;
+
+-- Whether a watch is from before a reset. One made by a request that was under way then has no mark, but the login of the old key.
+CREATE FUNCTION kelso_watch_before_reset(w watches) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT w.before_reset OR EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id
+                                   AND f.id = w.principal->>'family' AND f.revoked_reason = 'credentials_reset')
+$$;
+REVOKE ALL ON FUNCTION kelso_watch_before_reset(watches) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kelso_watch_before_reset(watches) TO kelso_app;
 
 -- +goose Down
 -- Forward-only: migrations are never rolled back in production.

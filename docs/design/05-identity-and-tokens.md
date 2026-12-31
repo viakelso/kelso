@@ -967,7 +967,8 @@ reset them: whoever redeems the code acts for that person, also on their persona
    it for good, also when the agent has a new key long since: a running call before its next order, a stream, a held approval, a
    file link. No check has to know of resets.
 4. **The page lists what the agent had set up,** its watches, with the time each was made. Whoever had the old key may have made
-   some of them. They pause with the reason `reset`. They go on when the person says so, and not before: nobody
+   some of them. The reset marks them all in its transaction (`watches.before_reset`), also those whose login had ended before,
+   and they pause with the reason `reset`. They go on when the person says so, and not before: nobody
    [takes them over](#the-live-check), and the agent can't resume or change them.
 
 - **Why the key in the agent's record isn't enough:** each token family has a key of its own, and that is the one a

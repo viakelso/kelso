@@ -1554,6 +1554,7 @@ type Watch struct {
 	PolicyVersion    []byte
 	MaxLatencyS      int32
 	ManagedEpoch     int64
+	BeforeReset      bool
 }
 
 type WatchBatch struct {

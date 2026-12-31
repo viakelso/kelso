@@ -1742,7 +1742,7 @@ type Querier interface {
 	WatchCountSource(ctx context.Context, workspaceID string, sourceID string) (int64, error)
 	WatchCountWorkspace(ctx context.Context, workspaceID string) (int64, error)
 	WatchDelete(ctx context.Context, workspaceID string, iD string) error
-	// Whether a watch belongs to an access that ended because its agent got a new key, whatever else it is paused for.
+	// Whether a watch is from before its agent's new key, whatever else it is paused for.
 	WatchFromBeforeAReset(ctx context.Context, workspaceID string, iD string) (bool, error)
 	WatchGet(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
 	WatchGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Watch, error)
@@ -1786,7 +1786,7 @@ type Querier interface {
 	// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
 	WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error)
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-	// it was evaluated under.
+	// it was evaluated under. Only who may let a watch from before a reset go on gets here, so it isn't one any more.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) error
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
@@ -1796,6 +1796,9 @@ type Querier interface {
 	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
 	// Active watches made or last resumed under an older number of stops than @epoch.
 	WatchesFromBeforeAStop(ctx context.Context, workspaceID string, epoch int64) ([]string, error)
+	// A reset marks all watches of the agent and of the helpers that it lent its access to, also those whose login had ended before. A
+	// paused one waits for the person from now on, whatever it was paused for; Enforce pauses the active ones.
+	WatchesOfAgentBeforeReset(ctx context.Context, now time.Time, workspaceID string, agent string) error
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// All active watches of a workspace that is being deleted.
@@ -1817,7 +1820,7 @@ type Querier interface {
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
 	// Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
 	// the active ones, and those paused for that or by the policy, which may say yes to the other. None
-	// whose access ended by a reset: whoever had the old key may have made it.
+	// from before a reset: whoever had the old key may have made it.
 	WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error)
 	WithheldDelete(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.

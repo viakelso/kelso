@@ -1,6 +1,7 @@
 package tokens_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -114,6 +115,49 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 		t.Error("the audit log misses the reset or the new key")
 	}
 	e.noLeaks()
+}
+
+// A reset holds every watch of the agent and of its helpers for the person, also one whose login somebody had ended before: with that
+// login the old key may have made it. A watch of the person's own stays as it is.
+func TestAResetHoldsTheWatchesOfAnEndedLogin(t *testing.T) {
+	e := setup(t)
+	storetest.WatchSources(t, e.db, string(e.wsp), string(e.owner))
+	a, k := e.agent(e.web(e.owner), "worker")
+	login := func() core.Principal {
+		t.Helper()
+		l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
+	}
+	watch := func(p core.Principal) func() string {
+		t.Helper()
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return storetest.AddPausedWatch(t, e.db, string(e.wsp), string(e.owner), string(raw), string(core.PauseRevoked))
+	}
+	first := login()
+	helper, _ := e.agent(first, "helper")
+	lent := first
+	lent.ID, lent.Chain.IDs = core.PrincipalID(helper.ID), append(slices.Clone(first.Chain.IDs), core.PrincipalID(helper.ID))
+	_, _, own := e.device(allScope)
+	made, byHelper, byPerson := watch(first), watch(lent), watch(own)
+	if err := e.svc.RevokeFamily(e.ctx, e.wsp, first.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	login()
+	e.reset(a.ID)
+	for what, c := range map[string]struct {
+		now  func() string
+		want core.WatchPauseReason
+	}{"the agent's": {made, core.PauseReset}, "its helper's": {byHelper, core.PauseReset}, "the person's": {byPerson, core.PauseRevoked}} {
+		if got := c.now(); got != string(c.want) {
+			t.Errorf("%s watch is paused for %q, not %q", what, got, c.want)
+		}
+	}
 }
 
 // Neither the reset nor the code is a use: an agent that nobody works with ends when it would have ended.

@@ -176,6 +176,20 @@ func TestAResetPausesWatchesForThePerson(t *testing.T) {
 		"before any round":             {},
 		"paused by the agent before":   {round: true, before: func(w *world, p core.Principal, id core.WatchID) { w.pauseWatch(p, id) }},
 		"another access reads as last": {round: true, before: func(w *world, _ core.Principal, _ core.WatchID) {}},
+		// The login that made it is over already, another one of the agent lives: what ended the first says nothing of a reset.
+		"its login ended by hand":           {round: true, before: func(w *world, p core.Principal, _ core.WatchID) { w.revoke(p) }},
+		"its login ended by hand, no round": {before: func(w *world, p core.Principal, _ core.WatchID) { w.revoke(p) }},
+		"its login ended by time": {round: true, before: func(w *world, p core.Principal, _ core.WatchID) {
+			now, reason := w.clock.Now(), string(problem.AuthorizationInactive)
+			w.q(func(q *store.Queries) error {
+				_, err := q.RevokeTokenFamilyTree(w.ctx, &now, &reason, string(w.wsp), string(p.Family))
+				return err
+			})
+		}},
+		"paused since its login ended": {round: true, before: func(w *world, p core.Principal, _ core.WatchID) {
+			w.revoke(p)
+			w.round()
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -190,11 +204,7 @@ func TestAResetPausesWatchesForThePerson(t *testing.T) {
 				c.before(w, first, wt.ID)
 				w.secondReads(second, second, sub)
 			}
-			now, reason := w.clock.Now(), "credentials_reset"
-			w.q(func(q *store.Queries) error {
-				_, err := q.RevokePrincipalFamilyTrees(w.ctx, &now, &reason, string(w.wsp), string(first.ID))
-				return err
-			})
+			w.reset(first)
 			w.family(&second, second.Scopes...) // the access that goes on, with the new key
 			if c.round {
 				w.round()
@@ -219,6 +229,18 @@ func TestAResetPausesWatchesForThePerson(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reset ends the accesses of p, as a new key for an agent does (tokens.ResetAgentKey).
+func (w *world) reset(p core.Principal) {
+	w.t.Helper()
+	now, reason := w.clock.Now(), "credentials_reset"
+	w.q(func(q *store.Queries) error {
+		if _, err := q.RevokePrincipalFamilyTrees(w.ctx, &now, &reason, string(w.wsp), string(p.ID)); err != nil {
+			return err
+		}
+		return q.WatchesOfAgentBeforeReset(w.ctx, now, string(w.wsp), string(p.ID))
+	})
 }
 
 func (w *world) pauseWatch(p core.Principal, id core.WatchID) {

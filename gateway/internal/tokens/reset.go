@@ -92,6 +92,9 @@ func (s *Service) ResetAgentKey(ctx context.Context, p core.Principal, agent cor
 		if len(goesOn) == 0 {
 			return errNoAccessToReset
 		}
+		if err := q.WatchesOfAgentBeforeReset(ctx, s.now(), string(p.Workspace), a.ID); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
 		code := NewUserCode()
 		ends, err := q.PutAgentKeyCode(ctx, string(p.Workspace), a.ID, HashSecret(NormalizeUserCode(code)), int32(agentKeyCodeTTL/time.Second))
 		if err != nil {
