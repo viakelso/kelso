@@ -321,6 +321,17 @@ func (g *Gateway) issue(csrDER []byte) ([]byte, string, error) {
 	return der, brk, err
 }
 
+// Expired is the same certificate, signed anew so that it has just expired: what a broker has that was off for longer than
+// its certificate lives. A short CertLife would do that too, but could end before the join is through.
+func (g *Gateway) Expired(der []byte) ([]byte, error) {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	c.NotAfter = time.Now().Add(-time.Second)
+	return x509.CreateCertificate(rand.Reader, c, g.ca, c.PublicKey, g.caKey)
+}
+
 type peerKey struct{}
 
 // peerCert puts the verified client certificate in the request context.

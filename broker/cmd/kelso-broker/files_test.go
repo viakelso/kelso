@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -478,6 +480,66 @@ func TestFilesBehindPreFilesGateway(t *testing.T) {
 	h.fails("gateway_upgrade_needed", "", "connection", "set", con, "--file-host", "https://objects.corp.test/")
 }
 
+// slowLog is a log that takes its time over one line.
+type slowLog struct {
+	slog.Handler
+	line        string
+	begun, goOn chan struct{}
+}
+
+func (l slowLog) Enabled(context.Context, slog.Level) bool { return true }
+func (l slowLog) WithAttrs([]slog.Attr) slog.Handler       { return l }
+func (l slowLog) WithGroup(string) slog.Handler            { return l }
+func (l slowLog) Handle(_ context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, l.line) {
+		close(l.begun)
+		<-l.goOn
+	}
+	return nil
+}
+
+// What a broker settles after the first Welcome is written before it has ended: its host may copy or move the folder next.
+func TestABrokerEndsAfterItsLastWrite(t *testing.T) {
+	h := joinedFilesHost(t, grant.FileProtocol)
+	cfg, err := loadConfig(h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AllowChangesCap = "the digest of other settings" // so that settling it has something to log, in the middle of its work
+	if err := cfg.save(h.dir); err != nil {
+		t.Fatal(err)
+	}
+	l := slowLog{line: "the settings changed since join", begun: make(chan struct{}), goOn: make(chan struct{})}
+	opts := h.opts
+	opts.log = slog.New(l)
+	ctx, stop := context.WithCancel(t.Context())
+	ended := make(chan int, 1)
+	go func() {
+		ended <- cli(ctx, []string{"--state-dir", h.dir, "run"}, &env{stdin: strings.NewReader(""), stdout: io.Discard, stderr: io.Discard, opts: opts})
+	}()
+	select {
+	case <-l.begun:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the join's choice isn't settled")
+	}
+	stop()
+	select {
+	case <-ended:
+		t.Error("the broker ended before its last write")
+		close(l.goOn)
+		time.Sleep(100 * time.Millisecond) // or it comes while the folder goes
+		return
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(l.goOn)
+	if code := <-ended; code != 0 {
+		t.Errorf("run exited %d", code)
+	}
+	if cfg, err := loadConfig(h.dir); err != nil || cfg.FilesCapPending || cfg.AllowChangesCap != "" {
+		t.Errorf("the config is from before the last write: %+v %v", cfg, err)
+	}
+}
+
 // While the broker is stopped, its host can still take from a connection with file limits, and not give to it.
 func TestNarrowingOnAStoppedBroker(t *testing.T) {
 	h := joinedFilesHost(t, grant.FileProtocol)
@@ -495,13 +557,6 @@ func TestNarrowingOnAStoppedBroker(t *testing.T) {
 	if con == "" {
 		t.FailNow()
 	}
-	waitFor(t, "the control socket to close", func() bool { // run returns first
-		c, err := dialControl(t.Context(), h.dir)
-		if err == nil {
-			_ = c.Close()
-		}
-		return errors.Is(err, errNoDaemon)
-	})
 	h.fails("gateway_upgrade_needed", ceiling("allow"), "ceiling", "apply", "--connection", con)
 	h.ok(ceiling("deny"), "ceiling", "apply", "--connection", con)
 	h.ok("", "connection", "set", con, "--status", "disabled")
