@@ -121,6 +121,7 @@ const en = {
       "connection.kept_disabled": "Connection stays disabled after a change on its broker's host",
       "broker.approved": "Broker approved",
       "broker.revoked": "Broker revoked",
+      "broker.store_restored": "Broker came back with an older store",
       "broker.settings_narrowed": "Broker settings narrowed",
     } as Record<string, string>,
   },

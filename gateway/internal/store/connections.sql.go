@@ -24,7 +24,7 @@ func (q *Queries) ConnectionAbandon(ctx context.Context, now time.Time, workspac
 }
 
 const connectionAccountHolders = `-- name: ConnectionAccountHolders :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND connector = $3
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND connector = $3
   AND account_id IS NOT NULL ORDER BY label, id LIMIT 100
 `
 
@@ -92,6 +92,9 @@ func (q *Queries) ConnectionAccountHolders(ctx context.Context, workspaceID stri
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -167,7 +170,7 @@ UPDATE connections SET status = 'removed', updated_at = $1,
   stops = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END,
   end_stop = CASE WHEN end_stop = stops AND stops_confirmed < stops THEN stops ELSE stops + 1 END
 WHERE workspace_id = $2 AND id = $3 AND status <> 'removed'
-RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision
+RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision
 `
 
 // Removes a connection: its last stop, and what kelso keeps with it is to be ended (end_stop); no row when it is removed
@@ -236,6 +239,9 @@ func (q *Queries) ConnectionEnd(ctx context.Context, now time.Time, workspaceID 
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -248,7 +254,7 @@ func (q *Queries) ConnectionEnd(ctx context.Context, now time.Time, workspaceID 
 }
 
 const connectionGet = `-- name: ConnectionGet :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND (id = $2 OR label = $2)
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND (id = $2 OR label = $2)
 `
 
 // A connection by id or label.
@@ -314,6 +320,9 @@ func (q *Queries) ConnectionGet(ctx context.Context, workspaceID string, ref str
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -326,7 +335,7 @@ func (q *Queries) ConnectionGet(ctx context.Context, workspaceID string, ref str
 }
 
 const connectionGetForUpdate = `-- name: ConnectionGetForUpdate :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error) {
@@ -391,6 +400,9 @@ func (q *Queries) ConnectionGetForUpdate(ctx context.Context, workspaceID string
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -425,7 +437,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         $9, $10, $11, $12, $13, $14, $15, $16,
         $17, $18, $19, $20,
         $21, $22, $22)
-RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision
+RETURNING workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision
 `
 
 type ConnectionInsertParams struct {
@@ -532,6 +544,9 @@ func (q *Queries) ConnectionInsert(ctx context.Context, arg ConnectionInsertPara
 		&i.SteadyAccountID,
 		&i.AbsentRun,
 		&i.AbsentRevision,
+		&i.ConfirmedStop,
+		&i.ConfirmedRun,
+		&i.ConfirmedRevision,
 	)
 	return i, err
 }
@@ -564,7 +579,7 @@ func (q *Queries) ConnectionKeeps(ctx context.Context, workspaceID string, iD st
 }
 
 const connectionLabelRetired = `-- name: ConnectionLabelRetired :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND $2::text = ANY(former_labels) LIMIT 1
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND $2::text = ANY(former_labels) LIMIT 1
 `
 
 // The connection that held a label before a rename (zero or one row).
@@ -630,6 +645,9 @@ func (q *Queries) ConnectionLabelRetired(ctx context.Context, workspaceID string
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -643,7 +661,7 @@ func (q *Queries) ConnectionLabelRetired(ctx context.Context, workspaceID string
 
 const connectionList = `-- name: ConnectionList :many
 
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND status <> 'removed' ORDER BY label, id LIMIT 5000
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND status <> 'removed' ORDER BY label, id LIMIT 5000
 `
 
 // Connections (gateway/internal/{catalog,routing,admin}; docs/design/06-broker-protocol-and-grants.md Broker-local
@@ -712,6 +730,9 @@ func (q *Queries) ConnectionList(ctx context.Context, workspaceID string) ([]Con
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -724,7 +745,7 @@ func (q *Queries) ConnectionList(ctx context.Context, workspaceID string) ([]Con
 }
 
 const connectionListWithRemoved = `-- name: ConnectionListWithRemoved :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 ORDER BY label, id LIMIT 5000
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 ORDER BY label, id LIMIT 5000
 `
 
 // Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
@@ -790,6 +811,9 @@ func (q *Queries) ConnectionListWithRemoved(ctx context.Context, workspaceID str
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -1265,9 +1289,13 @@ func (q *Queries) ConnectionSetScopes(ctx context.Context, arg ConnectionSetScop
 }
 
 const connectionSetStatus = `-- name: ConnectionSetStatus :exec
-UPDATE connections SET status = $1, updated_at = $2 WHERE workspace_id = $3 AND id = $4
+UPDATE connections SET status = $1::text, updated_at = $2,
+                       confirmed_run = CASE WHEN $1::text = 'active' THEN 0 ELSE confirmed_run END
+WHERE workspace_id = $3 AND id = $4
 `
 
+// One that becomes active forgets where its last stop was confirmed: that stop is over, and a store from before it owes
+// nothing (ConnectionsStopLost), also when the host disables the connection later.
 func (q *Queries) ConnectionSetStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, connectionSetStatus,
 		status,
@@ -1324,18 +1352,32 @@ func (q *Queries) ConnectionStop(ctx context.Context, now time.Time, workspaceID
 }
 
 const connectionStopConfirmed = `-- name: ConnectionStopConfirmed :execrows
-UPDATE connections SET stops_confirmed = least($1::bigint, stops)
-WHERE workspace_id = $2 AND id = $3 AND broker_id = $4::text AND stops_confirmed < least($1::bigint, stops)
+UPDATE connections SET stops_confirmed = least($1::bigint, stops), confirmed_stop = least($1::bigint, stops),
+                       confirmed_run = $2::bigint, confirmed_revision = $3::bigint
+WHERE workspace_id = $4 AND id = $5 AND broker_id = $6::text AND stops_confirmed < least($1::bigint, stops)
+  AND ($2::bigint = 0 OR $2::bigint >= record_run)
 `
 
+type ConnectionStopConfirmedParams struct {
+	Stop        int64
+	Run         int64
+	Revision    int64
+	WorkspaceID string
+	ID          string
+	BrokerID    string
+}
+
 // The broker made the gateway's disabling stop, read before it was proposed: from here on an enabling on its host counts,
-// unless the gateway has disabled the connection again since. No row when that was confirmed before.
-func (q *Queries) ConnectionStopConfirmed(ctx context.Context, stop int64, workspaceID string, iD string, brokerID string) (int64, error) {
+// unless the gateway has disabled the connection again since. No row when that was confirmed before, or by a run of the
+// broker before the one the gateway knows: the store may have been restored since. run and revision are the outcome's place.
+func (q *Queries) ConnectionStopConfirmed(ctx context.Context, arg ConnectionStopConfirmedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, connectionStopConfirmed,
-		stop,
-		workspaceID,
-		iD,
-		brokerID,
+		arg.Stop,
+		arg.Run,
+		arg.Revision,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.BrokerID,
 	)
 	if err != nil {
 		return 0, err
@@ -1365,7 +1407,7 @@ func (q *Queries) ConnectionsEnding(ctx context.Context, workspaceID string, ids
 }
 
 const connectionsOfBroker = `-- name: ConnectionsOfBroker :many
-SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed' ORDER BY id
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND status <> 'removed' ORDER BY id
 `
 
 func (q *Queries) ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error) {
@@ -1430,6 +1472,9 @@ func (q *Queries) ConnectionsOfBroker(ctx context.Context, workspaceID string, b
 			&i.SteadyAccountID,
 			&i.AbsentRun,
 			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -1489,6 +1534,71 @@ func (q *Queries) ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const connectionsStopAgain = `-- name: ConnectionsStopAgain :execrows
+UPDATE connections SET stops = stops + 1, updated_at = $1
+WHERE workspace_id = $2 AND broker_id = $3::text AND status IN ('disabled', 'removed')
+  AND stops_confirmed = stops AND confirmed_stop = stops AND confirmed_run > 0 AND confirmed_run < $4::bigint
+  AND confirmed_revision > $5::bigint
+`
+
+type ConnectionsStopAgainParams struct {
+	Now         time.Time
+	WorkspaceID string
+	BrokerID    string
+	Run         int64
+	Started     int64
+}
+
+// Stops those of ConnectionsStopLost again, which the caller has locked. By a new number: a late confirmation of the old
+// stop doesn't count, and nothing kept holds it back (KeptHoldsStop), since that was ended before the old one was confirmed.
+func (q *Queries) ConnectionsStopAgain(ctx context.Context, arg ConnectionsStopAgainParams) (int64, error) {
+	result, err := q.db.Exec(ctx, connectionsStopAgain,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.BrokerID,
+		arg.Run,
+		arg.Started,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const connectionsStopLost = `-- name: ConnectionsStopLost :many
+SELECT id FROM connections
+WHERE workspace_id = $1 AND broker_id = $2::text AND status IN ('disabled', 'removed')
+  AND stops_confirmed = stops AND confirmed_stop = stops AND confirmed_run > 0 AND confirmed_run < $3::bigint
+  AND confirmed_revision > $4::bigint
+`
+
+// The connections whose last stop a broker confirmed in an earlier run than @run, at a later place than the one its store
+// started that run from: the store was restored from before the stop. One that is active here was enabled since.
+func (q *Queries) ConnectionsStopLost(ctx context.Context, workspaceID string, brokerID string, run int64, started int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectionsStopLost,
+		workspaceID,
+		brokerID,
+		run,
+		started,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

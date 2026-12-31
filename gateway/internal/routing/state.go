@@ -213,8 +213,26 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		if _, err := q.UserHoldAll(ctx, string(wsp), owners); err != nil {
 			return err
 		}
-		if _, err := q.ConnectionLockAll(ctx, string(wsp), cons); err != nil {
+		// Decided by the whole report, before any of it is stored: each of its changes is judged by the stops owed then.
+		started := startedFrom(r)
+		lost, err := q.ConnectionsStopLost(ctx, string(wsp), string(brk), run, started)
+		if err != nil {
 			return err
+		}
+		if _, err := q.ConnectionLockAll(ctx, string(wsp), append(cons, lost...)); err != nil {
+			return err
+		}
+		if len(lost) > 0 {
+			n, err := q.ConnectionsStopAgain(ctx, store.ConnectionsStopAgainParams{Now: now, WorkspaceID: string(wsp), BrokerID: string(brk), Run: run, Started: started})
+			if err != nil {
+				return err
+			}
+			if n > 0 && s.audit != nil {
+				if err := s.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditAdmin, Event: EventStoreRestored, Time: now,
+					Fields: map[string]any{"broker": string(brk), "connections": n, "actor": "gateway"}}); err != nil {
+					return err
+				}
+			}
 		}
 		var errs []error
 		at := core.PlaceOf(run, r.GetRecordRevision())
@@ -294,6 +312,19 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 		return core.RecordFollowUp{}, err
 	}
 	return todo, nil
+}
+
+// startedFrom returns a place the broker's store had reached before anything r tells of: that of r, or the one before its
+// first change. A change names the write that made it, and none of another run: the broker keeps them in memory. In a run
+// after a plain restart it is never before a place the broker named earlier; in a restored store it can be.
+func startedFrom(r *brokerv1.StateReport) int64 {
+	at := r.GetRecordRevision()
+	for _, c := range r.GetChanges() {
+		if n := c.GetRecordRevision(); n > 0 && c.GetStatus() != brokerlocal.OutcomeRefused { // a refusal names no write
+			at = min(at, n-1)
+		}
+	}
+	return at
 }
 
 // rowsOf returns the ids of the connections r can change, and of the users a connection it adds can belong to.
@@ -383,6 +414,8 @@ const (
 	EventDisabledAtBroker = "connection.disabled_at_broker"
 	// EventDeletedAtBroker is a broker's word that it has no such connection: it was deleted on its host.
 	EventDeletedAtBroker = "connection.deleted_at_broker"
+	// EventStoreRestored is a broker whose store is from before disablings it had confirmed, so that they are made again.
+	EventStoreRestored = "broker.store_restored"
 	// EventEnabledAtBroker is an enabling on the broker's host, which enabled the connection here.
 	EventEnabledAtBroker = "connection.enabled_at_broker"
 	// EventKeptDisabled is a change on the broker's host that has the connection active there and enabled nothing here,
@@ -522,7 +555,8 @@ func (s *State) BrokerDisabled(ctx context.Context, wsp core.WorkspaceID, brk co
 				return err
 			}
 		}
-		if _, err := q.ConnectionStopConfirmed(ctx, d.Stop, string(wsp), con, string(brk)); err != nil || !d.Entry || s.audit == nil {
+		if _, err := q.ConnectionStopConfirmed(ctx, store.ConnectionStopConfirmedParams{Stop: d.Stop, Run: d.Place.Run, Revision: d.Place.Revision,
+			WorkspaceID: string(wsp), ID: con, BrokerID: string(brk)}); err != nil || !d.Entry || s.audit == nil {
 			return err
 		}
 		rows, err := q.ConnectionGet(ctx, string(wsp), con)

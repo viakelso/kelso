@@ -84,6 +84,10 @@ describe("ceiling changes", () => {
     const [e] = notableEvents([entry(4, "admin", { event: "connection.ceiling_changed", connection: "con_x", broker: "brk_1", status: "active" })]);
     expect(e).toMatchObject({ seq: 4, title: "Connection ceiling changed", event: "connection.ceiling_changed", subject: "con_x" });
   });
+  it("lists a broker that came back with an older store", () => {
+    const [e] = notableEvents([entry(4, "admin", { event: "broker.store_restored", broker: "brk_1", connections: 2 })]);
+    expect(e).toMatchObject({ title: "Broker came back with an older store", event: "broker.store_restored" });
+  });
   // What the gateway learns or settles late at a broker is a recent change as well.
   it("lists the changes that come after a lost outcome", () => {
     const es = notableEvents([

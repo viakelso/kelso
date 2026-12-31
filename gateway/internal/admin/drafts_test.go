@@ -203,8 +203,8 @@ func TestTellBrokerOfAnotherWorkspace(t *testing.T) {
 	if !elsewhere.TellBroker(w.ctx, w.wsp, core.ConnectionID(c.Id)) || w.broker.records[c.Id].Status != brokerlocal.StatusDisabled {
 		t.Fatalf("at the broker: %s", w.broker.records[c.Id].Status)
 	}
-	if got := w.connection(c.Id); got.StopsConfirmed != got.Stops {
-		t.Fatalf("confirmed %d of %d", got.StopsConfirmed, got.Stops)
+	if got := w.connection(c.Id); got.StopsConfirmed != got.Stops || got.ConfirmedStop != got.Stops || got.ConfirmedRun != got.RecordRun || got.ConfirmedRevision != got.RecordRevision {
+		t.Fatalf("confirmed %d of %d, at run %d, revision %d", got.StopsConfirmed, got.Stops, got.ConfirmedRun, got.ConfirmedRevision)
 	}
 	if es := w.events(); es[len(es)-1] != "connection.disabled_at_broker" {
 		t.Fatalf("audited %v", es)
@@ -365,8 +365,8 @@ func TestDisablingARemovedConnection(t *testing.T) {
 }
 
 // The broker's host deleted the connection before it is disabled or removed: once the broker says that it has none,
-// the answer says so and names no command that would fail, and nothing is owed. From a broker that only refuses, the stop
-// stays owed.
+// the answer says so and names no command that would fail, and nothing is owed: the broker isn't asked again, and the removed
+// one can't be disabled any more. From a broker that only refuses, the stop stays owed.
 func TestEndingAConnectionDeletedOnTheHost(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		w := newWorld(t)
@@ -388,6 +388,18 @@ func TestEndingAConnectionDeletedOnTheHost(t *testing.T) {
 			if c := w.connection(v.Id); routing.StopOwed(c) != old || c.StopsConfirmed == c.Stops || w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(v.Id)) == old {
 				t.Errorf("old broker %v: deleted %v, %d of %d stops confirmed", old, c.DeletedAtBroker(), c.StopsConfirmed, c.Stops)
 			}
+		}
+		asked := 0
+		w.broker.answered = func() { asked++ }
+		for _, id := range []string{one.Id, two.Id} {
+			w.admin.TellBroker(w.ctx, w.wsp, core.ConnectionID(id))
+		}
+		if want := map[bool]int{true: 2}[old]; asked != want {
+			t.Errorf("old broker %v: asked %d times more", old, asked)
+		}
+		_, err = w.admin.DisableConnection(w.as(), gen.DisableConnectionRequestObject{Connection: one.Id})
+		if (kelso.CodeOf(err) == problem.NotFound) == old || (err == nil) != old {
+			t.Errorf("old broker %v: disabling the removed one: %v", old, err)
 		}
 		n := map[string]int{}
 		for _, e := range w.audit.Entries()[before:] {

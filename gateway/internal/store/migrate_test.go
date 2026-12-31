@@ -653,3 +653,81 @@ func TestDeletedAtBrokerInGoAndSQL(t *testing.T) {
 		}
 	}
 }
+
+// 0026 gives a stop confirmed before the place of the record known last, and only that. A gateway from before it confirms a
+// stop without a place, beside one that knows them: the place of an earlier stop doesn't stand for it, so a store that
+// starts before that place loses nothing.
+func TestMigrateGivesConfirmedStopsAPlace(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(ctx, owner, migrationsBefore(t, "0026")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`SET LOCAL session_replication_role = replica`) // without the rows it refers to
+	want := map[string][3]int64{}
+	for _, c := range []struct {
+		id, status            string
+		stops, confirmed, run int64
+		want                  [3]int64
+	}{
+		{"con_confirmed", "disabled", 2, 2, 3, [3]int64{2, 3, 7}},
+		{"con_removed", "removed", 1, 1, 3, [3]int64{1, 3, 7}},
+		{"con_waiting", "disabled", 2, 1, 3, [3]int64{}},
+		{"con_no_place", "disabled", 1, 1, 0, [3]int64{}},
+		{"con_enabled", "active", 1, 1, 3, [3]int64{}},
+		{"con_never", "disabled", 0, 0, 3, [3]int64{}},
+	} {
+		want[c.id] = c.want
+		exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin,
+			stops, stops_confirmed, record_run, record_revision) VALUES ('wsp_a', $1, $1, 'github', 1, 'bgr_a', 'brk_a', $2, 'tunnel', $3, $4, $5, 7)`,
+			c.id, c.status, c.stops, c.confirmed, c.run)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	for id, w := range want {
+		var got [3]int64
+		var forced bool
+		if err := db.Admin.QueryRow(ctx, `SELECT confirmed_stop, confirmed_run, confirmed_revision,
+			(SELECT relforcerowsecurity FROM pg_class WHERE oid = 'connections'::regclass)
+			FROM connections WHERE id = $1`, id).Scan(&got[0], &got[1], &got[2], &forced); err != nil || got != w || !forced {
+			t.Errorf("%s: %v, want %v (row-level security forced %v, %v)", id, got, w, forced, err)
+		}
+	}
+	lost := func() []string {
+		t.Helper()
+		ids, err := store.New(db.Admin).ConnectionsStopLost(ctx, "wsp_a", "brk_a", 4, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if got := lost(); !slices.Equal(got, []string{"con_confirmed", "con_removed"}) {
+		t.Errorf("lost %v", got)
+	}
+	// ConnectionStop and ConnectionStopConfirmed as they were before 0026.
+	for _, q := range []string{`UPDATE connections SET stops = stops + 1 WHERE id = 'con_confirmed'`,
+		`UPDATE connections SET stops_confirmed = least(3, stops) WHERE id = 'con_confirmed' AND stops_confirmed < least(3, stops)`} {
+		if _, err := db.Admin.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := lost(); !slices.Equal(got, []string{"con_removed"}) {
+		t.Errorf("lost once an older gateway confirmed a stop: %v", got)
+	}
+}

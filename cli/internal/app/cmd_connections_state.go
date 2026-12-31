@@ -89,7 +89,8 @@ func runConnectionDisable(ctx context.Context, inv *invocation) error {
 		inv.note("Disabled. Re-enabling is local; on the broker host run: %s", *c)
 	}
 	if untold(r.JSON200) {
-		inv.note("warning: the broker hasn't disabled it yet: kelso goes on telling it, as soon as it is connected.")
+		inv.note("warning: the broker hasn't disabled it yet: kelso goes on telling it, as soon as it is connected. " +
+			"A revoked broker is never told: delete the connection on its host.")
 	}
 	if d := r.JSON200.Drafts; d != nil && d.Waiting > 0 && (r.JSON200.Status == api.ConnectionStatusRemoved || deletedAtBroker(r.JSON200)) {
 		inv.note("%s kelso made with it %s at the service, which kelso can't delete any more%s. Delete them there.",
@@ -194,8 +195,9 @@ func runConnectionRemove(ctx context.Context, inv *invocation) error {
 	}
 	if untold(r.JSON200) {
 		inv.note("Removed: nothing can use it through kelso any more. warning: its broker hasn't disabled it yet; kelso tells it "+
-			"once the drafts it made with the connection are deleted and the broker is connected. If you suspect the "+
-			"credential, don't wait for that: kelso connections disable %s", id)
+			"once the drafts it made with the connection are deleted and the broker is connected. A revoked broker "+
+			"is never told: delete the connection on its host. If you suspect the credential, "+
+			"don't wait for that: kelso connections disable %s", id)
 	}
 	if deletedAtBroker(r.JSON200) {
 		inv.note("Removed. Its broker has no such connection any more: it was deleted on the broker's host, with its secret.")

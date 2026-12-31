@@ -109,8 +109,12 @@ type LockOptions struct {
 // SetLock locks connection con at a ceiling-shaped maximum as the local operator: the record's current ceiling,
 // lowered as opts says. A record above the new maximum is narrowed to it in the same change. It returns the lock.
 func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var lock brokerlocal.Lock
-	changed, err := s.changeManagement(func(tx *store.Tx, m *brokerlocal.Management) error {
+	var narrowed *brokerlocal.ConnectionRecord
+	var revision int64
+	changed, err := s.manage(func(tx *store.Tx, m *brokerlocal.Management) error {
 		rec, ok, err := tx.Record(con)
 		if err != nil {
 			return err
@@ -157,11 +161,16 @@ func (s *State) SetLock(con string, opts LockOptions) (brokerlocal.Lock, bool, e
 			if err := tx.PutRecord(next); err != nil {
 				return refuse(brokerlocal.CodeInvalidObject, "record")
 			}
+			narrowed, revision = &next, tx.RecordRevision()
 			return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindConnection,
 				ID: con, PrevDigest: recordDigest(rec), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeAppliedLocally})
 		}
 		return nil
 	})
+	if err == nil && narrowed != nil {
+		// Every write of a record has an outcome: the gateway tells by the first one where the store started (06).
+		s.queueLocal(KindNarrow, *narrowed, revision, "", "")
+	}
 	return lock, changed, err
 }
 
@@ -196,6 +205,11 @@ func (s *State) ClearLock(con string) (bool, error) {
 func (s *State) changeManagement(fn func(tx *store.Tx, m *brokerlocal.Management) error) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.manage(fn)
+}
+
+// manage is changeManagement for a caller that holds s.mu.
+func (s *State) manage(fn func(tx *store.Tx, m *brokerlocal.Management) error) (bool, error) {
 	changed := false
 	err := s.update(func(tx *store.Tx) error {
 		prev, err := managementIn(tx)

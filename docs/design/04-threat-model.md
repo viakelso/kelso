@@ -432,7 +432,8 @@ disables the connection instead, before removing it or after: a disabling is nev
 once, and the drafts are named instead of deleted. A broker that is away when a connection is disabled or removed is told
 when it is back, and again until it has confirmed. A broker that has no such connection says so
 (`connection_unknown`, [06](06-broker-protocol-and-grants.md#change-proposals)), and is told again only if it reports the
-connection later. A broker that lies about that gains nothing: it could as well claim to have disabled the connection.
+connection later. A broker that lies about that gains nothing: it could as well claim to have disabled the connection. If
+a broker's store comes back from a backup older than a disabling, the broker is told that one again.
 
 ### Hosting operator
 

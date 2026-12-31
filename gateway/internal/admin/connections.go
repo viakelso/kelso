@@ -1494,7 +1494,8 @@ func (a *Admin) disableAtBroker(ctx context.Context, c store.Connection, stop in
 		if _, err := routing.Applied(ctx, q, wsp, core.BrokerID(*c.BrokerID), c.ID, rec, obj, out.Place(), a.now()); err != nil {
 			return err
 		}
-		n, err := q.ConnectionStopConfirmed(ctx, stop, c.WorkspaceID, c.ID, *c.BrokerID)
+		n, err := q.ConnectionStopConfirmed(ctx, store.ConnectionStopConfirmedParams{Stop: stop, Run: out.Place().Run, Revision: out.Place().Revision,
+			WorkspaceID: c.WorkspaceID, ID: c.ID, BrokerID: *c.BrokerID})
 		first = n == 1
 		return err
 	}); err != nil {
