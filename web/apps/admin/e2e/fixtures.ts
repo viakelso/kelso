@@ -205,15 +205,8 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
   await answered;
 }
 
-/**
- * axe runs the WCAG 2.1 AA rules on the page as it is now and fails on any violation. Transitions that run (a navigation
- * link fading to its colour) end first: a colour halfway is nobody's to read, and its contrast depends on the moment.
- */
+/** axe runs the WCAG 2.1 AA rules on the page as it is now and fails on any violation. */
 export async function axe(page: Page, what: string): Promise<void> {
-  await page.evaluate(async () => {
-    const ending = document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime));
-    await Promise.allSettled(ending.map((a) => a.finished));
-  });
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(
     r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`),

@@ -59,8 +59,9 @@ export function Shell({ children }: { children: ReactNode }) {
       <a lang={lang} href="#main" className="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded-md focus:bg-background focus:p-2">
         {t.skip}
       </a>
-      {/* Sticky from the tablet width up: on a phone the wrapped navigation would cover a third of the screen. */}
-      <header lang={lang} className="z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:sticky sm:top-0">
+      {/* Sticky from the tablet width up: on a phone the wrapped navigation would cover a third of the screen.
+          Nearly opaque: a dark button scrolled under a clearer header takes the links below 4.5:1. */}
+      <header lang={lang} className="z-40 border-b bg-background/95 backdrop-blur sm:sticky sm:top-0">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:px-6">
           {me ? (
             // The wordmark is the way home (the owner's overview), as on most sites; the navigation keeps to the areas.
