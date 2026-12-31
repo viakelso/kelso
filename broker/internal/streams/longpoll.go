@@ -404,7 +404,7 @@ func (r *runner) deliverUpdates(ctx context.Context, st stream, conn brokerlocal
 				pages = [][]byte{page}
 			}
 		}
-		if len(pages) == 0 && !r.hasGap(s.rec.ID) {
+		if len(pages) == 0 && !r.hasGap(s.rec.ID) && !r.h.owesNow(s.rec.ID) {
 			// The answer had nothing for this source: its receipt is counted in its poll summary.
 			if _, seq, err := r.receipt(ctx, s, acct, status, nil, "ok", "", t0); err == nil {
 				r.h.c.Summaries.Count(s.rec.ID, seq)

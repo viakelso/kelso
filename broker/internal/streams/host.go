@@ -381,6 +381,10 @@ func (h *Host) hasDropped(id string) bool {
 	return ok && l.reported == nil
 }
 
+// owesNow reports whether a source is told of its gap without waiting for its next event, which may never come. One that is
+// still refused isn't.
+func (h *Host) owesNow(id string) bool { return h.hasDropped(id) && h.reasonsStuck()[id] == "" }
+
 // reportedDropped notes the batch that reports what was dropped.
 func (h *Host) reportedDropped(id string, t watch.Ticket) {
 	h.mu.Lock()

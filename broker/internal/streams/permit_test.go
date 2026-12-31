@@ -219,6 +219,47 @@ func TestDroppedEventIsAGapAfterARestart(t *testing.T) {
 	}
 }
 
+// The gap doesn't wait for an event of its source: one for somebody else, or none at all, brings it too.
+func TestOwedGapNeedsNoEvent(t *testing.T) {
+	for name, text := range map[string]string{"an empty answer": "", "an event for another source": "for the other"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			con := h.telegramConnection(fakes.TelegramBotToken)
+			var src, other string
+			h.together(func() {
+				src = h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramSupergroup)})
+				other = h.source(con, tgKind, map[string]any{"chat_id": int64(fakes.TelegramGroup)})
+			})
+			s := h.env.Telegram.Script
+			h.waitFor("the fixtures' update", 10*time.Second, func() bool { return len(h.batchesOf(src)) > 0 })
+			h.waitFor("the next held request", 10*time.Second, h.env.Telegram.Holding)
+			h.withdraw(con, store.Workspace)
+			tgSay(s, fakes.TelegramSupergroup, "for nobody")
+			h.waitFor("the end of the stream", 10*time.Second, h.host.Ended)
+			h.stop()
+			h.start()
+			n := len(h.batchesOf(src))
+			if _, err := h.state.LocalSetCredential(context.Background(), state.Commit{Connection: con, Slot: "default", Kind: store.KindToken,
+				Secret: []byte(fakes.TelegramBotToken)}); err != nil {
+				t.Fatal(err)
+			}
+			h.advanceUntil(s, 5*time.Second, "the next held request", h.env.Telegram.Holding)
+			if text != "" {
+				tgSay(s, fakes.TelegramGroup, text)
+				h.waitFor("the other's event", 10*time.Second, func() bool { return h.pagesHave(other, text) })
+			} else {
+				h.advance(s, 2*time.Minute, 5*time.Second)
+			}
+			h.waitFor("the gap", 10*time.Second, func() bool { return len(h.batchesOf(src)) > n })
+			h.advance(s, 2*time.Minute, 5*time.Second) // more empty answers
+			got := h.batchesOf(src)[n:]
+			if len(got) != 1 || !got[0].GetGap() || len(got[0].GetPages()) != 0 {
+				t.Errorf("%d batches, want one that only reports the gap: %v", len(got), got)
+			}
+		})
+	}
+}
+
 // The app-level token opens the socket, but what it announces is the connection's: without that consent no socket is opened,
 // and the polls of the same source send nothing either.
 func TestNoSocketWithoutConsent(t *testing.T) {
