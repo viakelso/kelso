@@ -520,6 +520,11 @@ An account reference is any of: a local alias (`work`), the server-side connecti
 connection id (`con_7h2k…`), optionally prefixed by the service (`github@work`). Local aliases are stored against the
 connection **id**, so a server-side rename ([22](22-user-interfaces.md#screens), step-up) doesn't move them.
 
+**`config.toml` names no account by its label.** A default or a focus there holds an alias, a connection id, `me` or `bot`. A
+label can pass to another connection, and the file would then send calls to that one. `kelso account default` looks a label up
+once and keeps the id; a label written by hand is refused, and the error gives the id to write. A label in a call or in
+`KELSO_ACCOUNT_<S>` is looked up at that moment.
+
 When a reference matches more than one connection (an alias of one is another's label), it is `account_ambiguous`,
 not "aliases first": nothing ranks one namespace silently over the other.
 
