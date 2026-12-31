@@ -364,6 +364,9 @@ func (s *Store) row(con, slot string) (credRow, error) {
 			return ErrNotFound
 		}
 		row = r
+		if s.managed {
+			return t.checkRow(r) // an old row that came back may still have its key
+		}
 		return nil
 	})
 	return row, err

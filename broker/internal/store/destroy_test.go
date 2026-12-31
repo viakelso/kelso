@@ -871,3 +871,24 @@ func TestEveryoneHearsWhatWent(t *testing.T) {
 		})
 	}
 }
+
+// Whoever is told reads the store again, and must not find the old credential there.
+func TestListenersHearAfterTheCommit(t *testing.T) {
+	s, _, _ := managed(t)
+	if err := signIn(s, con1, generation(t, s), "secret"); err != nil {
+		t.Fatal(err)
+	}
+	told := false
+	s.OnGone(func(con string) {
+		told = true
+		if _, err := s.Credential(context.Background(), con, "default"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%v, want ErrNotFound", err)
+		}
+	})
+	if err := destroy(s, con1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !told {
+		t.Error("nobody was told")
+	}
+}
