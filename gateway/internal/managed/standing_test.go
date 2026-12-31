@@ -78,6 +78,59 @@ func TestHistoriesMustAgree(t *testing.T) {
 	}
 }
 
+// An ordinary workspace has no state of its own. From the moment its deletion is recorded nothing may be used there, except to
+// renew what must not act by itself, until it can't be restored, and to end it. Undone, everything goes on.
+func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
+	w := newStandings(t)
+	s, err := w.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, wsp core.WorkspaceID, use, keep, end bool) {
+		t.Helper()
+		if ok, err := s.MayUse(t.Context(), wsp); ok != use || err != nil {
+			t.Errorf("%s: using %v %v", when, ok, err)
+		}
+		if ok, err := s.MayKeep(t.Context(), wsp); ok != keep || err != nil {
+			t.Errorf("%s: renewing %v %v", when, ok, err)
+		}
+		if _, ok, err := s.MayEnd(t.Context(), wsp); ok != end || err != nil {
+			t.Errorf("%s: ending %v %v", when, ok, err)
+		}
+	}
+	other := storetest.NewWorkspace(t, w.db, w.st, "another", nil).ID
+	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	check("recorded", w.ordi, false, true, true)
+	check("another one", other, true, true, true)
+	if r := s.Standing(t.Context(), w.ordi).Refusal; r == nil || r.Code != problem.WorkspaceDeleting || r.Detail != "" || r.Final {
+		t.Errorf("refused with %#v", r)
+	}
+	if err := w.idn.UndoRemoval(t.Context(), w.ordi, 2, false, store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	check("undone", w.ordi, true, true, true)
+	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 3, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.TryAdmin(t, w.db, `UPDATE "`+w.db.IdentitySchema+`".workspace_removals SET final_at = now() WHERE workspace_id = '`+string(w.ordi)+`'`); err != nil {
+		t.Fatal(err)
+	}
+	check("for good", w.ordi, false, false, true)
+	if r := s.Standing(t.Context(), w.ordi).Refusal; r == nil || !r.Final {
+		t.Errorf("for good, refused with %#v", r)
+	}
+	// The workspace's own side names an app that the identity side has lost: nothing is known, so nothing is ended either.
+	storetest.LoseManager(t, w.db, string(w.run), true)
+	if err := w.idn.BeginRemoval(t.Context(), w.run, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.MayEnd(t.Context(), w.run); ok || kelso.CodeOf(err) != problem.CheckUnavailable {
+		t.Errorf("a lost app: ending %v %v", ok, err)
+	}
+}
+
 // Kelso's own work in a workspace stops with the app and the workspace, whatever keys are retired, and goes on after. The
 // gateway's own workspace is never asked about: a database fault there stops nothing here.
 func TestMayUse(t *testing.T) {

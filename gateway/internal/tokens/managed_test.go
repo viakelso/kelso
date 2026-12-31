@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -242,6 +243,49 @@ func TestEveryUseOfATokenAsksTheLiveCheck(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A workspace that no app runs refuses every use of its tokens too, from the moment its deletion is recorded: at the gateway,
+// and before each grant that would go to a broker. Undone, the same tokens work again.
+func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
+	m := setupManaged(t)
+	storetest.LoseManager(t, m.db, string(m.wsp), true)
+	storetest.LoseManager(t, m.db, string(m.wsp), false)
+	works := func(when string) {
+		t.Helper()
+		requests, grants := m.uses()
+		for _, uses := range []map[string]error{requests, grants} {
+			for use, err := range uses {
+				if err != nil {
+					t.Errorf("%s, %s: %v", when, use, err)
+				}
+			}
+		}
+	}
+	works("before")
+	if err := m.idn.BeginRemoval(m.ctx, m.wsp, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	requests, grants := m.uses()
+	for use, err := range requests {
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.WorkspaceDeleting || ke.CanPass() == nil || !*ke.CanPass() {
+			t.Errorf("being deleted, %s: %#v", use, err)
+		}
+	}
+	for use, err := range grants {
+		var oe *core.OAuthError
+		if !errors.As(err, &oe) || oe.Problem != problem.WorkspaceDeleting || oe.Code != "unauthorized_client" {
+			t.Errorf("being deleted, %s: %#v", use, err)
+		}
+	}
+	if err := m.svc.MaySign(core.WithEnding(m.ctx), m.p); err != nil {
+		t.Errorf("being deleted, the grant that ends a draft: %v", err)
+	}
+	if err := m.idn.UndoRemoval(m.ctx, m.wsp, 2, false, store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	works("restored")
 }
 
 func (m *managedEnv) status(s string) {

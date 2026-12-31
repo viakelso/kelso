@@ -129,8 +129,9 @@ sent to a service can't be recalled; it finishes and its outcome is recorded.
 or goes on by itself (an approval and its call, a watch, a source, an event stream, a transfer) carries the number under
 which it was begun, or last resumed by the product, and the check refuses it when that is older than the last stop,
 whether or not kelso has cleaned up yet. kelso's own work has no token but carries the number too: looking up an author's
-rights for a batch of events, deleting a kept item. Only the renewal of a scheduled draft
-([below](#background-work-while-suspended)) doesn't ask for it.
+rights for a batch of events, deleting a kept item. Two things don't ask for it
+([below](#background-work-while-suspended)): the renewal of a scheduled draft, and deleting a draft in a workspace that is
+being deleted. No stop from before may keep such a draft alive.
 
 So nothing approved before a stop runs after the next start, a run in hand signs nothing more, and a watch from before the
 stop gets no events and no longer holds its source until it is resumed. The next round pauses it with the reason `stopped`
@@ -170,7 +171,8 @@ error counts as no.
   app before: with the credentials the only way to do it goes, and each draft would post by itself. It is the one call to a
   service in that state, beside renewing drafts while the deletion can be undone. Nobody in the workspace is told of a draft
   that can't be deleted; the audit log and the gateway's log name it. A call that ran when the deletion began still
-  records the draft it made, so that this one is deleted too.
+  records the draft it made, so that this one is deleted too. All of this holds for a workspace that no app runs as well: from
+  the moment its deletion is recorded, every other call there is refused with `workspace_deleting`, without a `detail`.
 - **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
   ended a sign-in, and the person has to connect again.
 

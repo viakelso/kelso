@@ -25,16 +25,16 @@ func SetManaged(t testing.TB, db *testkit.DB, wsp, set string) {
 // LoseManager removes what one side knows of who runs the workspace, and returns the statement's undoing.
 func LoseManager(t testing.TB, db *testkit.DB, wsp string, identity bool) (undo func()) {
 	t.Helper()
-	table := "workspace_manager"
+	table, lost := "workspace_manager", "lost_manager"
 	if identity {
-		table = identityTable(db, "managed_workspaces")
+		table, lost = identityTable(db, "managed_workspaces"), "lost_managed"
 	}
-	execAdmin(t, db, `CREATE TEMP TABLE lost_manager AS SELECT * FROM `+table+` WHERE workspace_id = '`+wsp+`'`)
+	execAdmin(t, db, `CREATE TEMP TABLE `+lost+` AS SELECT * FROM `+table+` WHERE workspace_id = '`+wsp+`'`)
 	execAdmin(t, db, `DELETE FROM `+table+` WHERE workspace_id = $1`, wsp)
 	return func() {
 		t.Helper()
-		execAdmin(t, db, `INSERT INTO `+table+` SELECT * FROM lost_manager`)
-		execAdmin(t, db, `DROP TABLE lost_manager`)
+		execAdmin(t, db, `INSERT INTO `+table+` SELECT * FROM `+lost)
+		execAdmin(t, db, `DROP TABLE `+lost)
 	}
 }
 

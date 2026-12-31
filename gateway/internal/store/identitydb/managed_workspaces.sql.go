@@ -34,11 +34,14 @@ SELECT kelso_history()::text AS history,
        w.restorable_until,
        (coalesce(a.stops, 0) + coalesce(w.stops, 0))::bigint AS epoch,
        coalesce(a.narrowings, 0)::bigint AS narrowings,
+       coalesce(d.state <> 'open', false)::boolean AS removing,
+       (d.final_at IS NOT NULL)::boolean AS final,
        ARRAY(SELECT k.kid FROM managing_app_keys k
              WHERE k.app_id = w.app_id AND k.key_set = 'act' AND k.retired_at IS NULL ORDER BY k.kid)::text[] AS act_kids
 FROM (SELECT $1::text AS id) asked
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id
 LEFT JOIN managing_apps a ON a.id = w.app_id
+LEFT JOIN workspace_removals d ON d.workspace_id = asked.id
 `
 
 type GetManagedStandingRow struct {
@@ -52,12 +55,15 @@ type GetManagedStandingRow struct {
 	RestorableUntil     *time.Time
 	Epoch               int64
 	Narrowings          int64
+	Removing            bool
+	Final               bool
 	ActKids             []string
 }
 
 // Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
 // Everything the live check needs from this side, in one statement: app, stop and state are of one moment, and so is the
 // sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
+// removing and final are of the deletion's record, which an ordinary workspace has too.
 func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (GetManagedStandingRow, error) {
 	row := q.db.QueryRow(ctx, getManagedStanding, workspaceID)
 	var i GetManagedStandingRow
@@ -72,6 +78,8 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 		&i.RestorableUntil,
 		&i.Epoch,
 		&i.Narrowings,
+		&i.Removing,
+		&i.Final,
 		&i.ActKids,
 	)
 	return i, err
