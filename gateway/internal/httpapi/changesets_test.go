@@ -144,6 +144,7 @@ func newCSWorld(t *testing.T, more ...func(*csWorld, *httpapi.Config)) *csWorld 
 	c.world = newWorld(t, func(cfg *httpapi.Config) {
 		cfg.Workspace, cfg.ChangeSets, cfg.Permissions, cfg.Clock = res.WorkspaceID, svc, c.perms, clock
 		c.vias = &viaStore{PolicyStore: cfg.PolicyStore.(*fakes.PolicyStore)}
+		c.vias.Tx = st.WithWorkspace // the setup mode reads from its log what it activated
 		cfg.PolicyStore = c.vias
 		cfg.ChangeSetAgentName = func(context.Context, core.WorkspaceID, core.PrincipalID) string { return "setup-agent" }
 		for _, f := range more {

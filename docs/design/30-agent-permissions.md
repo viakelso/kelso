@@ -416,7 +416,9 @@ admin API, without proposing:
   by the person directly. The gateway logs every activation while a mode is open, and those of the mode that finish after
   its end; with one from outside the mode among them, Undo all stops first and says who changed what and when, and goes on
   only when the person asks for that too (`undo_others`), or they leave it. An entry that doesn't follow on the one before
-  it shows a change nobody logged: Undo all is then refused, as it can't name it. Each change's diff in that set is
+  it shows a change nobody logged: Undo all is then refused, as it can't name it, and says which version to activate by hand
+  and how to undo the rest one by one. A mode that was open while the gateway was updated to one that keeps this log may
+  be refused so, or its gap may go unnoticed. A mode that activated no policy version moves none when it is undone. Each change's diff in that set is
   worked out within the diff timeout, as at propose; past it the change is still made and logged with its one-line
   summary in place of the diff (the log's record, never signed or rechecked).
 - Opened only by a passkey touch in the browser, so an agent on the same machine can't open it through the CLI.

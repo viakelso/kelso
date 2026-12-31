@@ -1405,6 +1405,19 @@ func (s *Server) NarrowChangeSet(ctx context.Context, req gen.NarrowChangeSetReq
 	return gen.NarrowChangeSet201JSONResponse(g), err
 }
 
+// wayBack says how to undo v by hand where Undo all can't go back over the policy.
+func wayBack(v changeset.View) string {
+	set := "the set"
+	if v.Kind == changeset.KindSetupMode {
+		set = "setup mode"
+	}
+	policy := "Before " + set + " the default settings applied: choose Balanced on the Permissions page or with kelso permissions set --shortcut trusted-writes"
+	if n := v.PolicyBefore; n != "" {
+		policy = "Before " + set + " policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n
+	}
+	return policy + ". The other changes, except renames, can be undone one by one: kelso admin change-sets undo " + v.ID + " --item N"
+}
+
 // UndoChangeSet undoes the applied items of a set, or of an ended setup mode, with a touch.
 func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequestObject) (gen.UndoChangeSetResponseObject, error) {
 	cs, err := s.changeSets()
@@ -1435,7 +1448,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 	if err != nil {
 		return nil, err
 	}
-	policy := slices.ContainsFunc(items, changeset.Item.MovesPolicy)
+	policy := v.MovedPolicy() && slices.ContainsFunc(items, changeset.Item.MovesPolicy)
 	var before policyBefore
 	var expected *core.PolicyExpected
 	if policy {
@@ -1445,11 +1458,11 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		}
 		expected = &core.PolicyExpected{ETag: etag}
 		if v.PolicyAfter != "" && now != v.PolicyAfter {
-			return nil, kelso.New(problem.ChangeSetStale, "the policy changed since the set was applied; roll it back by hand")
+			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the policy changed since. "+wayBack(v))
 		}
 		if v.PolicyGap { // nobody could say yes to it by name
-			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the policy was also changed outside setup mode, and "+
-				"it isn't recorded by whom; roll it back by hand")
+			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the record of the policy changes has a gap, so it "+
+				"can't be said what else the undo would take back. "+wayBack(v))
 		}
 		if len(v.PolicyByOthers) > 0 && (req.Body == nil || req.Body.UndoOthers == nil || !*req.Body.UndoOthers) {
 			return nil, kelso.New(problem.ChangeSetStale, "nothing was undone: the policy was also changed outside setup mode, and the "+

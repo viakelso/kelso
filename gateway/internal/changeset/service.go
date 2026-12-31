@@ -145,6 +145,11 @@ type View struct {
 	PolicyAfter  string `json:"-"`
 }
 
+// MovedPolicy reports whether the set activated a policy version, so that undoing its policy items goes back to the one
+// before it. A setup mode that only stored versions, or saved settings already in force, didn't; a proposed set always
+// records the version it left.
+func (v View) MovedPolicy() bool { return v.Kind != KindSetupMode || v.PolicyAfter != "" }
+
 // PolicyChange is a policy version made active while a setup mode was open.
 type PolicyChange struct {
 	Version  int       `json:"version"`
@@ -435,7 +440,9 @@ func view(r store.ChangeSet, items []store.ChangeSetItem) (View, error) {
 		if err := json.Unmarshal(r.PolicyLog, &log); err != nil {
 			return View{}, kelso.Wrap(problem.Internal, err, "policy_log")
 		}
-		if len(log) > 0 {
+		// Without a change of its own the mode moved no policy (MovedPolicy), whatever others did meanwhile. PolicyAfter is
+		// set beside the log only by a mode from before the gateway kept it.
+		if len(log) > 0 && (v.PolicyAfter != "" || slices.ContainsFunc(log, func(e logged) bool { return e.Own })) {
 			v.PolicyBefore, v.PolicyByOthers, v.PolicyAfter, v.PolicyGap = modePolicy(log, v.PolicyBefore)
 		}
 	}

@@ -94,6 +94,13 @@ describe("errors", () => {
     expect(gateway).toContain(`kelso.New(problem.Conflict, "${race.problem!.detail}")`);
   });
 
+  it("says why a change set can't be undone and what to do now", () => {
+    const detail = "nothing was undone: the record of the policy changes has a gap, so it can't be said what else the undo would take back. " +
+      "Before setup mode policy version 3 was active: activate it on the Policy page or with kelso policy activate 3";
+    const e = new ApiError(409, { type: "about:blank", title: "Change set stale", status: 409, code: "change_set_stale", detail } as Schemas["Problem"]);
+    expect(describeError(e)).toBe(`N${detail.slice(1)}.`);
+  });
+
   it("says what a transient failure with a detail waits for", () => {
     const e = new ApiError(503, { type: "about:blank", title: "Temporary service error", status: 503, code: "transient", detail: "this passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute" } as Schemas["Problem"]);
     expect(describeError(e)).toBe("This passkey was registered moments ago and can't be used here until the workspace's audit log records it; try again in a minute.");
