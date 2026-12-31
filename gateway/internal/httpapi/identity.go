@@ -84,6 +84,7 @@ func meOf(p core.Principal) gen.Me {
 	me := gen.Me{Principal: string(p.ID), Workspace: string(p.Workspace), Kind: gen.MeKind(p.Kind), Level: gen.Level(p.Level),
 		Roles: roles, Scopes: scopes, Chain: &chain}
 	me.Session = nonEmpty(string(p.Session))
+	me.AuthorizationExpiresAt = timeOrNil(p.AccessEnds)
 	if !p.WebSessionExpiresAt.IsZero() {
 		t := p.WebSessionExpiresAt
 		me.SessionExpiresAt = &t
@@ -97,6 +98,14 @@ func meOf(p core.Principal) gen.Me {
 		me.SessionIdleTimeout = &idle
 	}
 	return me
+}
+
+// timeOrNil is t, nil when it is zero.
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func signedInMe(s core.SignedIn) gen.Me {

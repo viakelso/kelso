@@ -57,7 +57,7 @@ func TestTopSessionTTL(t *testing.T) {
 	if _, err := refresh(tok.RefreshToken, tokenstest.NewEd25519()); oauthCode(err) != "invalid_dpop_proof" {
 		t.Fatalf("refresh with another key: %v", err)
 	}
-	e.clock.Advance(7*time.Hour + 50*time.Minute)
+	e.pass(7*time.Hour + 50*time.Minute)
 	next, err := refresh(tok.RefreshToken, k)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestTopSessionTTL(t *testing.T) {
 	if pr := e.mustVerify(next.AccessToken, k); pr.Level != core.LevelTop || next.ExpiresIn > 10*60 {
 		t.Fatalf("refreshed: %+v %+v", next, pr)
 	}
-	e.clock.Advance(10*time.Minute + time.Second)
+	e.pass(10*time.Minute + time.Second)
 	if _, err := refresh(next.RefreshToken, k); oauthCode(err) != "invalid_grant" {
 		t.Fatalf("refresh after the session: %v", err)
 	}
@@ -78,7 +78,8 @@ func TestTopSessionTTL(t *testing.T) {
 		case a.Event == "authorization.allowed" && a.Fields["level"] == "top":
 			allowed = a.Fields["session_ttl_s"] == int64(8*3600)
 		case a.Event == "token.family_created" && a.Fields["level"] == "top":
-			created = a.Fields["not_after"] == t0.Add(8*time.Hour).Format(time.RFC3339)
+			end, err := time.Parse(time.RFC3339, a.Fields["not_after"].(string))
+			created = err == nil && (time.Until(end)-8*time.Hour).Abs() < time.Minute // by the database's clock
 		}
 	}
 	if !allowed || !created {

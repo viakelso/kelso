@@ -16,6 +16,10 @@ SELECT public_id FROM credential_locators WHERE kind = @kind ORDER BY public_id;
 UPDATE credential_locators SET expires_at = NULL
 WHERE kind = @kind AND public_id = @public_id AND expires_at IS NOT NULL;
 
+-- name: ExpireCredentialLocator :exec
+UPDATE credential_locators SET expires_at = @expires_at::timestamptz
+WHERE kind = @kind AND public_id = @public_id;
+
 -- name: DeleteCredentialLocator :execrows
 DELETE FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
 

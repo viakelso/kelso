@@ -1,9 +1,11 @@
 package apps_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -40,25 +42,42 @@ func (e *env) minting() *client {
 	return e.register(&reg)
 }
 
-// An app that only renews the token it exchanged for another resource is in use, and stays connected past the 30 days of its
-// first family. The first refresh token, unused for so long, is not kept alive by that.
+// An app that works only with the token it exchanged for another resource stays connected past 30 days, and so does its first
+// refresh token, though nothing renewed it: that lives as long as the access.
 func TestExchangedTokenKeepsTheAppConnected(t *testing.T) {
 	e := setup(t)
 	c := e.minting()
-	tok, mcp, _, _ := c.exchanged()
+	tok, mcp, first, _ := c.exchanged()
 	for range 10 {
-		e.clock.Advance(5 * 24 * time.Hour)
+		e.pass(5 * 24 * time.Hour)
 		mcp = c.mustRefresh(mcp.RefreshToken)
+		e.used(first)
 		if _, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.refresh(tok.RefreshToken); oauthCode(err) != "invalid_grant" {
-		t.Fatalf("a refresh token unused for 50 days: %v", err)
+	e.mustVerify(c.mustRefresh(tok.RefreshToken).AccessToken)
+}
+
+// A renewal is no use: clients do it on a timer. An app that does nothing else ends, with a reason of its own.
+func TestAnAppThatOnlyRenewsEnds(t *testing.T) {
+	e := setup(t)
+	c := e.minting()
+	tok, mcp, _, _ := c.exchanged()
+	for range 6 {
+		e.pass(5 * 24 * time.Hour)
+		tok, mcp = c.mustRefresh(tok.RefreshToken), c.mustRefresh(mcp.RefreshToken)
 	}
-	e.clock.Advance(31 * 24 * time.Hour)
-	if _, err := c.refresh(mcp.RefreshToken); oauthCode(err) != "invalid_grant" {
-		t.Fatalf("31 days without a renewal: %v", err)
+	e.pass(24*time.Hour - 5*time.Minute) // the lag of the last use too
+	tok, mcp = c.mustRefresh(tok.RefreshToken), c.mustRefresh(mcp.RefreshToken)
+	e.pass(6 * time.Minute)
+	for name, rt := range map[string]string{"the first token": tok.RefreshToken, "the exchanged one": mcp.RefreshToken} {
+		if _, err := c.refresh(rt); oauthCode(err) != "invalid_grant" || !strings.Contains(err.Error(), "again") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp"); code(err) != problem.AuthorizationInactive {
+		t.Errorf("a request: %v", err)
 	}
 }
 
@@ -75,7 +94,7 @@ func TestRenewalRevivesNoRevokedFamily(t *testing.T) {
 	if _, err := c.refresh(mcp.RefreshToken); oauthCode(err) != "invalid_grant" {
 		t.Fatalf("below a revoked family: %v", err)
 	}
-	if f := e.family(first); f.RevokedAt == nil || !f.ExpiresAt.Equal(before.ExpiresAt) {
+	if f := e.family(first); f.RevokedAt == nil || f.LastUsedAt == nil || !f.LastUsedAt.Equal(*before.LastUsedAt) {
 		t.Fatalf("the revoked family changed: %+v", f)
 	}
 }
@@ -85,11 +104,12 @@ func TestRenewalDuringAHeldParent(t *testing.T) {
 	e := setup(t)
 	c := e.minting()
 	_, mcp, first, _ := c.exchanged()
-	e.clock.Advance(29 * 24 * time.Hour)
+	e.pass(29 * 24 * time.Hour)
+	e.used(first)
 	e.during(func(q *store.Queries) error {
 		return q.LockReaderSession(e.ctx, string(e.wsp), string(first))
 	}, func() { mcp = c.mustRefresh(mcp.RefreshToken) })
-	e.clock.Advance(2 * 24 * time.Hour)
+	e.pass(2 * 24 * time.Hour)
 	mcp = c.mustRefresh(mcp.RefreshToken)
 	if _, err := e.verifyAt(mcp.AccessToken, "/mcp", "/mcp"); err != nil {
 		t.Fatalf("on day 31: %v", err)
@@ -127,24 +147,25 @@ func (c *client) exchangeFor(at, resource, scope string) (core.TokenResult, erro
 	return res, err
 }
 
-// month renews rt twice within 32 days, so that every other family runs out.
-func (c *client) month(rt string) (r core.TokenResult) {
+// month renews rt twice within 32 days in which the access is used, so that what else was exchanged ends.
+func (c *client) month(access core.FamilyID, rt string) (r core.TokenResult) {
 	c.e.t.Helper()
 	for range 2 {
-		c.e.clock.Advance(16 * 24 * time.Hour)
+		c.e.pass(16 * 24 * time.Hour)
+		c.e.used(access)
 		r = c.mustRefresh(rt)
 		rt = r.RefreshToken
 	}
 	return r
 }
 
-// An app that let its first refresh token run out goes on with what the exchanged one has. The scopes that only the first
+// An app that lost its first refresh token goes on with what the exchanged one has. The scopes that only the first
 // one had don't come back without the person.
 func TestExchangedTokenDoesntGetLostScopesBack(t *testing.T) {
 	e := setup(t)
 	c := e.minting()
-	_, mcp, _, _ := c.exchanged()
-	mcp = c.month(mcp.RefreshToken)
+	_, mcp, first, _ := c.exchanged()
+	mcp = c.month(first, mcp.RefreshToken)
 	if _, err := c.exchangeFor(mcp.AccessToken, "/v1", "ops:read agents:mint"); oauthCode(err) != "invalid_scope" {
 		t.Fatalf("a scope the exchanged token doesn't have: %v", err)
 	}
@@ -163,11 +184,11 @@ func TestExchangedTokenDoesntGetLostScopesBack(t *testing.T) {
 func TestRepeatedExchangeEndsAtTheDepthLimit(t *testing.T) {
 	e := setup(t)
 	c := e.minting()
-	_, cur, _, _ := c.exchanged()
+	_, cur, first, _ := c.exchanged()
 	at, other := "/mcp", "/v1"
 	families := 2
 	for ; families < 2*tokens.MaxChainLen; families++ {
-		cur = c.month(cur.RefreshToken)
+		cur = c.month(first, cur.RefreshToken)
 		next, err := c.exchangeFor(cur.AccessToken, other, "")
 		if err != nil {
 			break
@@ -180,7 +201,7 @@ func TestRepeatedExchangeEndsAtTheDepthLimit(t *testing.T) {
 	if families != tokens.MaxChainLen {
 		t.Fatalf("the chain ended at %d families, want %d", families, tokens.MaxChainLen)
 	}
-	cur = c.month(cur.RefreshToken)
+	cur = c.month(first, cur.RefreshToken)
 	if _, err := e.verifyAt(cur.AccessToken, at, at); err != nil {
 		t.Fatalf("the last token: %v", err)
 	}

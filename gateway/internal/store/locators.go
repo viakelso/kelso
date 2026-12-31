@@ -35,8 +35,8 @@ const maxPublicID = 200
 
 // AddLocator records that the credential with publicID belongs to wsp. publicID is never the secret or its hash. It is
 // written after the workspace side of the credential, so a locator never names a credential that was rolled back; one
-// whose loss would lock its holder out (a rotated refresh token) is written before the commit instead, with an expiry
-// that clears what a rollback leaves. A second locator for the same credential is a unique violation (IsUniqueViolation): it can't be moved to another
+// whose loss would lock its holder out (a rotated refresh token) is written before the commit instead, and dropped when
+// that fails. A second locator for the same credential is a unique violation (IsUniqueViolation): it can't be moved to another
 // workspace.
 func (i *Identity) AddLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error {
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil {
@@ -86,6 +86,14 @@ func (i *Identity) Located(ctx context.Context, kind LocatorKind) (out []string,
 func (i *Identity) KeepLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID) error {
 	return i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		return q.KeepCredentialLocator(ctx, string(kind), publicID)
+	})
+}
+
+// ExpireLocator lets the locator of a credential of wsp go at at: a spent refresh token is still told from an unknown one for
+// a time. A missing one is not an error.
+func (i *Identity) ExpireLocator(ctx context.Context, kind LocatorKind, publicID string, wsp ids.WorkspaceID, at time.Time) error {
+	return i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		return q.ExpireCredentialLocator(ctx, at, string(kind), publicID)
 	})
 }
 

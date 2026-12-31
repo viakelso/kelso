@@ -22,6 +22,16 @@ func (q *Queries) DeleteCredentialLocator(ctx context.Context, kind string, publ
 	return result.RowsAffected(), nil
 }
 
+const expireCredentialLocator = `-- name: ExpireCredentialLocator :exec
+UPDATE credential_locators SET expires_at = $1::timestamptz
+WHERE kind = $2 AND public_id = $3
+`
+
+func (q *Queries) ExpireCredentialLocator(ctx context.Context, expiresAt time.Time, kind string, publicID string) error {
+	_, err := q.db.Exec(ctx, expireCredentialLocator, expiresAt, kind, publicID)
+	return err
+}
+
 const getCredentialLocator = `-- name: GetCredentialLocator :one
 SELECT kind, public_id, workspace_id, created_at, expires_at FROM credential_locators WHERE kind = $1 AND public_id = $2
 `

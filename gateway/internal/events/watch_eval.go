@@ -268,7 +268,7 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
-		rev, err := q.WatchesOfRevokedFamilies(ctx, string(wsp), s.cfg.Clock.Now())
+		rev, err := q.WatchesOfRevokedFamilies(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
