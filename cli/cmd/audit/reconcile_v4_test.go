@@ -34,7 +34,7 @@ func (b *fileBroker) receiptV4(gid []byte, call, out string, o grant.ReceiptOpen
 		b.t.Fatal(err)
 	}
 	r := grant.Receipt{V: grant.ReceiptV4, Brk: b.id, Gid: gid, Call: call, St: 200, Out: out, T0: at, T1: at,
-		Op: "chat.file.download@1", Con: "con_chat", C: c, File: len(o.Hosts) > 0}
+		Op: "chat.file.download@1", Con: "con_chat", C: c, File: len(o.Hosts) > 0, Consumer: grant.ConsumerKelso}
 	if err := grant.ValidateReceipt(r); err != nil {
 		b.t.Fatal(err)
 	}
@@ -94,7 +94,15 @@ func TestReconcileReceiptV4(t *testing.T) {
 	}{
 		"a file step": {opening(hosts...), same, nil},
 		"a call":      {opening(), same, nil},
-		"no content":  {opening(), func(_, _ map[string]any) map[string]any { return nil }, []string{tlog.FindingContentMissing}},
+		"the same consumer": {opening(), func(f, c map[string]any) map[string]any {
+			f["consumer"] = grant.ConsumerKelso
+			return c
+		}, nil},
+		"another consumer": {opening(), func(f, c map[string]any) map[string]any {
+			f["consumer"] = grant.ConsumerPrograms
+			return c
+		}, []string{tlog.FindingConsumerMismatch}},
+		"no content": {opening(), func(_, _ map[string]any) map[string]any { return nil }, []string{tlog.FindingContentMissing}},
 		"no opening": {opening(hosts...), func(_, c map[string]any) map[string]any {
 			delete(c, "openings")
 			return c

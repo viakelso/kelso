@@ -29,6 +29,11 @@ func TestReconcileComparesOpAndConnection(t *testing.T) {
 			[]string{tlog.FindingOpMismatch, tlog.FindingConMismatch}},
 		{"another version of the op", tlog.GatewayCall{Op: "github.issue.comment.create@2", Con: con},
 			tlog.BrokerReceipt{V: 2, Op: op, Con: con}, []string{tlog.FindingOpMismatch}},
+		{"another consumer", tlog.GatewayCall{Op: op, Con: con, Consumer: "kelso"},
+			tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "app_1"}, []string{tlog.FindingConsumerMismatch}},
+		{"the same consumer", tlog.GatewayCall{Op: op, Con: con, Consumer: "kelso"}, tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "kelso"}, nil},
+		{"a receipt without a consumer", tlog.GatewayCall{Op: op, Con: con, Consumer: "kelso"}, tlog.BrokerReceipt{V: 2, Op: op, Con: con}, nil},
+		{"an entry without a consumer", tlog.GatewayCall{Op: op, Con: con}, tlog.BrokerReceipt{V: 4, Op: op, Con: con, Consumer: "kelso"}, nil},
 		{"v1 receipts carry neither", tlog.GatewayCall{Op: "github.issue.get@1", Con: "con_b"}, tlog.BrokerReceipt{V: 1}, nil},
 		{"v1 receipt, entry names nothing", tlog.GatewayCall{}, tlog.BrokerReceipt{V: 1}, nil},
 	}

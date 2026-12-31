@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 )
 
@@ -1235,8 +1236,10 @@ type RunResult struct {
 	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
 	// certain. The op's declared reads don't count.
 	NothingSent bool
-	Grants      [][]byte // gids, one per request
-	Receipts    [][]byte // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Grants      [][]byte       // gids, one per request
+	Receipts    [][]byte       // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
+	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
+	Consumer    string         // for whom the grants were signed (GrantConsumer)
 	Broker      BrokerID
 	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,

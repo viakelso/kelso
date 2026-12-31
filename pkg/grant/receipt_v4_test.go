@@ -51,14 +51,14 @@ func samplePollV4() Receipt {
 func TestReceiptV4(t *testing.T) {
 	brk := brokerSigner()
 	pub := brk.Priv.Public().(ed25519.PublicKey)
-	withPages := samplePollV4()
-	withPages.Empty = false
-	for name, r := range map[string]Receipt{"call": sampleReceiptV4(), "file": sampleFileV4(), "poll": samplePollV4(), "poll with pages": withPages} {
+	withPages, named := samplePollV4(), sampleReceiptV4()
+	withPages.Empty, named.Consumer = false, ConsumerPrograms
+	for name, r := range map[string]Receipt{"call": sampleReceiptV4(), "file": sampleFileV4(), "poll": samplePollV4(), "poll with pages": withPages, "consumer": named} {
 		b, err := SignReceipt(ctx, brk, r)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got, err := VerifyReceipt(b, pub); err != nil || got.V != ReceiptV4 || got.File != r.File || got.Empty != r.Empty || !bytes.Equal(got.C, r.C) {
+		if got, err := VerifyReceipt(b, pub); err != nil || got.V != ReceiptV4 || got.File != r.File || got.Empty != r.Empty || got.Consumer != r.Consumer || !bytes.Equal(got.C, r.C) {
 			t.Fatalf("%s: %+v %v", name, got, err)
 		}
 	}
@@ -82,10 +82,15 @@ func TestReceiptV4(t *testing.T) {
 		"poll of a file":        {samplePollV4(), func(r *Receipt) { r.File = true }},
 		"poll without source":   {samplePollV4(), func(r *Receipt) { r.Src = "" }},
 		"poll with an approval": {samplePollV4(), func(r *Receipt) { r.Aid = "apr_1" }},
+		"poll with a consumer":  {samplePollV4(), func(r *Receipt) { r.Consumer = ConsumerKelso }},
+		"another consumer":      {sampleReceiptV4(), func(r *Receipt) { r.Consumer = "somebody" }},
 		"short grant id":        {sampleReceiptV4(), func(r *Receipt) { r.Gid = r.Gid[:8] }},
 		"v2 with a commitment":  {sampleReceipt(), func(r *Receipt) { r.V, r.Op, r.Con, r.C = ReceiptV2, "github.issue.get@1", "con_01", h32("c") }},
 		"v2 without hashes": {sampleReceipt(), func(r *Receipt) {
 			r.V, r.Op, r.Con, r.RH, r.RespD = ReceiptV2, "github.issue.get@1", "con_01", nil, nil
+		}},
+		"v2 with a consumer": {sampleReceipt(), func(r *Receipt) {
+			r.V, r.Op, r.Con, r.Consumer = ReceiptV2, "github.issue.get@1", "con_01", ConsumerKelso
 		}},
 		"v3 that says file": {sampleReceiptV3(), func(r *Receipt) { r.File = true }},
 	} {
@@ -140,5 +145,47 @@ func TestReceiptOpening(t *testing.T) {
 	bad.Hosts = slices.Repeat([]string{"media.example"}, MaxReceiptHosts+1)
 	if _, err := bad.Commitment(); err == nil {
 		t.Error("committed to more hops than a file step has")
+	}
+}
+
+// A receipt sealed as version 4 says in the open only what version 4 may, and its opening gives back the rest. The opening of
+// another receipt, or a receipt that isn't one, doesn't pass.
+func TestSeal(t *testing.T) {
+	brk := brokerSigner()
+	salt := bytes.Repeat([]byte{7}, ReceiptSaltSize)
+	call := sampleReceipt()
+	call.V, call.Op, call.Con, call.Consumer = ReceiptV2, "github.issue.get@1", "con_01", ConsumerKelso
+	poll := call
+	poll.Call, poll.Src, poll.Aid, poll.Empty = ReceiptCallPoll, "src_01", "", true
+	for name, r := range map[string]Receipt{"call": call, "file": sampleReceiptV3(), "poll": poll} {
+		sealed, o, err := r.Seal(salt)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		b, err := SignReceipt(ctx, brk, sealed)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name == "poll" {
+			if o != nil || !sealed.Empty || sealed.Consumer != "" {
+				t.Errorf("poll: %+v %+v", sealed, o)
+			}
+			continue
+		}
+		if o == nil || !bytes.Equal(o.RH, r.RH) || !bytes.Equal(o.RespD, r.RespD) || o.Acct != r.Acct || !slices.Equal(o.Hosts, r.Hosts) ||
+			sealed.File != (name == "file") || sealed.Consumer != r.Consumer || sealed.Aid != r.Aid {
+			t.Fatalf("%s: %+v %+v", name, sealed, o)
+		}
+		if err := o.OpensSigned(b); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		other := *o
+		other.RespD = h32("x")
+		if other.OpensSigned(b) == nil || o.OpensSigned([]byte("receipt")) == nil || o.OpensSigned(make([]byte, MaxReceiptBytes+1)) == nil {
+			t.Errorf("%s: opened", name)
+		}
+	}
+	if _, _, err := call.Seal(salt[:8]); err == nil {
+		t.Error("sealed under a short salt")
 	}
 }

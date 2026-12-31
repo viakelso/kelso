@@ -165,6 +165,11 @@ This will be the first public release. **There is no upgrade path from an instal
   hosts and evidence. This prepares deleting the second without the first; nothing deletes it alone yet. Exports,
   `/v1/audit/entries` and the admin page show both. Entries from before stay as they are. An older `kelso` can't verify new
   entries, so update the CLI together with the gateway.
+- A broker's receipt holds no plain hashes of a request and its answer any more, nor the account's id or the hosts of a file:
+  one salted commitment stands for them, and the gateway keeps what it stands for in the entry's `content`. The receipt also
+  names for whom the call ran, and `kelso audit reconcile` reports an entry that says something else (`consumer_mismatch`).
+  There is nothing to set: brokers begin once both sides are updated. A broker's log alone no longer shows which account was
+  used or where a file came from. An older `kelso` skips the new receipts with an alert.
 - A hash-chained audit log with signed checkpoints, which the CLI and the web admin verify, and signed receipts from
   each broker. The content of entries is removed after 400 days; what the log proves stays.
   **This starts with the update:** content that is older then is dropped within the first day and never comes back. To keep

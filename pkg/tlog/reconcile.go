@@ -29,6 +29,9 @@ const (
 	// FindingConMismatch: a receipt v2 names another connection than the entry that lists its grant, or the entry
 	// names none.
 	FindingConMismatch = "con_mismatch"
+	// FindingConsumerMismatch: a receipt v4 names another consumer than the entry that lists its grant. One that names none is
+	// not compared: an older broker or gateway doesn't know it.
+	FindingConsumerMismatch = "consumer_mismatch"
 	// The gateway redacts the entry of an execution or poll on a connection whose entries the reader may see (a shared
 	// one, or their own): it withholds what it has no reason to.
 	FindingRedactedNotPersonal = "redacted_not_personal"
@@ -51,6 +54,8 @@ type GatewayCall struct {
 	// are compared with a receipt v2's op and con; empty means the entry names none.
 	Op  string
 	Con string
+	// Consumer is for whom the entry says it ran, compared with a receipt v4's.
+	Consumer string
 	// HTTP is the service's answer the entry rests its outcome on: set only when the entry says the call failed
 	// after the service answered (status "failed" with its http status, no broker code), which counts as "ok". The
 	// receipt's own status must then be that one, so an entry can't call an answer the service accepted a refusal.
@@ -75,6 +80,8 @@ type BrokerReceipt struct {
 	V   uint
 	Op  string
 	Con string
+	// Consumer is a v4 receipt's, "" for none.
+	Consumer string
 	// St is the upstream HTTP status the receipt records (0: none), compared with GatewayCall.HTTP.
 	St uint
 	// C and File are a v4 receipt's commitment and whether it is a file step's (ReconcileOpenings).
@@ -121,7 +128,7 @@ type Finding struct {
 // list doesn't name compares as before, with no receipt. Findings are ordered by grant id, then sequence number.
 //
 // A matched pair gets the first finding that applies, in this order: call_mismatch, receipt_mismatch, then
-// op_mismatch and con_mismatch (both when both differ), then outcome_mismatch (also when an entry whose outcome
+// op_mismatch and con_mismatch (both when both differ), then consumer_mismatch, then outcome_mismatch (also when an entry whose outcome
 // rests on the service's answer, GatewayCall.HTTP, names another status than the receipt's). Each is already a finding, so a pair
 // with one never passes, but the report doesn't list the later checks it would also fail, and a pair with an op or
 // connection finding isn't listed as learned.
@@ -187,6 +194,8 @@ func Reconcile(calls []GatewayCall, receipts []BrokerReceipt) ([]Finding, []Lear
 			if c.Con == "" || c.Con != r.Con {
 				out = append(out, Finding{Kind: FindingConMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
 			}
+		case c.Consumer != "" && r.Consumer != "" && c.Consumer != r.Consumer:
+			out = append(out, Finding{Kind: FindingConsumerMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
 		case c.Outcome != "unknown" && (c.Outcome != r.Outcome || c.HTTP != 0 && uint(c.HTTP) != r.St):
 			out = append(out, Finding{Kind: FindingOutcomeMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
 		case c.Outcome == "unknown" && !listed && (r.Outcome == "ok" || r.Outcome == "failed"):

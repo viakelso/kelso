@@ -368,6 +368,7 @@ message Hello {
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
   uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
+  uint32 receipt_version = 16;              // the newest receipt it can write (Receipts)
 }
 
 message ExecRequest {
@@ -1474,7 +1475,13 @@ From R2 the broker signs receipt `v: 2`: version 1 plus `op` and `con`, the op (
 calls: `http`, `graphql`, `mcp`, which the CDDL comment lists without `mcp`; the action for credential grants) and
 connection the grant was for, and for a poll of a source its `src` ([23](23-events-and-watches.md),
 `api/cddl/receipt.cddl`), so reconciliation catches an entry that describes an execution as another op or
-connection. Verifiers accept both versions.
+connection. A file step's receipt is [`v: 3`](25-files.md#receipt-v3).
+
+**Receipt `v: 4`** has no open hash of content: one salted commitment stands for the hash of the request, that of the answer,
+the account's id and a file step's hosts. The broker sends these values and the salt beside the receipt
+(`ExecResult.receipt_opening`, for a streamed file `ExecTrailer.receipt_opening`) and keeps neither. It also names the
+grant's consumer (`csm`). A broker writes it to a gateway whose `Welcome.receipt_version` is 4, and the earlier versions to
+any other ([12](12-audit-log.md#the-receipt)). Verifiers accept every version.
 
 Signed with the broker's identity key. The broker appends receipts to its own hash-chained log
 ([12](12-audit-log.md#broker-receipt-log)). The gateway stores the receipt hash in its audit entry. Reconciliation

@@ -88,6 +88,8 @@ type Config struct {
 	// FileProtocol, when set, is told the Welcome.file_protocol of every session, after State has it (the join
 	// cap's file fields are written at the first Welcome that announces 1).
 	FileProtocol func(v uint32)
+	// ReceiptVersion, when set, is told the Welcome.receipt_version of every session (receipts.Log.SetGatewayReads).
+	ReceiptVersion func(v uint32)
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
 	OAuthCallback func(u string)
@@ -628,7 +630,8 @@ func (s *session) hello(permit []byte) error {
 	}
 	h := &brokerv1.Hello{BrokerId: c.BrokerID, Version: c.Version, ProtocolVersions: []uint32{ProtocolMajor},
 		StateDigest: digest[:], Manifests: c.State.ManifestRefs(), StoreMode: "local", MaxInflight: c.MaxInflight,
-		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol, PoolPermit: permit}
+		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.ConsumerProtocol,
+		PoolPermit: permit, ReceiptVersion: grant.ReceiptV4}
 	if c.Watch != nil {
 		h.WatchProtocol = watch.Protocol
 	}
@@ -693,6 +696,9 @@ func (s *session) welcome(ctx context.Context) error {
 		}
 		if s.cl.c.FileProtocol != nil {
 			s.cl.c.FileProtocol(w.GetFileProtocol())
+		}
+		if s.cl.c.ReceiptVersion != nil {
+			s.cl.c.ReceiptVersion(w.GetReceiptVersion())
 		}
 		if cb := w.GetOauthCallback(); cb != "" && s.cl.c.OAuthCallback != nil {
 			s.cl.c.OAuthCallback(cb)

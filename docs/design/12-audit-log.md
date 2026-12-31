@@ -335,7 +335,8 @@ On the broker host, `kelso-broker receipts export --out receipts.cbor [--since 2
 about 1.3 times that while encoding); on a small host, export a long log in parts with `--from N` or `--since`. Then
 `kelso audit reconcile --broker brk_… --receipts receipts.cbor [--since 24h]` matches broker receipts to gateway
 entries by grant id, and checks that each matched receipt names the entry's call id (the `call` every grant of a
-call carries, retries included) and, for a receipt `v: 2`, the op and connection the entry describes. It matches the
+call carries, retries included), the op and connection the entry describes (receipts from `v: 2`), and for whom it ran
+(`v: 4`). It matches the
 broker's poll receipts with the gateway's `watch.batch` and `watch.polls` entries
 ([23](23-events-and-watches.md#audit)). It runs in the CLI, not at the gateway, since the gateway is the party it
 checks. Both sides are verified first, each against keys the user holds: the export against the broker identity key,
@@ -417,6 +418,7 @@ execution it wants hidden by listing its grant on another entry, such as an earl
 | `entry_unreadable` | a call entry whose body was pruned or erased in the window, or a watch entry that doesn't parse |
 | `op_mismatch` | a receipt `v: 2` names another op than the entry that lists its grant, or the entry names none: an execution described as another op, such as a write logged as a read |
 | `con_mismatch` | a receipt `v: 2` (or a poll receipt) names another connection than the entry |
+| `consumer_mismatch` | a receipt `v: 4` names another [consumer](40-oauth-app-use.md#the-consumer) than the entry: an execution for one app described as another's. Not compared where either names none |
 | `content_missing` | an entry names a receipt `v: 4` and has no [opening](#the-receipt) for it |
 | `content_mismatch` | the opening an entry has for a receipt `v: 4` isn't the receipt's |
 | `poll_unlogged` | a poll receipt that no `watch.batch` entry names and no `watch.polls` range of its source covers: a poll the gateway doesn't account for |
@@ -432,23 +434,23 @@ also has `class`, its whole classification (by, kind, risk, effects, flow, the o
 ops of a route several share), and `http` or `graphql`, the request's method and path or type, roots and operation
 name); an admin entry of a credential action names it by its event (`connection.credential_put` is `put`,
 `connection.checked` is `check`, `connection.oauth_begun` and `connection.oauth_completed` are `oauth.begin` and
-`oauth.complete`); the connection is its `connection` member. Brokers sign `v: 2`; `v: 1` receipts from older
+`oauth.complete`); the connection is its `connection` member. Later versions name both too; `v: 1` receipts from older
 brokers still verify and reconcile, without this check, and the report counts them (`receipts_v1`).
 
-**Polls.** Every poll of a source has a receipt `v: 2` with `call: "poll"`, a random poll id in `gid` and the source
-in `src`. A poll that sent a batch (outcome `ok` and pages: its `respd` isn't the digest of no pages) is named by
-the batch's `watch.batch` entry (the receipt's hash), or by a `watch.batch_rejected` entry if the gateway rejected
-the batch; either must name the receipt's source and connection. The gateway logs a rejection only for a source the
-sending broker holds, or held until a removal less than a day before: a rejection for any other source id (one the
-gateway doesn't know, another broker's) is counted and logged as a line, not audited, so a broker can't grow the
-audit log with made-up sources. Every other poll (empty, failed or refused, a failed poll with
-pages included) is covered by the `watch.polls` entry of its source whose receipt range holds its position. A
-summary must account for exactly the receipts it covers: their number and `ReceiptsHash` over them in log order.
-It covers at most its poll count (at most 100), never a receipt another summary covers, no receipt signed after the
-entry was logged (plus the grace), and its range never starts at position 0 (positions start at 1); otherwise it is
-`summary_mismatch`. So a gateway can't claim a poll that returned pages as empty, nor a summary for polls the broker
-didn't count. A summary whose range reaches outside the export is checked as far as it can be (the same bounds,
-without the hash) and counted in `summaries_outside`.
+**Polls.** Every poll of a source has a receipt with `call: "poll"`, a random poll id in `gid` and the source in `src`.
+A poll that sent a batch (outcome `ok` and pages: its `respd` isn't the digest of no pages, or from `v: 4` it doesn't
+say `empty`) is named by the batch's `watch.batch` entry (the receipt's hash), or by a `watch.batch_rejected` entry if
+the gateway rejected the batch; either must name the receipt's source and connection. The gateway logs a rejection only
+for a source the sending broker holds, or held until a removal less than a day before: a rejection for any other source
+id (one the gateway doesn't know, another broker's) is counted and logged as a line, not audited, so a broker can't grow
+the audit log with made-up sources. Every other poll (empty, failed or refused, a failed poll with pages included) is
+covered by the `watch.polls` entry of its source whose receipt range holds its position. A summary must account for
+exactly the receipts it covers: their number and `ReceiptsHash` over them in log order. It covers at most its poll count
+(at most 100), never a receipt another summary covers, no receipt signed after the entry was logged (plus the grace),
+and its range never starts at position 0 (positions start at 1); otherwise it is `summary_mismatch`. So a gateway can't
+claim a poll that returned pages as empty, nor a summary for polls the broker didn't count. A summary whose range
+reaches outside the export is checked as far as it can be (the same bounds, without the hash) and counted in
+`summaries_outside`.
 
 A poll receipt nothing covers is `poll_unlogged`, except near the end of the logs, where it is pending (the result
 is `incomplete`, as for calls) or counted:
@@ -581,10 +583,10 @@ be erased.
 
 ## Deleting content while the evidence stays
 
-**The entry in two parts is built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): the gateway writes every
-entry so, and `kelso audit`, the Go client and the packages behind them read both formats. No broker writes the new receipt
-yet, and nothing deletes a content alone; besides pruning, [Erasure](#erasure) is the only deletion there is, and both take
-the content with the entry.
+**Both formats are built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): the gateway writes every entry
+in two parts, the broker signs [receipts without open hashes](#the-receipt), and `kelso audit`, the Go client and the
+packages behind them read these and the earlier ones. Nothing deletes a content alone yet; besides pruning,
+[Erasure](#erasure) is the only deletion there is, and both take the content with the entry.
 
 When an authorization ends, [what came from the service goes and operational data may
 stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry of version 1 is one body under one commitment, so it can only
@@ -642,7 +644,7 @@ the two lists that exist: what others see of an entry on a [personal connection]
 
 | Part of the log | Members that stay |
 |---|---|
-| Every entry | version, kind, event, time, workspace, connection id, connector |
+| Every entry | version, kind, event, time, workspace, connection id, connector, for whom it ran ([consumer](40-oauth-app-use.md#the-consumer)) |
 | Who | ids of the chain's root and leaf and its hash; session, client id, the id of an [app](35-client-approvals.md#audit) |
 | Call, refusal, declared read | call, op, tier, broker, approval id, the ids of grants, the hashes of signed receipts; status, outcome, `http`, `answered`, `last`; the refusal codes, the gateway's and the broker's |
 | Decision | its outcome; for an approval also who decided and with which passkey (`credential_id`) |
@@ -668,8 +670,8 @@ labels, accounts, configuration. In a ceiling the `file_hosts` and paths are con
 
 ### The receipt
 
-Today a receipt holds plain hashes of the request and of the answer (`rh`, `respd`), the account's id (`acct`) and, for
-a file step, `hosts`. They lie in a signed, chained log on another host, which may be offline for weeks. Receipt `v: 4`
+Before `v: 4` a receipt holds plain hashes of the request and of the answer (`rh`, `respd`), the account's id (`acct`) and,
+for a file step, `hosts`. They lie in a signed, chained log on another host, which may be offline for weeks. Receipt `v: 4`
 has one commitment instead:
 
 `c = SHA-256("kelso-receipt-content-v1" ‖ salt ‖ dCBOR({rh, respd, ? acct, ? hosts}))`
@@ -678,6 +680,11 @@ has one commitment instead:
   the values beside the receipt (the *opening*). It keeps neither.
 - **The gateway checks the opening** against `c`, and `rh` against the grant as today, and stores it in the content of
   the call's entry. The hash of the signed receipt covers `c`, so it is the same after a deletion.
+- **An opening that doesn't open its receipt isn't stored,** and the gateway reports it. Reconciliation then finds
+  `content_missing`.
+- **The receipt names the consumer** in the open, as the grant does (`csm`): kelso itself, the workspace's programs or
+  an app by its id. So the broker's log alone shows for whom a call ran, and `consumer_mismatch` an entry that says
+  something else.
 - **A file step's receipt says `file: true`,** because reconciliation has to know that it is one.
 - **A poll's receipt has no commitment,** no hashes and no account, only `empty` where the poll returned no pages. Nobody
   could open a commitment there: the gateway never gets the receipt of a poll without pages. Reconciliation still
@@ -707,7 +714,8 @@ lost, its opening is lost; the outcome stays.
 ### Versions together
 
 - **A broker writes `v: 4` only for a gateway that says it reads it.** The broker says in its hello that it can, and the
-  gateway it is connected to that it reads it. An older broker goes on with the receipt it knows. An update stops all
+  gateway in its welcome that it reads it, anew in every session; before the first one a broker writes the earlier
+  versions. An older broker goes on with the receipt it knows. An update stops all
   gateways of an install, so none asks what another one reads.
 - **Going back to an older release** can lose the contents: that release doesn't know them.
 - **An older `kelso` CLI** can't read a new export and skips receipts `v: 4` with an alert. The CLI is updated first.

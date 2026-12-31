@@ -29,6 +29,7 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Limits of the OAuth flow the gateway routes.
@@ -67,16 +68,26 @@ func actorOf(p core.Principal) (actor, error) {
 // logged, Reconciliation): its id, the hash of the broker's receipt, and the outcome. A zero execution: no grant
 // was sent.
 type execution struct {
-	gid     []byte
-	call    string // the grant's call id, which the broker's receipt carries
-	receipt []byte // SHA-256 of the signed receipt; nil when none came back
-	status  string // ok | refused | failed | unknown
-	refusal string // the broker's refusal code
-	run     int64  // core.ExecResult.Run of the answer
+	gid      []byte
+	call     string // the grant's call id, which the broker's receipt carries
+	receipt  []byte // SHA-256 of the signed receipt; nil when none came back
+	openings []tlog.Opening
+	consumer string // for whom the grant was signed
+	status   string // ok | refused | failed | unknown
+	refusal  string // the broker's refusal code
+	run      int64  // core.ExecResult.Run of the answer
 	// The account's id before and after, when the action moved the pin to the connector's stable id: the same account.
 	accountWas, accountNow string
 	// As accountWas and accountNow, for the id that rules name the account by, which a sign-in changed.
 	actsAsWas, actsAsNow string
+}
+
+// answered records the answer's receipt, if it has one.
+func (e *execution) answered(a audit.SignedAnswer) {
+	if len(a.GetReceipt()) > 0 {
+		h := sha256.Sum256(a.GetReceipt())
+		e.receipt, e.openings = h[:], audit.Openings(a)
+	}
 }
 
 // fields adds the execution to an audit entry, as the call pipeline records one.
@@ -89,6 +100,7 @@ func (e execution) fields(f map[string]any) {
 	if e.receipt != nil {
 		f["receipt"] = hex.EncodeToString(e.receipt)
 	}
+	audit.AddExecution(f, e.consumer, e.openings)
 	f["result"] = map[string]any{"status": e.status}
 	if e.refusal != "" {
 		f["refusal"] = map[string]any{"broker": e.refusal}
@@ -117,7 +129,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 		return nil, ex, err
 	}
 	gid, now := g.Gid, a.cfg.Clock.Now()
-	ex.gid, ex.call, ex.status = gid, g.Call, "unknown"
+	ex.gid, ex.call, ex.consumer, ex.status = gid, g.Call, g.Act.Consumer, "unknown"
 	ctx, cancel := context.WithTimeout(ctx, tmo)
 	defer cancel()
 	// The broker's deadline is the wait the gateway keeps: Check now's own is shorter when --check-timeout is.
@@ -136,10 +148,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 	}
 	r := res.Result
 	ex.run = res.Run
-	if rc := r.GetReceipt(); len(rc) > 0 {
-		h := sha256.Sum256(rc)
-		ex.receipt = h[:]
-	}
+	ex.answered(r)
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 		ex.status = "ok"

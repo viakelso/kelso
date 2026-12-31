@@ -393,6 +393,7 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 		MaxResponseBody:   h.cfg.MaxResponse, // the broker reads no more from a service
 		MaxRequestBody:    h.cfg.MaxRequest,  // nor takes a larger request
 		MaxRequestHeaders: h.cfg.MaxHeaders,
+		ReceiptVersion:    grant.ReceiptV4, // 12 The receipt
 	}}}); err != nil {
 		return err
 	}

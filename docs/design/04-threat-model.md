@@ -209,12 +209,14 @@ ordinary widening admin changes while it is open.
 2. Compare broker receipts with the log: `kelso-broker receipts export` on every broker host, then
    `kelso audit reconcile --broker brk_… --receipts FILE` for each ([12](12-audit-log.md#reconciliation)). A receipt
    without an entry is an action the gateway hid, a poll receipt without a batch or summary (`poll_unlogged`) a poll
-   it hid, and `op_mismatch` or `con_mismatch` an execution it described as another op or connection (receipts
-   `v: 2`; receipts from brokers before R2 carry neither). `redacted_not_personal` is an entry it redacts for you
-   on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
-   `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that
-   as this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says
-   it stopped while the upload ran. Compare the entry's `started` with when it really stopped.
+   it hid, `op_mismatch` or `con_mismatch` an execution it described as another op or connection (receipts from `v: 2`;
+   those from brokers before R2 carry neither), and `consumer_mismatch` one it described as another app's than it told
+   the broker (`v: 4`). `content_missing` is an execution whose account, answer and hosts it doesn't show: the broker's
+   log alone no longer names them, only that something else was signed. `redacted_not_personal` is an entry it redacts
+   for you on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
+   `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that as
+   this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says it
+   stopped while the upload ran. Compare the entry's `started` with when it really stopped.
 3. Check the connections' service account ids and the broker-local change log (`kelso-broker state log`, or
    `--export` for a signed copy) for changes made during the incident. Review the broker receipts for writes that no
    human approved.

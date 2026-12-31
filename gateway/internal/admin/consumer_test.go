@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/tlog"
 )
 
 // The grants of a sign-in and of a check name who asks, by the session or token alone. A broker that would refuse a grant for
@@ -46,7 +47,7 @@ func TestSignInNamesItsConsumer(t *testing.T) {
 		p := owner
 		tc.as(&p)
 		w.broker.consumers = tc.protocol
-		ctx := core.WithPrincipal(w.ctx, p)
+		ctx, before := core.WithPrincipal(w.ctx, p), len(w.audit.Entries())
 		w.clock.Advance(admin.CheckInterval) // a check right after another asks nobody
 		if _, err := w.admin.BeginConnectionOAuth(ctx, gen.BeginConnectionOAuthRequestObject{Connection: "work"}); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
@@ -58,6 +59,21 @@ func TestSignInNamesItsConsumer(t *testing.T) {
 			if got := w.broker.grants[len(w.broker.grants)-2+i].Act; got.Op != op || got.Consumer != tc.want {
 				t.Errorf("%s: %s signed for %q, want %s for %q", tc.name, got.Op, got.Consumer, op, tc.want)
 			}
+		}
+		// The entries say the same, and keep the opening of the receipt.
+		ran := 0
+		for _, e := range w.audit.Entries()[before:] {
+			if e.Fields["grant"] == nil {
+				continue
+			}
+			ran++
+			c, _ := e.Fields["consumer"].(string)
+			if o, _ := e.Fields[tlog.MemberOpenings].([]tlog.Opening); c != tc.want || len(o) != 1 || o[0].Receipt != e.Fields["receipt"] {
+				t.Errorf("%s: %s is for %q with %d openings, want %q", tc.name, e.Event, c, len(o), tc.want)
+			}
+		}
+		if ran == 0 {
+			t.Errorf("%s: no entry with a grant", tc.name)
 		}
 	}
 }

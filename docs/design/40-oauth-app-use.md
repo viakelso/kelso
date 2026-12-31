@@ -148,12 +148,12 @@ renewals. So this design relies on neither answer:
 ## The consumer
 
 The gateway derives the consumer from its own records and signs it into every grant and source. *Built* for every
-grant that somebody's request leads to: it names kelso itself, a person's programs, or the app by its id. The receipt
-doesn't repeat it yet: that comes with receipt version 4. What runs later without a request names nobody yet: the poll
-of a source, and a kept item that kelso renews or ends once the sign-in that made it is gone. The broker finds the
-app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
-know for whom it is. A broker that doesn't announce that it takes the field in every grant (`consumer_protocol` 2)
-gets none, and records no consent.
+grant that somebody's request leads to: it names kelso itself, a person's programs, or the app by its id. The
+[receipt](12-audit-log.md#the-receipt) and the log's entry repeat it, and reconciliation compares the two. What runs
+later without a request names nobody yet: the poll of a source, and a kept item that kelso renews or ends once the
+sign-in that made it is gone. The broker finds the app's product in the host's list, so far only when a sign-in begins.
+A grant names nobody when the gateway doesn't know for whom it is. A broker that doesn't announce that it takes the
+field in every grant (`consumer_protocol` 2) gets none, and records no consent.
 
 | Record | Consumer |
 |---|---|

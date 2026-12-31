@@ -1,8 +1,8 @@
 ; Broker receipt, versions 1 to 4. Spec: docs/design/06-broker-protocol-and-grants.md#receipts.
 ; Public contract (docs/design/36-contracts.md, How a contract may change). Go types:
 ; pkg/grant/types.go (Receipt). COSE_Sign1 signed with the broker's Ed25519 identity key; payload deterministic CBOR.
-; Verifiers accept every version (grant.ValidateReceipt); brokers emit v: 2, and v: 3 for file
-; steps only. No broker emits v: 4 yet.
+; Verifiers accept every version (grant.ValidateReceipt). Brokers emit v: 4 to a gateway whose Welcome.receipt_version
+; is 4 or more; to any other, and before the first Welcome, v: 2, and v: 3 for file steps only.
 
 receipt = receipt-v1 / receipt-v2 / receipt-v3 / receipt-v4
 
@@ -67,6 +67,7 @@ receipt-v4 = {
   con: tstr,
   ? src: tstr,
   ? c: bstr .size 32,
+  ? csm: tstr,                     ; act.csm of the grant (grant.cddl), when it named one; never on a poll
   ? file: true,
   ? empty: true
 }

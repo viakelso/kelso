@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"errors"
 
+	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
 
@@ -75,6 +76,39 @@ func (o ReceiptOpening) Opens(r Receipt) error {
 	return nil
 }
 
+// OpensSigned is Opens for a signed receipt. It doesn't check the signature: that needs the broker's key (VerifyReceipt).
+func (o ReceiptOpening) OpensSigned(signed []byte) error {
+	if len(signed) > MaxReceiptBytes {
+		return ErrReceiptOpening
+	}
+	m, err := cose.Parse(signed, ReceiptContentType)
+	if err != nil {
+		return ErrReceiptOpening
+	}
+	var r Receipt
+	if dcbor.Unmarshal(m.Payload, &r) != nil {
+		return ErrReceiptOpening
+	}
+	return o.Opens(r)
+}
+
+// Seal returns a receipt of version 2 or 3 as version 4, and the opening of its commitment under salt. A poll's has
+// neither commitment nor opening.
+func (r Receipt) Seal(salt []byte) (Receipt, *ReceiptOpening, error) {
+	o := &ReceiptOpening{Salt: salt, RH: r.RH, RespD: r.RespD, Acct: r.Acct, Hosts: r.Hosts}
+	r.V, r.RH, r.RespD, r.Acct, r.Hosts = ReceiptV4, nil, nil, "", nil
+	if r.Call == ReceiptCallPoll {
+		r.Consumer = ""
+		return r, nil, nil
+	}
+	c, err := o.Commitment()
+	if err != nil {
+		return Receipt{}, nil, err
+	}
+	r.C, r.File, r.Empty = c, len(o.Hosts) > 0, false
+	return r, o, nil
+}
+
 // validateReceiptV4 checks a v4 receipt: op and con, none of the values the commitment stands for, and a commitment on
 // every receipt but a poll's. A poll says only whether it returned no pages.
 func validateReceiptV4(r Receipt) error {
@@ -90,12 +124,14 @@ func validateReceiptV4(r Receipt) error {
 		return errors.New("grant: v4 receipt without a commitment")
 	case !poll && r.Empty:
 		return errors.New("grant: v4 receipt of a call that says empty")
+	case r.Consumer != "" && (poll || !validConsumer(r.Consumer)):
+		return errors.New("grant: v4 receipt with a consumer that a grant can't name")
 	case r.File && r.Out == "unknown":
 		return errors.New("grant: v4 receipt of a file step with out unknown")
 	}
 	// What it has in common with v2 is checked as v2.
 	common := r
-	common.V, common.C, common.File, common.Empty = ReceiptV2, nil, false, false
+	common.V, common.C, common.File, common.Empty, common.Consumer = ReceiptV2, nil, false, false, ""
 	common.RH, common.RespD = make([]byte, 32), make([]byte, 32)
 	return ValidateReceipt(common)
 }

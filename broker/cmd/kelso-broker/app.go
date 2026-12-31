@@ -438,6 +438,7 @@ func (a *app) run(ctx context.Context) error {
 		Boot: a.boot, Log: a.log, MinBackoff: a.opts.minBackoff, MaxBackoff: a.opts.maxBackoff,
 		HealthInterval: a.opts.healthInterval, GatewayClock: a.exec.SetGatewayClockAhead,
 		FileProtocol:       a.gatewayFileProtocol, // files.go
+		ReceiptVersion:     a.rl.SetGatewayReads,
 		OAuthCallback:      a.gatewayOAuthCallback,
 		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:      a.exec.SetRequestLimits,

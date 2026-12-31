@@ -1084,6 +1084,7 @@ func (r *run) addExecution(f map[string]any, res core.RunResult) {
 	if len(rs) > 1 || len(rs) == 1 && f["receipt"] == nil {
 		f["receipts"] = rs
 	}
+	audit.AddExecution(f, res.Consumer, res.Openings)
 }
 
 func decisionField(d core.Decision) map[string]any {
