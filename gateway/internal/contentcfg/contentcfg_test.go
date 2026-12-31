@@ -31,7 +31,7 @@ var withheldIDs = regexp.MustCompile(`w_[a-z0-9]+`)
 
 const (
 	wsp     = core.WorkspaceID("wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa")
-	mailID  = core.ConnectionID("con_mailaaaaaaaaaaaaaaaaaaaaa")
+	mailID  = core.ConnectionID("con_mailaaaaaaaaaaaaaaaaaaaaaa")
 	account = "me@corp.example"
 )
 
@@ -90,15 +90,15 @@ func (c *conns) Get(_ context.Context, _ core.WorkspaceID, x string) (catalog.Co
 
 const rules = `
 version: 1
-connections: { work-mail: { shortcut: read-only } }
+connections: { ` + string(mailID) + `: { shortcut: read-only } }
 masking:
   rules:
     - name: bank-mail
-      match: { connection: work-mail, path: "items[*].from.address", value: { glob: "*@bank.example" } }
+      match: { connection: ` + string(mailID) + `, path: "items[*].from.address", value: { glob: "*@bank.example" } }
       action: drop
       unit: item
     - name: own-box
-      match: { connection: work-mail, scope: { mailbox: "me@corp.example" }, detector: { name: ticket, regex: "TCK-[0-9]{6}" } }
+      match: { connection: ` + string(mailID) + `, scope: { mailbox: "me@corp.example" }, detector: { name: ticket, regex: "TCK-[0-9]{6}" } }
       action: withhold
 `
 
@@ -112,7 +112,7 @@ func TestForDefaultsAndErrors(t *testing.T) {
 	if _, err := fc.For(t.Context(), wsp, mail); err == nil || errors.Is(err, core.ErrNoFilterRules) {
 		t.Fatalf("a policy that can't load must fail closed: %v", err)
 	}
-	src.set(t, "version: 1\nconnections: { work-mail: {} }\n")
+	src.set(t, "version: 1\nconnections: { "+string(mailID)+": {} }\n")
 	if _, err := fc.For(t.Context(), wsp, mail); !errors.Is(err, core.ErrNoFilterRules) {
 		t.Fatalf("nothing configured: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestForRulesLocksAndMailbox(t *testing.T) {
 	if _, err := fc.For(t.Context(), wsp, other); !errors.Is(err, core.ErrNoFilterRules) {
 		t.Fatalf("other: %v", err)
 	}
-	src.set(t, strings.Replace(rules, "connection: work-mail, path", "path", 1))
+	src.set(t, strings.Replace(rules, "connection: "+string(mailID)+", path", "path", 1))
 	if c, err := fc.For(t.Context(), wsp, other); err != nil || len(c.Rules) != 1 || c.Partition != nil {
 		t.Fatalf("workspace-wide rule: %+v %v", c, err)
 	}
@@ -166,7 +166,7 @@ func TestForRulesLocksAndMailbox(t *testing.T) {
 // change holds for the next call.
 func TestForFollowsTheOwnersEntry(t *testing.T) {
 	src := &source{}
-	src.set(t, "version: 1\nconnections: { work-mail: { shortcut: full-access } }\nmasking: { locks: [{ connection: work-mail, scope: { mailbox: \"*\" }, never_pass: [otp] }] }\n")
+	src.set(t, "version: 1\nconnections: { "+string(mailID)+": { shortcut: full-access } }\nmasking: { locks: [{ connection: "+string(mailID)+", scope: { mailbox: \"*\" }, never_pass: [otp] }] }\n")
 	fc := contentcfg.New(contentcfg.Config{Policies: src, Connections: &conns{}})
 	base := src.p
 	for _, c := range []struct{ entry, want string }{{"mark", screen.SensitiveMark}, {"hold", ""}, {"mark", screen.SensitiveMark}} {
@@ -317,6 +317,68 @@ func TestRulesApplyToCallsAndEventsAlike(t *testing.T) {
 	if a, b := withheldIDs.ReplaceAllString(same(call.Screening), "w_*"), withheldIDs.ReplaceAllString(same(&event.Screening), "w_*"); a != b {
 		t.Fatalf("screening differs between the call and the event:\n%s\n%s", a, b)
 	}
+}
+
+// A connection that is renamed while a call runs, its old name given to another one, keeps its rules for the answer: a
+// lookup by the name the call started with would find the other connection's, which has none.
+func TestRenameDuringACallKeepsTheRules(t *testing.T) {
+	src := &source{}
+	src.set(t, rules)
+	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
+		Effects: []string{}, Wire: "multi"}, Title: "List messages"}
+	held := &renamed{conns: &conns{}}
+	pl, err := pipeline.New(pipeline.Config{
+		Catalog: &fakes.Catalog{Defs: []core.OpDef{def}, Impl: map[string]kit.AnyOp{def.Op.ID: googleOp(t, def.Op.ID)}},
+		Runtime: duringCall{&fakes.OpRuntime{Output: json.RawMessage(mailOutput)}, func() { held.now.Store(true) }},
+		Policy:  &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},
+		Filter: filter.New(), FieldMaps: fieldMaps{gmailListMap(t)}, Withheld: &fakes.Withheld{},
+		FilterConfig: contentcfg.New(contentcfg.Config{Policies: src, Connections: held}),
+		Tx:           func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := core.Principal{Workspace: wsp, ID: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: "agent", Level: core.LevelStandard,
+		Chain:   core.Chain{IDs: []core.PrincipalID{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+		Session: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Scopes: []string{core.ScopeOpsRead}}
+	call, err := pl.Call(t.Context(), pipeline.CallRequest{Principal: pr, Connection: "work-mail", Op: "google.message.list", Input: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !held.now.Load() {
+		t.Fatal("nothing was renamed during the call")
+	}
+	if out := string(call.Output); strings.Contains(out, "Your statement") || strings.Contains(out, "TCK-123456") {
+		t.Fatalf("the answer lost its rules: %s", out)
+	}
+}
+
+// duringCall runs something while a call is at the service.
+type duringCall struct {
+	core.OpRuntime
+	do func()
+}
+
+func (d duringCall) Run(ctx context.Context, r core.RunRequest) (core.RunResult, error) {
+	d.do()
+	return d.OpRuntime.Run(ctx, r)
+}
+
+// renamed serves the mail connection under another name once now is set, and another connection under its old one.
+type renamed struct {
+	*conns
+	now atomic.Bool
+}
+
+func (r *renamed) Get(ctx context.Context, w core.WorkspaceID, x string) (catalog.Connection, error) {
+	if r.now.Load() && x == mail.Label {
+		return catalog.Connection{Ref: core.ConnectionRef{ID: "con_otheraaaaaaaaaaaaaaaaaaaaa", Label: mail.Label, Connector: "google"}}, nil
+	}
+	c, err := r.conns.Get(ctx, w, x)
+	if r.now.Load() {
+		c.Ref.Label = "home-mail"
+	}
+	return c, err
 }
 
 func googleOp(t *testing.T, id string) kit.AnyOp {

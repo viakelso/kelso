@@ -514,10 +514,12 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
+  if (b.onlyBobs) tw.members.set(b.onlyBobs, { everyone: false, users: [bobID] });
+  if (b.onlyOwners) tw.members.set(b.onlyOwners, { everyone: false, users: [ownerID] });
   if (b.allPersonal) for (const c of d.connections.values()) Object.assign(c, { scope: "personal", owner: ownerID });
   if (b.twoPerson) tw.twoPerson = b.twoPerson === "undecided" ? undefined : b.twoPerson;
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;

@@ -32,7 +32,7 @@ func catalogManifests(t testing.TB) []*manifest.Manifest {
 
 func coversPolicy(t testing.TB, ix *CoverIndex, src string) *Policy {
 	t.Helper()
-	_, p, err := parse([]byte(src), WithCovers(ix))
+	_, p, err := parseNamed([]byte(src), WithCovers(ix))
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, src)
 	}
@@ -725,7 +725,7 @@ func TestAskByNameIsALooseningForWhatIsCovered(t *testing.T) {
 		ix := s.withCovered(opCategoriesOf([]core.PermissionConnection{{Connection: desc().Connection,
 			Ops: []core.OpDef{{Op: coveredRef(a)}, {Op: coveredRef(x.covered)}}}}))
 		doc := func(ops string) *Document {
-			d, err := ParseDocument([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { " + x.settings +
+			d, err := documentNamed([]byte("version: 1\nconnections: { github-org: {} }\npermissions: { " + x.settings +
 				", services: { github-org: { ops: { " + ops + " } } } }\n"))
 			if err != nil {
 				t.Fatal(err)

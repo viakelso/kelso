@@ -93,8 +93,8 @@ func (l *linter) surfaces() {
 			continue
 		}
 		for j, r := range op.Routes {
-			if r.Host != "" {
-				continue // a file host's route
+			if r.Host != "" || r.Tool != nil {
+				continue // a file host's route, or a tool, which has no base
 			}
 			if !routeOnSurface(m, r, s) {
 				l.add(fmt.Sprintf("%s.routes[%d]", p, j), "op_surface_route", "the route lies outside surface %q's bases", s.ID)

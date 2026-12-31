@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -39,13 +38,9 @@ type PolicyStore struct {
 	// CoverageAsked records the connection labels Coverage was asked about.
 	Covered       map[string]bool
 	CoverageAsked []string
-	// RenameRefused, when set, is RenameConnection's error before anything runs; RenameFailAfter fails its
-	// transaction after the caller's part ran; Renamed lists the renames ("from->to"). Tx runs RenameConnection's
-	// transaction (store.WithWorkspace) and, when set, logs each Activate for the setup mode, as the real store does.
-	RenameRefused   error
-	RenameFailAfter error
-	Renamed         []string
-	Tx              func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
+	// Tx, when set, runs a transaction (store.WithWorkspace) that logs each Activate for the setup mode, as the real store
+	// does.
+	Tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
 
 	mu       sync.Mutex
 	versions map[core.WorkspaceID][]core.PolicyVersion
@@ -238,43 +233,6 @@ func (s *PolicyStore) DraftRule(_ context.Context, wsp core.WorkspaceID, d core.
 	id := d.Kind + "-" + d.Op
 	return core.PolicyDraft{Source: src + "\n# " + d.Connection + ": " + id + "\n", Rule: id, Path: "connections." + d.Connection + ".rules[0]",
 		Lint: []core.PolicyLint{}}, nil
-}
-
-// RenameConnection implements core.PolicyStore: a new active version whose source names the rename, refused with
-// RenameRefused when set.
-// within runs in a transaction of Tx; RenameFailAfter, when set, fails that transaction after within ran (a crash
-// before the commit), and nothing is recorded.
-func (s *PolicyStore) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from, to string, by core.PrincipalID,
-	within func(q *store.Queries, v core.PolicyVersion) error) (core.PolicyVersion, error) {
-	if s.RenameRefused != nil {
-		return core.PolicyVersion{}, s.RenameRefused
-	}
-	if s.Tx == nil {
-		return core.PolicyVersion{}, errors.New("fakes: PolicyStore.Tx is not set")
-	}
-	s.mu.Lock()
-	s.init()
-	next := core.PolicyVersion{Version: len(s.versions[wsp]) + 1, Author: by, Active: true}
-	s.mu.Unlock()
-	err := s.Tx(ctx, wsp, func(q *store.Queries) error {
-		if err := within(q, next); err != nil {
-			return err
-		}
-		return s.RenameFailAfter
-	})
-	if err != nil {
-		return core.PolicyVersion{}, err
-	}
-	v, err := s.Create(ctx, wsp, by, "connection "+from+" renamed "+to)
-	if err != nil {
-		return v, err
-	}
-	s.mu.Lock()
-	s.active[wsp] = v.Version
-	s.Renamed = append(s.Renamed, from+"->"+to)
-	v = s.view(wsp, s.versions[wsp][v.Version-1])
-	s.mu.Unlock()
-	return v, nil
 }
 
 // CheckConnection implements core.PolicyStore: CheckErr, when set.

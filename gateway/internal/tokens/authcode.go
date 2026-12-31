@@ -406,7 +406,7 @@ func (s *Service) consentChoices(ctx context.Context, p core.Principal, a authz,
 // ConsentConnections returns the connections a user may let an app use, in label order: the active ones the user can use,
 // each ticked. The consent page lists them, and AppRegistry.Consent accepts no other.
 func ConsentConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID) ([]core.ConsentConnection, error) {
-	rows, err := q.ListUsableConnections(ctx, string(wsp), nil, string(user))
+	rows, err := q.ListUsableConnections(ctx, string(wsp), false, nil, string(user))
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}

@@ -264,7 +264,7 @@ func (s *Store) Coverage(ctx context.Context, wsp core.WorkspaceID, source strin
 			return nil, err
 		}
 	} else {
-		_, draft, err := parse([]byte(source), s.opts...)
+		_, _, draft, err := s.parseSource(ctx, wsp, source)
 		if err != nil {
 			return nil, invalid(err)
 		}

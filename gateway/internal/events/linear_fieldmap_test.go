@@ -20,7 +20,7 @@ import (
 const linearNotifPolicy = `
 version: 1
 connections:
-  work-linear: { shortcut: read-only }
+  con_aaaaaaaaaaaaaaaaaaaaaaaaaa: { shortcut: read-only }
 masking:
   rules:
     - name: guest-comments

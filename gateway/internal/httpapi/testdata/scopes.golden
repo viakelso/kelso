@@ -72,7 +72,7 @@ GetCatalog catalog:read ops:read
 GetChangeSet admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 GetConfirmation -
 GetConfirmationSettings admin:users
-GetConnection catalog:read ops:read
+GetConnection catalog:read ops:read audit:read
 GetConnectionConfirmation -
 GetConnectionConfirmationHandOff -
 GetConnectionHealth admin:connections admin:personal_connections
@@ -114,7 +114,7 @@ ListBrokerGroups admin:brokers
 ListBrokers admin:brokers
 ListChangeSets admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 ListConnectionHealth admin:connections admin:personal_connections
-ListConnections catalog:read ops:read
+ListConnections catalog:read ops:read audit:read
 ListConnectors catalog:read ops:read
 ListDeadLetters events:read
 ListHeldMail admin:connections admin:personal_connections
@@ -155,6 +155,7 @@ PutTeamSettings admin:users
 RefreshConnection admin:connections admin:personal_connections
 RegisterApp admin:apps
 ReleaseHeldMail admin:connections admin:personal_connections
+RemoveChosenEnd -
 RemoveConnection admin:connections admin:personal_connections
 RemoveMyAppConnection -
 RemoveMyAppRule -

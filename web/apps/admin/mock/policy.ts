@@ -7,6 +7,7 @@
 import type { Schemas } from "@kelso/sdk-ts";
 
 import { boardApp, type Ctx, type Route, type StepUpWorld, stepUpCheck } from "./apps";
+import { githubID, gmailID, slackID } from "./ids";
 import { MockError } from "./verify";
 
 type S = Schemas;
@@ -28,11 +29,11 @@ const v1 = `version: 1
 defaults:
   unmatched: deny
 connections:
-  work-github:
+  ${githubID}:
     shortcut: read-only
-  team-slack:
+  ${slackID}:
     shortcut: read-only
-  inbox:
+  ${gmailID}:
     shortcut: read-only
 `;
 const v2 = `version: 1
@@ -44,19 +45,19 @@ rules:
     outcome: deny
     reason: raw HTTP is off
 connections:
-  work-github:
+  ${githubID}:
     shortcut: approve-writes
     rules:
       - id: board-labels
         match: { op: { id: [github.issue.label.add] }, principal: { app: [${boardApp}] } }
         outcome: allow
-  team-slack:
+  ${slackID}:
     shortcut: read-only
-  inbox:
+  ${gmailID}:
     shortcut: read-only
 masking:
   locks:
-    - { connection: inbox, scope: { mailbox: "*" }, never_pass: [auth_link, auth_mail, otp] }
+    - { connection: ${gmailID}, scope: { mailbox: "*" }, never_pass: [auth_link, auth_mail, otp] }
 `;
 const v3 = v2.replace(
   "        outcome: allow\n",
@@ -154,7 +155,7 @@ function parse(src: string): Parsed {
       rule = undefined;
       return;
     }
-    // A lock, flow style: - { connection: inbox, scope: { mailbox: "*" }, never_pass: [otp] }
+    // A lock, flow style: - { connection: ${gmailID}, scope: { mailbox: "*" }, never_pass: [otp] }
     const lock = /^\s+- \{ connection: ([^,\s]+), scope: \{ (\w+): "?([^"}]*)"? \}, never_pass: \[([^\]]*)\] \}\s*$/.exec(l);
     if (section === "masking" && lock) {
       out.locks.push({ connection: lock[1]!, scope: { [lock[2]!]: lock[3]!.trim() }, never_pass: list(lock[4]) });
@@ -346,7 +347,13 @@ function callMatches(m: Record<string, unknown>, op: S["ConnectorOp"]): boolean 
 
 const restrictiveness: Record<string, number> = { allow: 0, ask: 1, deny: 2 };
 
-export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id: string; name: string }[], author: () => string, route: Route, connection: (idOrLabel: string) => MockConnection | undefined) {
+export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id: string; name: string }[], author: () => string, route: Route, connection: (idOrLabel: string) => MockConnection | undefined, all: () => { id: string; label: string; connector: string }[]) {
+  // As the gateway: a person writes names, the stored source holds ids.
+  const byID = (src: string) =>
+    all().reduce((s, c) => {
+      const name = `(?:${c.connector}@)?${c.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+      return s.replace(new RegExp(`^( {2})${name}:$`, "gm"), `$1${c.id}:`).replace(new RegExp(`connection: ${name}(?=[ ,}])`, "g"), `connection: ${c.id}`);
+    }, src);
   const B = <T>(c: Ctx) => (c.body ?? {}) as T;
   const parsed = (src: string) => {
     try {
@@ -372,8 +379,8 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     return withLint(v);
   });
   route("POST", "/v1/admin/policies", { status: 201 }, (c) => {
-    const { source } = B<{ source: string }>(c);
-    const p = parsed(source ?? "");
+    const source = byID(B<{ source: string }>(c).source ?? "");
+    const p = parsed(source);
     const n = pw.versions.length + 1;
     const v: S["PolicyVersion"] = { version: n, hash: hashOf(n), author: author(), created_at: iso(Date.now()), active: false, widening: false, source, document: documentOf(p) };
     pw.versions.push(v);
@@ -443,18 +450,18 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     const con = connection(b.connection);
     if (!con) throw new MockError(404, "not_found", "connection");
     const p = parsed(b.source ?? pw.active().source!);
-    const entry = p.connections.get(con.label);
+    const entry = p.connections.get(con.id);
     const items = con.ops
       .filter((o) => b.all || o.explicit)
       .map((op) => {
         const rules: { id: string; outcome: "allow" | "ask" | "deny"; preset?: boolean; conditions?: ("principal" | "when")[] }[] = [];
         for (const { label, r } of everyRule(p)) {
-          if (label !== undefined && label !== con.label) continue;
+          if (label !== undefined && label !== con.id) continue;
           if (!callMatches(r.match, op)) continue;
           rules.push({ id: label ? `connections.${label}.${r.id}` : r.id, outcome: r.outcome as "allow", ...(r.match["principal"] ? { conditions: ["principal" as const] } : {}) });
         }
         const pr = entry ? presetRule(entry.preset, op) : undefined;
-        if (pr) rules.unshift({ id: `permissions.services.${con.label}.${pr.id}`, outcome: pr.outcome as "allow", preset: true });
+        if (pr) rules.unshift({ id: `permissions.services.${con.id}.${pr.id}`, outcome: pr.outcome as "allow", preset: true });
         // As the gateway's Policy.Coverage: no entry refuses; the unconditional rules (or defaults.unmatched, deny in
         // the mock's documents) decide a call no conditional rule matches; conditional rules can change that.
         const always = rules.filter((r) => !r.conditions?.length);
@@ -488,11 +495,11 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
     const who = { kind: b.principal?.kind ?? "user", app: b.principal?.app ?? "" };
     const p = parsed(b.source ?? pw.active().source!);
     const matched: S["Explanation"]["matched"] = [];
-    const entry = p.connections.get(con.label);
+    const entry = p.connections.get(con.id);
     const pr = entry ? presetRule(entry.preset, op) : undefined;
-    if (pr) matched.push({ id: `permissions.services.${con.label}.${pr.id}`, outcome: pr.outcome });
+    if (pr) matched.push({ id: `permissions.services.${con.id}.${pr.id}`, outcome: pr.outcome });
     for (const { label, r } of everyRule(p)) {
-      if ((label !== undefined && label !== con.label) || !callMatches(r.match, op)) continue;
+      if ((label !== undefined && label !== con.id) || !callMatches(r.match, op)) continue;
       const pm = r.match["principal"] as { app?: string[]; kind?: string[] } | undefined;
       if (pm?.app && !pm.app.includes(who.app)) continue;
       if (pm?.kind && !pm.kind.includes(who.kind)) continue;
@@ -526,7 +533,7 @@ export function policyRoutes(pw: PolicyWorld, sw: StepUpWorld, apps: () => { id:
       .filter((x) => !have.has(key(x.label, x.r)))
       .map((x, i) => {
         const op = ((x.r.match["op"] as { id?: string[] } | undefined)?.id ?? ["github.issue.create"])[0]!;
-        return { seq: 4100 + i, op, connection: x.label ?? "work-github", before: x.r.outcome === "allow" ? "deny" : "allow", after: x.r.outcome, rules: [x.r.id] };
+        return { seq: 4100 + i, op, connection: x.label ?? githubID, before: x.r.outcome === "allow" ? "deny" : "allow", after: x.r.outcome, rules: [x.r.id] };
       });
     return { replayed: 120, changed, fixtures: [], lint: lint(next, apps(), source ?? "") } satisfies S["PolicyTestResult"];
   });

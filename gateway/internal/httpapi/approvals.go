@@ -36,7 +36,7 @@ func (s *Server) genApprovalView(ctx context.Context, p core.Principal, v core.A
 // (core.DeciderBinds) only of an approval it may decide, whose statement it signs and compares. When that can't be
 // checked the hash is left out: a may be the answer to a decision that stands.
 func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Approval, canDecide *bool) gen.Approval {
-	return genApproval(boundFor(p, a, func() bool {
+	return genApproval(boundFor(p, s.withPolicyNames(ctx, a), func() bool {
 		ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID)
 		return err == nil && ok
 	}), canDecide)
@@ -538,8 +538,8 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 // waited prepares the answer to a wait (pipeline.AnswerWait). The op output belongs to the principal that made the call and
 // the user it acts for (pipeline Results.Look): a decider (or the web inbox of the chain's root) waiting on the same approval
 // sees its status only. An internal op's result (a released value) goes only to the session the release raised, once.
-func (s *Server) waited(_ context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
-	out := gen.ApprovalWait{Approval: genApproval(boundFor(w.Principal, w.Approval, func() bool { return w.Decides }), nil)}
+func (s *Server) waited(ctx context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
+	out := gen.ApprovalWait{Approval: genApproval(boundFor(w.Principal, s.withPolicyNames(ctx, w.Approval), func() bool { return w.Decides }), nil)}
 	switch in := w.Response.Internal; {
 	case !w.HasResult:
 	case w.Err != nil:

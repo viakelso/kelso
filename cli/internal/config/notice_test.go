@@ -32,7 +32,7 @@ func TestAFailedLookIsRepeatedWithinTheHour(t *testing.T) {
 // An agent runs many commands at the same time. One of them looks and one tells; the others don't ask the gateway again and don't
 // repeat the notice.
 func TestCommandsAtTheSameTimeTellOnce(t *testing.T) {
-	dir, now := filepath.Join(t.TempDir(), "profile"), time.Now()
+	now := time.Now()
 	for name, due := range map[string]func(Store) (bool, error){
 		"look":     func(s Store) (bool, error) { return s.NoticeDue(now) },
 		"own look": func(s Store) (bool, error) { return s.OwnEndDue(now) },
@@ -42,6 +42,7 @@ func TestCommandsAtTheSameTimeTellOnce(t *testing.T) {
 			return shown["agt_a"], err
 		},
 	} {
+		dir := filepath.Join(t.TempDir(), "profile") // of its own: after the notice there is nothing to look at any more
 		var n atomic.Int32
 		var wg sync.WaitGroup
 		start := make(chan struct{})

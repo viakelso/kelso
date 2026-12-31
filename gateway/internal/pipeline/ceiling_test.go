@@ -20,16 +20,16 @@ import (
 // ceiling says about reading holds for them all the same: a read it only asks for is left out of the answer. The lookup of
 // a target is a read of its own (github.repo.get here), as it is for a token's operations.
 func TestTheCeilingsListIsAboutTheCall(t *testing.T) {
-	doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { shortcut: full-access }\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := policy.Compile(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, read := range []core.Outcome{core.OutcomeAllow, core.OutcomeAsk} {
 		w := newWorldOps(t, nil, []kit.AnyOp{mergeNoLookup(nil)})
+		doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { " + string(w.conn.Ref.ID) + ": {} }\npermissions: { shortcut: full-access }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.Compile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
 		src := policy.NewStaticSource()
 		src.Set(w.wsp, p)
 		eng := policy.NewEngine(src)

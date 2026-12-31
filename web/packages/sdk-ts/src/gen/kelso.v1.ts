@@ -648,6 +648,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/accesses/{holder}/chosen_end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take the chosen end off an agent's login.
+         * @description For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
+         *     without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
+         *     runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
+         */
+        delete: operations["removeChosenEnd"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/notifications": {
         parameters: {
             query?: never;
@@ -1013,7 +1035,7 @@ export interface paths {
         };
         /**
          * Visible connections.
-         * @description The connections the caller can see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent); GET /v1/connections/{connection} answers not_found for the others. Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
+         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
          */
         get: operations["listConnections"];
         put?: never;
@@ -1155,7 +1177,7 @@ export interface paths {
          *     each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
          *     calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
          *     are the server's hints and decide nothing. An owner pins tools in the permission settings
-         *     (`services.<label>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
+         *     (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
          *     for their own personal connection) for the add-connection review. Only a connector whose manifest names an
          *     MCP server answers; any other is not_found.
          */
@@ -1179,7 +1201,7 @@ export interface paths {
         put?: never;
         /**
          * Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
-         * @description Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
+         * @description Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
          *     an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
          *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
          *     pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
@@ -1837,8 +1859,8 @@ export interface paths {
          * @description Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
          *     their label back, connections it created are disabled, join tokens it created are revoked, and then the
          *     policy goes back to the version active before the set (change_set_stale when someone changed it since).
-         *     Policy items and renames are undone together: undoing one of them undoes all of them, so a connection never
-         *     stays under a label the active policy has no entry for. In a setup mode's set, a change logged but never
+         *     Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+         *     setup mode's set, a change logged but never
          *     recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
          *     policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
          *     refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
@@ -2076,7 +2098,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename a connection (step-up). The active policy moves to the new label in a new version (its entry and every rule's connection label naming it); a rule whose condition reads connection.label, or whose connection matcher already names the new label, refuses the rename. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on. */
+        /** Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on. */
         post: operations["renameConnection"];
         delete?: never;
         options?: never;
@@ -4769,6 +4791,8 @@ export interface components {
             soon: boolean;
             /** @description The user keeps it until they end it. */
             until_ended: boolean;
+            /** @description The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false. */
+            chosen?: boolean;
         };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
@@ -5115,6 +5139,8 @@ export interface components {
             account_admin?: boolean;
             /** @description Chat actors: the connection is shared and its account is a person (a user token) while the workspace doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch deliveries are refused with person_token_shared until it is made the person's own connection, its token is replaced by a bot's, or the setting allows it. Absent otherwise. */
             person_token_shared?: boolean;
+            /** @description On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise. */
+            no_access?: boolean;
             app_client_id?: string;
             preset_hint?: string;
             local_enable_command?: string;
@@ -6235,8 +6261,9 @@ export interface components {
             keeps_settings?: string[];
         };
         PermissionService: {
-            /** @description The connection's label. */
+            /** @description The connection's label; its id when the caller can't see the connection. */
             connection: string;
+            /** @description The connection's id, the key of its entry in settings.services. */
             connection_id?: string;
             connector?: string;
             /** @description The connection has its own entry; otherwise it follows the workspace's. */
@@ -6278,7 +6305,9 @@ export interface components {
             changed_since_set: boolean;
         };
         PermissionServicePreview: {
+            /** @description The connection's label; its id when the caller can't see the connection. */
             connection: string;
+            /** @description The connection's id, the key of its entry in settings.services. */
             connection_id?: string;
             connector?: string;
             own: boolean;
@@ -6356,6 +6385,7 @@ export interface components {
              * @enum {string}
              */
             kind: "policy" | "policy_activate" | "permissions" | "connection_create" | "connection" | "workspace_settings" | "broker_group" | "join_token" | "watch";
+            /** @description What the item sends. A policy source holds connection ids. An item that creates a connection has the id the connection will have in connection_id, given by the gateway; a policy version earlier in the set may name it. */
             body?: {
                 [key: string]: unknown;
             };
@@ -6367,7 +6397,7 @@ export interface components {
             /** @description What the item made or changed (a version */
             ref?: string;
             /**
-             * @description How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back; a rename moves the policy, so undoing either a rename or a policy item undoes both), or manual (listed for the person).
+             * @description How Undo reverses the item: policy (the version active before the set is activated again), disable_connection, revoke_join_token, rename_back (the connection gets its label back), or manual (listed for the person).
              * @enum {string}
              */
             undo: "policy" | "disable_connection" | "revoke_join_token" | "rename_back" | "manual";
@@ -6521,7 +6551,7 @@ export interface components {
             /** @description Principal id to evaluate as (admin:policy). */
             as?: string;
             principal?: components["schemas"]["ExplainPrincipal"];
-            /** @description Draft policy YAML instead of the active version. */
+            /** @description Draft policy YAML instead of the active version. Connections by id; also by name with admin:policy. */
             source?: string;
         };
         /** @description Explain the call as if a caller with these attributes made it (a what-if): each one given replaces the caller's own in the descriptor the policy reads (principal.kind, .level, .app, .roles); the rest, and the call's description, stay the caller's. A consented app's calls are kind user with app set; an app's agents are kind agent with app set. */
@@ -7962,6 +7992,8 @@ export interface components {
         KelsoView: string;
         IdempotencyKey: string;
         IfMatch: string;
+        /** @description Write the connections in source by their present names instead of their ids, to read it or to use it in another installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name doesn't lead back to it. hash and document are always those of the stored version, with ids. */
+        PolicyNamesQuery: boolean;
         /** @description The language of action labels and sentences (en); others, and none, give English. */
         LocaleQuery: string;
         /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
@@ -8851,6 +8883,33 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
+                holder: components["parameters"]["HolderPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When it ends now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnd"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeChosenEnd: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
             path: {
                 /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
                 holder: components["parameters"]["HolderPath"];
@@ -10152,7 +10211,10 @@ export interface operations {
     };
     getActivePolicy: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Write the connections in source by their present names instead of their ids, to read it or to use it in another installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name doesn't lead back to it. hash and document are always those of the stored version, with ids. */
+                names?: components["parameters"]["PolicyNamesQuery"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10174,7 +10236,10 @@ export interface operations {
     };
     getPolicyVersion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Write the connections in source by their present names instead of their ids, to read it or to use it in another installation. Saved again here, it is the same version. An id in a when condition stays, and so does one whose name doesn't lead back to it. hash and document are always those of the stored version, with ids. */
+                names?: components["parameters"]["PolicyNamesQuery"];
+            };
             header?: never;
             path: {
                 version: number;

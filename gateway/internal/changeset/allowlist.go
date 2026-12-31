@@ -27,11 +27,8 @@ const (
 	UndoPolicy            = "policy"             // the version active before the set is activated again
 	UndoDisableConnection = "disable_connection" // the connection the item made is disabled
 	UndoRevokeJoinToken   = "revoke_join_token"  // #nosec G101 -- the name of an undo kind, not a credential
-	// The connection gets its label from before the rename back (Item.Prior). A rename moves the policy to the new
-	// label, so it is undone with the policy: undoing either undoes both, and the connection never stays under a
-	// label the active policy has no entry for.
-	UndoRenameBack = "rename_back"
-	UndoManual     = "manual" // listed for the person
+	UndoRenameBack        = "rename_back"        // the connection gets its label from before the rename back (Item.Prior)
+	UndoManual            = "manual"             // listed for the person
 )
 
 // Entry is an allowlisted admin route.

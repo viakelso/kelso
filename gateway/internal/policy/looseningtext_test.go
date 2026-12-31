@@ -14,7 +14,7 @@ import (
 func TestLocaliseLooseningCoversEveryReason(t *testing.T) {
 	doc := func(src string) *Document {
 		t.Helper()
-		d, _, err := parse([]byte(src))
+		d, _, err := parseNamed([]byte(src))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ permissions:
       confirm_by: { write: [person, reviewer] }
 `)
 	prev.Permissions.Steering = SteeringAsk
-	ix := OpIndex{"github-org": {"github.search.issues": {Own: []string{"read"}}}}
+	ix := OpIndex{string(conID("github-org")): {"github.search.issues": {Own: []string{"read"}}}}
 	reasons := wideningReasons(prev, next, ix)
 	lines := looseningLines(reasons)
 	for _, want := range []string{
@@ -87,7 +87,7 @@ permissions:
 		"restriction connections.github-org.no-delete (deny) was removed or relaxed",
 		"the audit section changed", "connections.github-org.top_direct adds an op",
 	} {
-		if !slices.Contains(reasons, want) {
+		if !slices.Contains(allByLabel(reasons), want) {
 			t.Errorf("the scenario doesn't produce %q; reasons:\n%s", want, strings.Join(reasons, "\n"))
 		}
 	}

@@ -13,7 +13,10 @@ import (
 	"viakelso.com/kelso/gateway/internal/policyreplay"
 )
 
-const wsp = core.WorkspaceID("wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+const (
+	wsp = core.WorkspaceID("wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	con = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
 
 type reader struct {
 	core.AuditReader
@@ -67,13 +70,13 @@ func compile(t *testing.T, src string) *policy.Policy {
 func TestRawDecisionsReplay(t *testing.T) {
 	chain := map[string]any{"ids": []string{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 	raw := func(call string) map[string]any {
-		return map[string]any{"call": call, "connection": "con_a", "connector": "github", "tier": "http", "chain": chain,
+		return map[string]any{"call": call, "connection": con, "connector": "github", "tier": "http", "chain": chain,
 			"op": "http.raw", "decision": map[string]any{"outcome": "deny", "rules": []string{"permissions.unknown"}, "taint": "none"},
 			"class": map[string]any{"by": "default", "kind": "read", "risk": 1, "effects": []string{},
 				"flow": []string{"private_data", "untrusted_content"}},
 			"http": map[string]any{"method": "GET", "path": "/user/emails"}}
 	}
-	typed := map[string]any{"call": "cal_t", "connection": "con_a", "tier": "op", "op": "github.issue.get@1", "chain": chain,
+	typed := map[string]any{"call": "cal_t", "connection": con, "tier": "op", "op": "github.issue.get@1", "chain": chain,
 		"decision": map[string]any{"outcome": "allow"}}
 	undecided := raw("cal_u")
 	delete(undecided, "decision")
@@ -82,7 +85,7 @@ func TestRawDecisionsReplay(t *testing.T) {
 			record(1, core.AuditRefusal, raw("cal_r")), record(2, core.AuditCall, typed), record(3, core.AuditRefusal, undecided),
 			record(4, core.AuditCall, raw("cal_r")),
 		}},
-		Connections: conns{"con_a": {ID: "con_a", Label: "github", Connector: "github", Scope: "shared", Access: "read_write"}},
+		Connections: conns{con: {ID: con, Label: "github", Connector: "github", Scope: "shared", Access: "read_write"}},
 	}
 	items, err := src.Recent(context.Background(), wsp, time.Time{}, 100)
 	if err != nil {
@@ -96,8 +99,8 @@ func TestRawDecisionsReplay(t *testing.T) {
 		d.Connection.Label != "github" || d.Principal.ID != "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa" {
 		t.Fatalf("descriptor %+v %+v", d, d.Op)
 	}
-	active := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, unknown: deny }\n")
-	draft := compile(t, "version: 1\nconnections: { github: {} }\npermissions: { shortcut: full-access, unknown: deny, services: { github: { unknown: reads } } }\n")
+	active := compile(t, "version: 1\nconnections: { "+con+": {} }\npermissions: { shortcut: full-access, unknown: deny }\n")
+	draft := compile(t, "version: 1\nconnections: { "+con+": {} }\npermissions: { shortcut: full-access, unknown: deny, services: { "+con+": { unknown: reads } } }\n")
 	before := policy.Evaluate(active, d, core.DecisionContext{}).Decision
 	after := policy.Evaluate(draft, d, core.DecisionContext{}).Decision
 	if before.Outcome != core.OutcomeDeny || after.Outcome != core.OutcomeAllow {

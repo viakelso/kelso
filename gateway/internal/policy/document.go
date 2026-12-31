@@ -135,10 +135,11 @@ type Match struct {
 	File       *FileMatch            `yaml:"file" json:"file,omitempty"` // files.go
 }
 
-// ConnectionMatch matches the connection. In YAML it is either a list of labels (`connection: [github-org]`) or a
-// mapping with any of label, connector, scope and env. A label entry matches the connection's label or its id.
+// ConnectionMatch matches the connection. In YAML it is either a list of ids or a mapping with any of id, connector, scope
+// and env. A person may write names, `connection: [github-org]` or `label:` in the mapping; saving replaces them by ids
+// (ResolveNames).
 type ConnectionMatch struct {
-	Label     List `yaml:"label" json:"label,omitempty"`
+	ID        List `yaml:"id" json:"id,omitempty"`
 	Connector List `yaml:"connector" json:"connector,omitempty"`
 	Scope     List `yaml:"scope" json:"scope,omitempty"`
 	Env       List `yaml:"env" json:"env,omitempty"`
@@ -147,7 +148,7 @@ type ConnectionMatch struct {
 // UnmarshalYAML accepts the list and the mapping form.
 func (c *ConnectionMatch) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode || n.Kind == yaml.SequenceNode {
-		return n.Decode(&c.Label)
+		return n.Decode(&c.ID)
 	}
 	type plain ConnectionMatch
 	var p plain
@@ -524,8 +525,8 @@ func (d *Document) normalise() error {
 	}
 	for label, cp := range d.Connections {
 		path := "connections." + safeKey(label)
-		if !labelRe.MatchString(label) {
-			return perr(path, "invalid connection label")
+		if !idLike(label) {
+			return perr(path, notConnectionID)
 		}
 		if err := normaliseRules(path+".rules", cp.Rules, true); err != nil {
 			return err
@@ -662,8 +663,13 @@ func (a *Approvers) normalise(path string) error {
 func (m *Match) normalise(path string) error {
 	var err error
 	if c := m.Connection; c != nil {
-		if c.Label, err = normList(path+".connection.label", c.Label, nil); err != nil {
+		if c.ID, err = normList(path+".connection.id", c.ID, nil); err != nil {
 			return err
+		}
+		for i, id := range c.ID {
+			if !idLike(id) {
+				return perr(fmt.Sprintf("%s.connection.id[%d]", path, i), notConnectionID)
+			}
 		}
 		if c.Connector, err = normList(path+".connection.connector", c.Connector, nil); err != nil {
 			return err

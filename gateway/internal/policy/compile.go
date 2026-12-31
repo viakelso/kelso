@@ -133,38 +133,38 @@ func Compile(doc *Document, opts ...Option) (*Policy, error) {
 
 // compiledRule is one rule ready to match.
 type compiledRule struct {
-	id          string // display id: the rule id, or connections.<label>.<id> for connection rules
+	id          string // display id: the rule id, or connections.<connection id>.<id> for connection rules
 	src         *Rule
 	outcome     core.Outcome
 	restrictive bool   // outcome is not allow: missing data makes it hold (fail closed)
-	scope       string // connection label for connection rules
+	scope       string // connection id for connection rules
 	generated   bool   // generated from the permission settings (top_direct may relax its high-risk ask)
 	owners      bool   // generated from what the owner of a personal connection set
 
-	connLabels, connectors, connScopes, connEnvs set
-	tiers, actions                               set
-	hasOp                                        bool
-	opKnown                                      *bool // op.known (31)
-	opIDs                                        globs
-	opKinds, opEffects, opFlows                  set
-	opRisks                                      []int
-	hasHTTP                                      bool
-	httpMethods                                  set
-	httpPaths                                    globs
-	hasGQL                                       bool
-	gqlTypes                                     set
-	gqlRoots                                     globs
-	hasMCP                                       bool
-	mcpServers, mcpTools                         globs
-	hasPrincipal                                 bool
-	pKinds, pLevels, pRoles, pApps               set
-	sessTaints                                   set
-	targets                                      map[string]set
-	args                                         map[string]*compiledComparison
-	when                                         *celProgram
-	files                                        *fileMatcher // files.go
-	approvers                                    core.ApproverSpec
-	expires                                      time.Duration
+	connIDs, connectors, connScopes, connEnvs set
+	tiers, actions                            set
+	hasOp                                     bool
+	opKnown                                   *bool // op.known (31)
+	opIDs                                     globs
+	opKinds, opEffects, opFlows               set
+	opRisks                                   []int
+	hasHTTP                                   bool
+	httpMethods                               set
+	httpPaths                                 globs
+	hasGQL                                    bool
+	gqlTypes                                  set
+	gqlRoots                                  globs
+	hasMCP                                    bool
+	mcpServers, mcpTools                      globs
+	hasPrincipal                              bool
+	pKinds, pLevels, pRoles, pApps            set
+	sessTaints                                set
+	targets                                   map[string]set
+	args                                      map[string]*compiledComparison
+	when                                      *celProgram
+	files                                     *fileMatcher // files.go
+	approvers                                 core.ApproverSpec
+	expires                                   time.Duration
 }
 
 // allowsByName reports whether c is an allow somebody wrote for the op with this exact id, not for a pattern or a class.
@@ -211,7 +211,7 @@ func compileRule(o *options, r *Rule, id, scope, path string) (*compiledRule, er
 	}
 	m := r.Match
 	if cm := m.Connection; cm != nil {
-		c.connLabels, c.connectors, c.connScopes, c.connEnvs = newSet(cm.Label), newSet(cm.Connector), newSet(cm.Scope), newSet(cm.Env)
+		c.connIDs, c.connectors, c.connScopes, c.connEnvs = newSet(cm.ID), newSet(cm.Connector), newSet(cm.Scope), newSet(cm.Env)
 	}
 	var err error
 	if o := m.Op; o != nil {
@@ -421,7 +421,7 @@ func (c *compiledRule) callMatches(d *core.Descriptor) bool {
 // doorMatches reports whether the matchers on the connection, the tier and the action hold for d.
 func (c *compiledRule) doorMatches(d *core.Descriptor) bool {
 	conn := d.Connection
-	if c.connLabels != nil && !c.connLabels.names(conn) {
+	if c.connIDs != nil && !c.connIDs.names(conn) {
 		return false
 	}
 	return c.connectors.ok(conn.Connector) && c.connScopes.ok(conn.Scope) && c.connEnvs.ok(conn.Env) &&

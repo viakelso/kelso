@@ -100,7 +100,107 @@ func sees(p core.Principal, v changeset.View) bool {
 	return isAdmin(p) || (v.Root == string(p.Root()) && p.Chain.Contains(core.PrincipalID(v.ProposedBy.Principal)))
 }
 
-func genChangeSet(v changeset.View) (gen.ChangeSet, error) { return into[gen.ChangeSet](v) }
+// genChangeSet is v for a person to read: its lines name the connections, those that the set is to create included. The
+// stored set, which the digest covers, keeps their ids.
+func (s *Server) genChangeSet(ctx context.Context, v changeset.View) (gen.ChangeSet, error) {
+	ctx = core.WithNewConnections(ctx, newConnections(v.Items))
+	v.Summary = s.showNames(ctx, []string{v.Summary})[0]
+	v.Items = slices.Clone(v.Items)
+	for i := range v.Items {
+		it := &v.Items[i]
+		d := &it.Diff
+		d.Summary = s.showNames(ctx, []string{d.Summary})[0]
+		d.Reasons = s.showNames(ctx, d.Reasons)
+		d.Lines = s.showLines(ctx, d.Lines)
+		texts := make([]string, 0, 2*len(d.Fields))
+		for _, f := range d.Fields {
+			texts = append(texts, f.Name, f.Value)
+		}
+		texts = s.showNames(ctx, texts)
+		d.Fields = slices.Clone(d.Fields)
+		for k := range d.Fields {
+			d.Fields[k].Name, d.Fields[k].Value = texts[2*k], texts[2*k+1]
+		}
+	}
+	v.PolicyByOthers = slices.Clone(v.PolicyByOthers)
+	for i := range v.PolicyByOthers {
+		v.PolicyByOthers[i].Lines = s.showLines(ctx, v.PolicyByOthers[i].Lines)
+	}
+	return into[gen.ChangeSet](v)
+}
+
+// showLines is lines of a policy diff for a person to read.
+func (s *Server) showLines(ctx context.Context, lines []changeset.Line) []changeset.Line {
+	texts := make([]string, len(lines))
+	for i, l := range lines {
+		texts[i] = l.Text
+	}
+	out := slices.Clone(lines)
+	for i, t := range s.showNames(ctx, texts) {
+		out[i].Text = t
+	}
+	return out
+}
+
+// createRoute makes a connection; an item for it carries the connection's id in its stored body, under createdID.
+const (
+	createRoute = "POST /v1/admin/connections"
+	createdID   = "connection_id"
+)
+
+// newConnections are the connections that items create.
+func newConnections(items []changeset.Item) []core.NewConnection {
+	var out []core.NewConnection
+	for _, it := range items {
+		if it.Route != createRoute {
+			continue
+		}
+		if n, ok := newConnection(it.Body); ok && n.ID != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func newConnection(body json.RawMessage) (core.NewConnection, bool) {
+	var b map[string]json.RawMessage
+	if json.Unmarshal(body, &b) != nil {
+		return core.NewConnection{}, false
+	}
+	text := func(key string) (v string) { _ = json.Unmarshal(b[key], &v); return v }
+	return core.NewConnection{ID: core.ConnectionID(text(createdID)), Label: text("label"), Connector: text("connector")}, true
+}
+
+// SentBody is the body that an item's route gets, and the id for the connection that it creates, if any: the route itself
+// takes no id.
+func SentBody(it changeset.Item) (json.RawMessage, core.ConnectionID, error) {
+	if it.Route != createRoute {
+		return it.Body, "", nil
+	}
+	n, ok := newConnection(it.Body)
+	if !ok || n.ID == "" {
+		return it.Body, "", nil
+	}
+	body, err := withCreatedID(it.Body, "")
+	return body, n.ID, err
+}
+
+// withCreatedID returns a create's body with the connection's id in it, or without it when id is "".
+func withCreatedID(body json.RawMessage, id core.ConnectionID) (json.RawMessage, error) {
+	var b map[string]json.RawMessage
+	if err := json.Unmarshal(body, &b); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	delete(b, createdID)
+	if id != "" {
+		b[createdID] = json.RawMessage(strconv.Quote(string(id)))
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return changeset.Canonical(raw)
+}
 
 // ListChangeSets lists the sets the caller may see.
 func (s *Server) ListChangeSets(ctx context.Context, req gen.ListChangeSetsRequestObject) (gen.ListChangeSetsResponseObject, error) {
@@ -133,7 +233,7 @@ func (s *Server) ListChangeSets(ctx context.Context, req gen.ListChangeSetsReque
 		if !sees(p, v) {
 			continue
 		}
-		g, err := genChangeSet(v)
+		g, err := s.genChangeSet(ctx, v)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +251,7 @@ func (s *Server) GetChangeSet(ctx context.Context, req gen.GetChangeSetRequestOb
 	if p, err := principal(ctx); err == nil && isAdmin(p) {
 		s.showOthersPolicy(ctx, v.PolicyByOthers)
 	}
-	g, err := genChangeSet(v)
+	g, err := s.genChangeSet(ctx, v)
 	return gen.GetChangeSet200JSONResponse(g), err
 }
 
@@ -273,8 +373,21 @@ func (s *Server) ProposeChangeSet(ctx context.Context, _ gen.ProposeChangeSetReq
 	prev := ""  // the kind of the set's earlier item that sets the policy, if any
 	wrote := -1 // the set's earlier item that writes the policy as a side effect (a connection's), if any
 	var policyAt changeset.Item
+	// The connections the set creates have their ids before any item is worked out: its policy comes before them.
+	created := map[int]core.ConnectionID{}
+	var planned []core.NewConnection
 	for i, it := range b.Items {
-		item, err := s.proposedItem(ctx, p, i, it.Method, it.Path, it.Body)
+		if it.Method+" "+it.Path != createRoute {
+			continue
+		}
+		if n, ok := newConnection(it.Body); ok {
+			n.ID = core.ConnectionID(ids.New(ids.PrefixConnection))
+			created[i], planned = n.ID, append(planned, n)
+		}
+	}
+	ctx = core.WithNewConnections(ctx, planned)
+	for i, it := range b.Items {
+		item, err := s.proposedItem(ctx, p, i, it.Method, it.Path, it.Body, created[i])
 		if err != nil {
 			return nil, err
 		}
@@ -303,7 +416,7 @@ func (s *Server) ProposeChangeSet(ctx context.Context, _ gen.ProposeChangeSetReq
 	if err != nil {
 		return nil, err
 	}
-	g, err := genChangeSet(v)
+	g, err := s.genChangeSet(ctx, v)
 	return gen.ProposeChangeSet201JSONResponse(g), err
 }
 
@@ -314,10 +427,8 @@ func setsPolicy(kind string) bool {
 }
 
 // writesPolicy reports an item that writes the policy as a side effect: a connection's creation or adoption (its
-// entry, its default locks, its shortcut) or a rename (its entries move to the new label).
-func writesPolicy(it changeset.Item) bool {
-	return it.Kind == changeset.KindConnectionCreate || it.Undo == changeset.UndoRenameBack
-}
+// entry, its default locks, its shortcut).
+func writesPolicy(it changeset.Item) bool { return it.Kind == changeset.KindConnectionCreate }
 
 // afterPolicyItem refuses item i, which sets the policy, after an earlier item of the set that does (of kind prev):
 // its diff is worked out against the active policy, but it would be applied over the earlier item's result and
@@ -330,7 +441,7 @@ func writesPolicy(it changeset.Item) bool {
 func afterPolicyItem(i int, item changeset.Item, prev string, wrote int) error {
 	if wrote >= 0 {
 		return kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): item %d writes the policy itself "+
-			"(a connection's entry or label), and this item is shown against the policy before that write, so it "+
+			"(a connection's entry), and this item is shown against the policy before that write, so it "+
 			"can't be applied after it; put this item before item %d", i+1, item.Method, item.Path, wrote+1, wrote+1))
 	}
 	if prev == "" || (item.Kind == changeset.KindPermissions && prev != changeset.KindPermissions) {
@@ -516,7 +627,8 @@ func (s *Server) routeOf(method, path string) (string, map[string]string, bool) 
 }
 
 // proposedItem checks one item against the allowlist and gives it the gateway's diff.
-func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, method, path string, body json.RawMessage) (changeset.Item, error) {
+func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, method, path string, body json.RawMessage,
+	created core.ConnectionID) (changeset.Item, error) {
 	refuse := func(why string) (changeset.Item, error) {
 		return changeset.Item{}, kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): %s", i+1, method, path, why))
 	}
@@ -540,6 +652,9 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		if _, has := fields[f]; has {
 			return refuse(f + " is given by the person in their own browser, a follow-up of the set")
 		}
+	}
+	if _, has := fields[createdID]; has && route == createRoute {
+		return refuse(createdID + " is given by the gateway")
 	}
 	// Its keys are spelled exactly as its route names them: the diff reads them so, and the route's decoder would take
 	// a folded spelling ("Ceiling", "ſcope") as the property.
@@ -574,7 +689,37 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 		}
 		return changeset.Item{}, err
 	}
+	// What is kept until the person confirms holds ids: a name may lead to another connection by then.
+	if e.Kind == changeset.KindPolicy && s.cfg.Names != nil {
+		canon, err = s.policyWithIDs(ctx, canon)
+	} else if created != "" {
+		canon, err = withCreatedID(canon, created)
+	}
+	if err != nil {
+		return changeset.Item{}, err
+	}
 	return changeset.Item{Method: method, Path: path, Route: route, Kind: e.Kind, Body: canon, Diff: diff, Undo: e.Undo}, nil
+}
+
+// policyWithIDs returns the body of a policy item with ids in its source.
+func (s *Server) policyWithIDs(ctx context.Context, body json.RawMessage) (json.RawMessage, error) {
+	var b map[string]json.RawMessage
+	var source string
+	if err := errors.Join(json.Unmarshal(body, &b), json.Unmarshal(b["source"], &source)); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	source, err := s.cfg.Names.SourceWithIDs(ctx, s.cfg.Workspace, source)
+	if err != nil {
+		return nil, err
+	}
+	if b["source"], err = json.Marshal(source); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return changeset.Canonical(raw)
 }
 
 // withScope writes the default scope into the body of a create that names neither a scope nor an owner, and returns it
@@ -606,7 +751,12 @@ func (s *Server) withScope(ctx context.Context, p core.Principal, body json.RawM
 // settingsNamer names a permissions item's fields as the settings page does, with the actions' labels of the
 // connections before and after the change: an override the change removes is named as well as one it adds.
 func settingsNamer(cur core.PermissionsView, pv core.PermissionsPreview) policy.SettingsNamer {
-	n := policy.SettingsNamer{Locale: "en", Actions: map[string]map[string]string{}}
+	n := policy.SettingsNamer{Locale: "en", Actions: map[string]map[string]string{}, Connections: map[string]string{}}
+	name := func(id, connector, label string) {
+		if connector != "" {
+			n.Connections[id] = connector + "@" + label
+		}
+	}
 	add := func(con, op, label string) {
 		if label == "" {
 			return
@@ -617,15 +767,17 @@ func settingsNamer(cur core.PermissionsView, pv core.PermissionsPreview) policy.
 		n.Actions[con][op] = label
 	}
 	for _, svc := range cur.Services {
+		name(svc.ConnectionID, svc.Connector, svc.Connection)
 		for _, o := range svc.Overrides {
-			add(svc.Connection, o.Op, o.Label)
+			add(svc.ConnectionID, o.Op, o.Label)
 		}
 	}
 	for _, svc := range pv.Services {
+		name(svc.ConnectionID, svc.Connector, svc.Connection)
 		for _, c := range svc.Categories {
 			for _, a := range c.Actions {
 				for _, op := range a.Ops {
-					add(svc.Connection, op, a.Label)
+					add(svc.ConnectionID, op, a.Label)
 				}
 			}
 		}
@@ -976,6 +1128,7 @@ func (s *Server) applySet(ctx context.Context, cs *changeset.Service, p core.Pri
 	// instead of being overwritten by a diff the person reviewed against another version.
 	expected := &core.PolicyExpected{ETag: v.Base}
 	actx := core.WithAdminVia(ctx, core.AdminVia{ChangeSet: v.ID, Agent: core.PrincipalID(v.ProposedBy.Principal)})
+	actx = core.WithNewConnections(actx, newConnections(v.Items))
 	var follow []changeset.FollowUp
 	var joins []joinToken
 	status := changeset.StatusApplied
@@ -1063,7 +1216,7 @@ func (s *Server) appliedSet(ctx context.Context, cs *changeset.Service, id strin
 	if err != nil {
 		return out, err
 	}
-	if out.ChangeSet, err = genChangeSet(nv); err != nil {
+	if out.ChangeSet, err = s.genChangeSet(ctx, nv); err != nil {
 		return out, err
 	}
 	if len(joins) > 0 {
@@ -1130,7 +1283,12 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 	}
 	// The one touch over the set covers what it listed, for the person's own personal connections too.
 	ctx = core.WithOwnerTouch(ctx, it.Diff.Reasons)
-	status, body := s.replayItem(ctx, p, it.Method, it.Path, it.Body, ifMatch)
+	send, created, err := SentBody(it)
+	if err != nil {
+		return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(problem.Internal)}, extra
+	}
+	ctx = core.WithCreatedID(ctx, created)
+	status, body := s.replayItem(ctx, p, it.Method, it.Path, send, ifMatch)
 	if status == http.StatusAccepted {
 		return heldItem(body, ""), extra
 	}
@@ -1171,7 +1329,7 @@ func (s *Server) applyItem(ctx context.Context, p core.Principal, it changeset.I
 // (the items after it build on the policy it would leave); approved, the change runs then, as the approval's own.
 func heldItem(body []byte, ref string) changeset.ItemResult {
 	return changeset.ItemResult{Status: changeset.ItemFailed, Problem: string(problem.Conflict), Ref: ref,
-		Detail: "held for approval " + heldID(body) + ": a second owner or admin decides it, and it is made once " +
+		Detail: changeset.HeldPrefix + heldID(body) + ": a second owner or admin decides it, and it is made once " +
 			"approved; the set stops here"}
 }
 
@@ -1317,7 +1475,7 @@ func (s *Server) policyBeforeSet(v changeset.View, now string) (policyBefore, er
 }
 
 // rollbackNotHeld refuses an undo whose policy rollback (activating version before again) the two-person rule would
-// hold, before anything is undone: the rollback runs last, after the renames back, so a held one left the set partly
+// hold, before anything is undone: the rollback runs last, after the other undos, so a held one left the set partly
 // undone. The undo is all or nothing; such a set is rolled back by hand, the policy's activation approved by a second
 // owner or admin. A rollback held all the same (the rule turned on since this check) still answers conflict below, with
 // the earlier items undone.
@@ -1346,10 +1504,9 @@ func (s *Server) rollbackNotHeld(ctx context.Context, before policyBefore) error
 		"would hold it for a second owner or admin: nothing was undone; roll the set back by hand")
 }
 
-// withPolicyItems widens a choice of items to undo with every applied policy item and rename of v when it holds one
-// of them: a policy undo activates the version before the set again, which undoes every policy item and the policy
-// half of every rename, so each is undone with it and shown so, and each renamed connection gets its label back (it
-// never stays under a label the active policy has no entry for). An empty choice (every item) stays empty.
+// withPolicyItems widens a choice of items to undo with every applied policy item of v when it holds one of them: a
+// policy undo activates the version before the set again, which undoes every policy item, so each is undone with it and
+// shown so. An empty choice (every item) stays empty.
 func withPolicyItems(v changeset.View, only []int) []int {
 	if len(only) == 0 {
 		return only
@@ -1386,7 +1543,7 @@ func (s *Server) DenyChangeSet(ctx context.Context, req gen.DenyChangeSetRequest
 	if err != nil {
 		return nil, err
 	}
-	g, err := genChangeSet(v)
+	g, err := s.genChangeSet(ctx, v)
 	return gen.DenyChangeSet200JSONResponse(g), err
 }
 
@@ -1410,7 +1567,7 @@ func (s *Server) NarrowChangeSet(ctx context.Context, req gen.NarrowChangeSetReq
 	if err != nil {
 		return nil, err
 	}
-	g, err := genChangeSet(v)
+	g, err := s.genChangeSet(ctx, v)
 	return gen.NarrowChangeSet201JSONResponse(g), err
 }
 
@@ -1426,7 +1583,7 @@ func wayBack(v changeset.View) string {
 		policy = "Before " + set + " policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n +
 			", which also takes back what was changed in the policy since"
 	}
-	return policy + ". The other changes, except renames, can be undone one by one: kelso admin change-sets undo " + v.ID + " --item N, as numbered on the page"
+	return policy + ". The other changes can be undone one by one: kelso admin change-sets undo " + v.ID + " --item N, as numbered on the page"
 }
 
 // UndoChangeSet undoes the applied items of a set, or of an ended setup mode, with a touch.
@@ -1460,7 +1617,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		return nil, err
 	}
 	if len(items) == 0 {
-		return nil, kelso.New(problem.Conflict, "nothing to undo: none of these changes is applied")
+		return nil, kelso.New(problem.Conflict, "nothing to undo: Undo all covers none of these changes. The text of each one says how it stands")
 	}
 	policy := v.MovedPolicy() && slices.ContainsFunc(items, changeset.Item.MovesPolicy)
 	var before policyBefore
@@ -1528,9 +1685,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 		undone = append(undone, it.Index)
 		return nil
 	}
-	// Newest first, every undo but the policy's; then the policy rollback, last: renames go back while the policy still
-	// names the new labels (each rename back moves it with the label), and the rollback then restores the policy from
-	// before the set, so no connection is ever left under a label the active policy has no entry for. Each undo only
+	// Newest first, every undo but the policy's; then the policy rollback, last. Each undo only
 	// narrows or restores what was there before the set: a failure stops here, with the rollback not made.
 	var policyItems []changeset.Item
 	for _, it := range items {
@@ -1603,6 +1758,6 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 	if err != nil {
 		return nil, err
 	}
-	g, err := genChangeSet(nv)
+	g, err := s.genChangeSet(ctx, nv)
 	return gen.UndoChangeSet200JSONResponse(g), err
 }

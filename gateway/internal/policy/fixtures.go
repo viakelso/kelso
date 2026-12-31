@@ -49,9 +49,10 @@ type Fixture struct {
 	Content    *ContentFixture `yaml:"content"`
 }
 
-// RunFixtures parses fixtures and evaluates each against p. A malformed file is an error (*ParseError); a fixture
+// RunFixtures parses fixtures and evaluates each against p. A fixture may name its connection, one of cons, by its label
+// alone, also in the rules it expects. A malformed file is an error (*ParseError); a fixture
 // whose decision differs is a failed result with a message naming the expected and actual outcome and rules.
-func RunFixtures(p *Policy, src []byte) ([]core.PolicyFixtureResult, error) {
+func RunFixtures(p *Policy, src []byte, cons []ConnectionName) ([]core.PolicyFixtureResult, error) {
 	if len(src) > MaxSourceBytes {
 		return nil, perr("fixtures", "larger than %d bytes", MaxSourceBytes)
 	}
@@ -80,6 +81,11 @@ func RunFixtures(p *Policy, src []byte) ([]core.PolicyFixtureResult, error) {
 			if k := unknownPartition(f.Content.Partition, knownPartitions(p.fieldMaps)); k != "" {
 				return nil, perr(path+".content.partition."+safeKey(k), "unknown partition")
 			}
+			con := core.ConnectionRef{ID: core.ConnectionID(f.Content.Connection.ID), Label: f.Content.Connection.Label}
+			if err := fixtureConnection(path+".content.connection", &con, cons); err != nil {
+				return nil, err
+			}
+			f.Content.Connection.ID = string(con.ID)
 			ok, msg := f.Content.run(p)
 			out = append(out, core.PolicyFixtureResult{Name: f.Name, Passed: ok, Message: msg})
 			continue
@@ -91,6 +97,9 @@ func RunFixtures(p *Policy, src []byte) ([]core.PolicyFixtureResult, error) {
 		if err != nil {
 			return nil, perr(path+".descriptor", "%s", err.Error())
 		}
+		if err := fixtureConnection(path+".descriptor.connection", &d.Connection, cons); err != nil {
+			return nil, err
+		}
 		d.Connection.AsPerson = f.AsPerson
 		dec := Evaluate(p, d, core.DecisionContext{Approved: f.Approved}).Decision
 		r := core.PolicyFixtureResult{Name: f.Name, Passed: true}
@@ -98,7 +107,7 @@ func RunFixtures(p *Policy, src []byte) ([]core.PolicyFixtureResult, error) {
 		if dec.Outcome != f.Expect {
 			why = append(why, fmt.Sprintf("expected %s, got %s", f.Expect, dec.Outcome))
 		}
-		if f.Rules != nil && !slices.Equal(f.Rules, dec.Rules) {
+		if f.Rules != nil && !slices.Equal(f.Rules, dec.Rules) && !slices.Equal(f.Rules, rulesByLabel(dec.Rules, d.Connection)) {
 			why = append(why, fmt.Sprintf("expected rules [%s], got [%s]", strings.Join(f.Rules, ", "), strings.Join(dec.Rules, ", ")))
 		}
 		if f.DenyCode != "" && f.DenyCode != dec.DenyCode {
@@ -111,6 +120,28 @@ func RunFixtures(p *Policy, src []byte) ([]core.PolicyFixtureResult, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// fixtureConnection gives a fixture's connection the id its label leads to, when it names none.
+func fixtureConnection(path string, con *core.ConnectionRef, cons []ConnectionName) error {
+	if con.ID != "" || con.Label == "" {
+		return nil
+	}
+	id, why := resolveName(con.Label, cons)
+	if why != "" {
+		return perr(path+".label", "%s", why)
+	}
+	con.ID = core.ConnectionID(id)
+	return nil
+}
+
+// rulesByLabel is rules with con's own named by its label, as a person writes them.
+func rulesByLabel(rules []string, con core.ConnectionRef) []string {
+	out := make([]string, len(rules))
+	for i, r := range rules {
+		out[i] = strings.Replace(r, "."+string(con.ID)+".", "."+con.Label+".", 1)
+	}
+	return out
 }
 
 func decodeFixtures(dec *yaml.Decoder, fx *[]Fixture) (err error) {

@@ -80,13 +80,13 @@ func TestVendorMCPFlow(t *testing.T) {
 	if services == nil {
 		services = map[string]any{}
 	}
-	svc, _ := services["github"].(map[string]any)
+	svc, _ := services[gh.ID].(map[string]any)
 	if svc == nil {
 		svc = map[string]any{}
 	}
 	svc["tools"] = map[string]any{fakes.MCPToolRead: ts[fakes.MCPToolRead].DefinitionHash,
 		fakes.MCPToolWrite: ts[fakes.MCPToolWrite].DefinitionHash}
-	services["github"] = svc
+	services[gh.ID] = svc
 	view.Settings["services"] = services
 	b.must(http.StatusOK, request{method: "PUT", route: "/v1/admin/permissions", body: view.Settings, stepUp: true,
 		ifMatch: pr.header.Get("ETag")})
@@ -178,7 +178,7 @@ func TestVendorMCPFlow(t *testing.T) {
 
 	step("a tool the owner didn't pin is refused by default, whatever its annotations say")
 	r = call(fakes.MCPToolUnknown, map[string]any{"repo": fakes.GitHubRepo})
-	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services.github.unknown") {
+	if r.status != http.StatusForbidden || !strings.Contains(string(r.body), "permissions.services."+gh.ID+".unknown") {
 		t.Fatalf("unknown tool: %d %s", r.status, r.body)
 	}
 	if n := w.fakes.GitHubMCP.CallCount(fakes.MCPToolUnknown); n != 0 {

@@ -35,6 +35,21 @@ type PolicyState struct {
 	Keeps []string
 	// Refuses is why a widening version can't be activated; what DraftPolicyRule answers to trust_shared can.
 	Refuses *gen.PersonalRefusal
+	// Names are the labels of connections by id, which a version asked for with names has in place of the ids.
+	Names map[string]string
+}
+
+// named is v as it is answered to a request that asks for names.
+func (p *PolicyState) named(v gen.PolicyVersion, names *gen.PolicyNamesQuery) gen.PolicyVersion {
+	if names == nil || !*names || v.Source == nil {
+		return v
+	}
+	src := *v.Source
+	for id, label := range p.Names {
+		src = strings.ReplaceAll(src, id, label)
+	}
+	v.Source = &src
+	return v
 }
 
 // CheckPolicy records the source and answers p.Check.
@@ -138,12 +153,13 @@ func (g *Gateway) CreatePolicyVersion(_ context.Context, req gen.CreatePolicyVer
 }
 
 // GetActivePolicy returns the active version with its ETag.
-func (g *Gateway) GetActivePolicy(context.Context, gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
+func (g *Gateway) GetActivePolicy(_ context.Context, req gen.GetActivePolicyRequestObject) (gen.GetActivePolicyResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	a := g.policyLocked().active()
+	p := g.policyLocked()
+	a := p.active()
 	tag := etagOf(a.Version)
-	return gen.GetActivePolicy200JSONResponse{Body: *a, Headers: gen.GetActivePolicy200ResponseHeaders{ETag: &tag}}, nil
+	return gen.GetActivePolicy200JSONResponse{Body: p.named(*a, req.Params.Names), Headers: gen.GetActivePolicy200ResponseHeaders{ETag: &tag}}, nil
 }
 
 // GetPolicyVersion returns one version.
@@ -154,7 +170,7 @@ func (g *Gateway) GetPolicyVersion(_ context.Context, req gen.GetPolicyVersionRe
 	if req.Version < 1 || req.Version > len(p.Versions) {
 		return gen.GetPolicyVersiondefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
 	}
-	return gen.GetPolicyVersion200JSONResponse(p.Versions[req.Version-1]), nil
+	return gen.GetPolicyVersion200JSONResponse(p.named(p.Versions[req.Version-1], req.Params.Names)), nil
 }
 
 // ActivatePolicyVersion activates a version over the If-Match the caller read; a widening one needs a step-up.
@@ -349,6 +365,24 @@ func (g *Gateway) KeepAccessUntilEnded(ctx context.Context, req gen.KeepAccessUn
 		return gen.KeepAccessUntilEndeddefaultApplicationProblemPlusJSONResponse{Body: *p, StatusCode: status}, nil
 	}
 	return gen.KeepAccessUntilEnded200JSONResponse(end), nil
+}
+
+// RemoveChosenEnd takes a chosen end off an agent's login.
+func (g *Gateway) RemoveChosenEnd(_ context.Context, req gen.RemoveChosenEndRequestObject) (gen.RemoveChosenEndResponseObject, error) {
+	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "DELETE", Route: "/v1/me/accesses/{holder}/chosen_end",
+		Params: map[string]string{"holder": req.Holder}}) {
+		return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.SignedIn {
+		if d := &g.SignedIn[i]; d.Id == req.Holder && d.Access != nil && d.Access.Chosen != nil {
+			at := time.Now().Add(30 * 24 * time.Hour)
+			d.Access = &gen.AccessEnd{EndsAt: &at, UnlessUsed: true}
+			return gen.RemoveChosenEnd200JSONResponse(*d.Access), nil
+		}
+	}
+	return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
 }
 
 // SeeEndedAccess takes nothing off: the CLI doesn't ask for it.

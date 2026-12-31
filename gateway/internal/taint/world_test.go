@@ -105,14 +105,14 @@ type world struct {
 
 // worldPolicy is the world's policy: comments are outward and the world allows them, so what asks is the taint gate,
 // with the protection against steering on.
-const worldPolicy = `{version: 1, connections: {work-github: {}}, permissions: {shortcut: trusted-writes, outward: allow, steering: ask}}`
+const worldPolicy = `{version: 1, connections: {CONNECTION: {}}, permissions: {shortcut: trusted-writes, outward: allow, steering: ask}}`
 
 func newWorld(t *testing.T, tr policy.Trust, modes policy.Modes) *world {
 	t.Helper()
 	return newWorldWith(t, tr, modes, worldPolicy)
 }
 
-// newWorldWith is newWorld with its own policy document.
+// newWorldWith is newWorld with its own policy document; CONNECTION in it stands for the world's connection.
 func newWorldWith(t *testing.T, tr policy.Trust, modes policy.Modes, policySrc string) *world {
 	t.Helper()
 	ctx := context.Background()
@@ -159,7 +159,7 @@ func newWorldWith(t *testing.T, tr policy.Trust, modes policy.Modes, policySrc s
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := policy.ParseDocument([]byte(policySrc))
+	doc, err := policy.ParseDocument([]byte(strings.Replace(policySrc, "CONNECTION", string(w.conn.Ref.ID), 1)))
 	if err != nil {
 		t.Fatal(err)
 	}

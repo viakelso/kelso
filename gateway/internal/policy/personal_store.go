@@ -63,7 +63,7 @@ type effCached struct {
 // that was active with them ("": none), read in one statement.
 type personalEntries struct {
 	cons   []PersonalConnection
-	broken []string // labels whose entry doesn't parse
+	broken []core.ConnectionID // those whose entry doesn't parse
 	digest [32]byte
 	active string
 }
@@ -90,7 +90,7 @@ func (s *Store) personalEntries(ctx context.Context, q *store.Queries, wsp core.
 			e, perr := ParsePersonalEntry(r.EntryDocument)
 			if perr != nil {
 				s.log.Error("policy: a personal connection's stored entry doesn't parse; the connection is denied", "connection", r.ID, "error", perr)
-				out.broken = append(out.broken, r.Label)
+				out.broken = append(out.broken, c.ID)
 			} else {
 				c.Entry = e
 			}
@@ -169,8 +169,8 @@ func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.Worksp
 	p := base
 	if len(entries.broken) > 0 {
 		d := base.doc
-		for _, l := range entries.broken {
-			d = withoutConnection(d, l)
+		for _, con := range entries.broken {
+			d = withoutConnection(d, con)
 		}
 		p = withDoc(base, d, s.opts)
 	}
@@ -193,9 +193,10 @@ func (s *Store) effective(ctx context.Context, q *store.Queries, wsp core.Worksp
 // personalEffect is what activating a version does to the workspace's personal connections, as the activation judges
 // it. lines has every connection it widens, and why; mine only those of the person behind ctx's request (all of them
 // without one), whose confirmation lets it through. Of the others' (effectOnOthers), keeps has the labels of those that
-// keep settings, loosened what loosens for them, and refused why the version can't be activated.
+// keep settings and keepKeys their entry keys, loosened what loosens for them, and refused why the version can't be
+// activated.
 type personalEffect struct {
-	lines, mine, keeps, loosened, refused []string
+	lines, mine, keeps, keepKeys, loosened, refused []string
 }
 
 func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, prev, next *Document,
@@ -223,7 +224,7 @@ func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.W
 		}
 		o := effectOnOthers(prev, next, c, ix, upstream, now)
 		if _, listed := next.Connections[c.key()]; listed && len(o.keep) > 0 {
-			e.keeps = append(e.keeps, c.Label)
+			e.keeps, e.keepKeys = append(e.keeps, c.Label), append(e.keepKeys, c.key())
 		}
 		for _, r := range o.loosened {
 			e.loosened = append(e.loosened, personalLine(c.Label, r))
@@ -243,7 +244,7 @@ func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.W
 // connection keeps its settings; they stay when there is no other line, since a loosening always says why.
 func (e personalEffect) reasonsFor(reasons []string) []string {
 	out := withPersonalReasons(slices.DeleteFunc(slices.Clone(reasons), func(r string) bool {
-		return slices.ContainsFunc(e.keeps, func(label string) bool { return strings.HasPrefix(r, "permissions for "+label+": ") })
+		return slices.ContainsFunc(e.keepKeys, func(key string) bool { return strings.HasPrefix(r, "permissions for "+key+": ") })
 	}), e.mine)
 	if len(out) == 0 {
 		return reasons
@@ -443,7 +444,7 @@ const eventConnectionRefused = "policy.connection_refused"
 
 // ensurePersonal checks doc, the version that gives personal connection con its entry, against the baseline its
 // creator (or, on adoption, its owner) chose: prev without anything that names the connection, plus a new entry
-// with the chosen shortcut and the default locks. What was written ahead for the label (or the id) and narrows that
+// with the chosen shortcut and the default locks. What was written ahead for the connection and narrows that
 // baseline stays; anything that widens it refuses the creation or adoption, naming it, so an admin removes it
 // first. What reaches every connection of its kind (the workspace's rules and settings) is the baseline's too.
 func (s *Store) ensurePersonal(wsp core.WorkspaceID, prev, doc *Document, con core.ConnectionRef, shortcut string,
@@ -451,7 +452,7 @@ func (s *Store) ensurePersonal(wsp core.WorkspaceID, prev, doc *Document, con co
 	if prev == nil {
 		return nil // no version, nothing written ahead
 	}
-	base, err := withoutNames(prev, connectionNames(con)...)
+	base, err := withoutNames(prev, entryKey(con))
 	if err != nil {
 		return err
 	}

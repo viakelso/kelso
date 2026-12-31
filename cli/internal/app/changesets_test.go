@@ -302,7 +302,7 @@ func TestChangeSetListReadsEveryPage(t *testing.T) {
 	}
 }
 
-// A connection's creation, adoption or rename writes the policy itself: a policy version, an activation or the
+// A connection's creation or adoption writes the policy itself: a policy version, an activation or the
 // permission settings recorded after it would be shown against the policy before that write, and the gateway refuses
 // such a set. The CLI doesn't record it; the other order is recorded.
 func TestProposeRefusesAPolicyChangeAfterAConnectionWritesThePolicy(t *testing.T) {
@@ -319,8 +319,8 @@ func TestProposeRefusesAPolicyChangeAfterAConnectionWritesThePolicy(t *testing.T
 	}{
 		{create, "PUT", "/v1/admin/permissions", true},
 		{adopt, "POST", "/v1/admin/policies", true},
-		{rename, "POST", "/v1/admin/policies/3/activate", true},
-		{rename, "PUT", "/v1/admin/permissions", true},
+		{adopt, "POST", "/v1/admin/policies/3/activate", true},
+		{rename, "PUT", "/v1/admin/permissions", false},
 		{rec("POST", "/v1/admin/connections/con_x/disable"), "PUT", "/v1/admin/permissions", false},
 		{rec("PUT", "/v1/admin/permissions"), "POST", "/v1/admin/connections", false},
 		{rec("POST", "/v1/admin/policies"), "POST", "/v1/admin/connections/con_x/rename", false},

@@ -216,7 +216,7 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 	if err := check(cr, err, http.StatusOK); err != nil {
 		return err
 	}
-	label := cr.JSON200.Label
+	id, label := cr.JSON200.Id, cr.JSON200.Label // the settings name the connection by its id
 	if list == nil {
 		if list, err = mcpTools(ctx, s, conn); err != nil {
 			return err
@@ -253,7 +253,7 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 		if st.Services == nil {
 			st.Services = &map[string]api.ServicePermissionSettings{}
 		}
-		svc := (*st.Services)[label]
+		svc := (*st.Services)[id]
 		if svc.Tools == nil {
 			svc.Tools = &map[string]string{}
 		}
@@ -268,7 +268,7 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 		if len(*svc.Tools) == 0 {
 			svc.Tools = nil
 		}
-		(*st.Services)[label] = svc
+		(*st.Services)[id] = svc
 		return nil
 	}, what)
 	if err != nil || v == nil {

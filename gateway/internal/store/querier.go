@@ -708,8 +708,9 @@ type Querier interface {
 	// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
 	// another watch of the subscription has the old one.
 	EventsToNewSource(ctx context.Context, sourceID string, workspaceID string, subscriptionID string, was string) error
-	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
-	FamilyRenewed(ctx context.Context, workspaceID string, iD string) error
+	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+	// was chosen for the family, as it is under the lock.
+	FamilyRenewed(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
 	// repeated.
@@ -717,6 +718,7 @@ type Querier interface {
 	FenceHold(ctx context.Context, workspaceID string) error
 	// Until when this side keeps the audit log, and the time by which that counts.
 	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)
+	FenceSealedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)
@@ -923,6 +925,9 @@ type Querier interface {
 	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
 	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
+	// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
+	// was lent for less keeps its own.
+	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
 	// Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
 	LiftIdleLimit(ctx context.Context, lifted bool, workspaceID string, ids []string) error
 	// Those that an app registered for one person.
@@ -935,11 +940,15 @@ type Querier interface {
 	// The sequenced approval entries of one approval.
 	ListApprovalAuditEntries(ctx context.Context, workspaceID string, approval string) ([]AuditEntry, error)
 	ListAuditCheckpoints(ctx context.Context, workspaceID string, fromSize int64, toSize int64, maxRows int32) ([]AuditCheckpoint, error)
+	// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
+	ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error)
 	ListAuditCosignatures(ctx context.Context, workspaceID string, checkpointID string) ([]AuditCosignature, error)
 	// Sequenced entries after after_seq, optionally filtered by kind, connection and principal (root or leaf of the
 	// chain), and written in [since, until) (audit_entries_time). Pruned and erased entries match only the kind and
 	// time filters.
 	ListAuditEntries(ctx context.Context, arg ListAuditEntriesParams) ([]AuditEntry, error)
+	// The home workspace's sequenced admin entries of one event about another workspace.
+	ListAuditEntriesAbout(ctx context.Context, arg ListAuditEntriesAboutParams) ([]AuditEntry, error)
 	// Sequenced entries with from_seq <= seq <= to_seq, in sequence order.
 	ListAuditEntryRange(ctx context.Context, workspaceID string, fromSeq *int64, toSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Sequenced call and refusal entries whose body was erased or pruned, from a sequence number on (reconciliation
@@ -981,10 +990,12 @@ type Querier interface {
 	// A family and its descendants, by id.
 	ListTokenFamilyTree(ctx context.Context, workspaceID string, after string, lim int32, iD string) ([]ListTokenFamilyTreeRow, error)
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
+	// The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
+	ListUnusedRefreshTokens(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
 	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-	// role held workspace-wide. A disabled one too, since it may be enabled again.
-	ListUsableConnections(ctx context.Context, workspaceID string, refs []string, userID string) ([]ListUsableConnectionsRow, error)
+	// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
+	ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1178,6 +1189,14 @@ type Querier interface {
 	PolicyLock(ctx context.Context, workspaceID string) error
 	PolicyNextVersion(ctx context.Context, workspaceID string) (int32, error)
 	PolicySetActive(ctx context.Context, workspaceID string, versionID string, updatedBy string, updatedAt time.Time) error
+	// The queries of the update to documents that hold ids (policy.Upgrade). They name their columns, all of the first
+	// schema: the check before an update reads a database that the newer migrations haven't reached.
+	PolicyUpgradeActive(ctx context.Context, workspaceID string) ([]PolicyUpgradeActiveRow, error)
+	PolicyUpgradeConnections(ctx context.Context, workspaceID string) ([]PolicyUpgradeConnectionsRow, error)
+	// What owners wrote for their personal connections.
+	PolicyUpgradeEntries(ctx context.Context, workspaceID string) ([]PolicyUpgradeEntriesRow, error)
+	// The owner's entry in its new form. The caller acts as the owner (PersonalPolicySetActor).
+	PolicyUpgradeEntry(ctx context.Context, arg PolicyUpgradeEntryParams) (int64, error)
 	PolicyVersionByHash(ctx context.Context, workspaceID string, hash []byte) ([]PolicyVersion, error)
 	PolicyVersionByID(ctx context.Context, workspaceID string, iD string) ([]PolicyVersion, error)
 	// Lookups that may find nothing are :many (zero or one row), so callers outside store need no driver error types.

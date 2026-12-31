@@ -21,7 +21,7 @@ func mustPolicy(t testing.TB, src string) *Policy {
 	t.Helper()
 	p := mustPolicyExact(t, src)
 	for _, l := range []string{"github-org", "slack"} {
-		if p.conns[l] == nil {
+		if l := string(conID(l)); p.conns[l] == nil {
 			p.conns[l] = &compiledConn{topDirect: map[string]bool{}}
 		}
 	}
@@ -31,7 +31,7 @@ func mustPolicy(t testing.TB, src string) *Policy {
 // mustPolicyExact parses src and compiles it as is.
 func mustPolicyExact(t testing.TB, src string) *Policy {
 	t.Helper()
-	_, p, err := parse([]byte(src))
+	_, p, err := parseNamed([]byte(src))
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, src)
 	}
@@ -43,7 +43,7 @@ func desc(opts ...func(*core.Descriptor)) core.Descriptor {
 	d := core.Descriptor{
 		Workspace: wspA,
 		Connection: core.ConnectionRef{
-			ID: "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", Label: "github-org", Connector: "github", Scope: "shared",
+			ID: conID("github-org"), Label: "github-org", Connector: "github", Scope: "shared",
 			Access: "read_write", Broker: core.BrokerRef{Group: "bgr_aaaaaaaaaaaaaaaaaaaaaaaaaa", Assurance: "standard"},
 		},
 		Tier:    core.TierOp,
@@ -96,7 +96,7 @@ func taint(t core.Taint) func(*core.Descriptor) {
 }
 
 func conn(label string) func(*core.Descriptor) {
-	return func(d *core.Descriptor) { d.Connection.Label = label }
+	return func(d *core.Descriptor) { d.Connection.ID, d.Connection.Label = conID(label), label }
 }
 
 func raw(method, path string) func(*core.Descriptor) {
@@ -108,7 +108,9 @@ func raw(method, path string) func(*core.Descriptor) {
 }
 
 func decide(p *Policy, d core.Descriptor) core.Decision {
-	return Evaluate(p, d, core.DecisionContext{}).Decision
+	dec := Evaluate(p, d, core.DecisionContext{}).Decision
+	dec.Rules, dec.Reasons = allByLabel(dec.Rules), allByLabel(dec.Reasons)
+	return dec
 }
 
 // write is a risk-2 write without critical effects.

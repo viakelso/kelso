@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Field, Input, PlainText, Select, Textarea } from 
 import type { Api, Schemas } from "@kelso/sdk-ts";
 import { useEffect, useMemo, useState } from "react";
 
+import { useConnectionNames } from "../lib/connection-names";
 import reference from "../lib/cel-reference.json";
 import { conditionMessage, conditionProbe, coverageText, explainPrincipal, parseInput, type WhatIf } from "../lib/policy";
 import { ErrorAlert } from "../lib/ui";
@@ -21,7 +22,8 @@ export function Explain({ api, labels, apps, draft }: { api: Api; labels: string
   // The policy's labels include connections that are not active (disabled, pending), whose ops the gateway doesn't
   // list: until a connection is picked, the first active one is chosen, or none (the chooser) when none is active.
   const conns = useLoad(() => api.listConnections(), [api]);
-  const status = new Map((conns.data?.items ?? []).map((c) => [c.label, c.status]));
+  const name = useConnectionNames();
+  const status = new Map((conns.data?.items ?? []).map((c) => [c.id, c.status]));
   const firstActive = conns.data ? (labels.find((l) => status.get(l) === "active") ?? "") : "";
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const connection = picked ?? firstActive;
@@ -63,7 +65,7 @@ export function Explain({ api, labels, apps, draft }: { api: Api; labels: string
             <option value="">Choose a connection</option>
             {labels.map((l) => (
               <option key={l} value={l}>
-                {l}
+                {name(l)}
                 {status.has(l) && status.get(l) !== "active" ? ` (${status.get(l)})` : ""}
               </option>
             ))}
@@ -157,6 +159,7 @@ export function Explain({ api, labels, apps, draft }: { api: Api; labels: string
 }
 
 function ExplanationView({ e }: { e: Schemas["Explanation"] }) {
+  const name = useConnectionNames();
   const deciding = new Set(e.rules);
   const notes: [string, string[] | undefined][] = [
     ["Floor", e.floor],
@@ -172,7 +175,7 @@ function ExplanationView({ e }: { e: Schemas["Explanation"] }) {
         </Badge>
         {e.rules.length ? (
           <span className="text-muted-foreground">
-            decided by <PlainText text={e.rules.join(", ")} mono />
+            decided by <PlainText text={name(e.rules.join(", "))} mono />
           </span>
         ) : null}
       </p>
@@ -191,7 +194,7 @@ function ExplanationView({ e }: { e: Schemas["Explanation"] }) {
           <ul className="flex flex-col divide-y rounded-md border">
             {e.matched.map((m) => (
               <li key={`${m.id}/${m.outcome}`} className={`flex flex-wrap items-center gap-2 px-3 py-1.5 ${deciding.has(m.id) ? "bg-muted/50" : ""}`}>
-                <PlainText text={m.id} mono />
+                <PlainText text={name(m.id)} mono />
                 <Badge variant={outcomeTone[m.outcome] ?? "outline"}>{m.outcome}</Badge>
                 {deciding.has(m.id) ? <Badge variant="outline">decides</Badge> : null}
                 {m.reason ? (
@@ -201,7 +204,7 @@ function ExplanationView({ e }: { e: Schemas["Explanation"] }) {
                 ) : null}
                 {m.when ? (
                   <span className="text-xs text-muted-foreground">
-                    when <PlainText text={m.when} max={160} mono />
+                    when <PlainText text={name(m.when)} max={160} mono />
                   </span>
                 ) : null}
               </li>
@@ -379,7 +382,7 @@ export function ConditionHelp({ api }: { api: Api }) {
         </dl>
       </section>
       <Alert>
-        Conditions are checked when a version is checked or saved, against the same environment: a condition that compiles here compiles in the policy. Reading <code>connection.label</code> blocks renaming that connection; prefer <code>connection.id</code>.
+        Conditions are checked when a version is checked or saved, against the same environment: a condition that compiles here compiles in the policy. To name a connection, compare <code>connection.id</code>: a name can move to another connection.
       </Alert>
     </div>
   );

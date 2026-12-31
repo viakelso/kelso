@@ -173,7 +173,7 @@ func TestMarkerForgeryAuditMarks(t *testing.T) {
 func TestPermissiveAndTaintOff(t *testing.T) {
 	off := false
 	s, err := Compile(policy.Trust{}, policy.Modes{Connections: map[string]policy.ModeSpec{
-		"work-github": {Mode: policy.ModePermissive, Taint: &off}}})
+		"con_gh": {Mode: policy.ModePermissive, Taint: &off}}})
 	if err != nil {
 		t.Fatal(err)
 	}

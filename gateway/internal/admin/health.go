@@ -70,10 +70,10 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 		return nil, err
 	}
 	var rows []store.Connection
-	var cs consentSet
+	var v viewer
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		if cs, err = a.consented(ctx, q, p); err != nil {
+		if v, err = a.viewerOf(ctx, q, p, nil); err != nil {
 			return err
 		}
 		if rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace)); err != nil {
@@ -87,7 +87,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 	now := a.now()
 	out := gen.ListConnectionHealth200JSONResponse{Items: []gen.ConnectionHealthReport{}, GeneratedAt: now}
 	for _, c := range rows {
-		if !visible(p, c) || !cs.allows(c.ID) {
+		if !v.sees(c) {
 			continue
 		}
 		in := hs.input(a, c, now)

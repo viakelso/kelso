@@ -132,14 +132,17 @@ type Report struct {
 	NPruned uint64   `json:"n_pruned"`
 	NErased uint64   `json:"n_erased"`
 	// Redacted entries (a reader's view only): in the signed tree and the chain, but their bodies weren't checked.
-	Redacted    []uint64  `json:"redacted,omitempty"` // up to MaxListed sequence numbers
-	NRedacted   uint64    `json:"n_redacted"`
-	Checkpoints int       `json:"checkpoints"` // signed checkpoints whose root was recomputed and matched
-	Trusted     int       `json:"trusted"`     // trusted checkpoints whose signature checked
-	Covered     uint64    `json:"covered"`     // the largest checkpoint size verified
-	Root        *Hash     `json:"-"`           // the recomputed root at To, when the verifier had the whole tree
-	Problems    []Problem `json:"problems,omitempty"`
-	Truncated   bool      `json:"truncated,omitempty"`
+	Redacted  []uint64 `json:"redacted,omitempty"` // up to MaxListed sequence numbers
+	NRedacted uint64   `json:"n_redacted"`
+	// ContentDeleted entries have lost their content, and a record says so (VerifierOptions.ContentDeleted).
+	ContentDeleted  []uint64  `json:"content_deleted,omitempty"` // up to MaxListed sequence numbers
+	NContentDeleted uint64    `json:"n_content_deleted,omitempty"`
+	Checkpoints     int       `json:"checkpoints"` // signed checkpoints whose root was recomputed and matched
+	Trusted         int       `json:"trusted"`     // trusted checkpoints whose signature checked
+	Covered         uint64    `json:"covered"`     // the largest checkpoint size verified
+	Root            *Hash     `json:"-"`           // the recomputed root at To, when the verifier had the whole tree
+	Problems        []Problem `json:"problems,omitempty"`
+	Truncated       bool      `json:"truncated,omitempty"`
 }
 
 // OK reports whether the verification found no problem.
@@ -175,6 +178,10 @@ type VerifierOptions struct {
 	// leaf, chain value and place in the signed tree are checked like any entry's, their body can't be, and the report
 	// lists them. Without it a redacted record is body_missing: the log itself and an export hold every body.
 	View bool
+	// ContentDeleted reports whether a record that the caller has checked says that the content of this entry was deleted.
+	// Such an entry without its content is counted in the report; without a record it is content_unrecorded. A content that
+	// is there is checked as always.
+	ContentDeleted func(seq uint64) bool
 }
 
 // TrustedCheckpoint is a signed checkpoint the verifier already trusts. Proof is a consistency proof from its size
@@ -428,6 +435,11 @@ func (v *Verifier) Entry(r Record) {
 			break
 		}
 		switch err := CheckContent(r); {
+		case errors.Is(err, ErrContentMissing) && v.opts.ContentDeleted != nil && v.opts.ContentDeleted(r.Seq):
+			v.report.NContentDeleted++
+			if len(v.report.ContentDeleted) < MaxListed {
+				v.report.ContentDeleted = append(v.report.ContentDeleted, r.Seq)
+			}
 		case errors.Is(err, ErrContentMissing):
 			v.report.Add(Problem{Code: ProblemContentUnrecorded, Seq: r.Seq})
 		case err != nil:

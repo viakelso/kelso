@@ -48,7 +48,7 @@ func newPersonalEnv(t *testing.T, gate core.ActivationGate) *personalEnv {
 		owner        any
 		id           *core.ConnectionID
 	}{{"mine", "personal", string(pe.bob), &pe.mine}, {"team", "shared", nil, &pe.team}} {
-		*c.id = core.ConnectionID(ids.New(ids.PrefixConnection))
+		*c.id = conID(c.label)
 		f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
 			VALUES ($1, $2, $3, 'github', 1, $4, 'active', 'local', $5, $6)`, w, string(*c.id), c.label, group, c.scope, c.owner)
 	}
@@ -59,11 +59,16 @@ func newPersonalEnv(t *testing.T, gate core.ActivationGate) *personalEnv {
 
 func (e *personalEnv) activate(t *testing.T, src string, stepUp bool) int {
 	t.Helper()
-	v, err := e.s.Create(context.Background(), e.ta, e.admin, "version: 1\n"+src)
+	return e.activateIn(context.Background(), t, src, stepUp)
+}
+
+func (e *personalEnv) activateIn(ctx context.Context, t *testing.T, src string, stepUp bool) int {
+	t.Helper()
+	v, err := e.s.Create(ctx, e.ta, e.admin, "version: 1\n"+src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.Activate(context.Background(), e.ta, v.Version, e.admin, "", stepUp); err != nil {
+	if _, err := e.s.Activate(ctx, e.ta, v.Version, e.admin, "", stepUp); err != nil {
 		t.Fatalf("activate: %v\n%s", err, src)
 	}
 	return v.Version
@@ -199,7 +204,7 @@ func TestPersonalActivation(t *testing.T) {
 		}
 		keeps := slices.Contains(keptWidenings, c.name)
 		if left == nil || left.Since.IsZero() || (len(left.Kept) > 0) != keeps || slices.Equal(got.KeepsSettings, []string{"mine"}) != keeps ||
-			!keeps && !slices.ContainsFunc(left.Loosened, func(r string) bool { return strings.Contains(r, c.because) }) {
+			!keeps && !slices.ContainsFunc(left.Loosened, func(r string) bool { return strings.Contains(byLabel(r), c.because) }) {
 			t.Errorf("%s: the notice %+v, the answer %v", c.name, left, got.KeepsSettings)
 		}
 		if !e.audited(audit.EventConnectionSettingsKept, func(f map[string]any) bool {
@@ -297,6 +302,36 @@ func TestPersonalKeptTightens(t *testing.T) {
 	}
 }
 
+// An owner's entry that can't be read any more closes its connection, instead of leaving the workspace's rules alone on it.
+// Another connection goes on.
+func TestAnUnreadableEntryClosesItsConnection(t *testing.T) {
+	e := newPersonalEnv(t, nil)
+	n := 0
+	if _, _, err := e.s.SetPersonalPolicy(context.Background(), e.bobP(), e.mine,
+		[]byte(`{"rules": [{"id": "no-reads", "match": {"op": {"kind": ["read"]}}, "outcome": "deny"}]}`), "", stepped(&n)); err != nil {
+		t.Fatal(err)
+	}
+	const read, write = "github.issue.get standard", "github.issue.create standard"
+	team := e.decides(t, "team")
+	if got := e.decides(t, "mine"); got[read] != core.OutcomeDeny || got[write] != core.OutcomeAsk || team[read] != core.OutcomeAllow {
+		t.Fatalf("with the owner's rule: mine %v, team %v", got, team)
+	}
+	if n, err := e.f.AsApp(string(e.ta), `WITH who AS (SELECT set_config('kelso.actor', '`+string(e.bob)+`', true) AS a)
+		UPDATE connection_policies SET document = document || '{"unreadable": 1}', version = version + 1
+		FROM who WHERE a IS NOT NULL AND workspace_id = $1 AND connection_id = '`+string(e.mine)+`'`); err != nil || n != 1 {
+		t.Fatalf("%d entries damaged: %v", n, err)
+	}
+	e.s.Invalidate(e.ta) // no listener runs here to hear of the change
+	for call, got := range e.decides(t, "mine") {
+		if got != core.OutcomeDeny {
+			t.Errorf("%s on the connection of the unreadable entry: %s", call, got)
+		}
+	}
+	if got := e.decides(t, "team"); !maps.Equal(got, team) {
+		t.Errorf("another connection: %v, before %v", got, team)
+	}
+}
+
 // The database lets anybody but the owner only add marked rules that ask or refuse: no other rule, no change to what is
 // there, whoever's name the row carries.
 func TestOthersOnlyAddKeptRules(t *testing.T) {
@@ -369,7 +404,7 @@ func TestAnEntryStaysWithItsConnection(t *testing.T) {
 	e.activate(t, wideWrites, true)
 	other := ids.New(ids.PrefixConnection)
 	e.f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
-		SELECT workspace_id, $2, 'other', connector, connector_major, broker_group_id, status, origin, scope, owner_user_id
+		SELECT workspace_id, $2, 'elsewhere', connector, connector_major, broker_group_id, status, origin, scope, owner_user_id
 		FROM connections WHERE id = $1`, string(e.mine), other)
 	for name, actor := range map[string]string{"its owner": string(e.bob), "an admin": string(e.admin)} {
 		for _, set := range []string{"connection_id = '" + other + "'", "connection_id = '" + other + `', document = '{"rules": []}'`, "workspace_id = '" + string(e.tb) + "'"} {
@@ -505,9 +540,6 @@ func TestPersonalKeptThroughARename(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	before := e.decides(t, "mine")
 	e.activate(t, wideWrites, true)
-	if _, err := e.s.RenameConnection(context.Background(), e.ta, "mine", "renamed", core.PrincipalID(e.bob), func(*store.Queries, core.PolicyVersion) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
 	e.f.Exec(`UPDATE connections SET label = 'renamed' WHERE workspace_id = $1 AND id = $2`, string(e.ta), string(e.mine))
 	e.s.Invalidate(e.ta)
 	if got := e.decides(t, "renamed"); !maps.Equal(got, before) || e.keeps(t) == nil {
@@ -524,7 +556,7 @@ func TestPersonalActivationEveryPath(t *testing.T) {
 	strict := strings.Replace(personalBase, "permissions: { shortcut: approve-writes }", "permissions: { shortcut: approve-writes, services: { mine: { shortcut: read-only } } }", 1)
 	e.activate(t, strict, true)
 	before := e.decides(t, "mine")
-	if _, err := e.s.EnsureConnection(ctx, e.ta, core.ConnectionRef{Label: "other"}, ShortcutFullAccess, nil, e.admin); err != nil {
+	if _, err := e.s.EnsureConnection(ctx, e.ta, core.ConnectionRef{ID: conID("other"), Label: "other"}, ShortcutFullAccess, nil, e.admin); err != nil {
 		t.Fatal(err)
 	}
 	if e.keeps(t) != nil {
@@ -939,7 +971,7 @@ func TestPersonalActivationByOwner(t *testing.T) {
 
 	// Another member's personal connection in the same version keeps its settings, the owner's follows.
 	carol := e.f.ManagedUser(string(e.ta), "carol", "member")
-	hers := ids.New(ids.PrefixConnection)
+	hers := string(conID("hers"))
 	group := e.f.Scalar(`SELECT broker_group_id FROM connections WHERE workspace_id = $1 AND id = $2`, string(e.ta), string(e.mine)).(string)
 	e.f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
 		VALUES ($1, $2, 'hers', 'github', 1, $3, 'active', 'local', 'personal', $4)`, string(e.ta), hers, group, carol)
@@ -949,13 +981,13 @@ func TestPersonalActivationByOwner(t *testing.T) {
 	asBob := core.WithPrincipal(ctx, e.bobP())
 	v, err := e.s.Get(asBob, e.ta, n)
 	if err != nil || !slices.Equal(v.KeepsSettings, []string{"hers"}) ||
-		slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "hers") }) ||
+		slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "hers") || strings.Contains(r, hers) }) ||
 		!slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection mine") }) {
 		t.Fatalf("the version as B sees it: %+v %v", v, err)
 	}
 	shown, err := e.s.ActivationStepUpDetails(asBob, e.ta, strconv.Itoa(n), "")
 	if err != nil || !slices.ContainsFunc(shown, func(l string) bool { return strings.Contains(l, "personal connection hers of another member keeps") }) ||
-		slices.ContainsFunc(shown, func(l string) bool { return strings.Contains(l, "permissions for hers") }) {
+		slices.ContainsFunc(shown, func(l string) bool { return strings.Contains(l, "permissions for "+hers) }) {
 		t.Fatalf("what B's step-up shows: %q %v", shown, err)
 	}
 	stepped, _ := core.WithStepUpShown(asBob)
@@ -985,7 +1017,7 @@ func TestPersonalPinsByOwner(t *testing.T) {
 		if err := json.Unmarshal(cur.Settings, &st); err != nil {
 			t.Fatal(err)
 		}
-		st["services"] = map[string]any{"mine": map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
+		st["services"] = map[string]any{string(e.mine): map[string]any{"tools": map[string]string{"draft_message": "sha256:" + strings.Repeat("ab", 32)}}}
 		raw, err := json.Marshal(st)
 		if err != nil {
 			t.Fatal(err)

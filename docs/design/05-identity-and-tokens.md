@@ -82,7 +82,8 @@ that manages workspaces ([37](37-managed-workspaces.md)) can't carry the stateme
   adding passkeys or approvers. Narrowing needs only a session. **What the person confirms names every widening**:
   the gateway writes the statement shown and signed, the route's summary with each listed body field, and below it
   detail lines, each shown whole. A field that carries a list (scopes, grants, redirect URIs, connections,
-  resources, members, rules) is counted in the summary and listed item by item; a value too long for the summary is
+  resources, members, rules) is counted in the summary and listed item by item, one that carries positions
+  (`x-kelso-step-up.numbered`: a change set's items) with the numbers a person sees, from 1; a value too long for the summary is
   cut there and shown whole below. Then what only the gateway's state says: where each credential of a connection
   created, adopted or refreshed is sent (slot by slot), every loosening of a policy activation, the permission
   settings or an owner's entry of their personal connection. Every other field the body sets is listed below too,
@@ -801,7 +802,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **Before the end** the person gets a notice, seven days ahead or a quarter of the limit if that is less, once for each
   time without use: on the page, in the CLI and, if they set one up, through [their own
   channel](../adr/0054-approval-notifications.md), where one message a day covers all that
-  end soon and comes at least once for each end. The CLI says it on a terminal with any command, at most once a day
+  end soon and comes at least once for each end. An end that gets later by no more than two hours counts as the one that
+  the person was told of, since it moves with the clock until a time in which kelso was off is counted; one that comes
+  earlier is told again. The CLI says it on a terminal with any command, at most once a day
   for each access, names the nearest three, and says how many more there are. It looks at most every 5 minutes, and an hour after a look that failed: a look
   that found nothing doesn't hold back the notice of an access that ends within hours. For an end that no use moves, the
   notice says how to give the access again, and that whoever runs kelso sets the longest time. An end that the person
@@ -811,6 +814,10 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   login: each `kelso login` makes a new device, which is kept only if its person says so again.
   Only the person can do either, never the app, and never the agent for itself. The notice ships in the same release
   as the end.
+- **The person can take a chosen end off** an agent's login, with the confirmation that making a login without an end takes:
+  a new login would give the same agent the same. It then ends by lack of use, or not even so if the agent is kept, and
+  still at every maximum of whoever runs kelso. What the agent lent for a shorter time keeps its end. A device's or an
+  app's end can't be taken off this way.
 - **After an end that came by itself** the person learns what ended and why: on the home page until they dismiss it, and
   once from each of their devices with a CLI. An ended device or agent is no longer in the lists, so without this it would
   vanish without a word. It names nothing whose holder has a newer access, no end chosen for less than a day, and nothing
@@ -1102,7 +1109,7 @@ Done once, in the migration, and not again at a later start:
 | `approvals:read_all` | an app's: reading, with the preview, every approval its person may decide, not only its own requests, and deciding them with `approvals:decide`; only while the app's `signed_approval_decisions` is on ([35](35-client-approvals.md)) |
 | `agents:mint` | token exchange for agents with the app as actor (apps only, [ADR-0031](../adr/0031-registered-app-clients.md)) |
 | `admin:*` (`admin:policy`, `admin:connections`, `admin:personal_connections`, `admin:brokers`, `admin:users`, `admin:apps`, `admin:audit`) | admin API areas; today for user sessions only, not for agents. `admin:connections` (`connections.manage`: admins and owners) covers every connection; `admin:personal_connections` (`connections.personal`: members) only the caller's own personal connections, so a member never creates, shares or changes a shared connection ([14](14-team-mode.md#roles)). Broker changes that alter what policy sees (creating a group with labels, changing group labels and required assurance, moving a broker) need `admin:policy` as well as `admin:brokers` ([03](03-deployment-and-topology.md#broker-groups-and-binding)) |
-| `audit:read` | reading the workspace audit log and proofs |
+| `audit:read` | reading the workspace audit log and proofs, and listing visible connections, which its entries name; no ops |
 | `workspaces:manage` | planned: the management routes of [managed workspaces](37-managed-workspaces.md#api), and nothing else; only a managing app gets it, by `client_credentials` with a key of its manage set |
 
 Fine-grained limits (which connections, which ops, which targets) are **constraints and policy**, not scopes. Scopes

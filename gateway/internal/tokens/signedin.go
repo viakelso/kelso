@@ -154,7 +154,7 @@ func nameConnections(ctx context.Context, q *store.Queries, wsp core.WorkspaceID
 	if len(all) == 0 {
 		return nil
 	}
-	rows, err := q.ListUsableConnections(ctx, string(wsp), all, user)
+	rows, err := q.ListUsableConnections(ctx, string(wsp), false, all, user)
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
@@ -617,7 +617,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		}
 		root := core.UserID(p.ID)
 		if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
-			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded); err != nil {
+			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded, nil); err != nil {
 				return err
 			}
 		}

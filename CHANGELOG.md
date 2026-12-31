@@ -45,6 +45,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connector can name several MCP servers of its service. A tool of one of them is written with the server's name,
   `mail/search`, in lists, calls, pins and patterns; no connector uses that yet. `GET /v1/connections/{connection}/mcp/tools`
   returns `servers` in place of `server`, with an `error` for each one whose tools are missing, and `complete`.
+- An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
+  service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
+  missing.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -276,6 +279,14 @@ This will be the first public release. **There is no upgrade path from an instal
   reading; to change things it has to be made again with `ops:write`. A request of such a login that is still waiting
   for approval ends as failed and says why.
 
+- A policy holds connections by id. You go on writing names (`github-org`, or `github@github-org` where two services share
+  a label); saving replaces them by ids, and the same file saved again changes nothing. `kelso policy show --names` gives the
+  source back with names. A name that leads to no connection is refused: create the connection first, or propose a change
+  set that creates it and sets its rules.
+- Renaming a connection, or giving its old name to another one, never changes who may do what. An answer is filtered by the
+  rules of its connection also when that is renamed meanwhile. A rename makes no new policy version.
+- In a policy condition `connection.label` is gone; use `connection.id`.
+
 ### People and apps
 
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
@@ -345,12 +356,20 @@ This will be the first public release. **There is no upgrade path from an instal
   authorize it again.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
+- **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by
+  its id or name it answers `not_found`. Until now its name was shown, and only using it was refused. Owners and admins still
+  see every connection and auditors every shared one; those they can't use are marked (`no_access` in the API). Their
+  agents and apps find only what the person may use, except an agent that may propose changes. Somebody who is only an
+  auditor can now list connections (`audit:read`).
 - A person can keep a sign-in, a connected app or an agent that would end for lack of use: `kelso devices keep`, once or with
   `--until-ended`, for example for an agent that works rarely, or the same on the Devices and Apps pages. The lists of devices and
   connected apps say in `access` when each ends. Whoever keeps an agent or an app until they
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
+  --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso
+  sets still hold. `access.chosen` in the list of devices says which agent has such an end.
 - A person is told before one of their accesses ends, at most 7 days ahead: on the home page, and by the CLI on a terminal, at
   most once a day for each: the nearest three, and how many more. `GET /v1/me` has the list (`ending_soon`) for the person, never for an agent or an app. An end
   chosen for less than a day gives no notice.

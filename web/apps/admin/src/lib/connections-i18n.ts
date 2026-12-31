@@ -254,15 +254,13 @@ const en = {
   },
   rename: {
     title: "Label",
-    description: "Agents, tokens and policies name a connection by its label.",
+    description: "Agents and tokens name a connection by its label.",
     hint: "a-z, 0-9 and -",
     effects: [
-      "The policy moves to the new label in a new version (a rule whose condition reads ",
-      " stops the rename: use ",
-      " there first; so does a rule that already names the new label, which would otherwise start applying to this connection). Tokens and agent configurations that name ",
+      "The policy stays as it is. Tokens and agent configurations that name ",
       " stop reaching this connection: give them the new label. ",
       " stays reserved to this connection.",
-    ] as [string, string, string, string, string],
+    ] as [string, string, string],
     submit: "Rename with passkey",
     stepUp: "Rename a connection",
   },

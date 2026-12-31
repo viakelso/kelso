@@ -34,15 +34,31 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
         ],
       }),
     );
+  const removeEnd = () =>
+    api.removeChosenEnd(
+      holder,
+      stepUp({
+        title: t.removeEndTitle,
+        lines: [
+          { label: t.holder, value: name },
+          { label: t.removeEndEffect, value: t.removeEndValue },
+        ],
+      }),
+    );
   return (
     <div className="flex flex-col items-start gap-1" data-testid="access-end">
       <span>{endText(access, lang)}</span>
       {access.until_ended && access.ends_at ? <span className="text-muted-foreground">{t.fixedKept}</span> : null}
-      {can.keep || can.untilEnded || can.whileUsed ? (
+      {can.keep || can.untilEnded || can.whileUsed || can.removeEnd ? (
         <span className="flex flex-wrap gap-2">
           {can.keep ? (
             <Button size="sm" variant="outline" disabled={act.busy} aria-label={t.keepLabel(name)} onClick={() => void act.run(() => api.keepAccess(holder))}>
               {t.keep}
+            </Button>
+          ) : null}
+          {can.removeEnd ? (
+            <Button size="sm" variant="outline" disabled={act.busy} aria-label={t.removeEndLabel(name)} onClick={() => void act.run(removeEnd)}>
+              {t.removeEnd}
             </Button>
           ) : null}
           {can.untilEnded ? (

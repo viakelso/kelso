@@ -256,9 +256,12 @@ func (s *Store) compiled(row store.PolicyVersion) (*Policy, error) {
 	if ok {
 		return p, nil
 	}
-	p, err := parseStored(row.Document, h, s.loading(core.WorkspaceID(row.WorkspaceID), int(row.Version))...)
+	p, err := parseStored(row.Document, h, row.Format, s.loading(core.WorkspaceID(row.WorkspaceID), int(row.Version))...)
 	if errors.Is(err, errPredatesPermissions) {
 		return nil, kelso.Wrap(problem.Internal, err, predatesPermissionsDetail)
+	}
+	if errors.Is(err, errHoldsNames) {
+		return nil, kelso.Wrap(problem.InvalidInput, err, holdsNamesDetail)
 	}
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
@@ -313,6 +316,11 @@ func (s *Store) view(row store.PolicyVersion, active *store.PolicyVersion, ix Op
 	}
 	copy(v.Hash[:], row.Hash)
 	next, err := s.compiled(row)
+	if errors.Is(err, errHoldsNames) && (active == nil || active.ID != row.ID) {
+		// It can be read, and the list goes on past it; Activate refuses it.
+		v.Warnings, v.Widening = []string{holdsNamesDetail}, row.Widening
+		return v, nil
+	}
 	if err != nil {
 		return v, err
 	}
@@ -411,6 +419,9 @@ func (s *Store) Get(ctx context.Context, wsp core.WorkspaceID, version int) (cor
 		if v, err = s.view(row, ap, ix); err != nil {
 			return err
 		}
+		if _, err := s.compiled(row); errors.Is(err, errHoldsNames) {
+			return nil // to be read only (view): there is nothing to compare or lint
+		}
 		if ap != nil && !v.Active {
 			prev, err := s.compiled(act)
 			if err != nil {
@@ -474,7 +485,7 @@ func (s *Store) Active(ctx context.Context, wsp core.WorkspaceID) (core.PolicyVe
 
 // Create implements core.PolicyStore.
 func (s *Store) Create(ctx context.Context, wsp core.WorkspaceID, author core.PrincipalID, source string) (core.PolicyVersion, error) {
-	doc, p, err := parse([]byte(source), s.opts...)
+	source, doc, p, err := s.parseSource(ctx, wsp, source)
 	if err != nil {
 		return core.PolicyVersion{}, invalid(err)
 	}
@@ -490,6 +501,10 @@ func (s *Store) Create(ctx context.Context, wsp core.WorkspaceID, author core.Pr
 
 // invalid turns a parse error into invalid_input with its safe message.
 func invalid(err error) error {
+	var ke *kelso.Error
+	if errors.As(err, &ke) { // not about the document: the database didn't answer
+		return err
+	}
 	var pe *ParseError
 	if errors.As(err, &pe) {
 		return kelso.Wrap(problem.InvalidInput, err, pe.Error())
@@ -506,20 +521,17 @@ func (s *Store) insert(ctx context.Context, wsp core.WorkspaceID, author core.Pr
 }
 
 // insertOpts: within runs in the same transaction after the version is stored and activated (or found unchanged),
-// so a change elsewhere in the database commits with it or not at all; relabel says the new document is the active
-// one with a connection's label renamed, which neither widens nor narrows (it is stored and activated as not
-// widening, whatever the label-keyed diff would say).
+// so a change elsewhere in the database commits with it or not at all.
 // ifMatch, when not empty, must equal the active version's ETag (conflict otherwise), checked under the lock.
 // fromDefaults builds a first version on the defaults, and judges what it widens against them: the settings a
 // workspace without a version shows. Without it a first version is built on nothing and counts as a widening.
-// ensured is the label of the personal connection EnsureConnection gives its entry, which its own check covers.
+// ensured is the id of the personal connection EnsureConnection gives its entry, which its own check covers.
 // gateBase, when it returns a document, is what the activation gate judges the new one against in place of the active
 // one (a new connection: the document with it under the workspace's permission settings, which the gate doesn't count
 // as a widening); the stored widening flag and the audit still compare with the active version. probe ends a change
 // the gate would hold with errGateHolds, storing and holding nothing.
 type insertOpts struct {
 	within       func(q *store.Queries, v core.PolicyVersion) error
-	relabel      bool
 	ifMatch      string
 	fromDefaults bool
 	ensured      string
@@ -536,7 +548,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 	if activate {
 		// While the activation commits, this process reads the active policy from the database on every call: a
 		// cached one would otherwise be served between the commit and the Invalidate, next to connection rows (a
-		// rename) the commit already changed. Such a mismatch fails closed (hard.no_connection_policy); this keeps
+		// new connection) the commit already changed. Such a mismatch fails closed (hard.no_connection_policy); this keeps
 		// it from happening in this process. Other gateways hear of the version on NOTIFY kelso_policy.
 		s.beginChange(wsp)
 		defer s.endChange(wsp)
@@ -584,10 +596,6 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			}
 			return o.within(q, v)
 		}
-		widenBase := prev
-		if o.relabel {
-			widenBase = doc
-		}
 		h := p.Hash()
 		existing, err := q.PolicyVersionByHash(ctx, string(wsp), h[:])
 		if err != nil {
@@ -607,7 +615,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			}
 			row, err = q.PolicyInsertVersion(ctx, store.PolicyInsertVersionParams{
 				WorkspaceID: string(wsp), ID: ids.New(ids.PrefixPolicyVersion), Version: next, Hash: h[:],
-				Document: canon, Source: source, AuthorID: string(author), Widening: len(wideningReasons(widenBase, doc, ix)) > 0,
+				Document: canon, Source: source, AuthorID: string(author), Widening: len(wideningReasons(prev, doc, ix)) > 0,
 				CreatedAt: now, Format: formatCurrent,
 			})
 			if err != nil {
@@ -623,11 +631,11 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			// The gate is asked here too: a version stored and activated in one step is an activation. The activation's
 			// own checks come first, as in Activate. Held, the version stays stored and inactive, for the approved
 			// activation to activate, and nothing that commits with the activation (within) runs.
-			checked, _, err := s.activationChecks(ctx, q, wsp, widenBase, doc, ix, int(row.Version), author, o.ensured)
+			checked, _, err := s.activationChecks(ctx, q, wsp, prev, doc, ix, int(row.Version), author, o.ensured)
 			if err != nil {
 				return err
 			}
-			gateBase := widenBase
+			gateBase := prev
 			if o.gateBase != nil {
 				if b := o.gateBase(); b != nil {
 					gateBase = b
@@ -650,7 +658,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 		}
 		var keeps []string
 		if activate && (ap == nil || ap.ID != row.ID) {
-			if keeps, err = s.setActive(ctx, q, wsp, row, ap, widenBase, doc, ix, author, now, o.ensured); err != nil {
+			if keeps, err = s.setActive(ctx, q, wsp, row, ap, prev, doc, ix, author, now, o.ensured); err != nil {
 				return err
 			}
 			ap, written = &row, true
@@ -925,8 +933,8 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 // checked against what was written ahead for its label (personal_store.go, ensurePersonal).
 func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error) {
 	key := entryKey(con)
-	if !labelRe.MatchString(con.Label) || idLike(con.Label) {
-		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection label")
+	if !labelRe.MatchString(con.Label) || idLike(con.Label) || !idLike(key) {
+		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection")
 	}
 	if _, ok := ShortcutPermissions(shortcut); shortcut != "" && !ok {
 		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "unknown shortcut")
@@ -1121,100 +1129,8 @@ func containsAll(have, want []string) bool {
 	return true
 }
 
-// RenameConnection implements core.PolicyStore. A condition is CEL, which this doesn't rewrite: a rule whose `when`
-// names the old label in a string literal is refused (conflict, naming the rule), and the person changes it, for
-// example to the connection id, which a rename keeps. Agent configs that name the old label are not policy: they stop
-// matching the connection, and the old label stays reserved to it (admin.RenameConnection).
-func (s *Store) RenameConnection(ctx context.Context, wsp core.WorkspaceID, from, to string, by core.PrincipalID,
-	within func(q *store.Queries, v core.PolicyVersion) error) (core.PolicyVersion, error) {
-	if !labelRe.MatchString(from) || !labelRe.MatchString(to) || idLike(to) || from == to {
-		return core.PolicyVersion{}, kelso.New(problem.InvalidInput, "connection label")
-	}
-	o := insertOpts{within: within, relabel: true}
-	if expected := core.PolicyExpectedFrom(ctx); expected != nil {
-		if o.ifMatch = expected.ETag; o.ifMatch == "" {
-			o.ifMatch = core.NoPolicyETag
-		}
-	}
-	v, err := s.insertWith(ctx, wsp, by, true, "policy.connection_renamed", o, func(prev *Document) (*Document, *Policy, string, bool, error) {
-		if prev == nil {
-			return nil, nil, "", true, nil
-		}
-		doc, err := cloneDocument(prev)
-		if err != nil {
-			return nil, nil, "", false, err
-		}
-		if _, ok := doc.Connections[to]; ok {
-			return nil, nil, "", false, kelso.New(problem.Conflict, "the policy already has an entry for the new label; remove it first")
-		}
-		changed := false
-		renameRules := func(rules []Rule) error {
-			for i := range rules {
-				r := &rules[i]
-				if r.When != "" {
-					reads, err := whenMayReadLabel(r.When)
-					if err != nil || reads {
-						return kelso.New(problem.Conflict, "rule "+r.ID+": its condition reads connection.label, which a rename would change; use connection.id there first")
-					}
-				}
-				if r.Match.Connection == nil {
-					continue
-				}
-				// A matcher already naming the new label (left over from a connection that is gone, or written ahead)
-				// would start applying to this connection: its allow rules could widen it under a rename that shows
-				// only From and To. Refused; the policy is changed first, as a reviewed policy version.
-				if slices.Contains(r.Match.Connection.Label, to) {
-					return kelso.New(problem.Conflict, "rule "+r.ID+": its connection matcher already names the new label, so the rename would apply it to this connection; change that rule first")
-				}
-				for j, l := range r.Match.Connection.Label {
-					if l == from {
-						r.Match.Connection.Label[j] = to
-						changed = true
-					}
-				}
-			}
-			return nil
-		}
-		// A connection's own rules match it implicitly (no connection matcher), but their conditions may name labels.
-		if err := renameRules(doc.Rules); err != nil {
-			return nil, nil, "", false, err
-		}
-		for _, cp := range doc.Connections {
-			if err := renameRules(cp.Rules); err != nil {
-				return nil, nil, "", false, err
-			}
-		}
-		if cp, ok := doc.Connections[from]; ok {
-			delete(doc.Connections, from)
-			doc.Connections[to] = cp
-			changed = true
-		}
-		// The permission settings name connections by label too (a service entry needs a connection entry, so the
-		// new label has none).
-		if doc.renamePermissions(from, to) {
-			changed = true
-		}
-		// The content sections name connections by label too: a rename that left them behind would drop the
-		// connection's data rules, locks, trust and mode without a widening check.
-		renamed, err := doc.renameContent(from, to)
-		if err != nil {
-			return nil, nil, "", false, err
-		}
-		changed = changed || renamed
-		if !changed {
-			return nil, nil, "", true, nil
-		}
-		ndoc, p, src, err := regenerate(doc, s.loading(wsp, 0)...)
-		if err != nil {
-			return nil, nil, "", false, kelso.Wrap(problem.Internal, err, "")
-		}
-		return ndoc, p, string(src), false, nil
-	})
-	return v, err
-}
-
-// idLike reports whether a label has the form of a connection id. Policy matchers (data rules, locks, trust, modes)
-// name a connection by label or id, so such a label would make them apply to another connection too.
+// idLike reports whether s has the form of a connection id, the only way a stored document names a connection. A label
+// must not have it: a document written by hand may name a connection by either (ResolveNames).
 func idLike(label string) bool { return ids.Check(ids.PrefixConnection, label) == nil }
 
 // cloneDocument deep-copies a document through its canonical JSON; nil gives an empty version-1 document. A document
@@ -1238,16 +1154,20 @@ func cloneDocument(d *Document) (*Document, error) {
 
 // Test implements core.PolicyStore: `kelso policy test`.
 func (s *Store) Test(ctx context.Context, wsp core.WorkspaceID, req core.PolicyTestRequest) (core.PolicyTestResult, error) {
-	doc, draft, err := parse([]byte(req.Source), s.opts...)
+	source, doc, draft, err := s.parseSource(ctx, wsp, req.Source)
 	if err != nil {
 		return core.PolicyTestResult{}, invalid(err)
 	}
 	res := core.PolicyTestResult{Changed: []core.PolicyChange{}}
-	if res.Lint, res.LintOmitted, err = s.lint(ctx, wsp, doc, req.Source); err != nil {
+	if res.Lint, res.LintOmitted, err = s.lint(ctx, wsp, doc, source); err != nil {
 		return core.PolicyTestResult{}, err
 	}
 	if req.Fixtures != "" {
-		fx, err := RunFixtures(draft, []byte(req.Fixtures))
+		cons, err := s.connectionNames(ctx, wsp)
+		if err != nil {
+			return core.PolicyTestResult{}, err
+		}
+		fx, err := RunFixtures(draft, []byte(req.Fixtures), cons)
 		if err != nil {
 			return core.PolicyTestResult{}, invalid(err)
 		}

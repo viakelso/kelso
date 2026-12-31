@@ -67,7 +67,7 @@ policy" means that this entry always exists. All rules, workspace-wide and conne
 evaluated together, as described below.
 
 ```yaml
-# policy document, version-controlled per workspace; also editable in the UI
+# policy document, version-controlled per workspace; also editable in the UI. As a person writes it: with names
 version: 1
 defaults:
   unmatched: deny                        # deny | ask
@@ -117,6 +117,30 @@ masking:
   assign: [ { match: { principal: { kind: [agent] } }, profile: agents } ]
 ```
 
+### Connections by id
+
+A person writes a connection's name in a policy; kelso stores its id. Rights are decided by id alone, so a name can be
+given to another connection without giving it a right.
+
+- **In:** wherever a document names a connection (the keys under `connections`, `permissions.services`,
+  `trust.connections` and `modes.connections`, a rule's `connection` matcher, `masking.rules` and `masking.locks`), it may
+  be the id (`con_…`), the label (`github-org`) or `<connector>@<label>` (`github@github-org`). Saving replaces each name
+  by the id of the connection it leads to now, at its own place: comments, order and quotes stay. The same file saved
+  again gives the same document, and so the same version.
+- **Refused:** a name that leads to no connection, or to several, with every such place named at once. Connections come
+  first: create the connection, or propose a change set that creates it and sets its rules
+  ([30](30-agent-permissions.md#agent-driven-setup)). A name behind a YAML anchor, alias or merge key is refused too.
+- **Out:** the API and the CLI give a stored version with ids. `kelso policy show --names` (`?names=true`) gives the same
+  source with today's names, to read or to keep as a file, for this installation or another. Reasons, lint findings,
+  diffs and the pages of the web admin show `<connector>@<label>`.
+- **Who learns a name:** whoever may read the policy (`admin:policy`, `admin:propose`), and anybody else only for the
+  connections they may see. In what they get, such as an explanation, the id of any other connection stays an id.
+- **Conditions:** `when` has `connection.id` and no `connection.label`. A name inside a condition isn't replaced, neither
+  on saving nor by `--names`.
+- The ids of rules that kelso makes (`permissions.services.con_….outward`) contain the connection's id.
+
+An installation from before this is converted when the gateway is updated ([16](16-operations.md#upgrades)).
+
 ### Matchers
 
 Structured matchers cover the common cases and stay editable in a form-based UI:
@@ -161,7 +185,7 @@ scope, since an op without the field counts as "all values" ([setup/google.md](.
 A rule can save and still never match. The gateway lints every document it checks, stores, tests or returns
 (`kelso policy check`, `push` and `test` print the findings, a stored version carries them in `lint`, and the web
 admin's editor shows them as the draft is typed) and reports each finding with its path, source line and column;
-nothing is refused for a lint finding, because a rule written ahead of an app or a connection is legitimate.
+nothing is refused for a lint finding, because a rule written ahead of an app is legitimate.
 `kelso policy check --strict` fails on findings, for CI. The source is parsed once per lint, and at most 100 findings
 are listed; the rest are counted (`lint_omitted`), so a pathological draft costs one pass. The editor's fix replaces
 the token at the finding's line and column only, never a matching substring elsewhere (a rule id, a comment).
@@ -395,21 +419,12 @@ An admin can mark sources or authors as trusted, which keeps reads from them fro
   Each call counts once, and the active policy and the draft are compared on the same descriptor. A typed op call's
   entry doesn't keep its targets yet, so typed calls are not replayed (`policy apply` reports `replayed 0` for
   them).
-- **Connection rename:** renaming a connection (admin or `kelso connections rename`, step-up) creates and activates
-  a version in which the connection's entry and every rule's `connection` label naming it exactly use the new label,
-  in the same database transaction as the connection's new label: the connection never runs under a label its policy
-  doesn't know. CEL conditions are not rewritten: while any rule's `when` may read `connection.label` (it selects
-  the field, or uses `connection` other than to select another field), a rename is refused (conflict, naming the
-  rule) until the rule uses `connection.id`, which a rename keeps. A rule whose `connection` matcher already names
-  the new label (left from a connection that is gone, or written ahead) would start applying to the renamed
-  connection and could widen it, so that rename is refused too (conflict, naming the rule) until the policy is
-  changed as a reviewed version. A call that pairs the connection's new label with the policy before the rename, or
-  its old label with the policy after it (the connection and the policy are read apart, and another gateway process
-  may use its cached policy for up to 5 seconds), finds no entry and is denied (`hard.no_connection_policy`); within
-  one gateway no cached policy is served while an activation commits. A rename names the same connection, so the
-  version is stored and activated as not widening. The old label stays reserved to the connection (it may take it
-  back), like a removed connection's: no other connection can take it, and an agent configuration that names it stops
-  matching (fails closed). A login that is limited to connections holds their ids and goes on.
+- **Connection rename:** a rename changes a connection's name and nothing else. The policy holds the connection's id
+  ([Connections by id](#connections-by-id)), so no version is made, and what the connection may do is the same before,
+  during and after it, also for a call that is running and for the answer it brings back. A name that another connection
+  gets later leads to that one's own rules. The old label stays reserved to the connection (it may take it back), like a
+  removed connection's: no other connection can take it, and an agent configuration that names it stops matching (fails
+  closed). A login that is limited to connections holds their ids and goes on.
 - **Explain:** `kelso policy explain --as agt_… --conn github-org github.issue.delete '{…}'` prints the matched
   rules, floor and taint effects and the final outcome. Explain and dry runs describe the call through the live
   runtime, so an op whose canonicaliser looks a target up sends that declared read: explaining a GitHub write sends an

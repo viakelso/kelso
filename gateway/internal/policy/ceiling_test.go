@@ -258,7 +258,8 @@ func TestTheCeilingAndBrowsers(t *testing.T) {
 			c.Connectors, c.Operations = []string{core.ConnectorBrowser}, []string{open.ID}
 			f(c)
 		}), func(d *core.Descriptor) {
-			d.Op, d.Connection.Label, d.Connection.Connector = &open, "shop", core.ConnectorBrowser
+			conn("shop")(d)
+			d.Op, d.Connection.Connector = &open, core.ConnectorBrowser
 		})).Outcome
 	}
 	if got := call(func(*core.AppCeiling) {}); got != core.OutcomeAllow {

@@ -94,9 +94,9 @@ func TestOpeningAsks(t *testing.T) {
 // With full access nobody is asked, unless somebody chose that for the profile.
 func TestFullAccessOpens(t *testing.T) {
 	w := testWorld(t)
+	w.profile("bank")
 	w.rules(`{version: 1, connections: {bank: {}}, permissions: {shortcut: full-access, services: {bank: {ops: {kelso.browser.open: {permission: ask, categories: [high_risk]}}}}}}`)
 	con := w.profile("shop")
-	w.profile("bank")
 	p := w.agent(w.owner.ID)
 	o, err := w.s().Request(w.ctx, p, request("shop"))
 	if err != nil || o.Approval != nil {
@@ -144,8 +144,8 @@ func TestAnotherSessionThanTheApproved(t *testing.T) {
 
 func TestOpeningRefused(t *testing.T) {
 	w := testWorld(t)
-	w.rules(allowed, "shop")
 	w.profile("shop")
+	w.rules(allowed, "shop")
 	other := w.member("bob")
 	mine, err := w.s().CreateProfile(w.ctx, w.owner, Profile{Label: "mine", Host: w.host, Personal: true, Hosts: []string{"a.example"}})
 	if err != nil {
@@ -213,8 +213,7 @@ func TestAProfileLoosensNoDenial(t *testing.T) {
 	made := "shop: {}"
 	for i := range 6 {
 		label := fmt.Sprintf("shop-%d", i)
-		made += ", " + label + ": {}"
-		w.rules(`{version: 1, connections: {%s}, permissions: {shortcut: full-access}}`, strings.TrimSuffix(made, ", "+label+": {}"))
+		w.rules(`{version: 1, connections: {%s}, permissions: {shortcut: full-access}}`, made)
 		v, err := w.policy.Create(w.ctx, w.wsp, w.owner.ID, fmt.Sprintf(denied, made))
 		if err != nil {
 			t.Fatal(err)
@@ -234,6 +233,7 @@ func TestAProfileLoosensNoDenial(t *testing.T) {
 		both.Wait()
 		_, err = w.s().Request(w.ctx, agent, request(label))
 		w.refused(err, problem.PolicyDenied)
+		made += ", " + label + ": {}"
 	}
 }
 
@@ -515,8 +515,8 @@ func TestRenewalWithoutAnAnswer(t *testing.T) {
 
 func TestOneSessionAtATime(t *testing.T) {
 	w := testWorld(t)
-	w.rules(allowed, "shop")
 	con := w.profile("shop")
+	w.rules(allowed, "shop")
 	agents := []core.Principal{w.agent(w.owner.ID), w.agent(w.owner.ID), w.agent(w.owner.ID), w.agent(w.owner.ID)}
 	got := make([]string, len(agents))
 	var all sync.WaitGroup
@@ -769,8 +769,8 @@ func TestApprovalThatOpensNothing(t *testing.T) {
 
 func TestQueueIsBounded(t *testing.T) {
 	w := testWorld(t)
-	w.rules(allowed, "shop")
 	con := w.profile("shop")
+	w.rules(allowed, "shop")
 	w.approved(w.agent(w.owner.ID), con) // has the profile
 	for i := range MaxQueue / MaxQueueEach {
 		p := w.agent(w.member(fmt.Sprintf("member-%d", i)))
@@ -788,8 +788,8 @@ func TestQueueIsBounded(t *testing.T) {
 // One person's agents can't take every place in a queue that others wait in too.
 func TestQueueIsShared(t *testing.T) {
 	w := testWorld(t)
-	w.rules(allowed, "shop")
 	con := w.profile("shop")
+	w.rules(allowed, "shop")
 	for range MaxQueueEach + 1 { // one has the profile
 		w.approved(w.agent(w.owner.ID), con)
 	}

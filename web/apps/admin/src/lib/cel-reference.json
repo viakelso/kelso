@@ -2,7 +2,6 @@
   "variables": [
     { "name": "workspace", "type": "string", "doc": "The workspace's id." },
     { "name": "connection.id", "type": "string", "doc": "The connection's id (con_…); a rename keeps it." },
-    { "name": "connection.label", "type": "string", "doc": "The connection's label. A rename changes it: rules that read it block a rename, so prefer connection.id." },
     { "name": "connection.connector", "type": "string", "doc": "The connector, e.g. github." },
     { "name": "connection.env", "type": "string", "doc": "The connection's environment label, if any." },
     { "name": "connection.scope", "type": "string", "doc": "shared or personal." },

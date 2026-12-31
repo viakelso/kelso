@@ -88,7 +88,7 @@ func TestCELReferenceExamplesCompile(t *testing.T) {
 	for _, e := range r.Examples {
 		// The same wrapper the editor's condition field checks with (lib/policy.ts conditionProbe).
 		src := "version: 1\nrules:\n  - id: condition\n    match: { tier: [op] }\n    outcome: " + e.Outcome + "\n    when: " + strconv.Quote(e.Expr) + "\n"
-		if _, _, err := parse([]byte(src)); err != nil {
+		if _, _, err := parseNamed([]byte(src)); err != nil {
 			t.Errorf("%s: %v", e.Title, err)
 		}
 	}

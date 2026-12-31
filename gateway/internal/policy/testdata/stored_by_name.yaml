@@ -1,0 +1,17 @@
+# The team's rules.
+version: 1
+connections:
+  work: { rules: [ { id: own, match: { op: { kind: write } }, when: 'connection.label == "work"', outcome: ask } ] }
+  billing: {}
+  slack: { top_direct: [ slack.message.post ] }
+permissions:
+  shortcut: approve-writes
+  services: { work: { shortcut: read-only }, slack: { outward: allow } }
+rules:
+  - { id: both, match: { connection: { label: [work, billing], connector: github }, op: { kind: read } }, outcome: allow }
+  - { id: one, match: { connection: slack }, when: 'connection.label in ["slack", "work"] && op.risk < 3', outcome: ask }
+masking:
+  rules: [ { name: mails, match: { connection: work, detector: email }, action: mask } ]
+  locks: [ { connection: billing, scope: { mailbox: me@corp.example }, never_pass: [ otp ] }, { connection: "*", scope: { mailbox: all@corp.example }, never_pass: [ auth_link ] } ]
+modes: { connections: { work: { mode: enforce } } }
+trust: { connections: { billing: { domains: [ corp.example ] } } }

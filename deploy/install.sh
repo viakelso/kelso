@@ -1256,9 +1256,10 @@ br_env() {
 	KELSO_BROKER_HOME=$DIR/broker
 	export KELSO_BROKER_HOME
 }
+# bin_gw_init ARGS...: init with the schema owner's URL.
 bin_gw_init() {
 	(gw_env && KELSO_MIGRATE_DATABASE_URL=$MIGRATE_DATABASE_URL && export KELSO_MIGRATE_DATABASE_URL &&
-		run_as "$GW_USER" "$PREFIX/kelso-gateway" init --json --origin "$ORIGIN" </dev/null)
+		run_as "$GW_USER" "$PREFIX/kelso-gateway" init "$@" </dev/null)
 }
 bin_gw_join_token() {
 	(gw_env && run_as "$GW_USER" "$PREFIX/kelso-gateway" admin join-token --json </dev/null)
@@ -1414,7 +1415,7 @@ dc_gw_init() {
 	chmod 0644 "$_mig"
 	_rc=0
 	dc run --rm -T -v "$_mig:/run/secrets/migrate_database_url:ro" \
-		-e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --json --origin "$ORIGIN" </dev/null || _rc=$?
+		-e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init "$@" </dev/null || _rc=$?
 	rm -f "$_mig"
 	return "$_rc"
 }
@@ -1434,13 +1435,24 @@ dc_start() { dc up -d "${1#kelso-}" </dev/null; }
 
 dc_stop() { dc stop -t 60 "${1#kelso-}" </dev/null; }
 
-gw_init() { if [ "$MODE" = binary ]; then bin_gw_init; else dc_gw_init; fi; }
+gw_init() { if [ "$MODE" = binary ]; then bin_gw_init "$@"; else dc_gw_init "$@"; fi; }
 broker_join() { if [ "$MODE" = binary ]; then bin_broker_join "$@"; else dc_broker_join "$@"; fi; }
 gw_join_token() { if [ "$MODE" = binary ]; then bin_gw_join_token; else dc_gw_join_token; fi; }
 join_token_file() { if [ "$MODE" = binary ]; then bin_join_token_file "$1"; else dc_join_token_file "$1"; fi; }
 broker() { if [ "$MODE" = binary ]; then bin_broker "$@"; else dc_broker "$@"; fi; }
 start() { if [ "$MODE" = binary ]; then bin_start "$1"; else dc_start "$1"; fi; }
 stop() { if [ "$MODE" = binary ]; then bin_stop "$1"; else dc_stop "$1"; fi; }
+
+# check_upgrade: what the new release can't convert is named while the old gateway still runs: its owner changes the
+# policy there. Without the schema owner's URL nothing is migrated here.
+check_upgrade() {
+	[ "$MODE" = compose ] || [ -n "$MIGRATE_DATABASE_URL" ] || return 0
+	say "Checking that the new release can convert this gateway's policies…"
+	if ! gw_init --check >"$TMP/check.out" 2>&1; then
+		cat "$TMP/check.out" >&2
+		die "the upgrade stops here: nothing was migrated, and the gateway you have runs on. Don't restart it. Change what is named above, then run the installer again"
+	fi
+}
 
 # stop_old_gateway: an older gateway must be gone before the migrations: they take away columns that it reads at every
 # request, and it doesn't know how the new one records calls (docs/design/16-operations.md, Upgrades).
@@ -1978,11 +1990,14 @@ main() {
 	# --- 3. kelso-gateway init, then serve ---
 	choose_confirm
 	say ""
-	if [ -n "$(state_get gateway)" ] && [ "$(state_get version)" != "$VERSION" ]; then stop_old_gateway; fi
+	if [ -n "$(state_get gateway)" ] && [ "$(state_get version)" != "$VERSION" ]; then
+		check_upgrade
+		stop_old_gateway
+	fi
 	say "Setting up the gateway (kelso-gateway init)…"
 	# Its result is one line of JSON on stdout (read here, then shown in sections); progress such as the migrations
 	# goes to stderr, shown as it is.
-	if ! gw_init >"$TMP/init.json" 2>"$TMP/init.err"; then
+	if ! gw_init --json --origin "$ORIGIN" >"$TMP/init.json" 2>"$TMP/init.err"; then
 		cat "$TMP/init.err" "$TMP/init.json" >&2
 		die "kelso-gateway init failed"
 	fi

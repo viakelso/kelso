@@ -70,7 +70,7 @@ func TestRepoIDRulesHoldAcrossARename(t *testing.T) {
 		}
 	}
 	// A repo_id rule value must be an id: a name has no offline form.
-	if _, _, err := parse([]byte(base+`  - {id: r, match: {targets: {repo_id: ["acme/api"]}}, outcome: deny}`+"\n"), WithTargetCanon(connectorTargets)); err == nil {
+	if _, _, err := parseNamed([]byte(base+`  - {id: r, match: {targets: {repo_id: ["acme/api"]}}, outcome: deny}`+"\n"), WithTargetCanon(connectorTargets)); err == nil {
 		t.Fatal("a repo_id rule naming a repository by name compiled")
 	}
 }

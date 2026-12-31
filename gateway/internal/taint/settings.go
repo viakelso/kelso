@@ -3,7 +3,6 @@ package taint
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -38,7 +37,7 @@ type scopeMode struct {
 	mode      inject.Mode
 }
 
-// Compile validates and compiles the trust and modes sections. Connection keys are connection ids or labels, as
+// Compile validates and compiles the trust and modes sections. Connection keys are connection ids, as
 // in the rest of the policy document.
 func Compile(t policy.Trust, m policy.Modes) (*Settings, error) {
 	s := &Settings{connectors: map[string]*trust.Matcher{}, connections: map[string]*trust.Matcher{},
@@ -169,20 +168,13 @@ func (s *Settings) TaintOn(con screen.Connection) bool {
 	return true
 }
 
-// connectionNames are the names by which a trust section or a mode may refer to con, the one that decides first.
-func connectionNames(con screen.Connection) []string {
-	return slices.DeleteFunc([]string{con.ID, con.Label}, func(n string) bool { return n == "" })
-}
-
 // Trust returns the trust matcher of a connection: its own section, else its connector's, else nil (nobody).
 func (s *Settings) Trust(con screen.Connection) *trust.Matcher {
 	if s == nil {
 		return nil
 	}
-	for _, k := range connectionNames(con) {
-		if m, ok := s.connections[k]; ok {
-			return m
-		}
+	if m, ok := s.connections[con.ID]; ok {
+		return m
 	}
 	return s.connectors[connectorKey(con)]
 }
@@ -193,21 +185,15 @@ func (s *Settings) KnownHosts(con screen.Connection) []string {
 	if s == nil {
 		return nil
 	}
-	for _, k := range connectionNames(con) {
-		if h, ok := s.hosts["connection:"+k]; ok {
-			return h
-		}
+	if h, ok := s.hosts["connection:"+con.ID]; ok {
+		return h
 	}
 	return s.hosts["connector:"+connectorKey(con)]
 }
 
 func (s *Settings) modeSpec(con screen.Connection) (compiledMode, bool) {
-	for _, k := range connectionNames(con) {
-		if cm, ok := s.modes[k]; ok {
-			return cm, true
-		}
-	}
-	return compiledMode{}, false
+	cm, ok := s.modes[con.ID]
+	return cm, ok
 }
 
 // partitionValues returns the partition's value of a call; a comma-separated value (labels) gives several.

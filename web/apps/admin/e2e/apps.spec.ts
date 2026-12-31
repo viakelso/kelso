@@ -226,7 +226,7 @@ test("subscriptions show their owner, backlog and stream, and can be deleted", a
 });
 
 test("the connection page shows a degraded source and what real time needs", async ({ signedIn: page }) => {
-  await go(page, "/connections/con_slackslackslackslackslack");
+  await go(page, "/connections/con_slackslackslackslackslacks");
   const card = page.getByTestId("connection-watches");
   await expect(card.getByTestId("stream-note")).toContainText("Real time needs the stream credential; without it, messages arrive within 30 s.");
   await expect(card.getByTestId("stream-note")).toContainText("within about 2 min");

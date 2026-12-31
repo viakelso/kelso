@@ -20,7 +20,7 @@ import (
 const mattermostUsersPolicy = `
 version: 1
 connections:
-  chat: { shortcut: read-only }
+  con_aaaaaaaaaaaaaaaaaaaaaaaaaa: { shortcut: read-only }
 masking:
   rules:
     - name: authors

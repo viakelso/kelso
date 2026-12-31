@@ -2,11 +2,16 @@ package events_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // An event about a request (approval.*) reaches, among its root's subscriptions, the user's own (a PAT here) for
@@ -108,8 +113,9 @@ func TestSystemEventsFollowTheAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	reach := func(r core.PrincipalID, client string) bool { return r == root && client == ownerX.Client }
-	if err := w.q.System(w.ctx, w.wsp, core.Audience{Reach: reach}, ctyp, "con_2",
-		map[string]any{"connection": "con_2", "label": "Two", "state": "ok", "previous": "unchecked"}); err != nil {
+	two := storetest.AddConnection(t, w.db, string(w.wsp), "two", "")
+	if err := w.q.System(w.ctx, w.wsp, core.Audience{Reach: reach}, ctyp, two,
+		map[string]any{"connection": two, "label": "Two", "state": "ok", "previous": "unchecked"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(w.read(w.appZ, z.ID, "", 10).Events); n != 0 {
@@ -118,7 +124,7 @@ func TestSystemEventsFollowTheAudience(t *testing.T) {
 	if n := len(w.read(w.admin, admin.ID, "", 10).Events); n != 1 {
 		t.Fatalf("admin outside Reach got %d more", n-1)
 	}
-	if evs := w.read(w.appX, x.ID, "", 10).Events; len(evs) != 3 || !strings.Contains(string(evs[2]), `"con_2"`) {
+	if evs := w.read(w.appX, x.ID, "", 10).Events; len(evs) != 3 || !strings.Contains(string(evs[2]), `"`+two+`"`) {
 		t.Fatalf("app X in Reach: %d events", len(evs))
 	}
 
@@ -142,7 +148,7 @@ func testConnectionEventsFollowTheReader(t *testing.T, typ string) {
 	w := newWorld(t, nil)
 	root := core.PrincipalID(w.ownerID)
 	reader := w.pat
-	reader.Scopes = []string{core.ScopeEventsRead, core.ScopeCatalogRead}
+	reader.Scopes, reader.Roles = []string{core.ScopeEventsRead, core.ScopeCatalogRead}, []string{store.RoleOwner}
 	owner := core.OwnerOf(reader)
 	reach := func(r core.PrincipalID, client string) bool { return r == root && client == owner.Client }
 	send := func(id, label string) {
@@ -176,6 +182,78 @@ func testConnectionEventsFollowTheReader(t *testing.T, typ string) {
 	opsOnly.Scopes = []string{core.ScopeEventsRead, core.ScopeOpsRead}
 	if evs := w.read(opsOnly, sub2.ID, "", 10).Events; len(evs) != 1 {
 		t.Fatalf("a reader with ops:read: %d events (the unscoped reader's copy is dropped)", len(evs))
+	}
+}
+
+// An event about a connection says its name, so somebody who can't use the connection doesn't get it (GET
+// /v1/connections hides it from them too), also when it was queued before they lost it.
+func TestConnectionEventsOnlyForThoseWhoSeeTheConnection(t *testing.T) {
+	w := newWorld(t, nil)
+	reader := w.pat
+	reader.Scopes, reader.Roles = []string{core.ScopeEventsRead, core.ScopeCatalogRead}, []string{store.RoleMember}
+	owner := core.OwnerOf(reader)
+	const typ = "connection.state.changed"
+	sub := w.create(reader, core.SubscriptionRequest{SystemTypes: []string{typ}})
+	open, lost := storetest.AddConnection(t, w.db, string(w.wsp), "open", ""), storetest.AddConnection(t, w.db, string(w.wsp), "payroll", "")
+	for _, id := range []string{open, lost} {
+		if err := w.q.System(w.ctx, w.wsp, core.Audience{Reach: func(r core.PrincipalID, client string) bool { return r == owner.Root && client == owner.Client }},
+			typ, id, map[string]any{"connection": id, "state": "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storetest.AddConnectionMember(t, w.db, string(w.wsp), lost, string(w.other.Chain.IDs[0]), "")
+	if evs := w.read(reader, sub.ID, "", 10).Events; len(evs) != 1 || !strings.Contains(string(evs[0]), open) {
+		t.Fatalf("got %d events: %s", len(evs), evs)
+	}
+}
+
+// The events show a reader what the list does. An auditor's sign-in, which has no catalog:read, gets those about a shared
+// connection they can't use and never one about somebody's personal connection; an owner's agent gets neither.
+func TestConnectionEventsOfConnectionsSeenByRole(t *testing.T) {
+	const typ = "connection.state.changed"
+	for name, tc := range map[string]struct {
+		role  string
+		kind  core.PrincipalKind
+		scope string
+		want  []string
+	}{
+		"an auditor":         {store.RoleAuditor, ids.KindUser, core.ScopeAuditRead, []string{"open", "payroll"}},
+		"an auditor's agent": {store.RoleAuditor, ids.KindAgent, core.ScopeAuditRead, []string{"open"}},
+		"an owner":           {store.RoleOwner, ids.KindUser, core.ScopeCatalogRead, []string{"open", "payroll", "diary"}},
+		"an owner's agent":   {store.RoleOwner, ids.KindAgent, core.ScopeCatalogRead, []string{"open"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			reader, other := w.pat, string(w.other.Chain.IDs[0])
+			reader.Roles, reader.Scopes = []string{tc.role}, []string{core.ScopeEventsRead, tc.scope}
+			if tc.kind == ids.KindAgent {
+				reader.ID, reader.Kind = core.PrincipalID(ids.New(ids.PrefixAgent)), tc.kind
+				reader.Chain.IDs = []core.PrincipalID{reader.Root(), reader.ID}
+			}
+			owner := core.OwnerOf(reader)
+			sub := w.create(reader, core.SubscriptionRequest{SystemTypes: []string{typ}})
+			payroll := storetest.AddConnection(t, w.db, string(w.wsp), "payroll", "")
+			storetest.AddConnectionMember(t, w.db, string(w.wsp), payroll, other, "")
+			for _, id := range []string{storetest.AddConnection(t, w.db, string(w.wsp), "open", ""), payroll,
+				storetest.AddConnection(t, w.db, string(w.wsp), "diary", other)} {
+				label := team.New(t, w.db).Scalar(`SELECT label FROM connections WHERE id = $1`, id)
+				if err := w.q.System(w.ctx, w.wsp, core.Audience{Reach: func(r core.PrincipalID, client string) bool { return r == owner.Root && client == owner.Client }},
+					typ, id, map[string]any{"connection": id, "label": label, "state": "ok"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got []string
+			for _, e := range w.read(reader, sub.ID, "", 10).Events {
+				var ev struct{ Data struct{ Label string } }
+				if err := json.Unmarshal(e, &ev); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, ev.Data.Label)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got events about %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

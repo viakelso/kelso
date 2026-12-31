@@ -178,8 +178,8 @@ func TestChangeSetUndoKeepsAChoiceMadeMeanwhile(t *testing.T) {
 	}
 }
 
-// A rename back writes a policy version of its own, and the rollback after it builds on that one. A change made between the
-// two isn't the undo's, not even one that activates an older version and so takes no new number.
+// The policy is rolled back after the set's rename. A change made between the two isn't the undo's, not even one that
+// activates an older version and so takes no new number.
 func TestChangeSetUndoKeepsAChoiceMadeAfterItsRename(t *testing.T) {
 	c, adm := newRenameWorld(t)
 	older := c.activate("connection: work\nmine: true").Version
@@ -595,9 +595,10 @@ func TestSetupModeHeldChangeIsNotApplied(t *testing.T) {
 					t.Fatalf("undo: %d %s", r.code, r.body)
 				} else if !other {
 					wantProblem(t, r, http.StatusConflict, problem.Conflict)
-					if s := c.set(m.ChangeSet).Status; s != "ended" {
-						t.Fatalf("with nothing undone the set is %s", s)
-					}
+				}
+				// Shown as undone, the set would say that nothing of it holds.
+				if s := c.set(m.ChangeSet).Status; s != "ended" {
+					t.Fatalf("with its held change in force the set is %s", s)
 				}
 				held()
 				if now().Shortcut != "full-access" || now().Version != left {

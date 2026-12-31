@@ -88,7 +88,7 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 	if err := checkConnections(in); err != nil {
 		return nil, err
 	}
-	rows, err := q.ListUsableConnections(ctx, string(wsp), in, string(user))
+	rows, err := q.ListUsableConnections(ctx, string(wsp), false, in, string(user))
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}

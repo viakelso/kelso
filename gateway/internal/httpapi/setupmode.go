@@ -55,7 +55,7 @@ func delegated(p core.Principal) bool {
 func (s *Server) asOpener(ctx context.Context, m *changeset.Mode, agent core.Principal) (context.Context, core.Principal) {
 	as := m.AsOpener(s.cfg.Workspace)
 	ctx = core.WithAdminVia(withElevated(ctx, as), core.AdminVia{SetupMode: m.ID, Agent: agent.ID})
-	return core.WithPrincipal(ctx, as), as
+	return s.asCaller(ctx, as), as
 }
 
 // readInSetupMode runs one of the reads setup mode covers as the opener. It changes nothing, so it isn't logged in
@@ -143,7 +143,7 @@ func (s *Server) runInSetupMode(ctx context.Context, m *changeset.Mode, agent co
 		logCtx, cancel := audit.Outlive(ctx)
 		defer cancel()
 		if err := s.cfg.ChangeSets.SetItem(logCtx, s.cfg.Workspace, m.ChangeSet, idx, changeset.ItemResult{Status: changeset.ItemFailed,
-			Problem: string(problem.Conflict), Detail: "held for approval " + ap + ": a second owner or admin decides it, and it is made " +
+			Problem: string(problem.Conflict), Detail: changeset.HeldPrefix + ap + ": a second owner or admin decides it, and it is made " +
 				"once approved, outside setup mode; Undo all doesn't cover it"}); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "setup mode: the change is held for approval "+ap+", but the set couldn't record it")
 		}

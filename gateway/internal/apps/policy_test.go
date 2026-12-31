@@ -27,7 +27,7 @@ version: 1
 defaults:
   unmatched: deny
 connections:
-  work:
+  ` + string(e.conA) + `:
     shortcut: approve-writes
 rules:
   - id: board-x-never-writes

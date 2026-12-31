@@ -39,6 +39,7 @@ type Call struct {
 	Record   brokerlocal.ConnectionRecord
 	Manifest *state.Manifest
 	Route    *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
+	Scopes   []string             // what the op needs that a session with the connector's MCP server carries out; nil without one
 	Slot     string
 	// For is whom a request without a grant serves: the consumers of its sources (brokerlocal.SourceRecord.Consumer).
 	For    []string
@@ -66,6 +67,7 @@ type Call struct {
 
 // Asks is whom the request is for and the scopes its operation needs, for state.Permit.
 func (c Call) Asks() (whom, scopes []string) {
+	scopes = c.Scopes
 	if c.Route != nil {
 		scopes = c.Route.Op.Scopes
 	}

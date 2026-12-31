@@ -37,7 +37,7 @@ func TestStoreLint(t *testing.T) {
 		if len(lint) != 2 || lint[0].Code != LintNeverMatches || lint[1].Code != LintAppName {
 			t.Fatalf("%s: lint = %+v", what, lint)
 		}
-		if lint[0].Line != 7 || lint[1].Line != 7 || lint[0].Rule != "connections.github-org.bots" {
+		if lint[0].Line != 7 || lint[1].Line != 7 || byLabel(lint[0].Rule) != "connections.github-org.bots" {
 			t.Errorf("%s: lines/rule = %+v", what, lint)
 		}
 		got := ""
@@ -92,7 +92,7 @@ func TestStoreLint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Rule != "allow-github.search.code-"+string(appTriage) || d.Path != "connections.github-org.rules[1]" || d.Line == 0 || len(d.Lint) != 2 {
+	if d.Rule != "allow-github.search.code-"+string(appTriage) || byLabel(d.Path) != "connections.github-org.rules[1]" || d.Line == 0 || len(d.Lint) != 2 {
 		t.Fatalf("draft = %+v", d)
 	}
 	if _, err := e.s.DraftRule(ctx, e.tb, core.PolicyRuleDraft{Connection: "github-org", Kind: DraftReadOnly}); code(err) != problem.NotFound {

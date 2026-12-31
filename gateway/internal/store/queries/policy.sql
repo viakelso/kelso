@@ -41,3 +41,25 @@ ON CONFLICT (workspace_id) DO UPDATE
 -- name: PolicyLintApps :many
 -- The workspace's registered apps for the policy lint (principal.app values are app ids): ids and names only, capped.
 SELECT id, name FROM apps WHERE workspace_id = @workspace_id ORDER BY id LIMIT 5000;
+
+-- The queries of the update to documents that hold ids (policy.Upgrade). They name their columns, all of the first
+-- schema: the check before an update reads a database that the newer migrations haven't reached.
+
+-- name: PolicyUpgradeActive :many
+SELECT v.id, v.version, v.hash, v.document, v.source, v.format
+FROM policy_active a JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
+WHERE a.workspace_id = @workspace_id;
+
+-- name: PolicyUpgradeConnections :many
+SELECT id, label, connector, (status = 'removed')::boolean AS removed FROM connections WHERE workspace_id = @workspace_id ORDER BY label, id;
+
+-- name: PolicyUpgradeEntries :many
+-- What owners wrote for their personal connections.
+SELECT p.connection_id, p.version, p.document, p.updated_by, c.label
+FROM connection_policies p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+WHERE p.workspace_id = @workspace_id AND c.status <> 'removed' ORDER BY c.label, c.id;
+
+-- name: PolicyUpgradeEntry :execrows
+-- The owner's entry in its new form. The caller acts as the owner (PersonalPolicySetActor).
+UPDATE connection_policies SET document = @document, version = version + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND version = @version;

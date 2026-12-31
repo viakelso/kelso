@@ -158,7 +158,7 @@ func (p Permissions) MarshalJSON() ([]byte, error) {
 	return marshalNoEscape(q)
 }
 
-// ServicePermissions is one connection's entry in the permissions section, keyed by its label: categories set
+// ServicePermissions is one connection's entry in the permissions section, keyed by its id: categories set
 // differently from the workspace, who confirms, and per-action overrides.
 type ServicePermissions struct {
 	Shortcut            string `yaml:"shortcut" json:"shortcut,omitempty"`
@@ -394,8 +394,8 @@ func defaultPermissions() *Permissions {
 
 // normalisePermissions checks the permissions section and writes it out: a missing section becomes the default
 // shortcut's, shortcuts are expanded, the workspace sets all four categories, and every service entry names a
-// connection the document has an entry for (a looser entry left for a label no connection has would apply to the
-// next connection given that label).
+// connection the document has an entry for (a looser entry written ahead for a connection that has none would apply
+// to it unseen as soon as it got one).
 func (d *Document) normalisePermissions() error {
 	if d.Permissions == nil {
 		d.Permissions = defaultPermissions()
@@ -491,11 +491,11 @@ func (d *Document) normalisePermissions() error {
 	}
 	for label, s := range p.Services {
 		path := "permissions.services." + safeKey(label)
-		if !labelRe.MatchString(label) {
-			return perr(path, "invalid connection label")
+		if !idLike(label) {
+			return perr(path, notConnectionID)
 		}
 		if _, ok := d.Connections[label]; !ok {
-			return perr(path, "no connection entry with this label")
+			return perr(path, "no connection entry with this id")
 		}
 		if err := expandShortcut(path, s.Shortcut, &s.CategoryPermissions, &s.ConfirmBy, true); err != nil {
 			return err
@@ -940,19 +940,4 @@ func permissionsWideningReasons(prev, next *Document) []string {
 		}
 	}
 	return out
-}
-
-// renamePermissions moves a connection's service entry with a rename. The caller has refused a rename onto a label
-// the policy already has a connection entry for, and a service entry needs one, so the new label is free here.
-func (d *Document) renamePermissions(from, to string) bool {
-	if d.Permissions == nil {
-		return false
-	}
-	s, ok := d.Permissions.Services[from]
-	if !ok {
-		return false
-	}
-	delete(d.Permissions.Services, from)
-	d.Permissions.Services[to] = s
-	return true
 }

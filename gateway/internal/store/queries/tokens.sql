@@ -95,10 +95,12 @@ WHERE t.workspace_id = @workspace_id AND l.workspace_id = t.workspace_id AND t.i
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
   FOR NO KEY UPDATE OF a SKIP LOCKED);
 
--- name: FamilyRenewed :exec
--- Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
+-- name: FamilyRenewed :one
+-- Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end). It returns the end that
+-- was chosen for the family, as it is under the lock.
 UPDATE token_families SET renewed_at = clock_timestamp()
-WHERE workspace_id = @workspace_id AND id = @id;
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING not_after;
 
 -- name: NarrowTokenFamily :execrows
 -- Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
@@ -523,7 +525,7 @@ WHERE workspace_id = @workspace_id;
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
-       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
        extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -537,7 +539,7 @@ LIMIT 2000;
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
-       coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
+       coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
        extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
@@ -591,6 +593,22 @@ FOR NO KEY UPDATE OF f;
 UPDATE token_families SET idle_lifted = @lifted
 WHERE workspace_id = @workspace_id AND counts_for = ANY(@ids::text[]) AND revoked_at IS NULL;
 
+-- name: LiftChosenEnd :execrows
+-- Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
+-- was lent for less keeps its own.
+UPDATE token_families f SET not_after = NULL
+FROM token_families a
+WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::text[]) AND f.workspace_id = a.workspace_id AND f.counts_for = a.id
+  AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL;
+
+-- name: ListUnusedRefreshTokens :many
+-- The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
+SELECT r.id FROM refresh_tokens r
+JOIN token_families f ON f.workspace_id = r.workspace_id AND f.id = r.family_id
+JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+WHERE r.workspace_id = @workspace_id AND r.used_at IS NULL AND f.revoked_at IS NULL AND a.revoked_at IS NULL
+  AND a.root_principal_id = @root_principal_id AND a.principal_id = @holder::text;
+
 -- name: UseAccesses :exec
 -- Counts as a use now of accesses that LockLivingAccesses found, however recent the last one is: their person asked for it. It
 -- doesn't ask again whether they live: one whose default limit was just put back may be long over by its last use.
@@ -614,9 +632,9 @@ FOR UPDATE SKIP LOCKED;
 -- name: ListUsableConnections :many
 -- The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
 -- MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
--- role held workspace-wide. A disabled one too, since it may be enabled again.
+-- role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
 SELECT c.id, c.label, c.connector, c.status FROM connections c
-WHERE c.workspace_id = @workspace_id AND c.status <> 'removed'
+WHERE c.workspace_id = @workspace_id AND (c.status <> 'removed' OR @removed::bool)
   AND (sqlc.narg('refs')::text[] IS NULL OR c.id = ANY(sqlc.narg('refs')::text[]) OR c.label = ANY(sqlc.narg('refs')::text[]))
   AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
                                              WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)

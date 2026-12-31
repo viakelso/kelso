@@ -61,7 +61,7 @@ engine:
 
 | Matcher | Meaning | Stages |
 |---|---|---|
-| `connection` (label, connector, env, scope) | which account | all |
+| `connection` (written by name, stored by [id](07-policy-model.md#connections-by-id); connector, env, scope) | which account | all |
 | `op` (id glob, kind, category, `known`) | the classified action | decide, shape |
 | `http.method`, `http.path` (glob, `**`) | REST and raw HTTP | classify, decide |
 | `graphql.type`, `graphql.roots` | GraphQL operation type and root fields | classify, decide |
@@ -207,7 +207,7 @@ the connection.
   `principal.group`.
 - The categories reach every known action: an op, a pattern, a classified MCP tool. A raw request matched to an op
   still takes the stricter of the op's and the raw rule's decision.
-- Per-action overrides name ops and patterns alike (`permissions.services.<label>.ops.<id>`) and record the class, as
+- Per-action overrides name ops and patterns alike (`permissions.services.<connection>.ops.<id>`) and record the class, as
   for an op ([30](30-agent-permissions.md#advanced-settings)): if the pattern is made stricter, the override stops
   applying.
 - Evaluation order is unchanged ([07](07-policy-model.md#outcomes-and-evaluation)).
@@ -278,7 +278,7 @@ masking:
 
 ### Masking guard (opt-in)
 
-`masking: { require: [<connection label or env>] }`: a read on a listed connection is refused `masking_required`
+`masking: { require: [<connection or env>] }`: a read on a listed connection is refused `masking_required`
 unless a data rule matches it (its `visible` then says who sees what, so a rule visible to every group is the
 recorded decision to show everything). It is a setting the person turns on, never implied by `env: prod`.
 
@@ -354,7 +354,7 @@ Tier 2 (sandboxed) and 2r (vendor remote) use the same definition and the same t
 
 **Vendor MCP servers as built.** Until API definitions exist at the broker the import is the live `tools/list` and
 the review is a **pin**: the owner pins a tool's definition hash in the permission settings
-(`permissions.services.<label>.tools`), in one step when the credential is set (admin and CLI) and in the same bulk
+(`permissions.services.<connection>.tools`), in one step when the credential is set (admin and CLI) and in the same bulk
 review later. A tool is known only on its pinned definition, and its class comes from the manifest's tool patterns,
 then the owner's (`match.mcp.tool`, write classes only until then); an unpinned tool, or a pinned one no pattern
 classifies, is an unknown write. A pin added or changed is a loosening. The broker is the MCP client: it lists the
@@ -409,6 +409,44 @@ A read tool is best classified by its exact name: a glob such as `read_*` would 
 read. The review and pins above are what the broker checks on every call; it keeps no list of tools between calls.
 Numbers in a tool's arguments go out as written, and an integer beyond 2^53 is refused (`invalid_input`, send it as a
 string), because the arguments hash is RFC 8785.
+
+### Operations through a tool
+
+A service may offer something only through its MCP server, or ask agents to come that way. An operation of kelso's own can
+then be carried out by a tool. Agents see the operation as any other, with kelso's name, input, answer and preview; it is
+not a tool of the server they call, and no owner pins it.
+
+In the manifest the operation's route names the tool in place of a method and a path:
+
+```yaml
+routes:
+  - tool:
+      name: files/search                       # <server id>/<tool>
+      returns: { "files[*].id": string }       # the fields of the answer the operation reads
+      hints: { readOnlyHint: true }            # the server's marks that have to stay as they are
+```
+
+- **The class is the operation's**, never the server's marks. The grant names the operation (`op` in the mcp action), and the
+  broker finds the operation in its own manifest: the tool has to be one of its routes, and the grant's class no weaker than
+  the operation's. The connection's `ops` and `access` bound the call; its `mcp` tier doesn't, since that is for the server's
+  tools as such. The receipt names the operation, and the call draws from its rate group. Whether the credential may be used is
+  asked with the operation's scopes for each request of the session, its first included.
+- **What the operation needs is checked before each call**, against the definition the server lists at that moment: the tool
+  is there once, it declares every argument kelso is about to send with that type, nested ones too, it requires no other, its
+  output schema has
+  each field of `returns`, and its marks are those of `hints`. A read stops too when the tool is marked as one that changes
+  something. A new description, a new optional argument or a new field stops nothing: a pin would, and an owner could do
+  nothing about it.
+- **A tool that no longer fits isn't called.** The call ends as `definition_changed` and says what is missing, in the
+  manifest's words, never the server's. It works again once the connector is updated.
+- **A failed tool may have done a part of its work.** Nothing in the answer says so. A write that may happen once at most
+  (`at_most_once`) then ends as `unknown_outcome`, unless the operation knows that nothing was done. A call the server refused
+  before it ran the tool is `invalid_input`.
+- **A question from the service** ends the call as `source_forbidden`; nothing was changed.
+- **An approval binds the tool's arguments** as it binds a JSON body.
+
+One operation can have routes of both kinds. An operation with a tool route can't yet be a
+[declared read](09-connectors.md#declared-reads) of another, carry a file or be a watch's poll.
 
 ### MCP servers with and without sessions
 

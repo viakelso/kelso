@@ -325,7 +325,8 @@ func TestLeavingOutKeepsFailures(t *testing.T) {
 // only.
 func tokenWithAList(t *testing.T, rules string, ops ...string) (*world, core.Principal) {
 	t.Helper()
-	doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { shortcut: full-access }\n" + rules))
+	w := newWorld(t)
+	doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { " + string(w.conn.Ref.ID) + ": {} }\npermissions: { shortcut: full-access }\n" + rules))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,6 @@ func tokenWithAList(t *testing.T, rules string, ops ...string) (*world, core.Pri
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := newWorld(t)
 	src := policy.NewStaticSource()
 	src.Set(w.wsp, p)
 	eng := policy.NewEngine(src)

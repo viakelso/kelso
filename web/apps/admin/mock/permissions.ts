@@ -15,6 +15,7 @@ import slackEn from "../../../../api/manifests/slack/messages/en.json" with { ty
 
 import { type Lang, localeOf } from "./health";
 import type { Ctx, Route, StepUpWorld } from "./apps";
+import { githubID } from "./ids";
 import { MockError, mockWorkspace } from "./verify";
 
 type S = Schemas;
@@ -69,7 +70,7 @@ export class PermWorld {
       write: "allow",
       outward: "ask",
       high_risk: "ask",
-      services: { "work-github": { ops: { "github.issue.comment.create": { permission: "allow", categories: ["outward"] } } } },
+      services: { [githubID]: { ops: { "github.issue.comment.create": { permission: "allow", categories: ["outward"] } } } },
     };
     this.version = 4;
     this.puts = [];
@@ -114,7 +115,7 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   perm(s.send_as_you, "permissions.send_as_you");
   if (s.high_risk_touch !== undefined && s.high_risk_touch !== "each" && s.high_risk_touch !== "group") throw bad("permissions.high_risk_touch");
   for (const [label, svc] of Object.entries(s.services ?? {})) {
-    const con = cons.find((x) => x.label === label);
+    const con = cons.find((x) => x.id === label);
     if (!con) throw bad(`permissions.services.${label}`);
     expand(svc, `permissions.services.${label}`);
     if (svc.steering !== undefined && svc.steering !== "off" && svc.steering !== "ask") throw bad(`permissions.services.${label}.steering`);
@@ -198,11 +199,11 @@ function loosens(prev: Settings, next: Settings, all: PermConnection[]): string[
   if (next.high_risk_touch === "group" && prev.high_risk_touch !== "group") out.push("permissions.high_risk_touch is group");
   if (next.confirm_by?.write?.includes("reviewer") && !prev.confirm_by?.write?.includes("reviewer")) out.push("permissions.confirm_by lets a reviewer confirm");
   for (const con of cons) {
-    if (steeringOf(next, con.label) === "off" && steeringOf(prev, con.label) === "ask") out.push(`permissions.services.${con.label}.steering is off`);
-    if (rank[sendAsYouOf(next, con.label)] < rank[sendAsYouOf(prev, con.label)]) out.push(`permissions for ${con.label}: send_as_you is looser`);
+    if (steeringOf(next, con.id) === "off" && steeringOf(prev, con.id) === "ask") out.push(`permissions.services.${con.label}.steering is off`);
+    if (rank[sendAsYouOf(next, con.id)] < rank[sendAsYouOf(prev, con.id)]) out.push(`permissions for ${con.label}: send_as_you is looser`);
     for (const op of con.ops) {
-      const a = resolve(prev, con.label, op).perm;
-      const b = resolve(next, con.label, op).perm;
+      const a = resolve(prev, con.id, op).perm;
+      const b = resolve(next, con.id, op).perm;
       if ((b === undefined ? 3 : rank[b]) < (a === undefined ? 3 : rank[a])) out.push(`permissions for ${con.label}: ${op.id} is looser`);
     }
   }
@@ -219,7 +220,7 @@ function actionsOf(s: Settings, con: PermConnection, lang: Lang): S["PermissionA
   const out: S["PermissionAction"][] = [];
   const index = new Map<string, number>();
   for (const op of con.ops) {
-    const r = resolve(s, con.label, op);
+    const r = resolve(s, con.id, op);
     const msg = cat?.[lang][op.id] ?? cat?.en[op.id];
     const a: S["PermissionAction"] = {
       label: msg?.label ?? op.title,
@@ -258,23 +259,23 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
     send_as_you: sendAsYouOf(s),
     ...reachOf(s),
     services: cons.map((con) => {
-      const f = fourOf(s, con.label);
-      const ops = s.services?.[con.label]?.ops ?? {};
+      const f = fourOf(s, con.id);
+      const ops = s.services?.[con.id]?.ops ?? {};
       return {
         connection: con.label,
         connection_id: con.id,
         connector: con.connector,
-        own: !!s.services?.[con.label],
-        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by, reachOf(s, con.label)),
-        steering: steeringOf(s, con.label),
-        send_as_you: sendAsYouOf(s, con.label),
-        ...reachOf(s, con.label),
+        own: !!s.services?.[con.id],
+        shortcut: shortcutOf(f, s.services?.[con.id]?.confirm_by ?? s.confirm_by, reachOf(s, con.id)),
+        steering: steeringOf(s, con.id),
+        send_as_you: sendAsYouOf(s, con.id),
+        ...reachOf(s, con.id),
         sensitive_held_by_rule: false,
         permissions: f,
         confirm_by: {},
         overrides: Object.entries(ops).map(([id, o]) => {
           const op = con.ops.find((x) => x.id === id);
-          return { op: id, label: catalogs[con.connector]?.en[id]?.label ?? id, permission: o.permission, ...(o.categories ? { categories: o.categories } : {}), current_categories: [...(op?.categories ?? [])], changed_since_set: op ? resolve(s, con.label, op).changed : false };
+          return { op: id, label: catalogs[con.connector]?.en[id]?.label ?? id, permission: o.permission, ...(o.categories ? { categories: o.categories } : {}), current_categories: [...(op?.categories ?? [])], changed_since_set: op ? resolve(s, con.id, op).changed : false };
         }),
       };
     }),
@@ -295,15 +296,15 @@ function previewOf(prev: Settings, s: Settings, cons: PermConnection[], lang: La
     settings: s,
     categories: cats.map((c) => entry(lang, c, s[c]!)),
     services: cons.map((con) => {
-      const f = fourOf(s, con.label);
+      const f = fourOf(s, con.id);
       const sp: S["PermissionServicePreview"] = {
         connection: con.label,
         connection_id: con.id,
         connector: con.connector,
-        own: !!s.services?.[con.label],
-        shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by, reachOf(s, con.label)),
-        steering: steeringOf(s, con.label),
-        send_as_you: sendAsYouOf(s, con.label),
+        own: !!s.services?.[con.id],
+        shortcut: shortcutOf(f, s.services?.[con.id]?.confirm_by ?? s.confirm_by, reachOf(s, con.id)),
+        steering: steeringOf(s, con.id),
+        send_as_you: sendAsYouOf(s, con.id),
         categories: cats.map((c) => entry(lang, c, f[c])),
       };
       for (const a of actionsOf(s, con, lang)) {

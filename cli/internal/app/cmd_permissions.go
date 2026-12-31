@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -153,20 +154,20 @@ func perm(v string) *api.Permission {
 	return &p
 }
 
-// applyPermissionFlags changes the settings as the flags say, in place.
-func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
-	label := inv.str("connection")
+// applyPermissionFlags changes the settings as the flags say, in place. The settings name a connection by its id.
+func (inv *invocation) applyPermissionFlags(ctx context.Context, s *session, st *api.PermissionSettings) error {
+	con := inv.str("connection")
 	ops := inv.list("op")
-	if label == "" && (len(ops) > 0 || inv.flag("inherit")) {
+	if con == "" && (len(ops) > 0 || inv.flag("inherit")) {
 		return clierr.Usage("--op and --inherit change one connection: name it with --connection")
 	}
-	if label != "" && inv.str("high_risk_touch") != "" {
+	if con != "" && inv.str("high_risk_touch") != "" {
 		return clierr.Usage("--high-risk-touch is the workspace's: leave out --connection")
 	}
 	cats := map[string]string{"read": inv.str("read"), "write": inv.str("write"), "outward": inv.str("outward"),
 		"high_risk": inv.str("high_risk")}
 	shortcut := inv.str("shortcut")
-	if label == "" {
+	if con == "" {
 		if shortcut != "" {
 			sc := api.Shortcut(shortcut)
 			st.Shortcut, st.Read, st.Write, st.Outward, st.HighRisk, st.ConfirmBy = &sc, nil, nil, nil, nil, nil
@@ -189,6 +190,10 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 		inv.setReach(&st.Marked, &st.Unknown, &st.ToolDefinitions, &st.Sensitive)
 		return nil
 	}
+	id, err := inv.connectionID(ctx, s, con)
+	if err != nil {
+		return err
+	}
 	if st.Services == nil {
 		st.Services = &map[string]api.ServicePermissionSettings{}
 	}
@@ -199,10 +204,10 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 			func(s string) bool { return s != "" }) {
 			return clierr.Usage("--inherit drops the connection's settings: set nothing else with it")
 		}
-		delete(svcs, label)
+		delete(svcs, id)
 		return nil
 	}
-	svc := svcs[label]
+	svc := svcs[id]
 	if shortcut != "" {
 		sc := api.Shortcut(shortcut)
 		svc.Shortcut, svc.Read, svc.Write, svc.Outward, svc.HighRisk, svc.ConfirmBy = &sc, nil, nil, nil, nil, nil
@@ -220,24 +225,24 @@ func (inv *invocation) applyPermissionFlags(st *api.PermissionSettings) error {
 	}
 	inv.setReach(&svc.Marked, &svc.Unknown, &svc.ToolDefinitions, &svc.Sensitive)
 	for _, o := range ops {
-		id, v, ok := strings.Cut(o, "=")
-		if !ok || id == "" || !slices.Contains(append(slices.Clone(permissionValues), "inherit"), v) {
+		op, v, ok := strings.Cut(o, "=")
+		if !ok || op == "" || !slices.Contains(append(slices.Clone(permissionValues), "inherit"), v) {
 			return clierr.Usage("--op is <op id>=allow|ask|deny|inherit, e.g. github.issue.comment.create=allow")
 		}
 		if svc.Ops == nil {
 			svc.Ops = &map[string]api.OpPermission{}
 		}
 		if v == "inherit" {
-			delete(*svc.Ops, id)
+			delete(*svc.Ops, op)
 			continue
 		}
 		// Without categories the gateway records the op's categories now: the override holds for the op as it is.
-		(*svc.Ops)[id] = api.OpPermission{Permission: api.Permission(v)}
+		(*svc.Ops)[op] = api.OpPermission{Permission: api.Permission(v)}
 	}
 	if svc.Ops != nil && len(*svc.Ops) == 0 {
 		svc.Ops = nil
 	}
-	svcs[label] = svc
+	svcs[id] = svc
 	return nil
 }
 
@@ -278,7 +283,7 @@ func runPermissionsSet(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	v, err := inv.savePermissions(ctx, s, inv.applyPermissionFlags, "Change what agents may do")
+	v, err := inv.savePermissions(ctx, s, func(st *api.PermissionSettings) error { return inv.applyPermissionFlags(ctx, s, st) }, "Change what agents may do")
 	if err != nil || v == nil {
 		return err
 	}
@@ -297,15 +302,21 @@ func (inv *invocation) noteOwnValues(v *api.PermissionsView) {
 	}
 	shortcut := inv.res.Set["shortcut"]
 	changed := func(flag string) bool { return inv.res.Set[flag] || shortcut && flag != "steering" }
+	names := map[string]string{}
+	for _, p := range v.Services {
+		if p.ConnectionId != nil {
+			names[*p.ConnectionId] = p.Connection
+		}
+	}
 	var keep []string
-	for label, s := range *v.Settings.Services {
+	for id, s := range *v.Settings.Services {
 		four := s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil // they decide "Send as you" too
 		if changed("read") && s.Read != nil || changed("write") && s.Write != nil || changed("outward") && s.Outward != nil ||
 			changed("high_risk") && s.HighRisk != nil || changed("send_as_you") && (s.SendAsYou != nil || four) ||
 			changed("steering") && s.Steering != nil || changed("marked") && s.Marked != nil ||
 			changed("unknown") && s.Unknown != nil || changed("tool_definitions") && s.ToolDefinitions != nil ||
 			changed("sensitive") && s.Sensitive != nil {
-			keep = append(keep, label)
+			keep = append(keep, cmp.Or(names[id], id))
 		}
 	}
 	if len(keep) == 0 {
@@ -324,7 +335,7 @@ func (inv *invocation) noteHeldAtBroker(ctx context.Context, s *session, v *api.
 		return
 	}
 	for _, c := range r.JSON200.Items {
-		i := slices.IndexFunc(v.Services, func(p api.PermissionService) bool { return p.Connection == c.Label })
+		i := slices.IndexFunc(v.Services, func(p api.PermissionService) bool { return p.ConnectionId != nil && *p.ConnectionId == c.Id })
 		if i < 0 || c.StoredCeiling == nil || c.LocalCeilingCommand == nil || inv.str("connection") != "" && inv.str("connection") != c.Label && inv.str("connection") != c.Id {
 			continue
 		}

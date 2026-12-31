@@ -7,13 +7,14 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
 import { Link, p } from "../lib/router";
 import { useConfirmWords } from "../lib/confirm-words";
 import { useSession } from "../lib/session";
 import { BackLink, Empty, ErrorAlert, Loading, Page } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { allConnections, allUsers, isManager, TeamTabs } from "./users";
+import { allUsers, isManager, TeamTabs } from "./users";
 
 type Members = Schemas["ConnectionMembers"];
 type Connection = Schemas["Connection"];
