@@ -161,6 +161,7 @@
     "mcp": [
       "https://drivemcp.googleapis.com/mcp/v1",
       "https://gmailmcp.googleapis.com/mcp/v1",
+      "https://calendarmcp.googleapis.com/mcp/v1",
       "https://openidconnect.googleapis.com/v1/userinfo"
     ],
     "oauth": [
@@ -207,6 +208,16 @@
       "id": "gmail",
       "tools": "filtered",
       "url": "https://gmailmcp.googleapis.com/mcp/v1"
+    },
+    {
+      "client": "own",
+      "daily": {
+        "calls": 5000,
+        "time_zone": "America/Los_Angeles",
+        "url": "https://developers.google.com/workspace/guides/quota-usage-tiers"
+      },
+      "id": "calendar",
+      "url": "https://calendarmcp.googleapis.com/mcp/v1"
     }
   ],
   "ops": [
@@ -885,6 +896,20 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/users/me/calendarList"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/list_calendars",
+            "returns": {
+              "calendars[*].id": "string",
+              "calendars[*].summary": "string",
+              "nextPageToken": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -936,6 +961,31 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/calendars/{calendar}/events"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/list_events",
+            "returns": {
+              "events[*].attendees[*].email": "string",
+              "events[*].attendees[*].responseStatus": "string",
+              "events[*].description": "string",
+              "events[*].end.date": "string",
+              "events[*].end.dateTime": "string",
+              "events[*].id": "string",
+              "events[*].location": "string",
+              "events[*].organizer.email": "string",
+              "events[*].recurringEventId": "string",
+              "events[*].start.date": "string",
+              "events[*].start.dateTime": "string",
+              "events[*].status": "string",
+              "events[*].summary": "string",
+              "nextPageToken": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -985,6 +1035,31 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/calendars/{calendar}/events/{event}"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/get_event",
+            "returns": {
+              "attendees[*].email": "string",
+              "attendees[*].responseStatus": "string",
+              "description": "string",
+              "end.date": "string",
+              "end.dateTime": "string",
+              "id": "string",
+              "location": "string",
+              "organizer.email": "string",
+              "recurrence": "array",
+              "recurringEventId": "string",
+              "start.date": "string",
+              "start.dateTime": "string",
+              "status": "string",
+              "summary": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2034,6 +2109,13 @@
       "rps": 5,
       "sources_at_cap": 50
     },
+    "calendar_tools": {
+      "assumption": "Google states no limit for each minute; kelso assumes the one of the Gmail server",
+      "burst": 15,
+      "poll_share": 0.5,
+      "rps": 0.25,
+      "sources_at_cap": 1
+    },
     "drive": {
       "assumption": "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar",
       "rps": 5
@@ -2208,7 +2290,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

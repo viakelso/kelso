@@ -841,10 +841,11 @@ first. A name and a text are free text of whoever may edit the file.
 #### Google: reading by its MCP servers
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
-`google.label.list` (1.23.0) have a second way: the tools of Google's MCP servers for Drive and Gmail
+`google.label.list` (1.23.0), and `google.calendar.list`, `google.calendar.event.list` and `get` (1.24.0) have a second way: the tools
+of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
-`mcp`) of their own, one for both. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
+`mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
 connection's own sign-in never goes to these servers. Input and output are the same both ways. Google's tools give less than its API in
 places, and the answer says so.
 
@@ -873,8 +874,18 @@ Mail:
 - **An attachment has no `size`**, and a text of about 1 MB no body: `truncated` names it.
 - **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
 
+Calendars:
+
+- **There is no `etag`**, no `access` of a listed calendar and no deleted event.
+- **A list has the occurrences of a series, never the series** (`occurrences: true`), and at most
+  250 events a page.
+- **A list always covers a stated time.** Google's tool covers seven days when it is told no end, and doesn't say so; so kelso
+  always names both ends and states them in `range`. Without a `time_max` the list ends a year from now, or from a later `time_min`, and isn't `complete`
+  (`service_cap`), since an endless series has no last occurrence.
+
 **Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
-doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools` and `gmail_tools`).
+doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools`, `gmail_tools`
+and `calendar_tools`).
 
 #### GitHub, GitLab, Jira, Linear, Mattermost, Notion and Slack: settings and fixed bounds
 

@@ -88,6 +88,19 @@ type gcalEvents struct {
 	NextSyncToken string      `json:"nextSyncToken"`
 }
 
+type gcalCalendar struct {
+	ID         string `json:"id"`
+	Summary    string `json:"summary"`
+	Primary    bool   `json:"primary"`
+	AccessRole string `json:"accessRole"`
+	TimeZone   string `json:"timeZone"`
+}
+
+type gcalCalendars struct {
+	Items         []gcalCalendar `json:"items"`
+	NextPageToken string         `json:"nextPageToken"`
+}
+
 // --- projections ---
 
 // EventTime is an event's start or end: a time for timed events, a date for all-day ones.
@@ -331,7 +344,7 @@ type Calendar struct {
 	ID       string `json:"id" doc:"Calendar id; pass it as calendar."`
 	Summary  string `json:"summary" doc:"Calendar name, as its owner wrote it."`
 	Primary  bool   `json:"primary,omitempty" doc:"The account's main calendar."`
-	Access   string `json:"access" doc:"Access role: owner, writer, reader or freeBusyReader."`
+	Access   string `json:"access,omitempty" doc:"Access role: owner, writer, reader or freeBusyReader. Absent where Google doesn't say it."`
 	TimeZone string `json:"time_zone,omitempty" doc:"The calendar's time zone."`
 }
 
@@ -340,19 +353,15 @@ var CalendarList = kit.Op[CalendarListIn, kit.Page[Calendar]]{
 	ID: "google.calendar.list", Version: 1, Title: "List calendars",
 	Summary: "List calendars in {connection}",
 	Run: func(ctx kit.Ctx, in CalendarListIn) (kit.Page[Calendar], error) {
-		var raw struct {
-			Items []struct {
-				ID         string `json:"id"`
-				Summary    string `json:"summary"`
-				Primary    bool   `json:"primary"`
-				AccessRole string `json:"accessRole"`
-				TimeZone   string `json:"timeZone"`
-			} `json:"items"`
-			NextPageToken string `json:"nextPageToken"`
+		var raw gcalCalendars
+		var err error
+		if kit.ByTool(ctx) {
+			raw, err = calendarsByTool(ctx, in.PageInput)
+		} else {
+			err = do(ctx, ctx.Request("GET", routeCalendars, kit.Query("maxResults", kit.Limit(in.Limit, defaultEventPage, maxCalendarPage)),
+				kit.QueryIf("pageToken", in.Cursor)), &raw)
 		}
-		req := ctx.Request("GET", routeCalendars, kit.Query("maxResults", kit.Limit(in.Limit, defaultEventPage, maxCalendarPage)),
-			kit.QueryIf("pageToken", in.Cursor))
-		if err := do(ctx, req, &raw); err != nil {
+		if err != nil {
 			return kit.Page[Calendar]{}, err
 		}
 		out := kit.Page[Calendar]{Items: []Calendar{}, Complete: true}
@@ -363,7 +372,7 @@ var CalendarList = kit.Op[CalendarListIn, kit.Page[Calendar]]{
 				continue
 			}
 			access := c.AccessRole
-			if !slices.Contains([]string{"owner", "writer", "reader", "freeBusyReader"}, access) {
+			if access != "" && !slices.Contains([]string{"owner", "writer", "reader", "freeBusyReader"}, access) {
 				access = "reader"
 			}
 			out.Items = append(out.Items, Calendar{ID: c.ID, Summary: oneLine(c.Summary), Primary: c.Primary,
@@ -386,20 +395,40 @@ type EventListIn struct {
 	kit.View
 }
 
+// EventPage is a page of events.
+type EventPage struct {
+	kit.Page[Event]
+	Occurrences bool        `json:"occurrences,omitempty" doc:"Series are listed as their occurrences, whatever single_events says: Google's tools list them in no other way."`
+	Range       *EventRange `json:"range,omitempty" doc:"With occurrences: the time that was listed. Without a time_max it ends a year from now, or a year after a later time_min; for later events name a time_max."`
+}
+
+// EventRange is the time a list of events covers.
+type EventRange struct {
+	From string `json:"from" doc:"Events that end after this time (RFC 3339)."`
+	To   string `json:"to" doc:"Events that start before this time (RFC 3339)."`
+}
+
 // EventList lists a calendar's events.
-var EventList = kit.Op[EventListIn, kit.Page[Event]]{
+var EventList = kit.Op[EventListIn, EventPage]{
 	ID: "google.calendar.event.list", Version: 1, Title: "List calendar events",
 	Summary: "List events of calendar {calendar} in {connection} from {time_min} to {time_max}",
 	Targets: kit.Targets{"calendar": canonicalCalendar},
-	Run: func(ctx kit.Ctx, in EventListIn) (kit.Page[Event], error) {
+	Run: func(ctx kit.Ctx, in EventListIn) (EventPage, error) {
 		cal, err := canonicalCalendar(ctx, in.Calendar)
 		if err != nil {
-			return kit.Page[Event]{}, err
+			return EventPage{}, err
 		}
 		for _, t := range []struct{ name, v string }{{"time_min", in.TimeMin}, {"time_max", in.TimeMax}} {
 			if _, err := time.Parse(time.RFC3339, t.v); t.v != "" && err != nil {
-				return kit.Page[Event]{}, invalidInput("input." + t.name + ": not an RFC 3339 time")
+				return EventPage{}, invalidInput("input." + t.name + ": not an RFC 3339 time")
 			}
+		}
+		sz, err := eventSizesOf(ctx)
+		if err != nil {
+			return EventPage{}, err
+		}
+		if kit.ByTool(ctx) {
+			return eventsByTool(ctx, cal, in, sz)
 		}
 		opts := []kit.RequestOption{kit.Path(cal), kit.Query("maxResults", kit.Limit(in.Limit, defaultEventPage, maxEventPage)),
 			kit.QueryIf("pageToken", in.Cursor), kit.QueryIf("timeMin", in.TimeMin), kit.QueryIf("timeMax", in.TimeMax),
@@ -407,25 +436,25 @@ var EventList = kit.Op[EventListIn, kit.Page[Event]]{
 		if in.SingleEvents {
 			opts = append(opts, kit.Query("singleEvents", true), kit.Query("orderBy", "startTime"))
 		}
-		sz, err := eventSizesOf(ctx)
-		if err != nil {
-			return kit.Page[Event]{}, err
-		}
 		var raw gcalEvents
 		if err := do(ctx, ctx.Request("GET", routeEvents, opts...), &raw); err != nil {
-			return kit.Page[Event]{}, err
+			return EventPage{}, err
 		}
-		out := kit.Page[Event]{Items: []Event{}, Complete: true}
-		out.Next = out.Rest(raw.NextPageToken != "", raw.NextPageToken)
-		for i := range raw.Items {
-			if !validEventID(raw.Items[i].ID) || len(out.Items) == maxEventPage {
-				out.Withhold() // an id that can't go into a path, or past the page Google was asked for
-				continue
-			}
-			out.Items = append(out.Items, projectEvent(&raw.Items[i], sz))
-		}
-		return out, nil
+		return EventPage{Page: eventPage(raw.Items, raw.NextPageToken, sz)}, nil
 	},
+}
+
+func eventPage(events []gcalEvent, next string, sz eventSizes) kit.Page[Event] {
+	out := kit.Page[Event]{Items: []Event{}, Complete: true}
+	out.Next = out.Rest(next != "", next)
+	for i := range events {
+		if !validEventID(events[i].ID) || len(out.Items) == maxEventPage {
+			out.Withhold() // an id that can't go into a path, or past the page Google was asked for
+			continue
+		}
+		out.Items = append(out.Items, projectEvent(&events[i], sz))
+	}
+	return out
 }
 
 // --- google.calendar.event.get ---
@@ -446,14 +475,19 @@ func getEvent(ctx kit.Ctx, calendar, event string) (*gcalEvent, error) {
 	if !validEventID(event) {
 		return nil, invalidInput("input.event: not an event id")
 	}
-	var raw gcalEvent
-	if err := do(ctx, ctx.Request("GET", routeEvent, kit.Path(cal, event)), &raw); err != nil {
+	raw := &gcalEvent{}
+	if kit.ByTool(ctx) {
+		raw, err = eventByTool(ctx, cal, event)
+	} else {
+		err = do(ctx, ctx.Request("GET", routeEvent, kit.Path(cal, event)), raw)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if !validEventID(raw.ID) {
 		return nil, kit.ErrUpstreamBody
 	}
-	return &raw, nil
+	return raw, nil
 }
 
 // EventGet reads one calendar event.

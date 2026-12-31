@@ -48,9 +48,11 @@ func TestCompatWithPrevious(t *testing.T) {
 	// 1.22.0 adds Google's Drive MCP server on the same terms: a fence slot of its own.
 	// 1.23.0 adds Google's Gmail MCP server on the same terms: a tool beside the route of the ops that
 	// read mail, conversations and labels, and google.message.get may send more than one request.
+	// 1.24.0 adds the Calendar MCP server: a tool beside the route of the ops that read calendars.
 	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened",
-		"compat_fence_slot", "compat_files_limit", "compat_op_route", "compat_op_route", "compat_op_covers", "compat_op_covers",
-		"compat_op_route", "compat_op_route", "compat_op_wire", "compat_op_route", "compat_op_route", "compat_op_covers"}
+		"compat_fence_slot", "compat_files_limit", "compat_op_route", "compat_op_route", "compat_op_route",
+		"compat_op_route", "compat_op_covers", "compat_op_covers", "compat_op_route", "compat_op_route", "compat_op_wire",
+		"compat_op_route", "compat_op_route", "compat_op_covers", "compat_op_route"}
 	if !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}
