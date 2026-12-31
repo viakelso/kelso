@@ -164,9 +164,9 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourceInsert :exec
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp,
-                     status, rate_group, requests_per_poll, sync, created_at, updated_at)
+                     status, rate_group, requests_per_poll, consumer, sync, created_at, updated_at)
 VALUES (@workspace_id, @id, @connection_id, @kind, @args, @args_hash, @root_principal_id, @cap_s, @min_s, @max_s, @exp,
-        'pending', @rate_group, @requests_per_poll, 'propose', @now, @now);
+        'pending', @rate_group, @requests_per_poll, @consumer, 'propose', @now, @now);
 
 -- name: SourceGet :many
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
@@ -175,10 +175,10 @@ SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: SourceByKey :many
--- The live source of a key, locked: watches of one root with equal canonical arguments share it.
+-- The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 SELECT * FROM sources
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND kind = @kind AND args_hash = @args_hash
-  AND root_principal_id = @root_principal_id AND status <> 'removed'
+  AND root_principal_id = @root_principal_id AND consumer = @consumer AND status <> 'removed'
 FOR UPDATE;
 
 -- name: SourceLockConnection :exec
@@ -259,9 +259,11 @@ UPDATE sources SET sync = 'none', status = 'failing', state_reason = @reason,
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourcesToRenew :many
--- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+-- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+-- app's may still wait to be proposed with its name, until its broker is updated.
 SELECT * FROM sources s
-WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND s.sync = 'none' AND s.broker_id IS NOT NULL
+WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
+  AND s.broker_id IS NOT NULL
   AND (@broker_id::text = '' OR s.broker_id = @broker_id::text) AND s.exp <= @before::timestamptz
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = @epoch)

@@ -178,7 +178,9 @@ func TestKeptDrafts(t *testing.T) {
 	ctx := context.Background()
 	call := func(op string, in map[string]any) (pipeline.CallResponse, error) {
 		b, _ := json.Marshal(in)
-		return p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: op, Input: b})
+		by := w.principal()
+		by.WebSession = "wse_1"
+		return p.Call(ctx, pipeline.CallRequest{Principal: by, Connection: "work-github", Op: op, Input: b})
 	}
 	general := cfakes.SlackGeneral
 	// The tentative record commits before Slack is asked: nothing is scheduled yet when it does.
@@ -200,7 +202,7 @@ func TestKeptDrafts(t *testing.T) {
 	tent := kept.tentatives[0]
 	var tin map[string]string
 	_ = json.Unmarshal(tent.Input, &tin)
-	if tent.Op != "slack.draft.renew" || tent.Item != pipeline.TentativeItem(resp.Call) || tent.CallID != string(resp.Call) ||
+	if tent.Consumer != "kelso" || tent.Op != "slack.draft.renew" || tent.Item != pipeline.TentativeItem(resp.Call) || tent.CallID != string(resp.Call) ||
 		tin["channel"] != general || tin["pending_at"] != d.PostsAt || tin["posts_at"] != d.PostsAt || tin["digest"] != d.Digest ||
 		tin["id"] != "" || !tent.RenewAt.After(time.Now()) || tent.RenewAt.After(time.Now().Add(pipeline.TentativeWait+time.Minute)) {
 		t.Fatalf("tentative record %+v, input %v", tent, tin)
@@ -216,7 +218,7 @@ func TestKeptDrafts(t *testing.T) {
 	renewAt, _ := time.Parse(time.RFC3339, d.RenewsAt)
 	var in map[string]string
 	_ = json.Unmarshal(it.Input, &in)
-	if !it.RenewAt.Equal(renewAt) || in["id"] != d.ID || in["channel"] != general || in["thread_ts"] != "1768469400.000100" ||
+	if it.Consumer != "kelso" || !it.RenewAt.Equal(renewAt) || in["id"] != d.ID || in["channel"] != general || in["thread_ts"] != "1768469400.000100" ||
 		in["posts_at"] != d.PostsAt || in["digest"] != d.Digest || len(in) != 5 || !slices.Equal(it.Chain, []string{string(w.user)}) || it.FamilyID != nil ||
 		it.ConnectionID != string(w.conn.Ref.ID) || it.CallID != string(resp.Call) {
 		t.Fatalf("kept item %+v, input %v", it, in)
@@ -235,12 +237,13 @@ func TestKeptDrafts(t *testing.T) {
 	// The keeper renews it as the keeper principal (the creator's lineage is gone): allowed by KeeperRule, the
 	// policy not asked for the renewal (its declared read of the draft is a read like any); the renewed draft is kept under the creator's chain.
 	keeper := core.Principal{Workspace: w.wsp, ID: "svc_kelsokeeperaaaaaaaaaaaaaa", Kind: "service",
-		Chain: core.Chain{IDs: []core.PrincipalID{w.user, "svc_kelsokeeperaaaaaaaaaaaaaa"}}}
+		ActsFor: it.Consumer,
+		Chain:   core.Chain{IDs: []core.PrincipalID{w.user, "svc_kelsokeeperaaaaaaaaaaaaaa"}}}
 	asked = nil
 	renewItem := func(op, item string, input json.RawMessage) (pipeline.RenewResult, error) {
 		before := used
 		res, err := p.Renew(ctx, pipeline.Renewal{Principal: keeper, Connection: w.conn.Ref.ID, Op: op, Item: item, Input: input,
-			Chain: it.Chain, Family: it.FamilyID})
+			Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer})
 		if used != before { // the keeper goes on by itself: the access that made the draft would never end
 			t.Fatalf("kelso's own renewal of %s counts as use", item)
 		}
@@ -269,12 +272,12 @@ func TestKeptDrafts(t *testing.T) {
 	if want := d.ID + `: {"pending_at":"` + d2.PostsAt + `"}`; !slices.Equal(kept.pends, []string{want}) || len(kept.tentatives) != 1 {
 		t.Fatalf("pends %v, tentatives %d; want %s", kept.pends, len(kept.tentatives), want)
 	}
-	if it2 := kept.items["slack.draft.renew/"+d2.ID]; !slices.Equal(it2.Chain, []string{string(w.user)}) {
-		t.Fatalf("renewed item's chain %v", it2.Chain)
+	if it2 := kept.items["slack.draft.renew/"+d2.ID]; it2.Consumer != "kelso" || !slices.Equal(it2.Chain, []string{string(w.user)}) {
+		t.Fatalf("renewed item of %v for %q", it2.Chain, it2.Consumer)
 	}
 	es := w.audit.Entries()
 	e := es[len(es)-1]
-	if e.Event != "call.completed" || e.Fields["renewal"] == nil ||
+	if e.Event != "call.completed" || e.Fields["renewal"] == nil || e.Fields["consumer"] != "kelso" ||
 		e.Fields["chain"].(map[string]any)["leaf"] != "svc_kelsokeeperaaaaaaaaaaaaaa" {
 		t.Fatalf("audit %+v", e)
 	}

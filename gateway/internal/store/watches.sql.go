@@ -155,9 +155,9 @@ func (q *Queries) SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGro
 }
 
 const sourceByKey = `-- name: SourceByKey :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources
 WHERE workspace_id = $1 AND connection_id = $2 AND kind = $3 AND args_hash = $4
-  AND root_principal_id = $5 AND status <> 'removed'
+  AND root_principal_id = $5 AND consumer = $6 AND status <> 'removed'
 FOR UPDATE
 `
 
@@ -167,9 +167,10 @@ type SourceByKeyParams struct {
 	Kind            string
 	ArgsHash        []byte
 	RootPrincipalID string
+	Consumer        string
 }
 
-// The live source of a key, locked: watches of one root with equal canonical arguments share it.
+// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourceByKey,
 		arg.WorkspaceID,
@@ -177,6 +178,7 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 		arg.Kind,
 		arg.ArgsHash,
 		arg.RootPrincipalID,
+		arg.Consumer,
 	)
 	if err != nil {
 		return nil, err
@@ -211,6 +213,7 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 			&i.FailingSince,
 			&i.LastBatchAt,
 			&i.LastGapAt,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -234,7 +237,7 @@ func (q *Queries) SourceCountConnection(ctx context.Context, workspaceID string,
 }
 
 const sourceGet = `-- name: SourceGet :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -272,6 +275,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 			&i.FailingSince,
 			&i.LastBatchAt,
 			&i.LastGapAt,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -284,7 +288,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 }
 
 const sourceGetForUpdate = `-- name: SourceGetForUpdate :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -322,6 +326,7 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 			&i.FailingSince,
 			&i.LastBatchAt,
 			&i.LastGapAt,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -335,9 +340,9 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 
 const sourceInsert = `-- name: SourceInsert :exec
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp,
-                     status, rate_group, requests_per_poll, sync, created_at, updated_at)
+                     status, rate_group, requests_per_poll, consumer, sync, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-        'pending', $12, $13, 'propose', $14, $14)
+        'pending', $12, $13, $14, 'propose', $15, $15)
 `
 
 type SourceInsertParams struct {
@@ -354,6 +359,7 @@ type SourceInsertParams struct {
 	Exp             time.Time
 	RateGroup       string
 	RequestsPerPoll int32
+	Consumer        string
 	Now             time.Time
 }
 
@@ -372,6 +378,7 @@ func (q *Queries) SourceInsert(ctx context.Context, arg SourceInsertParams) erro
 		arg.Exp,
 		arg.RateGroup,
 		arg.RequestsPerPoll,
+		arg.Consumer,
 		arg.Now,
 	)
 	return err
@@ -603,15 +610,17 @@ func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, worksp
 }
 
 const sourcesToRenew = `-- name: SourcesToRenew :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources s
-WHERE s.workspace_id = $1 AND s.status <> 'removed' AND s.sync = 'none' AND s.broker_id IS NOT NULL
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s
+WHERE s.workspace_id = $1 AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
+  AND s.broker_id IS NOT NULL
   AND ($2::text = '' OR s.broker_id = $2::text) AND s.exp <= $3::timestamptz
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $4)
 ORDER BY s.id LIMIT 5000
 `
 
-// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+// app's may still wait to be proposed with its name, until its broker is updated.
 func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourcesToRenew,
 		workspaceID,
@@ -652,6 +661,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 			&i.FailingSince,
 			&i.LastBatchAt,
 			&i.LastGapAt,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}
@@ -664,7 +674,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync <> 'none'
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync <> 'none'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
 ORDER BY s.updated_at, s.id LIMIT $4
@@ -712,6 +722,7 @@ func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose
 			&i.FailingSince,
 			&i.LastBatchAt,
 			&i.LastGapAt,
+			&i.Consumer,
 		); err != nil {
 			return nil, err
 		}

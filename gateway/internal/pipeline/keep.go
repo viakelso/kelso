@@ -74,9 +74,10 @@ type Renewal struct {
 	Op         string          // the renew op's id
 	Item       string          // the kept item's key: its id, or a TentativeItem
 	Input      json.RawMessage // its input, as kept
-	// Chain and Family are the creating requester's, kept for the renewed item.
-	Chain  []string
-	Family *string
+	// Chain, Family and Consumer are the creating requester's, kept for the renewed item.
+	Chain    []string
+	Family   *string
+	Consumer string
 }
 
 // RenewResult is what a renewal did.
@@ -230,10 +231,10 @@ func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.Raw
 			return err
 		}
 	}
-	chain, family := r.keptBy()
+	chain, family, consumer := r.keptBy()
 	if err := ks.Keep(ctx, q, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
 		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: item, Input: input, RenewAt: at.UTC(), ActsAt: actsAt(k, input),
-		CallID: string(r.call), Chain: chain, FamilyID: family, Now: r.p.cfg.Clock.Now()}); err != nil || item == was {
+		CallID: string(r.call), Chain: chain, FamilyID: family, Consumer: consumer, Now: r.p.cfg.Clock.Now()}); err != nil || item == was {
 		return err
 	}
 	return drop()
@@ -264,18 +265,18 @@ func (r *run) retract(ctx context.Context) error {
 	return ks.Retract(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, TentativeItem(r.call))
 }
 
-// keptBy is the chain and token family an item this call keeps is recorded under: the caller's, or for a renewal
+// keptBy is the chain, token family and consumer an item this call keeps is recorded under: the caller's, or for a renewal
 // the creating requester's, kept across renewals.
-func (r *run) keptBy() ([]string, *string) {
+func (r *run) keptBy() ([]string, *string, string) {
 	if rn := r.renewal; rn != nil {
-		return rn.Chain, rn.Family
+		return rn.Chain, rn.Family, rn.Consumer
 	}
 	chain, family := chainIDs(r.pr.Chain), (*string)(nil)
 	if r.pr.Family != "" {
 		f := string(r.pr.Family)
 		family = &f
 	}
-	return chain, family
+	return chain, family, r.pr.Consumer()
 }
 
 // tentative commits op code's tentative record (kit.Tentative; core.RunRequest.Tentative), in a transaction of its
@@ -297,10 +298,10 @@ func (r *run) tentative(ctx context.Context, fields json.RawMessage) error {
 		return ks.Pend(ctx, r.pr.Workspace, r.def.Connection.ID, k.Renew, rn.Item, rn.Input, fields)
 	}
 	now := r.p.cfg.Clock.Now()
-	chain, family := r.keptBy()
+	chain, family, consumer := r.keptBy()
 	return ks.Tentative(ctx, r.pr.Workspace, store.KeptPutParams{WorkspaceID: string(r.pr.Workspace),
 		ConnectionID: string(r.def.Connection.ID), Op: k.Renew, Item: TentativeItem(r.call), Input: fields, ActsAt: actsAt(k, fields),
-		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Now: now})
+		RenewAt: now.Add(TentativeWait).UTC(), CallID: string(r.call), Chain: chain, FamilyID: family, Consumer: consumer, Now: now})
 }
 
 // dropKept drops the item an unkeep op's input names.

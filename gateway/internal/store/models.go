@@ -871,6 +871,7 @@ type KeptItem struct {
 	EndingSince  *time.Time
 	LeftCode     *string
 	Told         []string
+	Consumer     string
 }
 
 type KeyRewrapJob struct {
@@ -1206,6 +1207,7 @@ type Source struct {
 	FailingSince     *time.Time
 	LastBatchAt      *time.Time
 	LastGapAt        *time.Time
+	Consumer         string
 }
 
 type Subscription struct {

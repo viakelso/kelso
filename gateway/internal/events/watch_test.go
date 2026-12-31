@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -163,6 +164,65 @@ func TestWatchesShareSourcePerRoot(t *testing.T) {
 	}
 	if rec, _ := brokerlocal.DecodeSource(props[2].GetObject()); rec.ID != string(a.Source) {
 		t.Fatalf("removed %s", rec.ID)
+	}
+}
+
+// An app's watch has a source of its own, also for the same user and arguments, and the broker is told whose it is. That of the
+// person's own programs names nobody, as before. A broker that doesn't know the field isn't given the app's until it is
+// updated, but goes on with one it has.
+func TestAnAppsWatchHasItsOwnSource(t *testing.T) {
+	w := newWorld(t)
+	p, a, b := w.user(w.owner, ""), w.user(w.owner, "app_one"), w.user(w.owner, "app_two")
+	w.tunnel.Old = true
+	mine := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	ones := w.mustCreate(a, w.subscription(a, "full"), project42, "issue.updated")
+	again := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+	if ones.Source == mine.Source || again.Source != mine.Source {
+		t.Fatalf("the person's %s and %s, the app's %s", mine.Source, again.Source, ones.Source)
+	}
+	named := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, c := range w.tunnel.proposals() {
+			rec, err := brokerlocal.DecodeSource(c.GetObject())
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[rec.ID] = rec.Consumer
+		}
+		return out
+	}
+	w.sync()
+	if got := named(); !maps.Equal(got, map[string]string{string(mine.Source): ""}) {
+		t.Fatalf("an older broker got %v", got)
+	}
+	w.tunnel.Old = false
+	twos := w.mustCreate(b, w.subscription(b, "full"), project42, "issue.updated")
+	if err := w.sources.BrokerUp(w.ctx, w.wsp, "brk_test", 1); err != nil {
+		t.Fatal(err)
+	}
+	w.sync()
+	if got := named(); !maps.Equal(got, map[string]string{string(mine.Source): "", string(ones.Source): "app_one", string(twos.Source): "app_two"}) {
+		t.Fatalf("the updated broker got %v", got)
+	}
+
+	// As after the upgrade: the broker has it, and is still to hear whose it is.
+	w.tunnel.Old = true
+	w.q(func(q *store.Queries) error {
+		return q.SourceSetState(w.ctx, store.SourceSetStateParams{Status: "active", Repropose: true, Now: w.clock.Now(),
+			WorkspaceID: string(w.wsp), ID: string(ones.Source)})
+	})
+	w.clock.Advance(RenewEvery + time.Minute)
+	w.tunnel.Renewals = nil
+	if err := w.sources.Renew(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	w.sync()
+	if !slices.ContainsFunc(w.tunnel.Renewals, func(r *brokerv1.SourceRenew) bool { return r.GetSourceId() == string(ones.Source) }) {
+		t.Error("a source that waits for the broker's update isn't renewed")
+	}
+	if s := w.source(ones.Source); s.Sync != "propose" || s.Status != "active" {
+		t.Errorf("it is %+v", s)
 	}
 }
 

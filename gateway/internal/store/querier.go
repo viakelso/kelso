@@ -1207,7 +1207,7 @@ type Querier interface {
 	// of every connection with the same share. Sources of other groups count too when their kind is one of also_kinds:
 	// kinds whose fan-out's recency request is charged to this group (manifest.FirstRateGroup).
 	SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGroupParams) ([]SourceBudgetOfGroupRow, error)
-	// The live source of a key, locked: watches of one root with equal canonical arguments share it.
+	// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
 	SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error)
 	SourceCountConnection(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error)
@@ -1239,7 +1239,8 @@ type Querier interface {
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
 	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
+	// app's may still wait to be proposed with its name, until its broker is updated.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
 	// last stop (@epoch).

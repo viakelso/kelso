@@ -271,6 +271,7 @@ type SourceRequest struct {
 	Kind       string
 	Args       []byte // dCBOR of the canonical arguments
 	Root       UserID
+	Consumer   AppID // the app whose watch it is for, "" for the workspace's own
 	CapS       int
 	MinS, MaxS int
 }
