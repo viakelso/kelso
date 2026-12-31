@@ -427,6 +427,31 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/settings (the `NarrowBrokerSettings` operationId).
 	NarrowBrokerSettings(ctx context.Context, broker string, body NarrowBrokerSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	//
+	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
+	ListBrowserHosts(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBrowserHost One browser host, for whoever may manage it.
+	//
+	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
+	GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
+	PauseBrowserHost(ctx context.Context, host string, params *PauseBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeBrowserHost Let a paused browser host in again (step-up).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
+	ResumeBrowserHost(ctx context.Context, host string, params *ResumeBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// WithdrawBrowserHost Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/withdraw (the `WithdrawBrowserHost` operationId).
+	WithdrawBrowserHost(ctx context.Context, host string, params *WithdrawBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListChangeSets Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 	//
 	// An admin sees every set of the workspace; a token with admin:propose alone sees the sets its own chain
@@ -3892,6 +3917,81 @@ func (c *Client) NarrowBrokerSettingsWithBody(ctx context.Context, broker string
 // Corresponds with POST /v1/admin/brokers/{broker}/settings (the `NarrowBrokerSettings` operationId).
 func (c *Client) NarrowBrokerSettings(ctx context.Context, broker string, body NarrowBrokerSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewNarrowBrokerSettingsRequest(c.Server, broker, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+//
+// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
+func (c *Client) ListBrowserHosts(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBrowserHostsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBrowserHost One browser host, for whoever may manage it.
+//
+// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
+func (c *Client) GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBrowserHostRequest(c.Server, host)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
+func (c *Client) PauseBrowserHost(ctx context.Context, host string, params *PauseBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseBrowserHostRequest(c.Server, host, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeBrowserHost Let a paused browser host in again (step-up).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
+func (c *Client) ResumeBrowserHost(ctx context.Context, host string, params *ResumeBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeBrowserHostRequest(c.Server, host, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// WithdrawBrowserHost Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/withdraw (the `WithdrawBrowserHost` operationId).
+func (c *Client) WithdrawBrowserHost(ctx context.Context, host string, params *WithdrawBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWithdrawBrowserHostRequest(c.Server, host, params)
 	if err != nil {
 		return nil, err
 	}
@@ -10977,6 +11077,214 @@ func NewNarrowBrokerSettingsRequestWithBody(server string, broker string, conten
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListBrowserHostsRequest constructs an http.Request for the ListBrowserHosts method
+func NewListBrowserHostsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetBrowserHostRequest constructs an http.Request for the GetBrowserHost method
+func NewGetBrowserHostRequest(server string, host string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPauseBrowserHostRequest constructs an http.Request for the PauseBrowserHost method
+func NewPauseBrowserHostRequest(server string, host string, params *PauseBrowserHostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/pause"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResumeBrowserHostRequest constructs an http.Request for the ResumeBrowserHost method
+func NewResumeBrowserHostRequest(server string, host string, params *ResumeBrowserHostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/resume"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewWithdrawBrowserHostRequest constructs an http.Request for the WithdrawBrowserHost method
+func NewWithdrawBrowserHostRequest(server string, host string, params *WithdrawBrowserHostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/withdraw"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -20788,6 +21096,41 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/brokers/{broker}/settings (the `NarrowBrokerSettings` operationId).
 	NarrowBrokerSettingsWithResponse(ctx context.Context, broker string, body NarrowBrokerSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowBrokerSettingsResponse, error)
 
+	// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
+	ListBrowserHostsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error)
+
+	// GetBrowserHostWithResponse One browser host, for whoever may manage it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
+	GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error)
+
+	// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
+	PauseBrowserHostWithResponse(ctx context.Context, host string, params *PauseBrowserHostParams, reqEditors ...RequestEditorFn) (*PauseBrowserHostResponse, error)
+
+	// ResumeBrowserHostWithResponse Let a paused browser host in again (step-up).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
+	ResumeBrowserHostWithResponse(ctx context.Context, host string, params *ResumeBrowserHostParams, reqEditors ...RequestEditorFn) (*ResumeBrowserHostResponse, error)
+
+	// WithdrawBrowserHostWithResponse Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/withdraw (the `WithdrawBrowserHost` operationId).
+	WithdrawBrowserHostWithResponse(ctx context.Context, host string, params *WithdrawBrowserHostParams, reqEditors ...RequestEditorFn) (*WithdrawBrowserHostResponse, error)
+
 	// ListChangeSetsWithResponse Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 	//
 	// An admin sees every set of the workspace; a token with admin:propose alone sees the sets its own chain
@@ -25123,6 +25466,246 @@ func (r NarrowBrokerSettingsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r NarrowBrokerSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListBrowserHostsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHostPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListBrowserHostsResponse) GetJSON200() *BrowserHostPage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListBrowserHostsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListBrowserHostsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListBrowserHostsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListBrowserHostsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListBrowserHostsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHost
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserHostResponse) GetJSON200() *BrowserHost {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PauseBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHostCut
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PauseBrowserHostResponse) GetJSON200() *BrowserHostCut {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PauseBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PauseBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PauseBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PauseBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PauseBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResumeBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHost
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResumeBrowserHostResponse) GetJSON200() *BrowserHost {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResumeBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResumeBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResumeBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResumeBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResumeBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type WithdrawBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHostCut
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r WithdrawBrowserHostResponse) GetJSON200() *BrowserHostCut {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r WithdrawBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r WithdrawBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r WithdrawBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r WithdrawBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r WithdrawBrowserHostResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -35219,6 +35802,71 @@ func (c *ClientWithResponses) NarrowBrokerSettingsWithResponse(ctx context.Conte
 	return ParseNarrowBrokerSettingsResponse(rsp)
 }
 
+// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
+func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error) {
+	rsp, err := c.ListBrowserHosts(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListBrowserHostsResponse(rsp)
+}
+
+// GetBrowserHostWithResponse One browser host, for whoever may manage it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
+func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error) {
+	rsp, err := c.GetBrowserHost(ctx, host, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserHostResponse(rsp)
+}
+
+// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
+func (c *ClientWithResponses) PauseBrowserHostWithResponse(ctx context.Context, host string, params *PauseBrowserHostParams, reqEditors ...RequestEditorFn) (*PauseBrowserHostResponse, error) {
+	rsp, err := c.PauseBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseBrowserHostResponse(rsp)
+}
+
+// ResumeBrowserHostWithResponse Let a paused browser host in again (step-up).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
+func (c *ClientWithResponses) ResumeBrowserHostWithResponse(ctx context.Context, host string, params *ResumeBrowserHostParams, reqEditors ...RequestEditorFn) (*ResumeBrowserHostResponse, error) {
+	rsp, err := c.ResumeBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeBrowserHostResponse(rsp)
+}
+
+// WithdrawBrowserHostWithResponse Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/withdraw (the `WithdrawBrowserHost` operationId).
+func (c *ClientWithResponses) WithdrawBrowserHostWithResponse(ctx context.Context, host string, params *WithdrawBrowserHostParams, reqEditors ...RequestEditorFn) (*WithdrawBrowserHostResponse, error) {
+	rsp, err := c.WithdrawBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWithdrawBrowserHostResponse(rsp)
+}
+
 // ListChangeSetsWithResponse Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 //
 // An admin sees every set of the workspace; a token with admin:propose alone sees the sets its own chain
@@ -40811,6 +41459,171 @@ func ParseNarrowBrokerSettingsResponse(rsp *http.Response) (*NarrowBrokerSetting
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Broker
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListBrowserHostsResponse parses an HTTP response from a ListBrowserHostsWithResponse call
+func ParseListBrowserHostsResponse(rsp *http.Response) (*ListBrowserHostsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListBrowserHostsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHostPage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserHostResponse parses an HTTP response from a GetBrowserHostWithResponse call
+func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHost
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePauseBrowserHostResponse parses an HTTP response from a PauseBrowserHostWithResponse call
+func ParsePauseBrowserHostResponse(rsp *http.Response) (*PauseBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PauseBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHostCut
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResumeBrowserHostResponse parses an HTTP response from a ResumeBrowserHostWithResponse call
+func ParseResumeBrowserHostResponse(rsp *http.Response) (*ResumeBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResumeBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHost
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseWithdrawBrowserHostResponse parses an HTTP response from a WithdrawBrowserHostWithResponse call
+func ParseWithdrawBrowserHostResponse(rsp *http.Response) (*WithdrawBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &WithdrawBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHostCut
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

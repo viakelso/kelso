@@ -548,6 +548,54 @@ func (e BrokerStatus) Valid() bool {
 	}
 }
 
+// Defines values for BrowserHostScope.
+const (
+	BrowserHostScopePersonal BrowserHostScope = "personal"
+	BrowserHostScopeShared   BrowserHostScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostScope enum.
+func (e BrowserHostScope) Valid() bool {
+	switch e {
+	case BrowserHostScopePersonal:
+		return true
+	case BrowserHostScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserHostStatus.
+const (
+	BrowserHostStatusActive  BrowserHostStatus = "active"
+	BrowserHostStatusGone    BrowserHostStatus = "gone"
+	BrowserHostStatusLeaving BrowserHostStatus = "leaving"
+	BrowserHostStatusPaused  BrowserHostStatus = "paused"
+	BrowserHostStatusPending BrowserHostStatus = "pending"
+	BrowserHostStatusRemoved BrowserHostStatus = "removed"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostStatus enum.
+func (e BrowserHostStatus) Valid() bool {
+	switch e {
+	case BrowserHostStatusActive:
+		return true
+	case BrowserHostStatusGone:
+		return true
+	case BrowserHostStatusLeaving:
+		return true
+	case BrowserHostStatusPaused:
+		return true
+	case BrowserHostStatusPending:
+		return true
+	case BrowserHostStatusRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -5404,6 +5452,65 @@ type BrokerSettings struct {
 // BrokerStatus defines model for BrokerStatus.
 type BrokerStatus string
 
+// BrowserHost defines model for BrowserHost.
+type BrowserHost struct {
+	ApprovedAt           *Time   `json:"approved_at,omitempty"`
+	ApprovedBy           *string `json:"approved_by,omitempty"`
+	CertificateExpiresAt *Time   `json:"certificate_expires_at,omitempty"`
+	CreatedAt            Time    `json:"created_at"`
+
+	// Id "brh_" and a random part.
+	Id string `json:"id"`
+
+	// Machine The machine that the local token of its last registration named.
+	Machine *string `json:"machine,omitempty"`
+	Name    string  `json:"name"`
+
+	// Owner Whose personal host it is; absent for a shared one.
+	Owner *string `json:"owner,omitempty"`
+
+	// RegisteredFrom The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
+	RegisteredFrom *string          `json:"registered_from,omitempty"`
+	Scope          BrowserHostScope `json:"scope"`
+
+	// Status pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+	// resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+	// used yet.
+	Status BrowserHostStatus `json:"status"`
+
+	// Version What kelso-browserd said of its version when it registered.
+	Version     *string `json:"version,omitempty"`
+	WithdrawnAt *Time   `json:"withdrawn_at,omitempty"`
+	WithdrawnBy *string `json:"withdrawn_by,omitempty"`
+}
+
+// BrowserHostScope defines model for BrowserHost.Scope.
+type BrowserHostScope string
+
+// BrowserHostCut defines model for BrowserHostCut.
+type BrowserHostCut struct {
+	Host BrowserHost `json:"host"`
+
+	// Unreached The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
+	// What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+	// "*" stands for every other process, when the cut couldn't be sent.
+	Unreached []string `json:"unreached"`
+}
+
+// BrowserHostPage defines model for BrowserHostPage.
+type BrowserHostPage struct {
+	Complete bool          `json:"complete"`
+	Items    []BrowserHost `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+// BrowserHostStatus pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+// resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+// used yet.
+type BrowserHostStatus string
+
 // Bytes base64url without padding.
 type Bytes = string
 
@@ -10198,6 +10305,24 @@ type RenameBrokerParams struct {
 
 // RevokeBrokerParams defines parameters for RevokeBroker.
 type RevokeBrokerParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// PauseBrowserHostParams defines parameters for PauseBrowserHost.
+type PauseBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResumeBrowserHostParams defines parameters for ResumeBrowserHost.
+type ResumeBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// WithdrawBrowserHostParams defines parameters for WithdrawBrowserHost.
+type WithdrawBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }

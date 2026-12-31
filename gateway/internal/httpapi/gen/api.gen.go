@@ -555,6 +555,54 @@ func (e BrokerStatus) Valid() bool {
 	}
 }
 
+// Defines values for BrowserHostScope.
+const (
+	BrowserHostScopePersonal BrowserHostScope = "personal"
+	BrowserHostScopeShared   BrowserHostScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostScope enum.
+func (e BrowserHostScope) Valid() bool {
+	switch e {
+	case BrowserHostScopePersonal:
+		return true
+	case BrowserHostScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserHostStatus.
+const (
+	BrowserHostStatusActive  BrowserHostStatus = "active"
+	BrowserHostStatusGone    BrowserHostStatus = "gone"
+	BrowserHostStatusLeaving BrowserHostStatus = "leaving"
+	BrowserHostStatusPaused  BrowserHostStatus = "paused"
+	BrowserHostStatusPending BrowserHostStatus = "pending"
+	BrowserHostStatusRemoved BrowserHostStatus = "removed"
+)
+
+// Valid indicates whether the value is a known member of the BrowserHostStatus enum.
+func (e BrowserHostStatus) Valid() bool {
+	switch e {
+	case BrowserHostStatusActive:
+		return true
+	case BrowserHostStatusGone:
+		return true
+	case BrowserHostStatusLeaving:
+		return true
+	case BrowserHostStatusPaused:
+		return true
+	case BrowserHostStatusPending:
+		return true
+	case BrowserHostStatusRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -5411,6 +5459,65 @@ type BrokerSettings struct {
 // BrokerStatus defines model for BrokerStatus.
 type BrokerStatus string
 
+// BrowserHost defines model for BrowserHost.
+type BrowserHost struct {
+	ApprovedAt           *Time   `json:"approved_at,omitempty"`
+	ApprovedBy           *string `json:"approved_by,omitempty"`
+	CertificateExpiresAt *Time   `json:"certificate_expires_at,omitempty"`
+	CreatedAt            Time    `json:"created_at"`
+
+	// Id "brh_" and a random part.
+	Id string `json:"id"`
+
+	// Machine The machine that the local token of its last registration named.
+	Machine *string `json:"machine,omitempty"`
+	Name    string  `json:"name"`
+
+	// Owner Whose personal host it is; absent for a shared one.
+	Owner *string `json:"owner,omitempty"`
+
+	// RegisteredFrom The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
+	RegisteredFrom *string          `json:"registered_from,omitempty"`
+	Scope          BrowserHostScope `json:"scope"`
+
+	// Status pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+	// resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+	// used yet.
+	Status BrowserHostStatus `json:"status"`
+
+	// Version What kelso-browserd said of its version when it registered.
+	Version     *string `json:"version,omitempty"`
+	WithdrawnAt *Time   `json:"withdrawn_at,omitempty"`
+	WithdrawnBy *string `json:"withdrawn_by,omitempty"`
+}
+
+// BrowserHostScope defines model for BrowserHost.Scope.
+type BrowserHostScope string
+
+// BrowserHostCut defines model for BrowserHostCut.
+type BrowserHostCut struct {
+	Host BrowserHost `json:"host"`
+
+	// Unreached The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
+	// What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+	// "*" stands for every other process, when the cut couldn't be sent.
+	Unreached []string `json:"unreached"`
+}
+
+// BrowserHostPage defines model for BrowserHostPage.
+type BrowserHostPage struct {
+	Complete bool          `json:"complete"`
+	Items    []BrowserHost `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+// BrowserHostStatus pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+// resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+// used yet.
+type BrowserHostStatus string
+
 // Bytes base64url without padding.
 type Bytes = string
 
@@ -10209,6 +10316,24 @@ type RevokeBrokerParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PauseBrowserHostParams defines parameters for PauseBrowserHost.
+type PauseBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResumeBrowserHostParams defines parameters for ResumeBrowserHost.
+type ResumeBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// WithdrawBrowserHostParams defines parameters for WithdrawBrowserHost.
+type WithdrawBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // ListChangeSetsParams defines parameters for ListChangeSets.
 type ListChangeSetsParams struct {
 	Limit  *Limit           `form:"limit,omitempty" json:"limit,omitempty"`
@@ -11990,6 +12115,21 @@ type ServerInterface interface {
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
 	// (POST /v1/admin/brokers/{broker}/settings)
 	NarrowBrokerSettings(w http.ResponseWriter, r *http.Request, broker string)
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// (GET /v1/admin/browser-hosts)
+	ListBrowserHosts(w http.ResponseWriter, r *http.Request)
+	// GetBrowserHost One browser host, for whoever may manage it.
+	// (GET /v1/admin/browser-hosts/{host})
+	GetBrowserHost(w http.ResponseWriter, r *http.Request, host string)
+	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	// (POST /v1/admin/browser-hosts/{host}/pause)
+	PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams)
+	// ResumeBrowserHost Let a paused browser host in again (step-up).
+	// (POST /v1/admin/browser-hosts/{host}/resume)
+	ResumeBrowserHost(w http.ResponseWriter, r *http.Request, host string, params ResumeBrowserHostParams)
+	// WithdrawBrowserHost Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	// (POST /v1/admin/browser-hosts/{host}/withdraw)
+	WithdrawBrowserHost(w http.ResponseWriter, r *http.Request, host string, params WithdrawBrowserHostParams)
 	// ListChangeSets Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 	// (GET /v1/admin/change-sets)
 	ListChangeSets(w http.ResponseWriter, r *http.Request, params ListChangeSetsParams)
@@ -13819,6 +13959,196 @@ func (siw *ServerInterfaceWrapper) NarrowBrokerSettings(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.NarrowBrokerSettings(w, r, broker)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBrowserHosts operation middleware
+func (siw *ServerInterfaceWrapper) ListBrowserHosts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBrowserHosts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserHost(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PauseBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) PauseBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PauseBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PauseBrowserHost(w, r, host, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResumeBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) ResumeBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResumeBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResumeBrowserHost(w, r, host, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WithdrawBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawBrowserHost(w, r, host, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20984,6 +21314,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/rename", wrapper.RenameBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/move", wrapper.MoveBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/settings", wrapper.NarrowBrokerSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts", wrapper.ListBrowserHosts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}", wrapper.GetBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/pause", wrapper.PauseBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/resume", wrapper.ResumeBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/withdraw", wrapper.WithdrawBrowserHost)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/entries", wrapper.ListAuditEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/audit/entries/{seq}/erase", wrapper.EraseAuditEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/checkpoints/latest", wrapper.GetLatestCheckpoint)
@@ -22240,6 +22575,203 @@ type NarrowBrokerSettingsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response NarrowBrokerSettingsdefaultApplicationProblemPlusJSONResponse) VisitNarrowBrokerSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBrowserHostsRequestObject struct {
+}
+
+type ListBrowserHostsResponseObject interface {
+	VisitListBrowserHostsResponse(w http.ResponseWriter) error
+}
+
+type ListBrowserHosts200JSONResponse BrowserHostPage
+
+func (response ListBrowserHosts200JSONResponse) VisitListBrowserHostsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBrowserHostsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListBrowserHostsdefaultApplicationProblemPlusJSONResponse) VisitListBrowserHostsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserHostRequestObject struct {
+	Host string `json:"host"`
+}
+
+type GetBrowserHostResponseObject interface {
+	VisitGetBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserHost200JSONResponse BrowserHost
+
+func (response GetBrowserHost200JSONResponse) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PauseBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params PauseBrowserHostParams
+}
+
+type PauseBrowserHostResponseObject interface {
+	VisitPauseBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type PauseBrowserHost200JSONResponse BrowserHostCut
+
+func (response PauseBrowserHost200JSONResponse) VisitPauseBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PauseBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PauseBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitPauseBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params ResumeBrowserHostParams
+}
+
+type ResumeBrowserHostResponseObject interface {
+	VisitResumeBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type ResumeBrowserHost200JSONResponse BrowserHost
+
+func (response ResumeBrowserHost200JSONResponse) VisitResumeBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ResumeBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitResumeBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params WithdrawBrowserHostParams
+}
+
+type WithdrawBrowserHostResponseObject interface {
+	VisitWithdrawBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type WithdrawBrowserHost200JSONResponse BrowserHostCut
+
+func (response WithdrawBrowserHost200JSONResponse) VisitWithdrawBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response WithdrawBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitWithdrawBrowserHostResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -30539,6 +31071,21 @@ type StrictServerInterface interface {
 	// NarrowBrokerSettings Propose narrower broker settings (creation cap, max in flight); widening is local only.
 	// (POST /v1/admin/brokers/{broker}/settings)
 	NarrowBrokerSettings(ctx context.Context, request NarrowBrokerSettingsRequestObject) (NarrowBrokerSettingsResponseObject, error)
+	// ListBrowserHosts Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host.
+	// (GET /v1/admin/browser-hosts)
+	ListBrowserHosts(ctx context.Context, request ListBrowserHostsRequestObject) (ListBrowserHostsResponseObject, error)
+	// GetBrowserHost One browser host, for whoever may manage it.
+	// (GET /v1/admin/browser-hosts/{host})
+	GetBrowserHost(ctx context.Context, request GetBrowserHostRequestObject) (GetBrowserHostResponseObject, error)
+	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	// (POST /v1/admin/browser-hosts/{host}/pause)
+	PauseBrowserHost(ctx context.Context, request PauseBrowserHostRequestObject) (PauseBrowserHostResponseObject, error)
+	// ResumeBrowserHost Let a paused browser host in again (step-up).
+	// (POST /v1/admin/browser-hosts/{host}/resume)
+	ResumeBrowserHost(ctx context.Context, request ResumeBrowserHostRequestObject) (ResumeBrowserHostResponseObject, error)
+	// WithdrawBrowserHost Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+	// (POST /v1/admin/browser-hosts/{host}/withdraw)
+	WithdrawBrowserHost(ctx context.Context, request WithdrawBrowserHostRequestObject) (WithdrawBrowserHostResponseObject, error)
 	// ListChangeSets Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 	// (GET /v1/admin/change-sets)
 	ListChangeSets(ctx context.Context, request ListChangeSetsRequestObject) (ListChangeSetsResponseObject, error)
@@ -32007,6 +32554,137 @@ func (sh *strictHandler) NarrowBrokerSettings(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(NarrowBrokerSettingsResponseObject); ok {
 		if err := validResponse.VisitNarrowBrokerSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBrowserHosts operation middleware
+func (sh *strictHandler) ListBrowserHosts(w http.ResponseWriter, r *http.Request) {
+	var request ListBrowserHostsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListBrowserHosts(ctx, request.(ListBrowserHostsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBrowserHosts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBrowserHostsResponseObject); ok {
+		if err := validResponse.VisitListBrowserHostsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserHost operation middleware
+func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, host string) {
+	var request GetBrowserHostRequestObject
+
+	request.Host = host
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserHost(ctx, request.(GetBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserHostResponseObject); ok {
+		if err := validResponse.VisitGetBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PauseBrowserHost operation middleware
+func (sh *strictHandler) PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams) {
+	var request PauseBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PauseBrowserHost(ctx, request.(PauseBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PauseBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PauseBrowserHostResponseObject); ok {
+		if err := validResponse.VisitPauseBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResumeBrowserHost operation middleware
+func (sh *strictHandler) ResumeBrowserHost(w http.ResponseWriter, r *http.Request, host string, params ResumeBrowserHostParams) {
+	var request ResumeBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResumeBrowserHost(ctx, request.(ResumeBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResumeBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResumeBrowserHostResponseObject); ok {
+		if err := validResponse.VisitResumeBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawBrowserHost operation middleware
+func (sh *strictHandler) WithdrawBrowserHost(w http.ResponseWriter, r *http.Request, host string, params WithdrawBrowserHostParams) {
+	var request WithdrawBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.WithdrawBrowserHost(ctx, request.(WithdrawBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawBrowserHostResponseObject); ok {
+		if err := validResponse.VisitWithdrawBrowserHostResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -253,8 +253,15 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 		cancel()
 		l.gone(c)
 	}()
+	recheck := time.NewTicker(s.recheck)
+	defer recheck.Stop()
 	for {
 		select {
+		case <-recheck.C:
+			// A store that can't be read says nothing about the host.
+			if err := s.admitted(ctx, host); connect.CodeOf(err) == connect.CodePermissionDenied {
+				return err
+			}
 		case <-ctx.Done():
 			return connect.NewError(connect.CodeUnavailable, errors.New("replaced or gone"))
 		case err := <-ended:

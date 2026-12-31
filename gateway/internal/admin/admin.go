@@ -115,6 +115,11 @@ type Config struct {
 	// Drafts, optional, ends what kelso keeps alive at a service before a removed connection's credential goes
 	// (*keeper.Keeper). Without it such items stay recorded, and nothing is said of them.
 	Drafts Drafts
+	// Hosts, optional, enrols and changes browser hosts (*tunnelhub.Hub). Without it their routes are unavailable.
+	Hosts BrowserHosts
+	// Cut, optional, ends a browser host's connection on every gateway process, and names those that didn't confirm it
+	// (*browsers.Service.CutEverywhere).
+	Cut func(ctx context.Context, host string) (unreached []string)
 }
 
 // Drafts ends the items kelso keeps alive on connections the gateway has stopped, and says what is left.

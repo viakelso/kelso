@@ -2670,6 +2670,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/browser-hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. */
+        get: operations["listBrowserHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One browser host, for whoever may manage it. */
+        get: operations["getBrowserHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time. */
+        post: operations["pauseBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a paused browser host in again (step-up). */
+        post: operations["resumeBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time. */
+        post: operations["withdrawBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit/entries": {
         parameters: {
             query?: never;
@@ -6981,6 +7066,47 @@ export interface components {
         };
         BrokerPage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["Broker"][];
+        };
+        /**
+         * @description pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+         *     resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+         *     used yet.
+         * @enum {string}
+         */
+        BrowserHostStatus: "pending" | "active" | "paused" | "leaving" | "removed" | "gone";
+        BrowserHost: {
+            /** @description "brh_" and a random part. */
+            id: string;
+            name: string;
+            status: components["schemas"]["BrowserHostStatus"];
+            /** @enum {string} */
+            scope: "personal" | "shared";
+            /** @description Whose personal host it is; absent for a shared one. */
+            owner?: string;
+            /** @description What kelso-browserd said of its version when it registered. */
+            version?: string;
+            /** @description The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown. */
+            registered_from?: string;
+            /** @description The machine that the local token of its last registration named. */
+            machine?: string;
+            created_at: components["schemas"]["Time"];
+            approved_at?: components["schemas"]["Time"];
+            approved_by?: string;
+            withdrawn_at?: components["schemas"]["Time"];
+            withdrawn_by?: string;
+            certificate_expires_at?: components["schemas"]["Time"];
+        };
+        BrowserHostPage: components["schemas"]["PageInfo"] & {
+            items: components["schemas"]["BrowserHost"][];
+        };
+        BrowserHostCut: {
+            host: components["schemas"]["BrowserHost"];
+            /**
+             * @description The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
+             *     What that connection says counts for nothing already, and it ends at their next check, within 30 seconds.
+             *     "*" stands for every other process, when the cut couldn't be sent.
+             */
+            unreached: string[];
         };
         /** @enum {string} */
         AuditKind: "call" | "refusal" | "approval" | "content" | "admin" | "auth" | "config" | "staff" | "system";
@@ -11901,6 +12027,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Broker"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBrowserHosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHost"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    pauseBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostCut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resumeBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resumed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHost"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostCut"];
                 };
             };
             default: components["responses"]["Problem"];

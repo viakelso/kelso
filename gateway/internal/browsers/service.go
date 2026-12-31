@@ -116,6 +116,11 @@ type Config struct {
 	Host func(ctx context.Context) (string, error)
 	// Renew renews the certificate of the host at the other end, which it checks itself. Nil: nobody renews.
 	Renew func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
+	// Instance is this gateway process's name in gateway_instances, with which it says that it has cut a connection
+	// (CutChannel). Instances returns the processes seen alive, whose word a cut waits for. Without them a cut waits for
+	// nobody.
+	Instance  string
+	Instances func(ctx context.Context, q *store.Queries) ([]string, error)
 }
 
 // Service implements core.InternalOp for kelso.browser.open@1 and the gateway's side of the link to browser hosts.
@@ -123,7 +128,10 @@ type Service struct {
 	cfg Config
 
 	mu    sync.Mutex
-	lines map[string]*line // by host
+	lines map[string]*line         // by host
+	cuts  map[string]chan<- string // the cuts that wait for word, by request
+
+	recheck time.Duration // recheckEvery; shorter in tests
 
 	starts   sync.WaitGroup       // the browsers that this process is starting
 	searched map[string]time.Time // by provider: when this process last had a complete list of its browsers
@@ -146,7 +154,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}, searched: map[string]time.Time{}}, nil
+	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, recheck: recheckEvery, searched: map[string]time.Time{}}, nil
 }
 
 // Ops are the internal operations of the package.

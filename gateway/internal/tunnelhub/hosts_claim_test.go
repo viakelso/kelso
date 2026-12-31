@@ -98,7 +98,7 @@ func TestAHostsKeyIsNoPools(t *testing.T) {
 		var err error
 		switch status {
 		case tunnelhub.HostPaused:
-			_, err = p.hub.PauseHost(p.ctx, p.wsp, id, true)
+			_, err = p.hub.PauseHost(p.ctx, p.wsp, id, true, p.owner)
 		case tunnelhub.HostRemoved:
 			_, err = p.hub.WithdrawHost(p.ctx, p.wsp, id, p.owner)
 		case tunnelhub.HostGone:
