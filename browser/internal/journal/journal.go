@@ -453,7 +453,9 @@ type line struct {
 	Blocked bool   `json:"blocked,omitempty"`
 }
 
-// unsentLine says that a command that was written down wasn't sent after all, because its agent had lost control.
+// unsentLine says that a command that was written down wasn't sent after all, because its agent had lost control. Where
+// it stands, that is certain. A command line is an attempt: without such a line its outcome is unknown, for instance after
+// a crash or a write that failed. Nothing that reads the journal may take a missing unsent line for "sent".
 type unsentLine struct {
 	Time    string `json:"time"`
 	Session string `json:"session"`
@@ -473,8 +475,9 @@ type fileLine struct {
 	SHA256    string `json:"sha256,omitempty"`
 }
 
-// Command writes a command down, before it is sent. After an error the command must not be sent, and the session writes
-// nothing more: a line that broke off may be the last one of a file, never one in the middle.
+// Command writes a command down, before it may be sent: the line is an attempt, not proof that it was sent. After an
+// error the command must not be sent, and the session writes nothing more: a line that broke off may be the last one of a
+// file, never one in the middle.
 //
 // The line has left this process then, so it outlives its crash. What a crash of the machine loses is what the system
 // hadn't put on the disk yet.

@@ -41,6 +41,7 @@ type stream struct {
 	number uint64
 	end    context.CancelCauseFunc
 	fence  *cdp.Fence // closed with the stream, at once: nothing passes after that
+	conn   *conn      // that it belongs to
 }
 
 // closed is why a stream ends, as the cause of its context.
@@ -77,7 +78,7 @@ func (h *Host) open(c *conn, o *v1.Open) {
 		refuse(v1.Closed_REASON_LIMIT)
 	default:
 		ctx, end := context.WithCancelCause(c.ctx)
-		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end, fence: &cdp.Fence{}}
+		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end, fence: &cdp.Fence{}, conn: c}
 		if r.streams == nil {
 			r.streams = map[uint64]*stream{}
 		}
@@ -112,10 +113,15 @@ func (h *Host) streamLimit() int {
 func (r *run) closeStreams(below uint64, why v1.Closed_Reason) {
 	for _, st := range r.streams {
 		if below == 0 || st.number < below {
-			st.end(closed(why)) // first, so that the stream says why
-			st.fence.Close()
+			st.close(why)
 		}
 	}
+}
+
+// close ends a stream. Once it returns, nothing of the stream passes to the browser any more. The caller holds h.mu.
+func (st *stream) close(why v1.Closed_Reason) {
+	st.end(closed(why)) // first, so that the stream says why
+	st.fence.Close()
 }
 
 // journalOf is where a run's commands are written down.

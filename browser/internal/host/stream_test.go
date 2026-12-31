@@ -229,6 +229,54 @@ func TestCloseStreamsFences(t *testing.T) {
 	}
 }
 
+// A lost connection ends its streams before it counts as gone: a command that is being written down then never reaches
+// the browser.
+func TestLostConnectionFencesACommand(t *testing.T) {
+	writing, goOn := make(chan struct{}), make(chan struct{})
+	g, m := connected(t, func(m *machine) {
+		m.journal = func(s *journal.Session) cdp.Journal {
+			return &holding{Session: s, at: "Input.insertText", writing: writing, goOn: goOn}
+		}
+	})
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	st, err := g.OpenCDP(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Send([]byte(`{"id":1,"method":"Input.insertText","params":{"text":"late"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	<-writing
+	g.Restart() // the connection ends
+	time.Sleep(200 * time.Millisecond)
+	close(goOn)
+	time.Sleep(200 * time.Millisecond)
+	for _, c := range m.cdp.commands() {
+		if strings.Contains(c, "insertText") {
+			t.Errorf("the browser got %s after its connection ended", c)
+		}
+	}
+}
+
+// Dropping a connection closes the fences of its streams before it returns, and leaves those of another alone.
+func TestDropFences(t *testing.T) {
+	c, other := &conn{end: func() {}}, &conn{end: func() {}}
+	r := &run{streams: map[uint64]*stream{}}
+	for id, on := range map[uint64]*conn{1: c, 2: other} {
+		_, end := context.WithCancelCause(t.Context())
+		r.streams[id] = &stream{id: id, end: end, fence: &cdp.Fence{}, conn: on}
+	}
+	h := &Host{profiles: map[string]*profile{"p": {run: r}}, conn: other}
+	h.drop(c)
+	for id, open := range map[uint64]bool{1: false, 2: true} {
+		if passed, _ := r.streams[id].fence.Pass(func() error { return nil }); passed != open {
+			t.Errorf("stream %d passes: %v", id, passed)
+		}
+	}
+}
+
 // holding is a journal that holds one method while it is written down, until goOn.
 type holding struct {
 	*journal.Session

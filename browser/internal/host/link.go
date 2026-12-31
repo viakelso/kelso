@@ -160,10 +160,23 @@ func presence(p *profile) v1.Presence {
 	}
 }
 
-// drop ends a connection. The caller holds h.mu.
+// drop ends a connection. Its streams end with it, and once it returns nothing of them passes to the browser any more:
+// a command that was on its way can't arrive after whatever comes on the next connection. The caller holds h.mu.
 func (h *Host) drop(c *conn) {
 	if c == nil {
 		return
+	}
+	for _, p := range h.profiles {
+		for _, r := range []*run{p.run, p.next} {
+			if r == nil {
+				continue
+			}
+			for _, st := range r.streams {
+				if st.conn == c {
+					st.close(v1.Closed_REASON_ENDED)
+				}
+			}
+		}
 	}
 	c.end()
 	if h.conn == c {

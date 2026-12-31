@@ -35,7 +35,8 @@ func WebSocket(c *websocket.Conn) Agent {
 type Journal interface {
 	// Command writes a command down and returns its number. After an error the command must not be sent.
 	Command(Record) (int, error)
-	// Unsent writes down that a command that was written down wasn't sent after all.
+	// Unsent writes down that a command that was written down wasn't sent after all. Only that is certain: a command
+	// without it may or may not have been sent, as after a crash between the two.
 	Unsent(command int) error
 }
 
