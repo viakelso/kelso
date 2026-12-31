@@ -325,7 +325,7 @@ export class Api {
   /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */
   keepAccessUntilEnded = (holder: string, stepUp: StepUpSigner) => this.data<Schemas["AccessEnd"]>("keepAccessUntilEnded", { params: { holder }, stepUp });
   /** seeEndedAccess says that the caller has seen that the access of a holder ended: getMe doesn't name it any more. */
-  seeEndedAccess = (holder: string) => this.data<void>("seeEndedAccess", { params: { holder } });
+  seeEndedAccess = (holder: string) => this.data<undefined>("seeEndedAccess", { params: { holder } });
   /** keepAccessWhileUsed takes that back: the time without use starts now. */
   keepAccessWhileUsed = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccessWhileUsed", { params: { holder } });
   /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. */
