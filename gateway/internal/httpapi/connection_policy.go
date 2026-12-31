@@ -59,6 +59,9 @@ func genPersonalPolicy(v policy.PersonalPolicyView) (gen.PersonalPolicy, error) 
 	if d := gen.ToolDefinitions(v.Entry.ToolDefinitions); d != "" {
 		out.ToolDefinitions = &d
 	}
+	if r := v.Reach; r != (core.PermissionReach{}) {
+		out.Reach = &gen.PermissionReach{Marked: gen.MarkedActions(r.Marked), Unknown: gen.UnknownRequests(r.Unknown), ToolDefinitions: gen.ToolDefinitions(r.ToolDefinitions)}
+	}
 	if v.Kept != nil {
 		out.Kept = &gen.KeptSettings{Since: v.Kept.Since, Kept: nonNil(v.Kept.Kept), Loosened: nonNil(v.Kept.Loosened)}
 	}

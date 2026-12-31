@@ -436,7 +436,7 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		old := slices.DeleteFunc(workspaceRules(pd), func(o Rule) bool { return !o.allowsUnknown() || waits(o) })
 		for _, r := range workspaceRules(nd) {
 			if r.allowsUnknown() && !waits(r) && !slices.ContainsFunc(old, func(o Rule) bool { return noWider(r, o) }) {
-				set.put(keptException, "the workspace allowed changes kelso doesn't recognise, which asked, as single actions were stricter", exceptionKept(r))
+				set.put(keptException, "the workspace added or widened an exception for changes kelso doesn't recognise, and single actions are stricter here", exceptionKept(r))
 			}
 		}
 	}

@@ -155,8 +155,9 @@ How it works:
   ask](31-rules-and-reach.md#unknown-requests) because an action is stricter, a workspace rule that somebody else adds to allow
   them doesn't count for the connection. An edit of one that holds there keeps nothing where the new one is no wider for
   this connection: it has the same condition or one more, and the same matchers, shorter lists of them or more of them. A
-  wider one waits as a whole. The kept rule names the exception and matches no call itself, so which calls ask is still
-  decided at each call.
+  wider one waits as a whole, so what the old one let run asks as well, also after the edit is taken back, until the owner
+  follows the workspace again. A second rule beside the old one leaves the old one alone. The kept rule names the
+  exception and matches no call itself, so which calls ask is still decided at each call.
 - **Through what an op covers.** When somebody else sets an op by name, a category of what it
   [covers](07-policy-model.md#covered-ops) no longer counts. For a personal connection that category's former value is
   kept on the op itself, and where only [some calls](07-policy-model.md#covered-ops) reach the covered op, only for

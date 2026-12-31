@@ -132,6 +132,7 @@ const en = {
     openWorkspace: "See what agents may do",
     workspaceNow: (name: string) => `The workspace's permissions now: ${name}. What an agent's call does`,
     workspaceCustom: "Custom",
+    workspaceReach: (lines: string) => `How far Allowed reaches: ${lines}.`,
     workspaceFooter: "Rules of the workspace's policy may ask for more or refuse. The broker's ceiling still caps what the connection can do, whatever the policy allows.",
     explain: (summary: string) => `${summary}. What an agent's call does under`,
     withService: (svc: string) => ` with ${svc}`,

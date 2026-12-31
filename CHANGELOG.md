@@ -168,6 +168,9 @@ This will be the first public release. **There is no upgrade path from an instal
   held back and opens it with one button. Every other shortcut sets the three back to their defaults.
   Settings with the categories of another shortcut and a further reach show as *Custom*, with a line on what goes beyond.
   Page and CLI name the connections that keep their own values when the workspace's change.
+  **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
+  confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
+  `--unknown` too.
 - A new connection follows the workspace's permissions unless you pick a shortcut for it; the page used to preselect
   *Balanced*, whatever the workspace said. While you are the workspace's only member it is personal, and stays yours when
   others join; name the scope `shared` to share it. Page, CLI and API have the same default. The forms say what the

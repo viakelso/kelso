@@ -8064,6 +8064,18 @@ type PermissionOverride struct {
 	Permission Permission `json:"permission"`
 }
 
+// PermissionReach How far an allowed category reaches (design 30 How far allow reaches).
+type PermissionReach struct {
+	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+	Marked MarkedActions `json:"marked"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
+}
+
 // PermissionRule defines model for PermissionRule.
 type PermissionRule struct {
 	// Connections The labels it is scoped to; absent for every connection.
@@ -8249,6 +8261,9 @@ type PersonalPolicy struct {
 
 	// Marked Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
 	Marked *MarkedActions `json:"marked,omitempty"`
+
+	// Reach What holds for the connection now: the entry's values, the workspace's where it names none, capped by an admin's own setting for the connection and by what it keeps.
+	Reach *PermissionReach `json:"reach,omitempty"`
 
 	// Rules The owner's entries, in the permission settings' shape, for this connection only.
 	Rules *[]JSONObject `json:"rules,omitempty"`
@@ -9598,6 +9613,12 @@ type WorkspacePermissions struct {
 
 	// Shortcut The shortcut they match, or "custom".
 	Shortcut string `json:"shortcut"`
+
+	// ToolDefinitions The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+	ToolDefinitions ToolDefinitions `json:"tool_definitions"`
+
+	// Unknown Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
+	Unknown UnknownRequests `json:"unknown"`
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write Permission `json:"write"`

@@ -304,6 +304,17 @@ test("an owner's full access from before says what is held back, and one button 
   expect(puts.map((x) => [x.status, JSON.parse(x.requestBody)])).toEqual([[200, { shortcut: "full-access", marked: "follow", unknown: "allow", tool_definitions: "any", rules: [] }]]);
 });
 
+test("what an admin's setting holds back stays named after the owner opened the rest", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member", personal: true, fullBefore: true, pinned: true });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await go(page, `/connections/${bobMail}/policy`);
+  await page.getByTestId("held-back").getByRole("button", { name: "Allow these too" }).click();
+  await confirmStepUp(page, /Change your permissions for/);
+  await expect(page.getByTestId("held-back-here")).toContainText("still holds them back: tools you haven't reviewed.");
+  await expect(page.getByTestId("held-back")).toHaveCount(0);
+});
+
 test("a personal connection that keeps its settings says so; its owner follows the workspace again with one touch", async ({ signedIn: page, mockLog }) => {
   await team(page, { viewer: "member", personal: true, kept: true, loosened: true });
   await page.reload();
