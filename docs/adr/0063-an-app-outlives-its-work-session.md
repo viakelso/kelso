@@ -6,7 +6,8 @@
 - Related: [05 Work sessions](../design/05-identity-and-tokens.md#work-sessions),
   [13 When an app's access ends](../design/13-public-api-and-integrations.md#when-an-apps-access-ends),
   [08 State machine](../design/08-approvals.md), [23 Taint](../design/23-events-and-watches.md#taint-who-read-what);
-  extends [ADR-0017](0017-work-sessions.md) and [ADR-0031](0031-registered-app-clients.md) §3
+  extends [ADR-0017](0017-work-sessions.md) and [ADR-0031](0031-registered-app-clients.md) §3;
+  [ADR-0066](0066-every-access-has-a-life-of-its-own.md) (proposed) would amend points 5 to 7
 
 ## Context
 

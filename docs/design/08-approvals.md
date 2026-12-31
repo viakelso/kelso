@@ -68,7 +68,9 @@ Rules:
    Instead, the stored chain is checked: the requester's token family and every ancestor must still be unrevoked,
    the family must still be in the work session the request was made in, and the request must still fit the family's
    current constraints. An app's session that ended by time [goes on](05-identity-and-tokens.md#an-apps-session-goes-on)
-   in another one, but its approvals don't: they fail as `unauthenticated` ("session ended"), and the app asks again. The
+   in another one, but its approvals don't: they fail as `unauthenticated` ("session ended"), and the app asks again.
+   (Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): an approval
+   [survives](05-identity-and-tokens.md#going-on-with-a-session) if nothing it was given for has changed.) The
    **current** session taint is used, not the taint at request time. A revoked requester, a narrowed policy, raised taint
    or a broker ceiling refusal fails the
    approval, and nothing is sent. An approval decided but not executed within 10 minutes needs one more passkey
