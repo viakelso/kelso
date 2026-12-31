@@ -67,8 +67,11 @@ func newWorld(t *testing.T) *world {
 	if w.keys, err = idempotency.New(w.st.WithWorkspace, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	w.wsp = storetest.NewWorkspace(t, w.db, w.st, "alice", nil).ID
-	w.other = storetest.NewWorkspace(t, w.db, w.st, "bob", nil).ID
+	provision := func(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) error {
+		return errors.Join(km.Backend(ctx, wsp), km.Provision(ctx, q, wsp))
+	}
+	w.wsp = storetest.NewWorkspace(t, w.db, w.st, "alice", provision).ID
+	w.other = storetest.NewWorkspace(t, w.db, w.st, "bob", provision).ID
 	return w
 }
 
@@ -117,14 +120,22 @@ func (a *approvals) FinishIn(ctx context.Context, _ *store.Queries, _ core.Works
 	return func(context.Context) { a.told = append(a.told, string(id)) }, nil
 }
 
-// database is the store of a gateway that may lose the answer to a commit.
+// database is the store of a gateway that may lose the answer to a commit. before runs at the end of each transaction that
+// goes well, before its commit.
 type database struct {
 	*store.Store
-	lose bool
+	lose   bool
+	before func(ctx context.Context, q *store.Queries)
 }
 
 func (d *database) WithWorkspace(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
-	if err := d.Store.WithWorkspace(ctx, wsp, fn); err != nil || !d.lose {
+	if err := d.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		err := fn(q)
+		if err == nil && d.before != nil {
+			d.before(ctx, q)
+		}
+		return err
+	}); err != nil || !d.lose {
 		return err
 	}
 	return errLost

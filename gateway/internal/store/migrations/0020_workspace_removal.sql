@@ -104,7 +104,8 @@ $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION kelso_fence_alone(text) FROM PUBLIC;
 
--- What begins something new, and is refused already when the workspace is closed.
+-- What begins something new, and is refused already when the workspace is closed. The record of a call (call_starts) isn't
+-- among it: ending a kept item in a closed workspace is a call and needs one.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -285,6 +286,7 @@ BEGIN
         WHEN f.rows_after > at THEN 'it can still be restored'
         WHEN f.outside_at IS NULL THEN 'its brokers and browser hosts haven''t confirmed'
         WHEN EXISTS (SELECT 1 FROM %1$I.approvals x WHERE x.workspace_id = wsp AND x.status = 'executing') THEN 'an approved call runs'
+        WHEN EXISTS (SELECT 1 FROM %1$I.call_starts x WHERE x.workspace_id = wsp) THEN 'a recorded call hasn''t ended'
         WHEN EXISTS (SELECT 1 FROM %1$I.notify_settings x WHERE x.workspace_id = wsp AND x.lease_until > at) THEN 'a notification is being sent'
         WHEN EXISTS (SELECT 1 FROM %1$I.kept_items x WHERE x.workspace_id = wsp AND x.left_code IS NULL) THEN 'an item kept at a service has no decision'
         WHEN EXISTS (SELECT 1 FROM %1$I.audit_entries x WHERE x.workspace_id = wsp AND x.seq IS NULL)
@@ -366,7 +368,7 @@ BEGIN
           RAISE EXCEPTION 'the audit log stays until %%', f.log_after USING ERRCODE = 'object_not_in_prerequisite_state';
         END IF;
       ELSIF tbl IS NULL OR tbl <> ALL ('{agent_actor_jtis,app_consents,approval_decisions,approval_statements,authorization_codes,broker_cas,
-        broker_join_tokens,broker_keysets,broker_runs,broker_sessions,browser_profiles,change_set_items,
+        broker_join_tokens,broker_keysets,broker_runs,broker_sessions,browser_profiles,call_starts,change_set_items,
         confirm_challenges,connection_activity,connection_budget_shares,connection_members,connection_policies,
         content_releases,content_session_events,credentials_sealed,device_authorizations,devices,enrol_codes,
         event_dead_letters,event_queue,file_handles,file_stage_chunks,gateway_instances,idempotency_keys,

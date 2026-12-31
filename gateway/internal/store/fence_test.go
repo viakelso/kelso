@@ -100,6 +100,7 @@ func settle(t *testing.T, db *testkit.DB, wsp ids.WorkspaceID) {
 	t.Helper()
 	plain(t, db, `DELETE FROM kept_items WHERE workspace_id = $1`, string(wsp))
 	plain(t, db, `UPDATE approvals SET status = 'executed' WHERE workspace_id = $1 AND status = 'executing'`, string(wsp))
+	plain(t, db, `DELETE FROM call_starts WHERE workspace_id = $1`, string(wsp))
 	plain(t, db, `UPDATE notify_settings SET lease_until = NULL WHERE workspace_id = $1`, string(wsp))
 	plain(t, db, `DELETE FROM audit_entries WHERE workspace_id = $1 AND seq IS NULL`, string(wsp))
 	plain(t, db, `UPDATE audit_heads h SET tree_size = coalesce((SELECT max(tree_size) FROM audit_checkpoints c WHERE c.workspace_id = $1), 0)
@@ -135,7 +136,7 @@ func TestRemovalLeavesNothing(t *testing.T) {
 	ctx := context.Background()
 	db, s := open(t, 4)
 	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
-	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
+	seeded := seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}}, 0)
 	settle(t, db, a)
 	// Rows that refer to rows of their own table.
 	plain(t, db, `INSERT INTO token_families SELECT (jsonb_populate_record(f, jsonb_build_object('id', 'fam_child', 'parent_family_id', f.id, 'managed_kid', NULL))).*
@@ -336,7 +337,7 @@ func TestOneStatementOneWorkspace(t *testing.T) {
 	db, s := open(t, 2)
 	idn := openIdentity(t, db)
 	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
-	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
+	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}}, 0)
 	const denied = "42501" // insufficient_privilege: row-level security, a missing right, or an append-only table
 	refused := func(what string, err error) {
 		t.Helper()
@@ -441,7 +442,7 @@ func TestNobodyGetsAroundTheFence(t *testing.T) {
 		}
 		if strings.Contains(f, "store/queries/") {
 			for _, m := range setting.FindAllStringSubmatch(string(b), -1) {
-				if m[1] != "'kelso.actor'" {
+				if m[1] != "'kelso.actor'" && m[1] != "'lock_timeout'" { // fixed names, and none the check trusts
 					t.Errorf("%s sets %s", f, m[1])
 				}
 			}
@@ -459,7 +460,7 @@ func TestKeptItemsInAClosedWorkspace(t *testing.T) {
 	ctx := context.Background()
 	db, s := open(t, 4)
 	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
-	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
+	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}}, 0)
 	must(t, s.CloseWorkspace(ctx, a, 2, 0, 0))
 	like := func(item, call string) string {
 		return fmt.Sprintf(`INSERT INTO kept_items SELECT (jsonb_populate_record(k, jsonb_build_object('item', '%s') || %s)).*
@@ -477,7 +478,7 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	db, s := open(t, 4)
 	idn := openIdentity(t, db)
 	a, b := bootstrap(t, s, "a"), bootstrap(t, s, "b")
-	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}})
+	seedAll(t, db, []workspaceSeed{{a, "zzrlsazz"}, {b, "zzrlsbzz"}}, 0)
 	settle(t, db, a)
 
 	_, err := s.RemoveWorkspaceRows(ctx, a, 1, "users", 10)
@@ -496,6 +497,8 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	refusedWith(t, s.ReopenWorkspace(ctx, a, 3), "can't be restored")
 	for _, c := range []struct{ why, set, undo string }{
 		{"an approved call runs", `UPDATE approvals SET status = 'executing'`, `UPDATE approvals SET status = 'executed'`},
+		{"a recorded call hasn't ended", `INSERT INTO call_starts SELECT (jsonb_populate_record(c, '{"workspace_id": "` + string(a) + `"}')).* FROM call_starts c`,
+			`DELETE FROM call_starts WHERE workspace_id = '` + string(a) + `'`},
 		{"a notification is being sent", `UPDATE notify_settings SET lease_until = now() + interval '1 h'`, `UPDATE notify_settings SET lease_until = now()`},
 		{"has no decision", `INSERT INTO kept_items SELECT (jsonb_populate_record(k, '{"workspace_id": "` + string(a) + `", "left_code": null}')).* FROM kept_items k`,
 			`DELETE FROM kept_items WHERE workspace_id = '` + string(a) + `'`},

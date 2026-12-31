@@ -620,7 +620,7 @@ with and without it in turns:
 
 | What | One at a time | 32 at once |
 |---|---|---|
-| a call through the pipeline, with a broker and a service that answer at once | 1.33 ms, and 0.07 ms more (+5 %) | 5 to 10 % more |
+| a call through the pipeline with its record ([12](12-audit-log.md#before-a-call)), with a broker and a service that answer at once | 4.0 ms, and 0.3 ms more (+7 %, 0 to +10 %) | 7 to 15 % more |
 | a batch of 5 events at the intake | no difference found (±7 %) | +4 % (−5 to +10 %) |
 | pruning 5,000 entries of an audit log | no difference found | – |
 

@@ -21,7 +21,7 @@ import (
 // to do.
 var rowsOnly = strings.Fields(`agent_actor_jtis agents app_consents approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
-	broker_join_tokens broker_keysets broker_runs call_starts change_set_items change_sets confirm_challenges
+	broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
 	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events
 	device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
 	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs notify_settings notify_staged
@@ -36,6 +36,7 @@ var rowsAfter = map[string]string{
 	"audit_checkpoints":      "a trigger refuses every delete, except the owner's in a sealed workspace once the log's time is over",
 	"audit_tree_hashes":      "as audit_checkpoints",
 	"broker_cas":             "a broker's tunnel is recognised by them, so they stay until its store is gone",
+	"call_starts":            "a request may have left: the call's end, or the recovery, writes its entry and removes the row first",
 	"broker_sessions":        "the broker's tunnel ends first",
 	"brokers":                "the broker's store, its keys and its identity go first",
 	"browser_hosts":          "its profiles go first",

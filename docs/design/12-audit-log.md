@@ -166,6 +166,8 @@ record that isn't written within 5 s is given up, and so is the count of an appr
 - **A first record may be committed after all** when the gateway has given it up, sent nothing and ended the call. The
   gateway removes it. If that gateway is gone too, another one finds this very call's entry under the record's id, removes
   the record without a second entry, and says so in its own log.
+- **A workspace that is being deleted** still ends its calls. The seal after which nothing is written there
+  ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)) waits until it has no record left.
 
 **What this covers** so far: the calls of ops, raw requests, a connected service's MCP tools, and uploads, with every request
 such a call sends for itself. **Not yet:** reads that an op declares, downloads, and what a broker does with a credential or
