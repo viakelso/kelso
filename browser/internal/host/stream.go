@@ -17,6 +17,7 @@ import (
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/cdp"
+	"viakelso.com/kelso/browser/internal/journal"
 )
 
 const (
@@ -39,6 +40,7 @@ type stream struct {
 	id     uint64
 	number uint64
 	end    context.CancelCauseFunc
+	fence  *cdp.Fence // closed with the stream, at once: nothing passes after that
 }
 
 // closed is why a stream ends, as the cause of its context.
@@ -75,16 +77,16 @@ func (h *Host) open(c *conn, o *v1.Open) {
 		refuse(v1.Closed_REASON_LIMIT)
 	default:
 		ctx, end := context.WithCancelCause(c.ctx)
-		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end}
+		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end, fence: &cdp.Fence{}}
 		if r.streams == nil {
 			r.streams = map[uint64]*stream{}
 		}
 		r.streams[st.id] = st
 		r.cdp++
 		c.streams++
-		b, lines, link := r.browser, r.lines, o.GetLink()
+		b, j, link := r.browser, h.journalOf(r.lines), o.GetLink()
 		h.work.Go(func() {
-			h.carry(ctx, c.carry, st, link, b, lines.Command)
+			h.carry(ctx, c.carry, st, link, b, j)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			delete(r.streams, st.id)
@@ -105,17 +107,27 @@ func (h *Host) streamLimit() int {
 	return n
 }
 
-// closeStreams ends the streams of a run below a number, or all of them for 0. The caller holds h.mu.
+// closeStreams ends the streams of a run below a number, or all of them for 0. Once it returns, none of them passes
+// anything to the browser any more, so a new holder of control may be acknowledged. The caller holds h.mu.
 func (r *run) closeStreams(below uint64, why v1.Closed_Reason) {
 	for _, st := range r.streams {
 		if below == 0 || st.number < below {
-			st.end(closed(why))
+			st.end(closed(why)) // first, so that the stream says why
+			st.fence.Close()
 		}
 	}
 }
 
+// journalOf is where a run's commands are written down.
+func (h *Host) journalOf(s *journal.Session) cdp.Journal {
+	if h.journal != nil {
+		return h.journal(s)
+	}
+	return s
+}
+
 // carry is one CDP stream: it attaches, connects to the browser and relays until either side or ctx ends it.
-func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte, b backend.Browser, record func(cdp.Record) error) {
+func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte, b backend.Browser, j cdp.Journal) {
 	// It outlives ctx for a moment, to say why: cancelling it at once would reset the stream before Closed goes out.
 	rpc, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(closing, cancel) })
@@ -141,7 +153,7 @@ func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte,
 		return
 	}
 	defer func() { _ = browser.CloseNow() }()
-	err = cdp.Relay(ctx, a, browser, &cdp.Filter{}, record)
+	err = cdp.Relay(ctx, a, browser, &cdp.Filter{}, j, st.fence)
 	switch {
 	case errors.Is(err, cdp.ErrAgent):
 		why = v1.Closed_REASON_ENDED

@@ -432,12 +432,13 @@ type Session struct {
 	id    string
 	entry *file // j.mu
 
-	mu    sync.Mutex
-	file  io.WriteCloser
-	size  int64
-	files int // how many it has moved or begun to
-	ended bool
-	fault error // why nothing more is written
+	mu       sync.Mutex
+	file     io.WriteCloser
+	size     int64
+	files    int // how many it has moved or begun to
+	commands int // how many it has written down
+	ended    bool
+	fault    error // why nothing more is written
 }
 
 // line is all that is written down. Its fields are chosen here one by one, so that a new one of cdp.Record doesn't get
@@ -445,10 +446,19 @@ type Session struct {
 type line struct {
 	Time    string `json:"time"`
 	Session string `json:"session"`
+	Command int    `json:"command"` // counts the session's commands
 	Method  string `json:"method"`
 	Target  string `json:"target,omitempty"`
 	Origin  string `json:"origin,omitempty"`
 	Blocked bool   `json:"blocked,omitempty"`
+}
+
+// unsentLine says that a command that was written down wasn't sent after all, because its agent had lost control.
+type unsentLine struct {
+	Time    string `json:"time"`
+	Session string `json:"session"`
+	Command int    `json:"command"`
+	Unsent  bool   `json:"unsent"`
 }
 
 // fileLine is one of the two lines of a file. They have the same number, which counts the session's files.
@@ -468,11 +478,24 @@ type fileLine struct {
 //
 // The line has left this process then, so it outlives its crash. What a crash of the machine loses is what the system
 // hadn't put on the disk yet.
-func (s *Session) Command(r cdp.Record) error {
+//
+// It returns the command's number, for Unsent.
+func (s *Session) Command(r cdp.Record) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.write(line{Time: s.now(), Session: s.id, Method: r.Method, Target: r.Session, Origin: r.Origin, Blocked: r.Blocked}, false)
+	s.commands++
+	return s.commands, s.write(line{Time: s.now(), Session: s.id, Command: s.commands, Method: r.Method, Target: r.Session,
+		Origin: r.Origin, Blocked: r.Blocked}, false)
 }
+
+// Unsent writes down that a command that Command wrote down wasn't sent.
+func (s *Session) Unsent(command int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write(unsentLine{Time: s.now(), Session: s.id, Command: command, Unsent: true}, false)
+}
+
+var _ cdp.Journal = (*Session)(nil)
 
 // File writes down that a file is about to be moved, and end how that went. The first line is on the disk when File
 // returns, so it outlives a crash of the machine too. After an error nothing may be moved. origin is that of the page:

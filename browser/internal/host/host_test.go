@@ -20,6 +20,7 @@ import (
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/cdp"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
 	"viakelso.com/kelso/conformance/browserhost"
@@ -38,11 +39,12 @@ type machine struct {
 	browsers map[string]*browser // by profile
 	started  int
 	deleted  []string
-	fail     error         // of the next start
-	starting chan struct{} // if set, a start says here that it has begun, and waits until it is closed
-	stopping chan struct{} // if set, a stop waits for it
-	hung     bool          // a stop fails, and the browser stays until gone
-	cdp      *fakeCDP      // what every browser answers at its CDP door; nil: nothing
+	fail     error                              // of the next start
+	starting chan struct{}                      // if set, a start says here that it has begun, and waits until it is closed
+	stopping chan struct{}                      // if set, a stop waits for it
+	hung     bool                               // a stop fails, and the browser stays until gone
+	cdp      *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
+	journal  func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
 }
 
 type browser struct {
@@ -150,8 +152,10 @@ func (m *machine) boot() *Host {
 		m.Error(err)
 		return nil
 	}
-	return New(Config{Version: "0.0.0", Backend: m, Memory: mem, Journal: j, Slots: m.slots, Now: m.now, Clock: m.clock,
+	h := New(Config{Version: "0.0.0", Backend: m, Memory: mem, Journal: j, Slots: m.slots, Now: m.now, Clock: m.clock,
 		Log: slog.New(slog.DiscardHandler)})
+	h.journal = m.journal
+	return h
 }
 
 // crash ends the process, and what the next one ends when it opens the backend.

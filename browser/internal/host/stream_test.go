@@ -2,11 +2,14 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +17,8 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
+	"viakelso.com/kelso/browser/internal/cdp"
+	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/conformance/browserhost"
 	"viakelso.com/kelso/pkg/clock"
 )
@@ -22,6 +27,15 @@ import (
 type fakeCDP struct {
 	conns  chan net.Conn
 	closed chan struct{}
+
+	mu  sync.Mutex
+	got []string // every command, in its order
+}
+
+func (f *fakeCDP) commands() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.got)
 }
 
 func newFakeCDP(t *testing.T) *fakeCDP {
@@ -41,6 +55,9 @@ func newFakeCDP(t *testing.T) *fakeCDP {
 			if err != nil {
 				return
 			}
+			f.mu.Lock()
+			f.got = append(f.got, string(msg))
+			f.mu.Unlock()
 			var cmd struct {
 				ID int `json:"id"`
 			}
@@ -87,10 +104,13 @@ func (f *fakeCDP) Close() error {
 func (f *fakeCDP) Addr() net.Addr { return &net.UnixAddr{Name: "cdp", Net: "unix"} }
 
 // connected is a host on a real connection to the fake gateway, with browsers that answer CDP.
-func connected(t *testing.T) (*browserhost.FakeGateway, *machine) {
+func connected(t *testing.T, set ...func(*machine)) (*browserhost.FakeGateway, *machine) {
 	c := clock.NewFake(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
 	g := browserhost.NewFakeGateway(t, c)
 	m := newMachine(t, c)
+	for _, s := range set {
+		s(m)
+	}
 	m.cdp = newFakeCDP(t)
 	url, client := g.Address()
 	r := &real{m: m, client: browserhostv1connect.NewLinkClient(client, url)}
@@ -160,6 +180,69 @@ func TestCDPStream(t *testing.T) {
 	if _, err := again.Receive(); err == nil || !strings.Contains(err.Error(), "ENDED") {
 		t.Errorf("the stream at the session's end: %v", err)
 	}
+}
+
+// A command that is being written down when control moves never reaches the browser: the hand-over is acknowledged
+// only once the old stream can send nothing more, also if the journal lets the command go only after that.
+func TestHandOverFencesACommand(t *testing.T) {
+	writing, goOn := make(chan struct{}), make(chan struct{})
+	g, m := connected(t, func(m *machine) {
+		m.journal = func(s *journal.Session) cdp.Journal {
+			return &holding{Session: s, at: "Input.insertText", writing: writing, goOn: goOn}
+		}
+	})
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	st, err := g.OpenCDP(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Send([]byte(`{"id":1,"method":"Input.insertText","params":{"text":"late"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	<-writing
+	g.TakeOver(session, "viewer")
+	until(t, g, session, browserhost.Person) // the worker has reached the number that gives the viewer control
+	close(goOn)
+	time.Sleep(200 * time.Millisecond)
+	for _, c := range m.cdp.commands() {
+		if strings.Contains(c, "insertText") {
+			t.Errorf("the browser got %s after the hand-over", c)
+		}
+	}
+}
+
+// Closing a run's streams closes their fences before it returns, not when each relay gets round to it: the hand-over is
+// acknowledged right after.
+func TestCloseStreamsFences(t *testing.T) {
+	r := &run{streams: map[uint64]*stream{}}
+	for id, number := range map[uint64]uint64{1: 1, 2: 2} {
+		_, end := context.WithCancelCause(t.Context())
+		r.streams[id] = &stream{id: id, number: number, end: end, fence: &cdp.Fence{}}
+	}
+	r.closeStreams(2, v1.Closed_REASON_NUMBER)
+	for id, open := range map[uint64]bool{1: false, 2: true} {
+		if passed, _ := r.streams[id].fence.Pass(func() error { return nil }); passed != open {
+			t.Errorf("stream %d passes: %v", id, passed)
+		}
+	}
+}
+
+// holding is a journal that holds one method while it is written down, until goOn.
+type holding struct {
+	*journal.Session
+	at            string
+	writing, goOn chan struct{}
+	once          sync.Once
+}
+
+func (h *holding) Command(r cdp.Record) (int, error) {
+	n, err := h.Session.Command(r)
+	if r.Method == h.at {
+		h.once.Do(func() { close(h.writing); <-h.goOn })
+	}
+	return n, err
 }
 
 // An Open is refused when the profile isn't at its number, when the agent hasn't control, and on a connection without

@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,10 +68,10 @@ func TestRelay(t *testing.T) {
 	var seen []string
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error {
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, journalFunc(func(c Record) error {
 			seen = append(seen, c.Method)
 			return nil
-		})
+		}), &Fence{})
 	}()
 	send(t, agent, `{"id":1,"method":"Storage.getCookies"}`)
 	if got := read(t, agent); !strings.Contains(got, "blocked by kelso") {
@@ -129,7 +131,7 @@ func TestRelayEnds(t *testing.T) {
 			go c.do(agent, browser)
 			done := make(chan error, 1)
 			go func() {
-				done <- Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { return c.record })
+				done <- Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, journalFunc(func(Record) error { return c.record }), &Fence{})
 			}()
 			if _, b, err := browser.Read(t.Context()); err == nil {
 				t.Fatalf("the browser got %s", b)
@@ -151,7 +153,7 @@ func TestRecordHasNoContent(t *testing.T) {
 	}()
 	written := make(chan string, 1)
 	go func() {
-		_ = Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error {
+		_ = Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, journalFunc(func(c Record) error {
 			var b strings.Builder
 			for _, v := range []any{c, &c} {
 				fmt.Fprintf(&b, "%v %+v %#v %s %x\n", v, v, v, v, v)
@@ -160,7 +162,7 @@ func TestRecordHasNoContent(t *testing.T) {
 			}
 			written <- b.String()
 			return nil
-		})
+		}), &Fence{})
 	}()
 	const content = "canary-content"
 	forms := []string{content, fmt.Sprintf("%x", content), base64.StdEncoding.EncodeToString([]byte(content)), strings.Trim(fmt.Sprintf("%d", []byte(content)), "[]")}
@@ -190,7 +192,7 @@ func TestRecordHasNoContent(t *testing.T) {
 }
 
 // Whoever has control next gets no command of the last holder: what the agent sends on its connection, which is still
-// open, after Relay has returned is neither recorded nor sent.
+// open, after Relay has returned never reaches the browser, and the journal says so.
 func TestNothingAfterTheEnd(t *testing.T) {
 	for name, stop := range map[string]func(end context.CancelCauseFunc, browser *websocket.Conn){
 		"control is taken":  func(end context.CancelCauseFunc, _ *websocket.Conn) { end(errors.New("taken over")) },
@@ -201,57 +203,57 @@ func TestNothingAfterTheEnd(t *testing.T) {
 			browserSide, browser := pair(t)
 			ctx, end := context.WithCancelCause(t.Context())
 			defer end(nil)
-			recorded := make(chan string, 2)
+			j := &book{}
 			done := make(chan error, 1)
-			go func() {
-				done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(c Record) error { recorded <- c.Method; return nil })
-			}()
+			go func() { done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, j, &Fence{}) }()
 			send(t, agent, `{"method":"Page.enable"}`)
-			<-recorded
+			if _, _, err := browser.Read(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			stop(end, browser)
 			if err := <-done; err == nil {
 				t.Error("ended without a reason")
 			}
 			send(t, agent, `{"method":"Input.insertText","params":{"text":"late"}}`)
-			select {
-			case m := <-recorded:
-				t.Errorf("%s was recorded after the end", m)
-			case <-time.After(200 * time.Millisecond):
+			time.Sleep(200 * time.Millisecond)
+			if m, u := j.said(); len(m) != len(u)+1 {
+				t.Errorf("written down %v, of them unsent %v", m, u)
 			}
 		})
 	}
 }
 
-// Control is taken while a command is being recorded: it was read, but the browser never gets it, and Relay doesn't
-// return before that is certain.
+// Control moves while a command is being written down: the fence closes without waiting for the journal, and once it
+// is closed the browser never gets the command, which the journal then has as unsent.
 func TestCommandInHandIsDropped(t *testing.T) {
 	agent, agentSide := pair(t)
 	browserSide, browser := pair(t)
-	ctx, end := context.WithCancelCause(t.Context())
 	recording, goOn := make(chan struct{}), make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error {
-			close(recording)
-			<-goOn
-			return nil
-		})
-	}()
+	j := &book{hold: func() { close(recording); <-goOn }}
+	fence := &Fence{}
+	go func() { _ = Relay(t.Context(), WebSocket(agentSide), browserSide, &Filter{}, j, fence) }()
 	send(t, agent, `{"method":"Input.insertText","params":{"text":"late"}}`)
 	<-recording
-	why := errors.New("taken over")
-	end(why)
+	closed := make(chan struct{})
+	go func() { fence.Close(); close(closed) }() // as the host does when the number rises
 	select {
-	case err := <-done:
-		t.Fatalf("returned with a command in hand: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fence waits for the journal")
 	}
 	close(goOn)
-	if err := <-done; !errors.Is(err, why) {
-		t.Errorf("ended with %v", err)
-	}
-	if _, b, err := browser.Read(t.Context()); err == nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, b, err := browser.Read(ctx); err == nil {
 		t.Errorf("the browser got %s", b)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, u := j.said(); len(u) == 1 && u[0] == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the journal doesn't say that the command wasn't sent")
+		}
 	}
 }
 
@@ -268,7 +270,7 @@ func TestEndDoesNotWaitForTheBrowser(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { recorded <- struct{}{}; return nil })
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, journalFunc(func(Record) error { recorded <- struct{}{}; return nil }), &Fence{})
 	}()
 	<-recorded
 	why := errors.New("taken over")
@@ -297,7 +299,7 @@ func TestEndDoesNotWaitForTheAgent(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, func(Record) error { return nil })
+		done <- Relay(ctx, WebSocket(agentSide), browserSide, &Filter{}, journalFunc(func(Record) error { return nil }), &Fence{})
 	}()
 	for stuck := false; !stuck; {
 		select {
@@ -316,4 +318,43 @@ func TestEndDoesNotWaitForTheAgent(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the relay is still running")
 	}
+}
+
+// journalFunc is a journal that calls itself for every command, and counts them.
+type journalFunc func(Record) error
+
+func (f journalFunc) Command(r Record) (int, error) { return 0, f(r) }
+func (f journalFunc) Unsent(int) error              { return nil }
+
+// book is a journal that keeps what it is told. hold, if set, is called while the first command is written down.
+type book struct {
+	mu      sync.Mutex
+	methods []string
+	unsent  []int
+	hold    func()
+}
+
+func (b *book) Command(r Record) (int, error) {
+	b.mu.Lock()
+	b.methods = append(b.methods, r.Method)
+	n, hold := len(b.methods), b.hold
+	b.hold = nil
+	b.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
+	return n, nil
+}
+
+func (b *book) Unsent(n int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unsent = append(b.unsent, n)
+	return nil
+}
+
+func (b *book) said() (methods []string, unsent []int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.methods), slices.Clone(b.unsent)
 }

@@ -23,6 +23,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/browser/internal/backend"
+	"viakelso.com/kelso/browser/internal/cdp"
 	"viakelso.com/kelso/browser/internal/deadline"
 	"viakelso.com/kelso/browser/internal/journal"
 	"viakelso.com/kelso/browser/internal/memory"
@@ -73,10 +74,11 @@ type Host struct {
 	profiles map[string]*profile
 	conn     *conn // the newest connection; nil: none
 	question uint64
-	held     []*v1.Want    // what wants a session while the gateway hasn't confirmed the memory yet, in its order
-	reported time.Duration // when the gateway was last asked for that
-	stopping bool          // Stop was called: nothing starts any more
-	limits   *v1.Limits    // the gateway's, from its Settings; nil: none yet
+	held     []*v1.Want                         // what wants a session while the gateway hasn't confirmed the memory yet, in its order
+	reported time.Duration                      // when the gateway was last asked for that
+	stopping bool                               // Stop was called: nothing starts any more
+	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
+	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
 }
 
 // profile is what is wanted for a profile, and what there is.
