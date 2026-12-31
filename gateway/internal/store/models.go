@@ -1323,6 +1323,7 @@ type Watch struct {
 	Principal        json.RawMessage
 	PolicyVersion    []byte
 	MaxLatencyS      int32
+	ManagedEpoch     int64
 }
 
 type WatchBatch struct {

@@ -5,10 +5,10 @@
 -- name: WatchInsert :exec
 INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, cap_s,
                      max_latency_s, owner_principal_id, chain, root_principal_id, client, policy_decision, principal,
-                     policy_version, created_at, updated_at)
+                     policy_version, managed_epoch, created_at, updated_at)
 VALUES (@workspace_id, @id, @connection_id, @kind, @args, @events::text[], @subscription_id::text, @source_id, 'active',
         @cap_s, @max_latency_s, @owner_principal_id, @chain::text[], @root_principal_id, @client, @policy_decision,
-        @principal, @policy_version::bytea, @now, @now);
+        @principal, @policy_version::bytea, @managed_epoch, @now, @now);
 
 -- name: WatchGet :many
 SELECT * FROM watches WHERE workspace_id = @workspace_id AND id = @id;
@@ -42,7 +42,7 @@ ORDER BY id LIMIT @lim;
 -- it was evaluated under.
 UPDATE watches SET events = @events::text[], subscription_id = @subscription_id::text, source_id = @source_id,
                    cap_s = @cap_s, max_latency_s = @max_latency_s, principal = @principal, policy_decision = @policy_decision,
-                   policy_version = @policy_version::bytea, updated_at = @now
+                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, updated_at = @now
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: WatchSetStatus :exec
@@ -74,10 +74,10 @@ SELECT * FROM watches WHERE workspace_id = @workspace_id AND source_id = @source
 ORDER BY created_at, id LIMIT 64;
 
 -- name: WatchesForReevaluation :many
--- Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
+-- Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
 -- (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 SELECT * FROM watches
-WHERE workspace_id = @workspace_id AND id > @after AND (status = 'active' OR @resume::boolean AND paused_reason = 'policy')
+WHERE workspace_id = @workspace_id AND id > @after AND (status = 'active' OR @resume::boolean AND paused_reason = 'policy' AND managed_epoch = @epoch)
   AND policy_version IS DISTINCT FROM sqlc.narg(hash)::bytea
 ORDER BY id LIMIT @lim;
 
@@ -231,9 +231,12 @@ WHERE workspace_id = @workspace_id AND id = @id;
 UPDATE sources SET status = 'removed', sync = 'remove', updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourcesToSync :many
--- Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
-SELECT * FROM sources WHERE workspace_id = @workspace_id AND (sync = 'remove' OR @propose::boolean AND sync <> 'none')
-ORDER BY updated_at, id LIMIT @lim;
+-- Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
+-- last stop (@epoch).
+SELECT * FROM sources s WHERE s.workspace_id = @workspace_id AND (s.sync = 'remove' OR @propose::boolean AND s.sync <> 'none'
+  AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
+              AND w.managed_epoch = @epoch))
+ORDER BY s.updated_at, s.id LIMIT @lim;
 
 -- name: SourceSynced :exec
 -- A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
@@ -250,11 +253,13 @@ UPDATE sources SET sync = 'none', status = 'failing', state_reason = @reason,
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourcesToRenew :many
--- Live sources a broker holds that end before @before, for SourceRenew.
-SELECT * FROM sources
-WHERE workspace_id = @workspace_id AND status <> 'removed' AND sync = 'none' AND broker_id IS NOT NULL
-  AND (@broker_id::text = '' OR broker_id = @broker_id::text) AND exp <= @before::timestamptz
-ORDER BY id LIMIT 5000;
+-- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+SELECT * FROM sources s
+WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND s.sync = 'none' AND s.broker_id IS NOT NULL
+  AND (@broker_id::text = '' OR s.broker_id = @broker_id::text) AND s.exp <= @before::timestamptz
+  AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
+              AND w.managed_epoch = @epoch)
+ORDER BY s.id LIMIT 5000;
 
 -- name: SourcesRetryFailing :execrows
 -- Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).

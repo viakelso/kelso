@@ -130,6 +130,8 @@ type Config struct {
 	Log      *slog.Logger // optional
 	Batch    int          // items a pass takes at most; 0: DefaultBatch
 	MayUse   core.MayUse  // whether the services may be asked and people told; brokers are told of stops whatever it says
+	// MayKeep says whether items are renewed. It holds longer than MayUse: a draft that is no longer moved on posts by itself.
+	MayKeep core.MayUse
 	// Reachable, optional, says whether the broker holding a connection is there to end its items.
 	Reachable func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) Reach
 	// Audit, optional, appends an entry (EventEnded) in q's transaction.
@@ -151,8 +153,8 @@ type Keeper struct {
 
 // New checks cfg and returns a Keeper.
 func New(cfg Config) (*Keeper, error) {
-	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.MayUse == nil {
-		return nil, errors.New("keeper: Items, Renewer, Lineage and MayUse are required")
+	if cfg.Items == nil || cfg.Renewer == nil || cfg.Lineage == nil || cfg.MayUse == nil || cfg.MayKeep == nil {
+		return nil, errors.New("keeper: Items, Renewer, Lineage, MayUse and MayKeep are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -171,7 +173,11 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	if err := k.sweepEndings(ctx, wsp); err != nil {
 		return 0, err
 	}
-	if may, err := k.cfg.MayUse.Allows(ctx, wsp); !may {
+	if keep, err := k.cfg.MayKeep.Allows(ctx, wsp); !keep {
+		return 0, err
+	}
+	inUse, err := k.cfg.MayUse.Allows(ctx, wsp)
+	if err != nil {
 		return 0, err
 	}
 	due, err := k.cfg.Items.Due(ctx, wsp, k.cfg.Clock.Now(), int32(k.cfg.Batch)) //nolint:gosec // G115: a small batch
@@ -190,15 +196,16 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 		if !ok {
 			continue
 		}
-		if k.renew(ctx, wsp, it) {
+		if k.renew(ctx, wsp, it, inUse) {
 			renewed++
 		}
 	}
 	return renewed, nil
 }
 
-// renew runs one renewal and records its outcome; true when it renewed the item.
-func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem) bool {
+// renew runs one renewal and records its outcome; true when it renewed the item. In a workspace that isn't in use nobody is
+// told of a failure, and nobody there could act on it: the host's log says until when the item can still be moved on.
+func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem, inUse bool) bool {
 	rn := pipeline.Renewal{Principal: k.principal(ctx, wsp, it), Connection: core.ConnectionID(it.ConnectionID),
 		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID}
 	rctx, cancel := context.WithTimeout(ctx, renewWithin)
@@ -226,13 +233,20 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 	code := string(kelso.CodeOf(err))
 	wait := backoff(int(it.Attempts))
 	var notified *time.Time
-	if k.cfg.Notifier != nil && (it.NotifiedAt == nil || !now.Before(it.NotifiedAt.Add(notifyEvery))) {
+	if inUse && k.cfg.Notifier != nil && (it.NotifiedAt == nil || !now.Before(it.NotifiedAt.Add(notifyEvery))) {
 		notified = &now
 		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
 			Since: it.RenewAt, Code: code, Attempts: int(it.Attempts) + 1})
 	}
-	k.cfg.Log.Warn("keeper: renewal failed; retrying", "connection", it.ConnectionID, "op", it.Op, "item", it.Item,
-		"code", code, "attempts", it.Attempts+1, "next", now.Add(wait))
+	level, actsAt := slog.LevelWarn, "unknown"
+	if it.ActsAt != nil {
+		actsAt = it.ActsAt.UTC().Format(time.RFC3339)
+	}
+	if !inUse {
+		level = slog.LevelError
+	}
+	k.cfg.Log.Log(ctx, level, "keeper: renewal failed; retrying", "workspace", string(wsp), "in_use", inUse, "connection", it.ConnectionID,
+		"op", it.Op, "item", it.Item, "code", code, "attempts", it.Attempts+1, "next", now.Add(wait), "acts_at", actsAt)
 	if ferr := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(wait), notified); ferr != nil {
 		k.cfg.Log.Error("keeper: recording a failed renewal", "item", it.Item, "err", ferr.Error())
 	}

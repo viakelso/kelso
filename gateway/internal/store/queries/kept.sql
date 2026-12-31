@@ -129,3 +129,7 @@ JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
 WHERE b.workspace_id = @workspace_id AND r.name IN ('owner', 'admin') AND b.scope = 'workspace' AND u.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM root) AND NOT EXISTS (SELECT 1 FROM owner)
 ORDER BY 1;
+
+-- name: KeptCount :one
+-- The items kelso renews, without those of a connection that ends.
+SELECT count(*) FROM kept_items WHERE workspace_id = @workspace_id AND ending_since IS NULL AND left_code IS NULL;

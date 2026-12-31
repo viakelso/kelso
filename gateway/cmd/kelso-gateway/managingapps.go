@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
@@ -31,7 +32,8 @@ const managingAppsUsage = `usage: kelso-gateway admin managing-apps <command> [f
   show        show one with its ceiling and keys (--app)
   change      change its ceiling (--app and the flags to change; a list replaces the list)
   stop        end all of its access from the next check on (--app). A call signed just before may still run until its
-              grant ends, at most 60 seconds; its outcome is recorded.
+              grant ends, at most 60 seconds; its outcome is recorded. Drafts scheduled at a service are kept: kelso
+              goes on moving them on, and says how many there are.
   start       let it act again (--app). Its tokens work again; what waited when it was stopped doesn't run.
   add-key     add a public key to a set (--app, --set manage|act, --jwks-file); a set holds two during a rotation
   retire-key  end a key for good (--app, --kid)`
@@ -79,6 +81,13 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 	if err := c.run(ctx, reg, stdout); err != nil {
 		return err
 	}
+	if c.stopped != "" {
+		if n, err := keptDrafts(ctx, h.db, reg, c.stopped); err != nil {
+			fmt.Fprintln(stderr, "kelso-gateway: note: the app is stopped, but its scheduled drafts couldn't be counted")
+		} else if n > 0 {
+			fmt.Fprintf(stdout, "\n%d scheduled drafts are kept: kelso goes on moving them on, so that they don't post by themselves.\n", n)
+		}
+	}
 	an, err := authn.New(authn.Config{Workspace: h.cfg.Workspace, Store: h.db, Identity: idn, Audit: h.alog, Keys: h.km,
 		AllowUnboundSessions: true})
 	if err != nil {
@@ -90,11 +99,27 @@ func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Write
 	return nil
 }
 
+// keptDrafts counts the drafts that kelso moves on in an app's workspaces.
+func keptDrafts(ctx context.Context, db *store.Store, reg *managed.Registry, app core.AppID) (total int64, err error) {
+	wsps, err := reg.Workspaces(ctx, app)
+	for _, wsp := range wsps {
+		if err = db.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			n, err := q.KeptCount(ctx, string(wsp))
+			total += n
+			return err
+		}); err != nil {
+			break
+		}
+	}
+	return total, err
+}
+
 func takesKeyFiles(command string) bool { return command == "add" || command == "add-key" }
 
 type managingAppsCommand struct {
-	dir string
-	run func(ctx context.Context, reg *managed.Registry, stdout io.Writer) error
+	dir     string
+	stopped core.AppID // the app that run stops
+	run     func(ctx context.Context, reg *managed.Registry, stdout io.Writer) error
 }
 
 // parseManagingApps parses a subcommand and reads its key files, before anything is opened.
@@ -189,6 +214,11 @@ func parseManagingApps(args []string, readFile func(string) ([]byte, error), std
 		one(func(ctx context.Context, reg *managed.Registry, id core.AppID) (managed.App, error) {
 			return reg.Stop(ctx, id)
 		})
+		if err := parse(); err != nil {
+			return c, err
+		}
+		c.stopped = core.AppID(*app)
+		return c, nil
 	case "start":
 		one(func(ctx context.Context, reg *managed.Registry, id core.AppID) (managed.App, error) {
 			return reg.Start(ctx, id)

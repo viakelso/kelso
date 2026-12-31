@@ -92,7 +92,7 @@ var allWork = []work{
 		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'left'`, use: true}, // somebody is told of it
 	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 			VALUES ('@w', 'con_live', 'github.issue.get', 'due', '{}', now(), now(), 'call_a', '{@u}', now())`,
-		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'due' AND attempts = 0`, use: true}, // no broker: it fails
+		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'due' AND attempts = 0`}, // tried, and it fails for want of a broker: a draft that isn't moved on posts by itself
 	{job: "OAuth flows", seed: `INSERT INTO oauth_flows (workspace_id, flow_id, principal_id, connection_id, state_hash, expires_at, created_at)
 			VALUES ('@w', 'oaf_a', '@u', 'con_live', '\x00', '@end', now())`,
 		left: `SELECT count(*) FROM oauth_flows WHERE workspace_id = $1`, due: "oauth_flows.expires_at", rule: admin.OAuthStateTTL},
@@ -116,13 +116,13 @@ var allWork = []work{
 }
 
 // Every job does its work in a second workspace, there only, and says when the rest is due. A workspace that may not be used
-// is tidied up all the same; what needs the service or a broker isn't begun.
+// is tidied up all the same, and its scheduled drafts are moved on; nothing else that needs the service or a broker is begun.
 func TestEveryJobServesEveryWorkspace(t *testing.T) {
 	for name, usable := range map[string]bool{"in use": true, "suspended": false} {
 		t.Run(name, func(t *testing.T) {
 			home, other, _ := newSides(t)
 			ctx, fix := t.Context(), team.New(t, home.db)
-			home.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return usable, nil }
+			home.inUse = func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, usable, nil }
 			end := time.Now().Add(30 * time.Minute).Truncate(time.Second) // as the database keeps it
 			exec := func(s *side, sql string) {
 				t.Helper()
@@ -418,7 +418,7 @@ func TestNotificationsOfASuspendedWorkspace(t *testing.T) {
 	round := func(may bool, broken error, want int) {
 		t.Helper()
 		clock.Advance(notify.DefaultCoalesce + time.Minute)
-		home.mayUse = func(context.Context, core.WorkspaceID) (bool, error) { return may, broken }
+		home.inUse = func(context.Context, core.WorkspaceID) (int64, bool, error) { return 0, may, broken }
 		if _, err := home.notifyRound(ctx, wsp); (err != nil) != (broken != nil) {
 			t.Fatalf("a round: %v", err)
 		}

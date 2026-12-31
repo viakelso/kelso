@@ -43,7 +43,9 @@ func (c jiraConns) Get(_ context.Context, _ core.WorkspaceID, x string) (catalog
 
 type noSigner struct{}
 
-func (noSigner) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) { return nil, nil }
+func (noSigner) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
+	return nil, nil
+}
 
 type zeroKey struct{}
 

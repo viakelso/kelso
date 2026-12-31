@@ -61,7 +61,9 @@ func (s signer) KeyID() string { return s.kid }
 func (s signer) Sign(_ context.Context, m []byte) ([]byte, error) {
 	return ed25519.Sign(s.priv, m), nil
 }
-func (s signer) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) { return s, nil }
+func (s signer) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
+	return s, nil
+}
 
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.

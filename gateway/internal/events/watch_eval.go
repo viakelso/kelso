@@ -46,13 +46,13 @@ func (s *Watches) Reevaluate(ctx context.Context, wsp core.WorkspaceID, pv [32]b
 // reevaluate also returns how long until a watch whose evaluation failed may be tried again, 0 when none waits.
 func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash []byte) (paused int, wait time.Duration, err error) {
 	after := ""
-	may, merr := s.cfg.MayUse.Allows(ctx, wsp)
+	epoch, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	errs := []error{merr}
 	for {
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.WatchesForReevaluation(ctx, store.WatchesForReevaluationParams{WorkspaceID: string(wsp), After: after,
-				Resume: may, Hash: hash, Lim: reevalPage})
+				Resume: may, Epoch: epoch, Hash: hash, Lim: reevalPage})
 			return err
 		}); err != nil {
 			return paused, 0, err
@@ -117,6 +117,7 @@ func ownerPrincipal(r store.Watch) (core.Principal, error) {
 		p.ID == "" || len(p.Chain.IDs) == 0 || string(p.Chain.IDs[0]) != r.RootPrincipalID {
 		return core.Principal{}, kelso.New(problem.Internal, "watch principal")
 	}
+	p.ManagedEpoch = r.ManagedEpoch
 	return p, nil
 }
 

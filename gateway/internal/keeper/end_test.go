@@ -63,7 +63,7 @@ func (w *endWorld) restart(t *testing.T) {
 	t.Helper()
 	var err error
 	w.k, err = keeper.New(keeper.Config{Items: w.s, Renewer: w.r, Lineage: lineage{}, Notifier: w.n, Clock: w.clk,
-		MayUse: func(context.Context, core.WorkspaceID) (bool, error) { return w.may, nil },
+		MayUse: func(context.Context, core.WorkspaceID) (bool, error) { return w.may, nil }, MayKeep: core.AlwaysUsable,
 		Reachable: func(context.Context, core.WorkspaceID, core.ConnectionID) keeper.Reach {
 			switch {
 			case w.gone:

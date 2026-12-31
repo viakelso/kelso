@@ -267,6 +267,7 @@ type world struct {
 	watches *Watches
 	intake  *Intake
 	mayUse  core.MayUse // nil: always
+	stops   int64       // of the workspace so far
 	pl      *pipeline.Pipeline
 	subs    map[core.SubscriptionID]core.Principal // every subscription made, with its owner
 }
@@ -313,20 +314,21 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	if err != nil {
 		t.Fatal(err)
 	}
-	mayUse := func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	inUse := func(ctx context.Context, wsp core.WorkspaceID) (int64, bool, error) {
 		if w.mayUse == nil {
-			return true, nil
+			return w.stops, true, nil
 		}
-		return w.mayUse(ctx, wsp)
+		ok, err := w.mayUse(ctx, wsp)
+		return w.stops, ok, err
 	}
-	w.sources, err = NewSources(SourceConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, MayUse: mayUse})
+	w.sources, err = NewSources(SourceConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Tunnel: w.tunnel, Audit: w.audit, Clock: w.clock, InUse: inUse})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.sources.Wait) // before the store closes
 
 	w.watches, err = NewWatches(WatchConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Describer: &fakes.OpRuntime{},
-		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, MayUse: mayUse})
+		Policy: w.policy, Sources: w.sources, Audit: w.audit, Events: w.sink, Clock: w.clock, InUse: inUse})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +339,7 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	}
 	w.sink.cfg.Delivery, w.sink.cfg.Sources = w.watches, w.sources // the queue checks deliveries with the watches' policy
 	w.intake, err = NewIntake(IntakeConfig{Tx: st.WithWorkspace, Kinds: w.kinds, Catalog: w.cat, Screen: w.pl, Sink: w.sink,
-		Audit: w.audit, Clock: w.clock})
+		Audit: w.audit, Clock: w.clock, InUse: inUse})
 	if err != nil {
 		t.Fatal(err)
 	}

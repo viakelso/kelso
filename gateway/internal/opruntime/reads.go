@@ -405,6 +405,18 @@ func (rd *reader) failedWith(ro *manifest.Op, layer string, err error) {
 	rd.record(f)
 }
 
+// notSigned records a read that got no grant. What the live check refuses is refused for the whole call, so it is the
+// call's error whatever op code makes of the read.
+func (rd *reader) notSigned(ro manifest.Op, err error) error {
+	ke := notSigned(err)
+	f := &readFailure{op: manifest.OpRef(ro), layer: brokerLayer(ke)}
+	if ke.Code != problem.Internal {
+		f.layer, f.final = "the live check", ke
+	}
+	rd.record(f)
+	return ke
+}
+
 // record marks the reader failed and keeps f when it is the first failure.
 func (rd *reader) record(f *readFailure) {
 	rd.mu.Lock()
@@ -826,7 +838,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 			return fail(err)
 		}
 	}
-	signer, err := cfg.Signer.GrantSigner(ctx, wsp)
+	signer, err := cfg.Signer.GrantSigner(ctx, wsp, rd.p)
 	if err != nil {
 		return fail(kelso.Wrap(problem.Internal, err, ""))
 	}
@@ -850,7 +862,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 	}
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
-		return fail(kelso.Wrap(problem.Internal, err, "sign grant"))
+		return nil, rd.notSigned(ro, err)
 	}
 	ex := &brokerv1.ExecRequest{
 		ExecId: string(rd.call) + ".r" + hex.EncodeToString(gid[:6]), Grant: signed,

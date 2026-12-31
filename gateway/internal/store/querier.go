@@ -769,6 +769,8 @@ type Querier interface {
 	JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]JoinTokensInUseRow, error)
 	// Claims a due item for one run: its next_try moves to the lease's end, only if no one moved it since it was read.
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
+	// The items kelso renews, without those of a connection that ends.
+	KeptCount(ctx context.Context, workspaceID string) (int64, error)
 	// Only an item whose recorded input holds @match (an unkeep's bind fields, such as the channel; '{}' for any).
 	KeptDelete(ctx context.Context, arg KeptDeleteParams) (int64, error)
 	// A given-up item that was told of; one that was recorded anew meanwhile stays.
@@ -1192,10 +1194,11 @@ type Querier interface {
 	SourcesOfBrokerConnections(ctx context.Context, now time.Time, workspaceID string, brokerID *string) error
 	// Sources a broker refused before @before are proposed again (the ceiling or the broker may have changed).
 	SourcesRetryFailing(ctx context.Context, now time.Time, workspaceID string, before time.Time) (int64, error)
-	// Live sources a broker holds that end before @before, for SourceRenew.
-	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time) ([]Source, error)
-	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others.
-	SourcesToSync(ctx context.Context, workspaceID string, propose bool, lim int32) ([]Source, error)
+	// Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew.
+	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
+	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
+	// last stop (@epoch).
+	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
 	// is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.
@@ -1476,7 +1479,7 @@ type Querier interface {
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
-	// Active watches and, with @resume, those paused by policy that were last evaluated under another policy version than @hash
+	// Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
 	// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
 	WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error)
 	// The active watches of a chain; an empty client matches every client of the root, no connections every connection.

@@ -100,8 +100,8 @@ type WatchConfig struct {
 	Clock  core.Clock
 	Log    *slog.Logger
 	Limits WatchLimits
-	// MayUse says whether a watch paused by policy may resume; pausing never asks.
-	MayUse core.MayUse
+	// InUse says whether a watch paused by policy may resume; pausing never asks.
+	InUse core.InUse
 }
 
 // Watches implements core.WatchService.
@@ -124,8 +124,8 @@ var _ core.WatchService = (*Watches)(nil)
 // NewWatches returns the watch service.
 func NewWatches(cfg WatchConfig) (*Watches, error) {
 	if cfg.Tx == nil || cfg.Kinds == nil || cfg.Catalog == nil || cfg.Describer == nil || cfg.Policy == nil ||
-		cfg.Sources == nil || cfg.Audit == nil || cfg.MayUse == nil {
-		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit and MayUse")
+		cfg.Sources == nil || cfg.Audit == nil || cfg.InUse == nil {
+		return nil, errors.New("events: Watches needs Tx, Kinds, Catalog, Describer, Policy, Sources, Audit and InUse")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -572,7 +572,7 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 			MaxLatencyS:      int32(pl.maxLatS), //nolint:gosec // 0..900 (watchCap)
 			OwnerPrincipalID: string(p.ID), Chain: chainStrings(p.Chain), RootPrincipalID: string(o.Root),
 			Client: o.Client, PolicyDecision: decisionJSON(pl.decision), Principal: snapshot(p),
-			PolicyVersion: pl.version, Now: now}); err != nil {
+			PolicyVersion: pl.version, ManagedEpoch: p.ManagedEpoch, Now: now}); err != nil {
 			return err
 		}
 		if req.Created != nil {
@@ -977,7 +977,8 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: pl.events, SubscriptionID: string(sub),
 			SourceID: srcID, CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 			Principal: snapshot(p), PolicyDecision: decision,
-			PolicyVersion: version, Now: now, WorkspaceID: string(p.Workspace), ID: string(id)}); err != nil {
+			PolicyVersion: version, ManagedEpoch: row.ManagedEpoch, // only a resume takes up a watch from before a stop
+			Now: now, WorkspaceID: string(p.Workspace), ID: string(id)}); err != nil {
 			return err
 		}
 		if row.Status == string(core.WatchActive) {
@@ -1079,7 +1080,11 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	}); err != nil {
 		return core.Watch{}, err
 	}
-	if cur.Status == string(core.WatchActive) {
+	// A watch from before a stop may still be marked active: it gets nothing until it is resumed.
+	goesOn := func(r store.Watch) bool {
+		return r.Status == string(core.WatchActive) && r.ManagedEpoch == p.ManagedEpoch
+	}
+	if goesOn(cur) {
 		return s.Get(ctx, p, id)
 	}
 	args, err := decodeArgs(cur.Args)
@@ -1093,7 +1098,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	var row store.Watch
 	resumed := false
 	err = s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
-		if row, err = s.load(ctx, q, p, id, false, true); err != nil || row.Status == string(core.WatchActive) {
+		if row, err = s.load(ctx, q, p, id, false, true); err != nil || goesOn(row) {
 			return err
 		}
 		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(cur.SubscriptionID), ownerOf(p)); err != nil {
@@ -1115,7 +1120,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 
 // resume makes a paused watch active again on the source of its key, in q's transaction.
 func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.Watch, p core.Principal, pl plan) error {
-	src, err := s.source(ctx, q, wsp, pl, core.UserID(row.RootPrincipalID), "")
+	src, err := s.source(ctx, q, wsp, pl, core.UserID(row.RootPrincipalID), core.WatchID(row.ID))
 	if err != nil {
 		return err
 	}
@@ -1123,7 +1128,7 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
-		PolicyVersion: pl.version, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
+		PolicyVersion: pl.version, ManagedEpoch: p.ManagedEpoch, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
 		return err
 	}
 	if err := q.WatchSetStatus(ctx, store.WatchSetStatusParams{Status: string(core.WatchActive), Now: now,

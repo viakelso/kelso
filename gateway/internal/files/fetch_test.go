@@ -109,7 +109,7 @@ type testSigner struct{ priv ed25519.PrivateKey }
 
 func (s testSigner) KeyID() string            { return "key_g" }
 func (s testSigner) Public() crypto.PublicKey { return s.priv.Public() }
-func (s testSigner) GrantSigner(context.Context, core.WorkspaceID) (grant.Signer, error) {
+func (s testSigner) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (grant.Signer, error) {
 	return s, nil
 }
 func (s testSigner) Sign(_ context.Context, m []byte) ([]byte, error) {

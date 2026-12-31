@@ -176,7 +176,7 @@ func (w *dbWorld) gatewaysOn(n int, s keeper.Items) *gateways {
 	w.t.Helper()
 	g := &gateways{r: &dbRenewer{w: w, got: map[string]int{}}, n: &notices{}}
 	for range n {
-		k, err := keeper.New(keeper.Config{Items: s, Renewer: g.r, Lineage: lineage{}, Notifier: g.n, Clock: w.clk, MayUse: core.AlwaysUsable,
+		k, err := keeper.New(keeper.Config{Items: s, Renewer: g.r, Lineage: lineage{}, Notifier: g.n, Clock: w.clk, MayUse: core.AlwaysUsable, MayKeep: core.AlwaysUsable,
 			Audit: func(_ context.Context, _ *store.Queries, e core.AuditEntry) error {
 				g.mu.Lock()
 				defer g.mu.Unlock()
@@ -407,7 +407,7 @@ func TestManyOwedStops(t *testing.T) {
 			w.clk.Advance(2 * time.Minute)
 			var told []core.ConnectionID
 			k, err := keeper.New(keeper.Config{Items: w.s, Renewer: &dbRenewer{w: w, got: map[string]int{}}, Lineage: lineage{}, Clock: w.clk,
-				MayUse: core.AlwaysUsable,
+				MayUse: core.AlwaysUsable, MayKeep: core.AlwaysUsable,
 				Connected: func(core.WorkspaceID) []core.BrokerID {
 					if away {
 						return []core.BrokerID{core.BrokerID(w.brk)}

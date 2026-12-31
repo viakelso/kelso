@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
@@ -112,6 +113,8 @@ func (m *managedEnv) uses() (requests, grants map[string]error) {
 		"open stream":     last(m.svc.Current(m.ctx, m.p)),
 		"approved call":   last(m.svc.CheckLineage(m.ctx, m.wsp, m.ap.Family, core.Descriptor{Workspace: m.wsp})),
 		"list of tokens":  list,
+		"grant":           m.svc.MaySign(m.ctx, m.p),
+		"agent's grant":   m.svc.MaySign(m.ctx, m.ap),
 	}
 	grants = map[string]error{
 		"agent":    last(m.exchange(m.dev.AccessToken, m.a, m.ak, exch{})),
@@ -276,6 +279,13 @@ func TestStopAndStartOfAManagingApp(t *testing.T) {
 	if _, err := m.svc.Current(m.ctx, now); err != nil {
 		t.Fatalf("a stream begun after the start: %v", err)
 	}
+	// A run that began before the stop signs nothing more, one begun after the start does.
+	if err := m.svc.MaySign(m.ctx, m.p); code(err) != problem.Conflict || !strings.Contains(err.Error(), tokens.CodeStopped) {
+		t.Fatalf("a run from before the stop, after the start: %v", err)
+	}
+	if err := m.svc.MaySign(m.ctx, now); err != nil {
+		t.Fatalf("a run begun after the start: %v", err)
+	}
 	if _, err := m.reg.SetCeiling(m.ctx, m.app, func(c *managed.Ceiling) { c.Loosest.Write = core.OutcomeAsk }); err != nil {
 		t.Fatal(err)
 	}
@@ -285,6 +295,55 @@ func TestStopAndStartOfAManagingApp(t *testing.T) {
 	// An approval compares this number with the one it was asked for under.
 	if p, err := m.svc.CheckLineage(m.ctx, m.wsp, m.p.Family, core.Descriptor{Workspace: m.wsp}); err != nil || p.ManagedEpoch != now.ManagedEpoch {
 		t.Fatalf("the requester of an approved call: number %d, want %d: %v", p.ManagedEpoch, now.ManagedEpoch, err)
+	}
+}
+
+// A renewal of a scheduled draft is signed while the workspace rests, whoever asked for the draft, and not where it ends for
+// good or nobody can tell. The exception is the renewal's alone.
+func TestRenewalsAreSignedWhileAWorkspaceRests(t *testing.T) {
+	m := setupManaged(t)
+	renewal := core.WithRenewal(m.ctx)
+	for _, c := range []struct {
+		name, set string
+		want      problem.Code
+	}{
+		{"suspended by the app", `suspended_by_app = true`, ""},
+		{"suspended by the operator", `suspended_by_operator = true`, ""},
+		{"deleting", `state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`, ""},
+		{"deleting for good", `state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`, problem.WorkspaceDeleting},
+		{"deleted", `state = 'deleted', deleted_by = 'by_app', external_id = NULL`, problem.WorkspaceDeleted},
+		{"creating", `state = 'creating'`, problem.WorkspaceCreating},
+	} {
+		storetest.SetManaged(t, m.db, string(m.wsp), c.set)
+		if err := m.svc.MaySign(renewal, m.p); code(err) != c.want {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if err := m.svc.MaySign(m.ctx, m.p); err == nil {
+			t.Errorf("%s: a call was signed", c.name)
+		}
+		storetest.SetManaged(t, m.db, string(m.wsp), `state = 'active', external_id = 'customer', deleted_by = NULL, restorable_until = NULL,
+			suspended_by_app = false, suspended_by_operator = false`)
+	}
+	undo := storetest.LoseManager(t, m.db, string(m.wsp), false)
+	if err := m.svc.MaySign(renewal, m.p); code(err) != problem.CheckUnavailable {
+		t.Errorf("one side lost it: %v", err)
+	}
+	undo()
+	m.status("disabled")
+	if _, err := m.reg.RetireKey(m.ctx, m.app, "act-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.reg.Stop(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.svc.MaySign(renewal, m.p); err != nil {
+		t.Errorf("stopped, the key retired, the person disabled: %v", err)
+	}
+	if _, err := m.reg.Start(m.ctx, m.app); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.svc.MaySign(renewal, m.p); err != nil {
+		t.Errorf("started again: %v", err)
 	}
 }
 

@@ -22,3 +22,8 @@ LEFT JOIN managing_apps a ON a.id = w.app_id;
 -- name: GetIdentityHistory :one
 -- The database's history by this side.
 SELECT kelso_history()::text AS history;
+
+-- name: ManagedWorkspacesOf :many
+-- An app's workspaces that still have rows, by id, after a cursor.
+SELECT workspace_id FROM managed_workspaces
+WHERE app_id = @app_id AND state <> 'deleted' AND workspace_id > @after ORDER BY workspace_id LIMIT @lim;

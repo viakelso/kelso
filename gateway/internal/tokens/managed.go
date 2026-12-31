@@ -8,6 +8,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // lateRefusal is a lineage that is whole but may not be used now: its root user is disabled, or the live check of a managed
@@ -66,4 +67,46 @@ func faultOAuth(st core.Standing, err error, proven bool) error {
 func oauthFault(err error) bool {
 	var oe *core.OAuthError
 	return errors.As(err, &oe) && oe.Code == "server_error"
+}
+
+// CodeStopped is the detail of a conflict: the app or the workspace was stopped after the work began, and started again.
+const CodeStopped = "stopped_since"
+
+// MaySign is the live check right before a grant is signed for p (37 The live check). It asks again what the request was
+// checked for when it came: a run can last for minutes and sign many grants. Work that began before a stop isn't taken up
+// after the start. Never call it for the home workspace, which no app runs, nor in a transaction.
+//
+// A renewal of an item kelso keeps (core.IsRenewal) goes on while access is stopped: without it a draft that is scheduled
+// at the service posts by itself.
+func (s *Service) MaySign(ctx context.Context, p core.Principal) error {
+	st := s.standing(ctx, p.Workspace)
+	if core.IsRenewal(ctx) {
+		p.Family = "" // kelso's own act, whoever asked for the item
+	}
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		if p.Family != "" && (st.App != "" || st.Refusal != nil) {
+			_, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
+			return err
+		}
+		r, err := q.GetManagedSide(ctx, string(p.Workspace))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if _, refusal := st.Check(core.ManagedSide{App: core.AppID(r.Manager), History: r.History, NoToken: true}); refusal != nil {
+			return refusal
+		}
+		return nil
+	})
+	if err != nil {
+		err = st.Fault(asKelso(err), true)
+		var ke *kelso.Error
+		if core.IsRenewal(ctx) && errors.As(err, &ke) && core.Rests(ke) {
+			return nil
+		}
+		return err
+	}
+	if p.Family != "" && p.ManagedEpoch != st.Epoch {
+		return kelso.New(problem.Conflict, CodeStopped)
+	}
+	return nil
 }

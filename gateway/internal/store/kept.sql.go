@@ -42,6 +42,18 @@ func (q *Queries) KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const keptCount = `-- name: KeptCount :one
+SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND ending_since IS NULL AND left_code IS NULL
+`
+
+// The items kelso renews, without those of a connection that ends.
+func (q *Queries) KeptCount(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRow(ctx, keptCount, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const keptDelete = `-- name: KeptDelete :execrows
 DELETE FROM kept_items
 WHERE workspace_id = $1 AND connection_id = $2 AND op = $3 AND item = $4

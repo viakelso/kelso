@@ -38,6 +38,19 @@ func CheckUnavailable(err error) *kelso.Error {
 	return &kelso.Error{Code: problem.CheckUnavailable, RetryAfter: CheckRetryAfter, Err: err}
 }
 
+// Rests reports a refusal of the live check that lasts for a while: the app is stopped, or the workspace is suspended or can
+// still be restored. Nothing is gone, and kelso can tell. Only a renewal of an item kelso keeps goes on then
+// (37 Background work while suspended).
+func Rests(refusal *kelso.Error) bool {
+	switch refusal.Code {
+	case problem.AppStopped, problem.WorkspaceSuspended:
+		return true
+	case problem.WorkspaceDeleting:
+		return !refusal.Final
+	}
+	return false
+}
+
 // ManagedSide is what the workspace's side says, read with the token's families.
 type ManagedSide struct {
 	App     AppID
