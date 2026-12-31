@@ -193,7 +193,7 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 	if !ok {
 		return Committed{}, refuse(brokerlocal.CodeManifestUnknown, "")
 	}
-	if mcp := m.Manifest.MCP; mcp != nil && len(mcp.Identity) > 0 && m.Manifest.MCPSignInSlot() == c.Slot && !c.AccountChecked {
+	if srv := m.Manifest.MCPSignInServer(); srv != nil && len(srv.Identity) > 0 && m.Manifest.MCPSignInSlot() == c.Slot && !c.AccountChecked {
 		// slack 1.23.0: the MCP server's sign-in must be the connection's own account (mcp.identity), which only the
 		// sign-in's token answer says.
 		return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "the MCP server's sign-in must be the "+

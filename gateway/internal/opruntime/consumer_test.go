@@ -49,7 +49,7 @@ func TestEveryGrantOfACallNamesItsConsumer(t *testing.T) {
 					Connection: core.ConnectionRef{ID: "con_gh", Label: "gh", Connector: "github", Scope: "shared"},
 					Op:         &core.OpRef{ID: "github.mcp.write", Version: 1, Kind: "write"},
 					MCP:        &core.MCPRef{Server: "github", Tool: "create_issue", Class: "write"}},
-				MCP: &core.MCPCall{Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: make([]byte, 32)}})
+				MCP: &core.MCPCall{Server: "github", Tool: "create_issue", Arguments: json.RawMessage(`{}`), TDH: make([]byte, 32), AH: make([]byte, 32)}})
 			return e.router.Requests, e.gpub
 		},
 	}

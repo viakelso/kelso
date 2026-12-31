@@ -514,3 +514,116 @@ func TestMCPQuestionIsRefusedAndMarked(t *testing.T) {
 		t.Fatalf("%v %s %s", err, resp.Status, resp.Output)
 	}
 }
+
+// twoServers gives the world's connector a second MCP server that lists the same tools as the first.
+func twoServers(m *manifest.Manifest) {
+	first := m.MCP[0]
+	first.ID = "code"
+	m.MCP = manifest.MCPServers{first, {ID: "files", URL: "https://files.example.com/mcp"}}
+	for i := range m.Patterns {
+		if mm := m.Patterns[i].Match.MCP; mm != nil {
+			c := *mm
+			c.Tools = nil
+			for _, g := range mm.Tools {
+				c.Tools = append(c.Tools, "code/"+g)
+			}
+			m.Patterns[i].Match.MCP = &c
+		}
+	}
+}
+
+// A connector with several servers: the listing names each tool with its server, and a pin counts for that server's tool
+// only. A server that can't be listed is named with the reason and hides nothing else; if none can, the listing fails.
+func TestMCPSeveralServers(t *testing.T) {
+	w := newWorldWith(t, nil, twoServers)
+	sent := w.mcpServer(`{"result":{"content":[{"type":"text","text":"octocat"}]}}`)
+	w.pins.pin("code/get_me", toolHash(t, vendorTools[0]))
+	w.policy.Func = allowAll
+	list := func() (pipeline.MCPToolList, error) {
+		return w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
+	}
+	l, err := list()
+	if err != nil || len(l.Servers) != 2 || len(l.Tools) != 2*len(vendorTools) {
+		t.Fatalf("%v: %+v", err, l)
+	}
+	known := map[string]bool{}
+	for _, tl := range l.Tools {
+		known[tl.Name] = tl.Known
+	}
+	if other, listed := known["files/get_me"]; !known["code/get_me"] || other || !listed {
+		t.Errorf("known: %v", known)
+	}
+
+	*sent = nil
+	if resp, err := w.callTool("code/get_me", `{}`, core.ScopeOpsRead); err != nil || resp.Status != pipeline.StatusOK {
+		t.Fatalf("code/get_me: %v %+v", err, resp)
+	}
+	if c := (*sent)[0]; len(*sent) != 1 || c.GetServer() != "github/code" || c.GetTool() != "get_me" {
+		t.Fatalf("broker got %v", *sent)
+	}
+	// The same tool on the other server is unknown: ops:read isn't enough for it.
+	if _, err := w.callTool("files/get_me", `{}`, core.ScopeOpsRead); kelso.CodeOf(err) != problem.InsufficientScope {
+		t.Errorf("files/get_me: %v", err)
+	}
+	for tool, want := range map[string]problem.Code{"get_me": problem.InvalidInput, "mail/get_me": problem.NotFound} {
+		if _, err := w.callTool(tool, `{}`); kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v, want %s", tool, err, want)
+		}
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("a refused call reached the broker: %v", *sent)
+	}
+	// An unpinned tool is bound to what its own server lists now, and that server alone is asked.
+	*sent = nil
+	if _, err := w.callTool("files/frobnicate", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sent) != 2 || (*sent)[0].GetTool() != manifest.ToolsList || (*sent)[0].GetServer() != "github/files" || (*sent)[1].GetServer() != "github/files" {
+		t.Fatalf("broker got %v", *sent)
+	}
+
+	answer := w.router.Func
+	down := map[string]bool{"github/code": true}
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if down[req.Exec.GetMcp().GetServer()] {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_FAILED,
+				Refusal: grant.RefusalUpstreamError}}, nil
+		}
+		return answer(req)
+	}
+	l, err = list()
+	if err != nil || len(l.Tools) != len(vendorTools) || len(l.Servers) != 2 || l.Servers[0].Error != string(problem.Transient) || l.Servers[1].Error != "" ||
+		l.Connection == "" {
+		t.Fatalf("one server down: %v %+v", err, l)
+	}
+	down["github/files"] = true
+	if _, err = list(); kelso.CodeOf(err) != problem.Transient {
+		t.Fatalf("both down: %v", err)
+	}
+}
+
+// An approved call runs on the server the approver saw.
+func TestMCPApprovedCallKeepsItsServer(t *testing.T) {
+	w := newWorldWith(t, nil, twoServers)
+	sent := w.mcpServer(`{"result":{"content":[]}}`)
+	resp, err := w.callTool("files/frobnicate", `{}`)
+	if err != nil || resp.Approval == nil {
+		t.Fatalf("held: %v %+v", err, resp)
+	}
+	held, err := w.approvals.Get(context.Background(), w.wsp, resp.Approval.ID)
+	if err != nil || !strings.Contains(held.Preview.Text, "frobnicate on github/files") {
+		t.Fatalf("preview %q %v", held.Preview.Text, err)
+	}
+	other := w.principal()
+	other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+	if _, err := w.approvals.Decide(context.Background(), other, core.DecisionInput{IDs: []core.ApprovalID{resp.Approval.ID},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.p.ExecuteApproved(context.Background(), w.wsp, resp.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if last := (*sent)[len(*sent)-1]; last.GetServer() != "github/files" || last.GetTool() != "frobnicate" {
+		t.Fatalf("broker got %v", last)
+	}
+}

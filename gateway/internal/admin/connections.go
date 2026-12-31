@@ -92,7 +92,7 @@ func presetCeiling(shortcut string, m *manifest.Manifest) brokerlocal.Ceiling {
 	if m.Raw != nil || m.GraphQL != nil {
 		c.Raw = brokerlocal.TierAllow
 	}
-	if m.MCP != nil {
+	if len(m.MCP) > 0 {
 		c.MCP = brokerlocal.TierAllow
 	}
 	if slices.ContainsFunc(m.Ops, manifest.IsUpload) {

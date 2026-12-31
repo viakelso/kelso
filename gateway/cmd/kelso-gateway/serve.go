@@ -1811,7 +1811,7 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 func vendorMCP(reg *catalog.Registry) func(string) bool {
 	has := map[string]bool{}
 	for _, c := range reg.Connectors() {
-		if m, ok := reg.Manifest(c.ID, c.Major); ok && m.MCP != nil {
+		if m, ok := reg.Manifest(c.ID, c.Major); ok && len(m.MCP) > 0 {
 			has[c.ID] = true
 		}
 	}

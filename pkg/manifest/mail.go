@@ -220,7 +220,7 @@ func (l *linter) lintMail() {
 			l.add(fmt.Sprintf("auth.variants[%d].kind", i), "mail_auth", "a mail manifest's variants are password variants")
 		}
 	}
-	if mail && (m.Raw != nil || m.GraphQL != nil || m.MCP != nil || len(m.Patterns) > 0) {
+	if mail && (m.Raw != nil || m.GraphQL != nil || len(m.MCP) > 0 || len(m.Patterns) > 0) {
 		l.add("ops", "mail_tiers", "a mail manifest has no raw, GraphQL or MCP tier (32 The mail connector)")
 	}
 	// Attachments (32 Attachments): a mail manifest's files section holds the size caps only; parts stream from

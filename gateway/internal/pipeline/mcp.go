@@ -2,11 +2,13 @@ package pipeline
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
@@ -86,11 +88,18 @@ type MCPToolClass struct {
 	Pattern string   `json:"pattern,omitempty"`
 }
 
-// MCPToolList is the output of a listing.
+// MCPToolList is the output of a listing: the tools of every MCP server of the connector that answered.
 type MCPToolList struct {
-	Connection string    `json:"connection"`
-	Server     string    `json:"server"`
-	Tools      []MCPTool `json:"tools"`
+	Connection string      `json:"connection"`
+	Servers    []MCPServer `json:"servers"`
+	Tools      []MCPTool   `json:"tools"`
+}
+
+// MCPServer is a server of a listing. Error is the problem code of a server whose tools are missing from it.
+type MCPServer struct {
+	ID    string `json:"id,omitempty"`
+	URL   string `json:"url"`
+	Error string `json:"error,omitempty"`
 }
 
 // mcpListOp names a listing in descriptors and decisions: a read of the server's tool definitions.
@@ -133,7 +142,7 @@ func (r *run) mcpConnection(ctx context.Context, con string) (core.ConnectionRef
 	if err != nil {
 		return core.ConnectionRef{}, nil, err
 	}
-	if m.MCP == nil {
+	if len(m.MCP) == 0 {
 		return core.ConnectionRef{}, nil, kelso.New(problem.NotFound, "the connector has no MCP server")
 	}
 	return conn, m, nil
@@ -146,8 +155,8 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 		return nil, kelso.New(problem.Unauthenticated, "")
 	}
 	r.desc.Tier = core.TierMCP
-	if !manifest.ValidToolName(req.Tool) {
-		return nil, kelso.New(problem.InvalidInput, "tool: 1 to 128 letters, digits, '_', '-' and '.'")
+	if !manifest.ValidToolAddress(req.Tool) {
+		return nil, kelso.New(problem.InvalidInput, "tool: 1 to 128 letters, digits, '_', '-' and '.', after the server's id and a / if it has one")
 	}
 	args, err := mcpArguments(req.Arguments)
 	if err != nil {
@@ -161,8 +170,12 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 	if err != nil {
 		return nil, err
 	}
+	srv, tool, err := serverOf(m, req.Tool)
+	if err != nil {
+		return nil, err
+	}
 	r.enter(StepDescribe)
-	pinned, err := r.describeMCP(ctx, conn, m, req.Tool, args, nil)
+	pinned, err := r.describeMCP(ctx, conn, m, srv, tool, args, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +211,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 	// binds that hash, so a tool changed after it was shown is refused.
 	var def json.RawMessage
 	if !pinned {
-		tool, err := r.currentTool(ctx, conn, req.Tool)
+		tool, err := r.currentTool(ctx, conn, srv, req.Tool)
 		if err != nil {
 			return nil, err
 		}
@@ -234,13 +247,26 @@ func mcpArguments(in json.RawMessage) (json.RawMessage, error) {
 	return in, nil
 }
 
-// describeMCP classifies a call of tool with the owner's pins and patterns and sets the run's descriptor, input,
+// serverOf returns the server of the tool at address and the tool's name there.
+func serverOf(m *manifest.Manifest, address string) (*manifest.MCP, string, error) {
+	id, tool := manifest.SplitTool(address)
+	srv, ok := m.MCPServer(id)
+	switch {
+	case ok:
+		return srv, tool, nil
+	case id == "":
+		return nil, "", kelso.New(problem.InvalidInput, "tool: write it as it is listed, <server>/<tool>, because this service's MCP servers have names")
+	}
+	return nil, "", kelso.New(problem.NotFound, "the connector has no MCP server "+id)
+}
+
+// describeMCP classifies a call of srv's tool with the owner's pins and patterns and sets the run's descriptor, input,
 // summary, dh and MCP call. pinned reports whether the call is bound to the owner's pin; tdh is then the pin, else
 // zero (or, for an approved call, held: the definition hash the approval bound). It returns pinned.
-func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, tool string,
+func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, srv *manifest.MCP, tool string,
 	args json.RawMessage, held []byte) (bool, error) {
-	p := r.p
-	is, err := r.classifyTool(ctx, conn, m, tool, len(held) == 32) // an approved call runs with no listing in between
+	p, address := r.p, manifest.ToolAddress(srv.ID, tool)
+	is, err := r.classifyTool(ctx, conn, m, address, len(held) == 32) // an approved call runs with no listing in between
 	if err != nil {
 		return false, err
 	}
@@ -256,7 +282,7 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	if err != nil {
 		return false, hashRefusal("arguments", err)
 	}
-	input, err := json.Marshal(mcpInput{Tool: tool, Arguments: args})
+	input, err := json.Marshal(mcpInput{Tool: address, Arguments: args})
 	if err != nil {
 		return false, kelso.New(problem.InvalidInput, "arguments")
 	}
@@ -265,7 +291,7 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	if argMap == nil {
 		argMap = map[string]any{}
 	}
-	ref := &core.MCPRef{Server: m.ID, Tool: tool, Class: is.class(), Unpinned: is.unpinned}
+	ref := &core.MCPRef{Server: m.MCPServerName(srv), Tool: tool, Class: is.class(), Unpinned: is.unpinned}
 	if tdh != nil && !bytes.Equal(tdh, make([]byte, 32)) {
 		ref.DefinitionHash = manifest.ToolHashString(tdh)
 	}
@@ -274,9 +300,9 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 		Session: core.SessionRef{ID: r.pr.Session, Taint: core.TaintNone}, Now: p.cfg.Clock.Now()}
 	r.def = core.OpDef{Connection: conn, Op: core.OpRef{ID: manifest.ToolOp, Version: 1, Kind: op.Kind, Risk: op.Risk,
 		Effects: op.Effects, Wire: manifest.WireSingle}}
-	r.input, r.mcpServer, r.pinned = input, m, pinned
-	r.mcp = &core.MCPCall{Tool: tool, Arguments: args, TDH: tdh, AH: ah}
-	r.summary = SafeSummary("MCP " + tool)
+	r.input, r.mcpManifest, r.mcpTool, r.pinned = input, m, address, pinned
+	r.mcp = &core.MCPCall{Server: ref.Server, Tool: tool, Arguments: args, TDH: tdh, AH: ah}
+	r.summary = SafeSummary("MCP " + address)
 	r.def.Title = r.summary
 	dh, err := dhOf(r.pr.Workspace, r.def, input)
 	if err != nil {
@@ -301,7 +327,7 @@ func (t toolIs) class() string {
 	return t.op.Kind
 }
 
-// classifyTool classifies tool with the owner's pins and patterns; latest reads them from the database.
+// classifyTool classifies the tool at address tool with the owner's pins and patterns; latest reads them from the database.
 func (r *run) classifyTool(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, tool string, latest bool) (toolIs, error) {
 	p := r.p
 	var owner []manifest.Pattern
@@ -331,7 +357,7 @@ func (r *run) classifyTool(ctx context.Context, conn core.ConnectionRef, m *mani
 // toolNow is d, a running tool call, as the settings classify its tool now. The definition it is bound to stays: one that
 // isn't the pinned one any more is refused.
 func (r *run) toolNow(ctx context.Context, d core.Descriptor) (core.Descriptor, error) {
-	is, err := r.classifyTool(ctx, d.Connection, r.mcpServer, d.MCP.Tool, true)
+	is, err := r.classifyTool(ctx, d.Connection, r.mcpManifest, r.mcpTool, true)
 	if err != nil {
 		return d, err
 	}
@@ -401,20 +427,20 @@ func mcpPreview(d core.Descriptor, args, def json.RawMessage) string {
 	return b.String()
 }
 
-// currentTool lists the connection's tools (a call of its own, logged as one) and returns tool as the server lists
+// currentTool lists the tools of srv (a call of its own, logged as one) and returns the one at address as the server lists
 // it now. The listing serves the call, which has passed its own scope check: it needs no scope of its own (an agent
 // with ops:write alone can call a tool it may not list).
-func (r *run) currentTool(ctx context.Context, conn core.ConnectionRef, tool string) (MCPTool, error) {
-	list, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, true)
+func (r *run) currentTool(ctx context.Context, conn core.ConnectionRef, srv *manifest.MCP, address string) (MCPTool, error) {
+	list, _, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, srv.ID, true)
 	if err != nil {
 		return MCPTool{}, err
 	}
 	for _, t := range list.Tools {
-		if t.Name == tool {
+		if t.Name == address {
 			return t, nil
 		}
 	}
-	return MCPTool{}, kelso.New(problem.NotFound, "the server lists no tool "+tool)
+	return MCPTool{}, kelso.New(problem.NotFound, "the server lists no tool "+address)
 }
 
 // approvedMCP prepares an approved tool call's run: the connection must still be visible, the call must classify
@@ -434,8 +460,12 @@ func (r *run) approvedMCP(ctx context.Context, cl core.Claimed) (core.RunRequest
 	if err := json.Unmarshal(cl.Input, &in); err != nil {
 		return core.RunRequest{}, kelso.New(problem.InvalidInput, "input")
 	}
+	srv, tool, err := serverOf(m, in.Tool)
+	if err != nil {
+		return core.RunRequest{}, err
+	}
 	held, _ := manifest.ParseToolHash(cl.Descriptor.MCP.DefinitionHash)
-	if _, err := r.describeMCP(ctx, conn, m, in.Tool, in.Arguments, held); err != nil {
+	if _, err := r.describeMCP(ctx, conn, m, srv, tool, in.Arguments, held); err != nil {
 		return core.RunRequest{}, err
 	}
 	if !sameClass(*r.desc.Op, *cl.Descriptor.Op) {
@@ -455,40 +485,83 @@ func (r *run) approvedMCP(ctx context.Context, cl core.Claimed) (core.RunRequest
 		Input: cl.Input, DH: r.dh, Approval: r.approval, MCP: r.mcp}, nil
 }
 
-// ListMCPTools lists a connection's vendor tools: one read of the server's tool definitions under its own call,
-// decided and logged as one. Each definition is screened like a tool's answer (a description is text the server
+// ListMCPTools lists a connection's vendor tools: for each server one read of its tool definitions under its own call,
+// decided and logged as one. A server that can't be listed is named with its error and doesn't hide the others; if none
+// can, the first one's error is the answer. Each definition is screened like a tool's answer (a description is text the server
 // wrote: injection in it is marked, filtered content removed); its hash, pin state and class are kelso's.
 func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
-	return p.listTools(ctx, req, false)
+	list, more, err := p.listTools(ctx, req, firstServer, false)
+	if err != nil && len(more) == 0 {
+		return MCPToolList{}, err
+	}
+	lists, errs := make([]MCPToolList, len(more)), make([]error, len(more))
+	var wg sync.WaitGroup
+	for i, s := range more {
+		wg.Go(func() { lists[i], _, errs[i] = p.listTools(ctx, req, s.ID, false) })
+	}
+	wg.Wait()
+	first, ok := err, err == nil
+	for i, l := range lists {
+		if errs[i] != nil {
+			l.Servers = []MCPServer{{ID: more[i].ID, URL: more[i].URL, Error: string(kelso.CodeOf(errs[i]))}}
+		}
+		ok = ok || errs[i] == nil
+		list.Servers = append(list.Servers, l.Servers...)
+		list.Tools = append(list.Tools, l.Tools...)
+		list.Connection = cmp.Or(list.Connection, l.Connection)
+	}
+	if !ok {
+		return MCPToolList{}, first
+	}
+	return list, nil
 }
+
+// firstServer asks listTools for the connector's first server; no server has it for an id.
+const firstServer = "/"
 
 // listTools is ListMCPTools; forCall marks the listing a tool call makes for itself (currentTool), which the call's
 // own scope check covers.
-func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, forCall bool) (MCPToolList, error) {
+//
+// It lists one server. With firstServer it returns the others too, so that their lists can be asked for next, and the
+// first server's error in its list.
+func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool) (MCPToolList, []manifest.MCP, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, forCall: forCall}
 	ctx = core.WithCall(ctx, r.call)
-	return r.listMCP(ctx, req)
+	return r.listMCP(ctx, req, server)
 }
 
-func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
+func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (MCPToolList, []manifest.MCP, error) {
 	p := r.p
 	r.enter(StepAuthenticate)
 	if r.pr.ID == "" || r.pr.Workspace == "" {
-		return MCPToolList{}, r.refuse(ctx, kelso.New(problem.Unauthenticated, ""))
+		return MCPToolList{}, nil, r.refuse(ctx, kelso.New(problem.Unauthenticated, ""))
 	}
 	r.desc.Tier = core.TierMCP
 	if !r.forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
 		!r.pr.HasScope(core.ScopeAdminPersonalConnections) {
-		return MCPToolList{}, r.refuse(ctx, core.MissingScope(r.pr, core.ScopeOpsRead))
+		return MCPToolList{}, nil, r.refuse(ctx, core.MissingScope(r.pr, core.ScopeOpsRead))
 	}
 	r.enter(StepResolve)
 	conn, m, err := r.mcpConnection(ctx, req.Connection)
 	if err != nil {
-		return MCPToolList{}, r.refuse(ctx, err)
+		return MCPToolList{}, nil, r.refuse(ctx, err)
+	}
+	srv, more := &m.MCP[0], []manifest.MCP(m.MCP[1:])
+	if server != firstServer {
+		var ok bool
+		if srv, ok = m.MCPServer(server); !ok {
+			return MCPToolList{}, nil, r.refuse(ctx, kelso.New(problem.NotFound, "the connector has no such MCP server"))
+		}
+		more = nil
+	}
+	listed := MCPServer{ID: srv.ID, URL: srv.URL}
+	fail := func(err error) (MCPToolList, []manifest.MCP, error) {
+		listed.Error = string(kelso.CodeOf(err))
+		return MCPToolList{Servers: []MCPServer{listed}}, more, err
 	}
 	r.enter(StepDescribe)
-	if _, err := r.describeMCP(ctx, conn, m, manifest.ToolsList, json.RawMessage(`{}`), nil); err != nil {
-		return MCPToolList{}, r.refuse(ctx, err)
+	if _, err := r.describeMCP(ctx, conn, m, srv, manifest.ToolsList, json.RawMessage(`{}`), nil); err != nil {
+		return fail(r.refuse(ctx, err))
 	}
 	// A listing is a known read of the server's definitions, whatever the pins say.
 	op := core.OpRef{ID: mcpListOp, Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{},
@@ -496,26 +569,26 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 	r.desc.Op = &op
 	r.desc.MCP.Class = manifest.KindRead
 	r.def.Op.Kind, r.def.Op.Risk, r.def.Op.Effects = op.Kind, op.Risk, op.Effects
-	r.summary = SafeSummary("MCP tools/list")
+	r.summary = SafeSummary("MCP " + manifest.ToolAddress(srv.ID, manifest.ToolsList))
 	r.mcp.TDH = make([]byte, 32)
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{})
 	r.decided = true
 	if r.decision.Outcome != core.OutcomeAllow {
 		// A listing is never held: reads of this connection must be allowed to see its tools.
-		return MCPToolList{}, r.refuse(ctx, core.Denial(r.decision))
+		return fail(r.refuse(ctx, core.Denial(r.decision)))
 	}
 	var pins map[string][]byte
 	var anyDefinition bool
 	if p.cfg.Pins != nil {
 		if pins, anyDefinition, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn, false); err != nil && kelso.CodeOf(err) != problem.NotFound {
-			return MCPToolList{}, r.refuse(ctx, err)
+			return fail(r.refuse(ctx, err))
 		}
 	}
 	var owner []manifest.Pattern
 	if p.cfg.Patterns != nil {
 		if owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, conn, false); err != nil && kelso.CodeOf(err) != problem.NotFound {
-			return MCPToolList{}, r.refuse(ctx, err)
+			return fail(r.refuse(ctx, err))
 		}
 	}
 	var tools []MCPTool
@@ -538,6 +611,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 			if err != nil {
 				continue
 			}
+			name = manifest.ToolAddress(srv.ID, name)
 			t := MCPTool{Name: name, DefinitionHash: manifest.ToolHashString(h), Pin: PinUnpinned}
 			cls := m.ClassifyTool(name, owner)
 			t.Class = MCPToolClass{Kind: cls.Kind, Risk: mcpOpRef(cls).Risk, Effects: append([]string{}, cls.Effects...), By: cls.By}
@@ -569,18 +643,18 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 		if tools == nil {
 			tools = []MCPTool{}
 		}
-		return json.Marshal(MCPToolList{Connection: string(conn.ID), Server: m.MCP.URL, Tools: tools})
+		return json.Marshal(MCPToolList{Connection: string(conn.ID), Servers: []MCPServer{listed}, Tools: tools})
 	}
 	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
 		Input: r.input, DH: r.dh, MCP: r.mcp})
 	if err != nil {
-		return MCPToolList{}, err
+		return fail(err)
 	}
 	var list MCPToolList
 	if err := json.Unmarshal(resp.Output, &list); err != nil {
-		return MCPToolList{}, kelso.New(problem.Internal, "tool list")
+		return fail(kelso.New(problem.Internal, "tool list"))
 	}
-	return list, nil
+	return list, more, nil
 }
 
 // mcpFields are a tool call's audit fields: the class, the tool, its definition hash and the arguments hash, never

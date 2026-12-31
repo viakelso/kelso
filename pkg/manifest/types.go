@@ -44,8 +44,8 @@ type Manifest struct {
 	Classify *Classify `json:"classify,omitempty"`
 	Patterns []Pattern `json:"patterns,omitempty"`
 	GraphQL  *GraphQL  `json:"graphql,omitempty"`
-	// MCP is the vendor's remote MCP server (tier 2r; mcp.go).
-	MCP        *MCP                 `json:"mcp,omitempty"`
+	// MCP are the vendor's remote MCP servers (tier 2r; mcp.go).
+	MCP        MCPServers           `json:"mcp,omitempty"`
 	Webhooks   *Webhooks            `json:"webhooks,omitempty"`
 	Streams    []Stream             `json:"streams,omitempty"`
 	RateGroups map[string]RateGroup `json:"rate_groups,omitempty"`

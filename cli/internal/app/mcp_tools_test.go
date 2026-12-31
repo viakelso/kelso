@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func mcpToolsFixture(h *harness) {
 	unknown := gen.MCPTool{Name: "rotate_deploy_keys", DefinitionHash: hash("c"), Pin: gen.MCPToolPinUnpinned,
 		Definition: map[string]any{"name": "rotate_deploy_keys", "annotations": map[string]any{"readOnlyHint": true}}}
 	unknown.Class.Kind, unknown.Class.By, unknown.Class.Risk, unknown.Class.Effects = gen.MCPToolClassKindWrite, gen.Default, 2, []string{}
-	h.g.MCPToolLists = map[string]gen.MCPToolList{conID: {Connection: conID, Server: "https://api.githubcopilot.com/mcp/",
+	h.g.MCPToolLists = map[string]gen.MCPToolList{conID: {Connection: conID, Servers: []gen.MCPServerListed{{Url: "https://api.githubcopilot.com/mcp/"}},
 		Tools: []gen.MCPTool{read, changed, unknown}}}
 }
 
@@ -41,6 +42,16 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 		!strings.Contains(r.out, "read (github.mcp.read)") || !strings.Contains(r.out, "readOnly") {
 		t.Fatalf("tools: %d %s %s", r.code, r.out, r.err)
 	}
+
+	// A server that didn't answer is named, so that nobody takes the list for whole.
+	l := h.g.MCPToolLists[conID]
+	id, down := "files", "transient"
+	h.g.MCPToolLists[conID] = gen.MCPToolList{Connection: l.Connection, Tools: l.Tools,
+		Servers: append(slices.Clone(l.Servers), gen.MCPServerListed{Id: &id, Url: "https://files.example.com/mcp", Error: &down})}
+	if r = h.run("mcp", "tools", "github", "--plain"); r.code != 0 || !strings.Contains(r.err, "files") || !strings.Contains(r.err, "missing: transient") {
+		t.Fatalf("tools with a server down: %d %s %s", r.code, r.out, r.err)
+	}
+	h.g.MCPToolLists[conID] = l
 
 	r = h.run("mcp", "pin", "github", "--changed")
 	if r.code != 0 || len(h.g.StepUpRequests) != 1 {

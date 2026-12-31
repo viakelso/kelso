@@ -446,6 +446,7 @@ type RawRequest struct {
 // MCPCall is one call on a vendor's remote MCP server (tier 2r; 31 Custom MCP servers), exactly as it goes to the
 // broker: tool manifest.ToolsList lists the tools.
 type MCPCall struct {
+	Server    string // manifest.MCPServerName
 	Tool      string
 	Arguments json.RawMessage // a JSON object
 	TDH       []byte          // the pinned definition hash; 32 zero bytes for an unpinned tool and a listing

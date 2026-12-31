@@ -26,8 +26,48 @@ import (
 // reviewed, and the broker refuses the call when the tool the server lists now hashes otherwise, so an approved
 // class always describes the tool that runs.
 
-// MCP is a connector's remote MCP server.
+// MCPServers are a connector's remote MCP servers. A manifest writes one server as an object, several as a list.
+type MCPServers []MCP
+
+// UnmarshalJSON accepts one server or a list of them.
+func (s *MCPServers) UnmarshalJSON(b []byte) error {
+	dec := func(v any) error {
+		d := json.NewDecoder(bytes.NewReader(b))
+		d.DisallowUnknownFields()
+		return d.Decode(v)
+	}
+	if t := bytes.TrimSpace(b); len(t) > 0 && t[0] == '[' {
+		var many []MCP
+		if err := dec(&many); err != nil {
+			return err
+		}
+		*s = many
+		return nil
+	}
+	var one *MCP
+	if err := dec(&one); err != nil {
+		return err
+	}
+	*s = nil
+	if one != nil {
+		*s = MCPServers{*one}
+	}
+	return nil
+}
+
+// MarshalJSON writes one server as an object.
+func (s MCPServers) MarshalJSON() ([]byte, error) {
+	if len(s) == 1 {
+		return json.Marshal(s[0])
+	}
+	return json.Marshal([]MCP(s))
+}
+
+// MCP is one remote MCP server of a connector.
 type MCP struct {
+	// ID is the server's short name, needed as soon as the connector has a second one. The tools of a server with an ID
+	// are written "<id>/<tool>" everywhere outside the server (ToolAddress); those of one without are written plainly.
+	ID string `json:"id,omitempty"`
 	// URL is the server's Streamable HTTP endpoint: an absolute https URL inside the fence of Slot.
 	URL string `json:"url"`
 	// Slot is the credential slot the server takes ("default" when empty): the connection's own sign-in when the
@@ -62,20 +102,75 @@ type MCP struct {
 	Scopes []string `json:"scopes,omitempty"`
 	// Actor "person" says every tool call on the server speaks as a person, whatever the connection's own account
 	// is (Slack's server takes user tokens only): "Send as you" applies to its outward tools. Empty: calls speak as
-	// the connection's account.
+	// the connection's account. The servers of a connector agree on it: the connection is chosen before the tool is known.
 	Actor string `json:"actor,omitempty"`
 }
 
 // MCPClientApp is MCP.Client for a sign-in with the connection's app client.
 const MCPClientApp = "app"
 
-// MCPAsPerson reports whether tool calls on the manifest's MCP server speak as a person (MCP.Actor).
-func (m *Manifest) MCPAsPerson() bool { return m.MCP != nil && m.MCP.Actor == ActorPerson }
+// MCPAsPerson reports whether tool calls on the manifest's MCP servers speak as a person (MCP.Actor).
+func (m *Manifest) MCPAsPerson() bool {
+	return slices.ContainsFunc(m.MCP, func(s MCP) bool { return s.Actor == ActorPerson })
+}
+
+// ToolAddress is how kelso writes a tool of server id: in pins, patterns and calls. A tool
+// name can't hold "/", so tools of the same name on two servers never share an address.
+func ToolAddress(id, tool string) string {
+	if id == "" {
+		return tool
+	}
+	return id + "/" + tool
+}
+
+// SplitTool splits a tool's address (or a glob for one) into the server's id, "" without one, and the tool's name.
+func SplitTool(address string) (id, tool string) {
+	if id, tool, ok := strings.Cut(address, "/"); ok {
+		return id, tool
+	}
+	return "", address
+}
+
+// ValidToolAddress reports whether s may be the address of a tool.
+func ValidToolAddress(s string) bool {
+	id, tool := SplitTool(s)
+	return ValidToolName(tool) && (id == "" && !strings.HasPrefix(s, "/") || mcpServerID(id))
+}
+
+// mcpServerID reports whether s may be a server's id. "tools" is taken: "tools/list" is the listing (ToolsList).
+func mcpServerID(s string) bool { return surfaceIDRE.MatchString(s) && s != "tools" }
+
+// MCPServer returns the server with id ("" for the one without).
+func (m *Manifest) MCPServer(id string) (*MCP, bool) {
+	i := slices.IndexFunc(m.MCP, func(s MCP) bool { return s.ID == id })
+	if i < 0 {
+		return nil, false
+	}
+	return &m.MCP[i], true
+}
+
+// MCPServerName is how grants, approvals and the log name server s: the connector, followed by the server's id if it has one.
+func (m *Manifest) MCPServerName(s *MCP) string {
+	if s.ID == "" {
+		return m.ID
+	}
+	return m.ID + "/" + s.ID
+}
+
+// MCPServerNamed returns the server that MCPServerName calls name.
+func (m *Manifest) MCPServerNamed(name string) (*MCP, bool) {
+	i := slices.IndexFunc(m.MCP, func(s MCP) bool { return m.MCPServerName(&s) == name })
+	if i < 0 {
+		return nil, false
+	}
+	return &m.MCP[i], true
+}
 
 // MCPAccountOrg is MCP.Account for a credential that acts as the organisation.
 const MCPAccountOrg = "org"
 
-// MCPMatch matches tool calls by tool name: one of Tools (NameGlobMatch, "*" any run of characters).
+// MCPMatch matches tool calls by the tool's address: one of Tools (NameGlobMatch, "*" any run of characters of the tool's
+// name; the server's id is written out).
 type MCPMatch struct {
 	Tools []string `json:"tool" yaml:"tool"`
 }
@@ -102,33 +197,31 @@ func MCPAnswerEncoded() []EncodedField {
 // refuses "/"), and a grant's mcp action needs a tool.
 const ToolsList = "tools/list"
 
-// MCPSlot returns the slot the manifest's MCP server takes, or "" when there is none.
-func (m *Manifest) MCPSlot() string {
-	if m.MCP == nil {
-		return ""
-	}
-	if m.MCP.Slot == "" {
+// CredentialSlot returns the slot the server takes.
+func (s *MCP) CredentialSlot() string {
+	if s.Slot == "" {
 		return brokerlocal.SlotDefault
 	}
-	return m.MCP.Slot
+	return s.Slot
+}
+
+// Accepts reports whether the server takes a credential of auth variant id.
+func (s *MCP) Accepts(variant string) bool {
+	return len(s.Variants) == 0 || slices.Contains(s.Variants, variant)
 }
 
 // MCPSignIn is the name of the slot a sign-in to an MCP server on the default slot fills, when the manifest's
 // fence gives the server that slot.
 const MCPSignIn = "mcp"
 
-// MCPSignInSlot returns the slot a sign-in to the manifest's MCP server fills, separate from the connection's own
-// credential: the server's own slot (mcp.slot), or, for a server on the default slot, MCPSignIn when the fence
-// has it (the slot then holds the server's endpoint and its sign-in's token and registration endpoints). "" when
-// the server has none. A credential in that slot is the MCP server's only: it is never the service API's, so no
-// identity probe runs with it (PinChecked).
-func (m *Manifest) MCPSignInSlot() string {
-	s := m.MCPSlot()
-	switch {
-	case s == "":
-		return ""
-	case s != brokerlocal.SlotDefault:
-		return s
+// SignInSlot returns the slot a sign-in to server s fills, separate from the connection's own credential: the
+// server's own slot (mcp.slot), or, for a server on the default slot, MCPSignIn when the fence has it (the slot then
+// holds the server's endpoint and its sign-in's token and registration endpoints). "" when the server has none. A
+// credential in that slot is the MCP server's only: it is never the service API's, so no identity probe runs with it
+// (PinChecked).
+func (m *Manifest) SignInSlot(s *MCP) string {
+	if slot := s.CredentialSlot(); slot != brokerlocal.SlotDefault {
+		return slot
 	}
 	if _, ok := m.Fence[MCPSignIn]; ok {
 		return MCPSignIn
@@ -136,20 +229,38 @@ func (m *Manifest) MCPSignInSlot() string {
 	return ""
 }
 
-// MCPAccepts reports whether the MCP server takes a credential of auth variant id.
-func (m *Manifest) MCPAccepts(variant string) bool {
-	return m.MCP != nil && (len(m.MCP.Variants) == 0 || slices.Contains(m.MCP.Variants, variant))
+// MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows one.
+func (m *Manifest) MCPSignInServer() *MCP {
+	for i := range m.MCP {
+		if m.SignInSlot(&m.MCP[i]) != "" {
+			return &m.MCP[i]
+		}
+	}
+	return nil
 }
 
-// MatchTool reports whether the pattern matches a call of tool.
-func (p Pattern) MatchTool(tool string) bool {
+// MCPSignInSlot returns the slot that the sign-in of MCPSignInServer fills, "" without one.
+func (m *Manifest) MCPSignInSlot() string {
+	if s := m.MCPSignInServer(); s != nil {
+		return m.SignInSlot(s)
+	}
+	return ""
+}
+
+// MatchTool reports whether the pattern matches a call of the tool at address. The server has to be the same: "*" stands
+// for tools of the server the glob names, so a pattern never describes a tool of another server.
+func (p Pattern) MatchTool(address string) bool {
 	if p.Match.MCP == nil {
 		return false
 	}
-	return slices.ContainsFunc(p.Match.MCP.Tools, func(g string) bool { return NameGlobMatch(g, tool) })
+	server, tool := SplitTool(address)
+	return slices.ContainsFunc(p.Match.MCP.Tools, func(g string) bool {
+		s, name := SplitTool(g)
+		return s == server && NameGlobMatch(name, tool)
+	})
 }
 
-// ClassifyTool classifies a call of tool on the manifest's MCP server: the first of the manifest's patterns, then
+// ClassifyTool classifies a call of the tool at an address: the first of the manifest's patterns, then
 // the owner's (owner: the service's patterns in the policy), else the protocol default, an unknown write. An owner's
 // read pattern is skipped: the broker doesn't know it and would refuse the read grant (31 The broker classifies too;
 // owner read classes come with API definitions at the broker).
@@ -279,11 +390,16 @@ func ValidToolName(s string) bool {
 	return true
 }
 
-// mcp lints the MCP server: an https URL inside the fence of its slot, known variants, a valid header, and
-// patterns that match tools only when there is a server.
+// ValidToolGlob reports whether g may be a glob for tool addresses: "*" only in the tool's name.
+func ValidToolGlob(g string) bool {
+	id, tool := SplitTool(g)
+	return !strings.Contains(id, "*") && ValidToolAddress(ToolAddress(id, strings.ReplaceAll(tool, "*", "x"))) && !strings.HasPrefix(g, "/")
+}
+
+// mcp lints the MCP servers, each alone (mcpServer) and together: ids that tell them apart, one sign-in and one actor.
 func (l *linter) mcp() {
-	s := l.m.MCP
-	if s == nil {
+	servers := l.m.MCP
+	if len(servers) == 0 {
 		for i, p := range l.m.Patterns {
 			if p.Match.MCP != nil {
 				l.add(fmt.Sprintf("patterns[%d].match.mcp", i), "pattern_match", "the connector has no MCP server")
@@ -291,83 +407,101 @@ func (l *linter) mcp() {
 		}
 		return
 	}
-	slot := l.m.MCPSlot()
-	if !validIdent(slot) || slot == brokerlocal.SlotApp {
-		l.add("mcp.slot", "mcp_slot", "a slot name other than app")
-	}
-	t, err := netguard.ParseURL(s.URL)
-	switch {
-	case err != nil || !strings.HasPrefix(s.URL, "https://"):
-		l.add("mcp.url", "mcp_url", "an absolute https URL")
-	default:
-		in := false
-		for _, tpl := range l.m.Fence[slot] {
-			e, err := fillTemplate(tpl, func(string) (string, error) { return "x", nil })
-			if err == nil && brokerlocal.EntryHolds(e, t) {
-				in = true
+	seen := map[string]bool{}
+	signIns := 0
+	for i := range servers {
+		s, at := &servers[i], "mcp"
+		if len(servers) > 1 {
+			at = fmt.Sprintf("mcp[%d]", i)
+		}
+		switch {
+		case s.ID == "" && len(servers) > 1:
+			l.add(at+".id", "mcp_id", "each of several servers has an id")
+		case s.ID != "" && !mcpServerID(s.ID):
+			l.add(at+".id", "mcp_id", "lower-case letters, digits and '_', starting with a letter, and not \"tools\"")
+		case seen[s.ID]:
+			l.add(at+".id", "mcp_id", "server %q appears twice", s.ID)
+		}
+		seen[s.ID] = true
+		if l.m.SignInSlot(s) != "" {
+			if signIns++; signIns > 1 {
+				l.add(at+".slot", "mcp_slot", "only one server of a connector can have a sign-in of its own")
 			}
 		}
-		if !in {
-			l.add("mcp.url", "mcp_url", "not inside the fence of slot %q", slot)
+		if s.Actor != servers[0].Actor {
+			l.add(at+".actor", "mcp_actor", "the same for every server of a connector")
+		}
+		l.mcpServer(at, s)
+	}
+}
+
+// mcpServer lints one server: an https URL inside the fence of its slot, known variants and a valid header.
+func (l *linter) mcpServer(at string, s *MCP) {
+	slot, own := s.CredentialSlot(), l.m.SignInSlot(s)
+	if !validIdent(slot) || slot == brokerlocal.SlotApp {
+		l.add(at+".slot", "mcp_slot", "a slot name other than app")
+	}
+	if !strings.HasPrefix(s.URL, "https://") {
+		l.add(at+".url", "mcp_url", "an absolute https URL")
+	} else if t, err := netguard.ParseURL(s.URL); err != nil {
+		l.add(at+".url", "mcp_url", "an absolute https URL")
+	} else {
+		if !l.inFence(slot, t) {
+			l.add(at+".url", "mcp_url", "not inside the fence of slot %q", slot)
+		}
+		if own != "" && own != slot && !l.inFence(own, t) {
+			l.add(at+".url", "mcp_url", "not inside the fence of slot %q, the server's sign-in", own)
 		}
 	}
 	for i, v := range s.Variants {
 		if !slices.ContainsFunc(l.m.Auth.Variants, func(a AuthVariant) bool { return a.ID == v }) {
-			l.add(fmt.Sprintf("mcp.variants[%d]", i), "mcp_variant", "%q is not an auth variant", v)
+			l.add(fmt.Sprintf("%s.variants[%d]", at, i), "mcp_variant", "%q is not an auth variant", v)
 		}
 	}
 	if s.Header != nil {
-		l.header("mcp.header", s.Header)
+		l.header(at+".header", s.Header)
 	}
 	if s.Account != "" && s.Account != MCPAccountOrg {
-		l.add("mcp.account", "mcp_account", "empty or org")
+		l.add(at+".account", "mcp_account", "empty or org")
 	}
-	if s.Account == MCPAccountOrg && l.m.MCPSignInSlot() == "" {
-		l.add("mcp.account", "mcp_account", "the default slot's credential is the account's own")
+	if s.Account == MCPAccountOrg && own == "" {
+		l.add(at+".account", "mcp_account", "the default slot's credential is the account's own")
 	}
-	l.mcpSignIn()
-	if own := l.m.MCPSignInSlot(); own != "" && own != slot {
-		// The sign-in slot of a server on the default slot: the server's endpoint is inside its fence too.
-		in := false
-		if t, err := netguard.ParseURL(s.URL); err == nil {
-			for _, tpl := range l.m.Fence[own] {
-				e, err := fillTemplate(tpl, func(string) (string, error) { return "x", nil })
-				if err == nil && brokerlocal.EntryHolds(e, t) {
-					in = true
-				}
-			}
-		}
-		if !in {
-			l.add("mcp.url", "mcp_url", "not inside the fence of slot %q, the server's sign-in", own)
-		}
-	}
+	l.mcpSignIn(at, s, own)
+}
+
+// inFence reports whether t lies inside the fence of slot, with any value for the connection's config.
+func (l *linter) inFence(slot string, t netguard.Target) bool {
+	return slices.ContainsFunc(l.m.Fence[slot], func(tpl string) bool {
+		e, err := fillTemplate(tpl, func(string) (string, error) { return "x", nil })
+		return err == nil && brokerlocal.EntryHolds(e, t)
+	})
 }
 
 // mcpSignIn lints what the server's sign-in takes: the app client (which needs a sign-in slot and an OAuth variant,
 // whose client the app slot holds), its default scopes (plain scope tokens, each once, with a sign-in slot) and the
 // actor (person, or empty).
-func (l *linter) mcpSignIn() {
-	s, own := l.m.MCP, l.m.MCPSignInSlot()
+func (l *linter) mcpSignIn(at string, s *MCP, own string) {
 	switch {
 	case s.Client != "" && s.Client != MCPClientApp:
-		l.add("mcp.client", "mcp_client", "empty or %s", MCPClientApp)
+		l.add(at+".client", "mcp_client", "empty or %s", MCPClientApp)
 	case s.Client != "" && own == "":
-		l.add("mcp.client", "mcp_client", "the server has no sign-in slot")
+		l.add(at+".client", "mcp_client", "the server has no sign-in slot")
 	case s.Client != "" && !slices.ContainsFunc(l.m.Auth.Variants, func(a AuthVariant) bool { return a.OAuth != nil }):
-		l.add("mcp.client", "mcp_client", "the app client belongs to an OAuth variant, and the connector has none")
+		l.add(at+".client", "mcp_client", "the app client belongs to an OAuth variant, and the connector has none")
 	}
 	if len(s.Scopes) > 0 && own == "" {
-		l.add("mcp.scopes", "mcp_scopes", "the server has no sign-in slot")
+		l.add(at+".scopes", "mcp_scopes", "the server has no sign-in slot")
 	}
 	seen := map[string]bool{}
 	for i, sc := range s.Scopes {
 		if !scopeToken(sc) || seen[sc] {
-			l.add(fmt.Sprintf("mcp.scopes[%d]", i), "mcp_scopes", "one scope token, once")
+			l.add(fmt.Sprintf("%s.scopes[%d]", at, i), "mcp_scopes", "one scope token, once")
 		}
 		seen[sc] = true
 	}
 	if s.Actor != "" && s.Actor != ActorPerson {
-		l.add("mcp.actor", "mcp_actor", "empty or %s", ActorPerson)
+		l.add(at+".actor", "mcp_actor", "empty or %s", ActorPerson)
 	}
 	if len(s.Identity) > 0 {
 		ok := own != "" && s.Account != MCPAccountOrg && l.m.Account != nil && len(s.Identity) == len(l.m.Account.ID)
@@ -375,7 +509,7 @@ func (l *linter) mcpSignIn() {
 			ok = ok && validPointer(p)
 		}
 		if !ok {
-			l.add("mcp.identity", "mcp_identity",
+			l.add(at+".identity", "mcp_identity",
 				"JSON pointers into the sign-in's token answer, one per account.id pointer, on a sign-in slot whose account is the connection's")
 		}
 	}
@@ -398,15 +532,21 @@ func scopeToken(s string) bool {
 // checkMCPMatch reports what is wrong with a pattern's MCP match.
 func checkMCPMatch(m *Manifest, mm *MCPMatch) []string {
 	var out []string
-	if m.MCP == nil {
+	if len(m.MCP) == 0 {
 		out = append(out, "match.mcp: the connector has no MCP server")
 	}
 	if len(mm.Tools) == 0 {
 		out = append(out, "match.mcp.tool: name at least one tool")
 	}
 	for _, g := range mm.Tools {
-		if !ValidToolName(strings.ReplaceAll(g, "*", "x")) {
+		if !ValidToolGlob(g) {
 			out = append(out, fmt.Sprintf("match.mcp.tool: %q is not a tool name glob", g))
+			continue
+		}
+		if id, _ := SplitTool(g); len(m.MCP) > 0 {
+			if _, ok := m.MCPServer(id); !ok {
+				out = append(out, fmt.Sprintf("match.mcp.tool: %q names no server of the connector", g))
+			}
 		}
 	}
 	return out

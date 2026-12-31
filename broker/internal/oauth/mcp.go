@@ -127,7 +127,11 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 		return Begun{}, err
 	}
 	defer room.release()
-	appClient, appID := mf.Manifest.MCP.Client == manifest.MCPClientApp, ""
+	srv := mf.Manifest.MCPSignInServer()
+	if srv == nil {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "slot")
+	}
+	appClient, appID := srv.Client == manifest.MCPClientApp, ""
 	if appClient {
 		var ok bool
 		if appID, ok, err = m.appClientID(rec); err != nil {
@@ -136,12 +140,12 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 			return Begun{}, refusal(grant.RefusalChangeRequired, "the MCP server's sign-in uses the connection's OAuth app, and the app slot holds none")
 		}
 	}
-	d, err := m.discover(ctx, rec, slot, mf.Manifest.MCP.URL, appClient)
+	d, err := m.discover(ctx, rec, slot, srv.URL, appClient)
 	if err != nil {
 		return Begun{}, err
 	}
 	if len(scopes) == 0 {
-		scopes = slices.Clone(mf.Manifest.MCP.Scopes)
+		scopes = slices.Clone(srv.Scopes)
 	}
 	if len(scopes) > 64 {
 		return Begun{}, refusal(grant.RefusalRequestMismatch, "too many scopes")
@@ -215,7 +219,7 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection changed since the sign-in began: start again")
 	}
 	var who identity
-	if s := mf.Manifest.MCP; s != nil && len(s.Identity) > 0 && ownMCPSlot(mf.Manifest, p.slot) {
+	if s := mf.Manifest.MCPSignInServer(); s != nil && len(s.Identity) > 0 && ownMCPSlot(mf.Manifest, p.slot) {
 		who = identity{pointers: s.Identity, lower: mf.Manifest.Account != nil && mf.Manifest.Account.Lower}
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect},

@@ -142,7 +142,7 @@ func checkPatterns(path string, ps []Pattern) error {
 				return perr(pp+".match.mcp.tool", "name at least one tool")
 			}
 			for _, g := range t.Tools {
-				if !manifest.ValidToolName(strings.ReplaceAll(g, "*", "x")) {
+				if !manifest.ValidToolGlob(g) {
 					return perr(pp+".match.mcp.tool", "%q is not a tool name glob", g)
 				}
 			}
@@ -183,7 +183,7 @@ func checkPins(path string, pins map[string]string) error {
 		return perr(path, "more than %d tools", maxPins)
 	}
 	for name, h := range pins {
-		if !manifest.ValidToolName(name) {
+		if !manifest.ValidToolAddress(name) {
 			return perr(path, "%q is not a tool name", name)
 		}
 		if _, ok := manifest.ParseToolHash(h); !ok {

@@ -7,7 +7,7 @@ import (
 
 func TestShownScopes(t *testing.T) {
 	m := Manifest{Auth: Auth{Variants: []AuthVariant{{Kind: AuthOAuth2, OAuth: &OAuth{Scopes: []string{"read,write", "repo"}}}}},
-		MCP: &MCP{Scopes: []string{"mcp:tools"}}, Ops: []Op{{Scopes: []string{"admin audit"}}},
+		MCP: MCPServers{{Scopes: []string{"mcp:tools"}}}, Ops: []Op{{Scopes: []string{"admin audit"}}},
 		Account: &Account{Alt: &AltProbe{WhenScopesLack: []string{"profile:read"}}}}
 	for name, tc := range map[string]struct{ in, want []string }{
 		"unknown stays unknown":  {nil, nil},

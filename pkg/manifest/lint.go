@@ -444,7 +444,7 @@ func (l *linter) stableID(a *Account) {
 	if a.ActsAs == "" {
 		l.add("account.acts_as", "account_stable_id", "say which id the service's answers use for the account")
 	}
-	if a.Alt != nil || l.m.MCP != nil && len(l.m.MCP.Identity) > 0 {
+	if a.Alt != nil || slices.ContainsFunc(l.m.MCP, func(s MCP) bool { return len(s.Identity) > 0 }) {
 		l.add("account.stable_id", "account_stable_id", "not together with account.alt or mcp.identity, which name the account by account.id")
 	}
 	for _, op := range l.m.Ops {

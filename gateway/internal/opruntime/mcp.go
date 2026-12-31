@@ -36,8 +36,9 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	if err != nil {
 		return core.RunResult{}, err
 	}
-	if m.MCP == nil {
-		return core.RunResult{}, kelso.New(problem.NotFound, "the connector has no MCP server")
+	srv, ok := m.MCPServerNamed(mc.Server)
+	if !ok {
+		return core.RunResult{}, kelso.New(problem.NotFound, "the connector has no such MCP server")
 	}
 	brk := call.Broker
 	if brk == "" {
@@ -65,15 +66,15 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	// The broker checks egress against the class kind and refuses a read grant for a tool its manifest classes
 	// as a write; an unknown tool is a write.
 	egress := d.Op.Kind
-	out, err := rc.sendMCP(&brokerv1.McpCall{Server: m.ID, Tool: mc.Tool, Arguments: mc.Arguments,
+	out, err := rc.sendMCP(&brokerv1.McpCall{Server: mc.Server, Tool: mc.Tool, Arguments: mc.Arguments,
 		ToolDefinitionHash: mc.TDH, Egress: egress}, mc.AH)
 	grants, receipts := rc.executions()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
 	rc.addOpenings(&res)
 	if err != nil {
-		slot := m.MCPSignInSlot() // the server's own sign-in, where it has one: what fills the empty slot
+		slot := m.SignInSlot(srv) // the server's own sign-in, where it has one: what fills the empty slot
 		if slot == "" {
-			slot = m.MCPSlot()
+			slot = srv.CredentialSlot()
 		}
 		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slot)
 	}

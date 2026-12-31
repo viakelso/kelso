@@ -367,7 +367,22 @@ declares a `mimeType`) are read as a raw response's binary body is: the files ru
 decodes to text; the rest is withheld under a `never_pass` lock, else passed and listed unscreened. A `data` value
 that can't be base64 at all is ordinary text, which the detectors read.
 
-**What the manifest says about a server (`mcp`).** `url` (inside the fence of its slot), `slot`, the auth `variants` it
+**Several servers.** A service can have one MCP server for each product, so `mcp` is one server or a list of them. Each of
+several has an `id`, a short name:
+
+- **A tool is written `<id>/<tool>`** (`mail/search`) wherever kelso names it: in the list, calls, pins and `match.mcp.tool` of
+  patterns. A tool name can't hold a `/`. The tools of a connector's only server have no such prefix if it has no `id`.
+- **Nothing carries over between servers.** A pin or a pattern is for the server it names, and `*` never stands for one:
+  otherwise the pattern for reads of one server would make a tool of another a read. Grants, approvals and the log name the
+  server `<connector>/<id>`; the broker finds the address and the credential's slot for it in its own manifest and refuses
+  a name that isn't there. Policy rules have `mcp.server` for that name and `mcp.tool` for the tool's own, so a
+  rule on the tool alone holds on every server.
+- **The list is one read for each server**, each decided and logged by itself. A server that can't be listed is named with
+  its error, and the others are shown. A call lists only its own tool's server.
+- **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
+  because the connection is chosen before the tool is known.
+
+**What the manifest says about a server (`mcp`).** `id`, `url` (inside the fence of its slot), `slot`, the auth `variants` it
 accepts, a `header` when the credential goes there in another form, and, for a server with a sign-in of its own:
 
 - `client`: by default the sign-in registers a client at the server's authorization server. `app` uses the client in the

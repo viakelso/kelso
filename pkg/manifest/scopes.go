@@ -128,7 +128,7 @@ func (m Manifest) KnowsScope(scope string) bool {
 				name = short
 			}
 		}
-		if m.MCP != nil && scopeSet(m.MCP.Scopes)[name] ||
+		if slices.ContainsFunc(m.MCP, func(s MCP) bool { return scopeSet(s.Scopes)[name] }) ||
 			m.Account != nil && m.Account.Alt != nil && slices.Contains(m.Account.Alt.WhenScopesLack, name) {
 			return true
 		}

@@ -1125,10 +1125,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
-         * @description Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-         *     remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-         *     settings and logged as a call (it is never held). Each definition is screened like any output: a
+         * List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
+         * @description Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+         *     remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+         *     permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+         *     with its error; the request fails only if none can. Each definition is screened like any output: a
          *     description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
          *     each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
          *     calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
@@ -1156,7 +1157,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+         * Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
          * @description Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
          *     an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
          *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
@@ -5597,7 +5598,7 @@ export interface components {
             content_type?: string;
         };
         MCPToolCall: {
-            /** @description The tool's name as the server lists it. */
+            /** @description The tool's name as listMCPTools gives it, after the server's id and a / if the server has one ("mail/search"). */
             tool: string;
             /** @description The tool's arguments; left out, {}. */
             arguments?: {
@@ -5606,11 +5607,18 @@ export interface components {
         };
         MCPToolList: {
             connection: string;
-            /** @description The MCP server's URL. */
-            server: string;
+            servers: components["schemas"]["MCPServerListed"][];
             tools: components["schemas"]["MCPTool"][];
         };
+        MCPServerListed: {
+            /** @description The server's short name */
+            id?: string;
+            url: string;
+            /** @description The problem code of a server that couldn't be listed; its tools are missing. */
+            error?: string;
+        };
         MCPTool: {
+            /** @description The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here. */
             name: string;
             /** @description The hash of the definition the server lists now (sha256:<hex>), as a pin is written. */
             definition_hash: string;
@@ -6011,7 +6019,7 @@ export interface components {
             tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's patterns (design 31 Ops, patterns, defaults), tried in order after the manifest's: a request one matches is an action with its class, reached by the categories and the per-action overrides. A read class is accepted only where the broker counts the request as a read too (GET and HEAD, GraphQL queries) until API definitions exist at the broker. Adding or changing one is a loosening. */
             patterns?: components["schemas"]["RequestPattern"][];
-            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
+            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name, as listMCPTools gives it, to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
             tools?: {
                 [key: string]: string;
             };
