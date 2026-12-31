@@ -926,6 +926,8 @@ type AuditEntry struct {
 	// Fields is the entry body in the shape of 12 Entry shape (chain, call, connection, op, summary, decision,
 	// approval, grant, broker, receipt, result, screening, …).
 	Fields map[string]any `json:"fields"`
+	// ID is the entry's id when the record of its call's start has promised one (callstart); "" gets a new one.
+	ID string `json:"-"`
 }
 
 // Checkpoint is a signed tree head.
@@ -1189,6 +1191,9 @@ type RunRequest struct {
 	// and both succeed.
 	Tentative func(fields json.RawMessage) error
 	Retract   func() error
+	// Started commits that the request under grant gid may run at broker brk (callstart), before each request of the
+	// run's own leaves. An error means that it must not leave. nil: nothing is recorded, as for a file fetched by its handle.
+	Started func(ctx context.Context, brk BrokerID, gid []byte) error
 }
 
 // RunResult is the projected output and what the audit entry needs.

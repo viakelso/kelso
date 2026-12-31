@@ -39,6 +39,7 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -186,6 +187,10 @@ type Config struct {
 	// Activity (optional) notes each call's outcome on its connection in the transaction of the call's audit entry,
 	// for the connection's health view; StoreActivity implements it. Nil records nothing.
 	Activity ActivityRecorder
+
+	// Starts records each call before its first request leaves, so that one whose gateway ends has its entry all the same.
+	// The gateway always sets it; nil records nothing.
+	Starts *callstart.Records
 }
 
 // Pipeline runs calls. It is safe for concurrent use.
@@ -218,6 +223,9 @@ type CallRequest struct {
 
 // Ending is something that ends together with a call: the approval it ran on, the Idempotency-Key it was sent with.
 type Ending struct {
+	// Key, when set, is linked to the call before its first request leaves, so that the recovery ends it with the call. If
+	// it isn't reserved any more, nothing leaves.
+	Key *callstart.Key
 	// In records that end in q, the transaction of the entry that says how the call ended, so that both are there or
 	// neither: a gateway that stops in between can't leave one without the other. It gets what the caller is told, may
 	// run again when the transaction does, and uses no connection but q.
@@ -274,17 +282,30 @@ type run struct {
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the
 	// caller's: a tool listing screens the definitions alone and adds kelso's hashes and pin states after (mcp.go).
 	shape, wrap func(json.RawMessage) (json.RawMessage, error)
-	renewal     *Renewal // a renewal the keeper runs (keep.go)
-	joint       *Ending  // what ends with the call (CallRequest.Ending, ExecuteApproved)
-	released    string   // the reason a renewal released its item (keep.go recordKeeps)
-	ending      bool     // renewal is ended instead of renewed (keep.go End)
+	renewal     *Renewal          // a renewal the keeper runs (keep.go)
+	joint       *Ending           // what ends with the call (CallRequest.Ending, ExecuteApproved)
+	released    string            // the reason a renewal released its item (keep.go recordKeeps)
+	ending      bool              // renewal is ended instead of renewed (keep.go End)
+	start       *callstart.Record // set once the call runs, if Config.Starts is
+	taken       bool              // another gateway took the call for lost and has recorded its end
 }
 
 // end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
-// err are what the caller is told. What ends with it comes first, so that an approval is locked before any row fn writes,
-// as everywhere else.
+// err are what the caller is told. The record of the call's start goes first: without it another gateway has ended the
+// call, and nothing is written (taken). What ends with the call comes next, so that an approval is locked before any row
+// fn writes, as everywhere else.
 func (r *run) end(ctx context.Context, resp CallResponse, err error, fn func(q *store.Queries) error) error {
 	return r.p.cfg.Tx(ctx, r.pr.Workspace, func(q *store.Queries) error {
+		r.taken = false
+		if r.start != nil {
+			own, err := r.start.EndIn(ctx, q)
+			if err != nil {
+				return err
+			}
+			if r.taken = !own; r.taken {
+				return nil
+			}
+		}
 		if r.joint != nil {
 			if err := r.joint.In(ctx, q, resp, err); err != nil {
 				return err
@@ -294,11 +315,53 @@ func (r *run) end(ctx context.Context, resp CallResponse, err error, fn func(q *
 	})
 }
 
-// ended tells what ends with the call that its end is recorded.
-func (r *run) ended() {
+// ended tells what ends with the call that its end is recorded. When another gateway recorded it, the caller is told what
+// that one wrote.
+func (r *run) ended() error {
+	if r.start != nil {
+		r.start.Ended()
+	}
+	if r.taken {
+		return &kelso.Error{Code: problem.UnknownOutcome, Call: string(r.call), Approval: string(r.approval), Sent: true,
+			Reached: kelso.ReachedUnknown, Detail: "the gateway lost its database for too long and the call was recorded as unknown; check at the service before trying again"}
+	}
 	if r.joint != nil {
 		r.joint.Done()
 	}
+	return nil
+}
+
+// left reports whether what ends with the call is not this run's to end: another gateway has ended the call, or its end
+// couldn't be recorded and the recovery will.
+func (r *run) left() bool { return r.taken || r.start != nil && r.start.Left() }
+
+// kept marks ctx for the entry of a call whose record keeps it from being lost.
+func (r *run) kept(ctx context.Context) context.Context {
+	if r.start != nil && r.start.Left() {
+		return audit.Kept(ctx)
+	}
+	return ctx
+}
+
+// Records tells whether calls are recorded before they leave (Config.Starts).
+func (p *Pipeline) Records() bool { return p.cfg.Starts != nil }
+
+// recordStart gives the run the record of its start, which done closes.
+func (r *run) recordStart(rr *core.RunRequest) (done func()) {
+	if r.p.cfg.Starts == nil {
+		return func() {}
+	}
+	c := callstart.Call{ID: r.call, Principal: r.pr, Connection: r.def.Connection, Approval: r.approval, Decision: r.decision}
+	c.Op, c.Tier = r.opTier()
+	if f := r.desc.File; f != nil {
+		c.Upload = f.Direction == core.FileUpload && f.Stage != nil
+	}
+	if r.joint != nil {
+		c.Key = r.joint.Key
+	}
+	r.start = r.p.cfg.Starts.Open(c)
+	rr.Started = r.start.Grant
+	return r.start.Close
 }
 
 func (r *run) enter(s Step) {
@@ -766,6 +829,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		rr.Tentative = func(fields json.RawMessage) error { return r.tentative(ctx, fields) }
 		rr.Retract = func() error { return r.retract(ctx) }
 	}
+	defer r.recordStart(&rr)()
 	res, err := p.cfg.Runtime.Run(ctx, rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
@@ -851,7 +915,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		return p.cfg.Audit.Append(ctx, q, entry)
 	}
 	resp := CallResponse{Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision, DH: r.dh}
-	err = audit.Ran(ctx, r.pr.Workspace, entry.Kind, func(ctx context.Context) error {
+	err = audit.Ran(r.kept(ctx), r.pr.Workspace, entry.Kind, func(ctx context.Context) error {
 		return r.end(ctx, resp, nil, func(q *store.Queries) error { return record(ctx, q) })
 	})
 	if err != nil {
@@ -860,7 +924,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		ke.Call, ke.Sent = string(r.call), true
 		return CallResponse{}, ke
 	}
-	r.ended()
+	if err := r.ended(); err != nil {
+		return CallResponse{}, err
+	}
 	r.enter(StepEmit)
 	r.emit(ctx, Event{Type: "call.completed"})
 	return resp, nil
@@ -884,9 +950,21 @@ func (r *run) emit(ctx context.Context, e Event) {
 	r.p.cfg.Emitter.Emit(ctx, e)
 }
 
+// opTier is how the call's entry names its op and tier. For a raw request and a vendor tool the op is what audit
+// reconciliation reads as the receipt's tier (pkg/tlog EntryOp).
+func (r *run) opTier() (op, tier string) {
+	switch {
+	case isRaw(r.desc.Tier):
+		return r.def.Op.ID, string(r.desc.Tier)
+	case r.desc.Tier == core.TierMCP:
+		return manifest.ToolOp, string(core.TierMCP)
+	}
+	return opName(r.def.Op), string(core.TierOp)
+}
+
 // entry builds the common part of an audit entry for this call (12 Entry shape).
 func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
-	f := map[string]any{"call": string(r.call), "chain": chainField(r.pr.Chain)}
+	f := map[string]any{"call": string(r.call), "chain": audit.ChainField(r.pr.Chain)}
 	if r.pr.Session != "" {
 		f["session"] = string(r.pr.Session)
 	}
@@ -896,8 +974,7 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector
-		f["tier"] = string(core.TierOp)
-		f["op"] = opName(r.def.Op)
+		f["op"], f["tier"] = r.opTier()
 		if isRaw(r.desc.Tier) {
 			r.rawFields(f)
 		}
@@ -938,7 +1015,11 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 			f["file"].(map[string]any)["files"] = files
 		}
 	}
-	return core.AuditEntry{Workspace: r.pr.Workspace, Kind: kind, Event: event, Time: r.p.cfg.Clock.Now(), Fields: f}
+	e := core.AuditEntry{Workspace: r.pr.Workspace, Kind: kind, Event: event, Time: r.p.cfg.Clock.Now(), Fields: f}
+	if r.start != nil {
+		e.ID = r.start.EntryID()
+	}
+	return e
 }
 
 func (r *run) addExecution(f map[string]any, res core.RunResult) {
@@ -976,20 +1057,6 @@ func (r *run) addExecution(f map[string]any, res core.RunResult) {
 	if len(rs) > 1 || len(rs) == 1 && f["receipt"] == nil {
 		f["receipts"] = rs
 	}
-}
-
-func chainField(c core.Chain) map[string]any {
-	idsOut := make([]string, len(c.IDs))
-	for i, id := range c.IDs {
-		idsOut[i] = string(id)
-	}
-	m := map[string]any{"root": string(c.Root()), "leaf": string(c.Leaf()), "ids": idsOut}
-	if len(idsOut) > 0 {
-		if h, err := grant.ChainHash(idsOut...); err == nil {
-			m["hash"] = hex.EncodeToString(h)
-		}
-	}
-	return m
 }
 
 func decisionField(d core.Decision) map[string]any {
@@ -1041,7 +1108,9 @@ func (r *run) refuse(ctx context.Context, err error) error {
 		}
 		return ke
 	}
-	r.ended()
+	if err := r.ended(); err != nil {
+		return err
+	}
 	return ke
 }
 
@@ -1151,7 +1220,7 @@ func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult
 	if kind == core.AuditRefusal {
 		record = audit.Refused // nothing was sent: it takes no turn from a call that ran
 	}
-	if lerr := record(ctx, r.pr.Workspace, e.Kind, func(ctx context.Context) error {
+	if lerr := record(r.kept(ctx), r.pr.Workspace, e.Kind, func(ctx context.Context) error {
 		return r.end(ctx, CallResponse{}, ke, func(q *store.Queries) error {
 			if err := r.dropGone(ctx, q, ke); err != nil { // keep.go: the item an unkeep op ends is gone
 				return err
@@ -1164,7 +1233,9 @@ func (r *run) logFailed(ctx context.Context, ke *kelso.Error, res core.RunResult
 		}
 		return ke
 	}
-	r.ended()
+	if err := r.ended(); err != nil {
+		return err
+	}
 	return ke
 }
 

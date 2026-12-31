@@ -154,7 +154,8 @@ func TestAuditWork(t *testing.T) {
 		}
 	}
 
-	calls := []string{`SELECT kelso_audit_work($1, now())`, `SELECT kelso_notify_work($1, now())`, `SELECT kelso_open_executions($1)`}
+	calls := []string{`SELECT kelso_audit_work($1, now())`, `SELECT kelso_notify_work($1, now())`, `SELECT kelso_open_executions($1)`,
+		`SELECT kelso_open_starts($1)`}
 	asked := []string{string(a.ID), string(b.ID)}
 	inTx := func(when string, do func(tx pgx.Tx)) {
 		t.Helper()
@@ -179,7 +180,7 @@ func TestAuditWork(t *testing.T) {
 	}
 	// Each fails once a workspace is set.
 	if _, err := db.Admin.Exec(ctx, `ALTER TABLE audit_entries RENAME TO gone; ALTER TABLE approvals RENAME TO gone_too;
-		ALTER TABLE notify_settings RENAME TO gone_as_well`); err != nil {
+		ALTER TABLE notify_settings RENAME TO gone_as_well; ALTER TABLE call_starts RENAME TO gone_too_far`); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range calls {

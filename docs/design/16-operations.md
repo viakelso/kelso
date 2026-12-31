@@ -104,6 +104,12 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   gateway refuses `disable`, `allow`, `prefer` (the driver's default), `require` and `verify-ca`, which let whoever is
   on the path read or change what it stores. A Unix socket and loopback need no TLS. `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true`
   turns the check off for a network nobody else can reach, as Compose's internal one.
+- **A lost machine must not hold rows for long.** If a gateway's machine loses power or its network in the middle of a
+  transaction, the database keeps the transaction and its row locks until it notices. The gateway asks for
+  `idle_in_transaction_session_timeout=60s` on its connections, which ends it after a minute; the same parameter in the
+  database URL overrides that. A connection without a transaction stays until TCP keepalive gives up, about two hours with
+  the usual system defaults, and takes one of `max_connections`. With the database on another machine, set on the server for
+  example `tcp_keepalives_idle = 60`, `tcp_keepalives_interval = 10` and `tcp_keepalives_count = 6`.
 - Later: one YAML file per binary under the same environment overrides, with secrets as references only
   (`file:`, `env:`, `keyring:`), and a check that validates the file and reports effective values with their
   sources.
@@ -567,17 +573,25 @@ of keys, the index of memberships, and the removal of whatever has ended.
   settled only as it was read: two gateways may tell its broker the same thing, which changes nothing the second time.
 - **When one of them ends,** the others find what it left. Each looks into all workspaces at once for audit entries
   without a number every 5 s, and every 15 s for notifications that are due (an approval nobody was told of, new
-  settings, a reminder) and for interrupted approvals. A lost notification is therefore sent within about 15 s, plus the
-  time notifications always wait for more requests. A search takes one step for each workspace; how long that is with very
-  many workspaces has not been measured. Other work it left is noticed through its audit entry, or waits for
-  its due time or the hourly round.
-- **An approval belongs to the gateway that executes it.** Each running process has a random id and a lease of 30 s in
-  `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an approval
-  renews the lease first and writes the id into the approval, but only if the lease still lives at that very moment. A
-  gateway without one executes nothing until it has one again, and the approval stays approved. An execution whose gateway holds no lease any more, or that names none (from a release
-  before this), becomes `unknown`: within about 45 s after a crash, and until then it shows as `executing`. If that
-  gateway was only cut off from the database, it can sign no further grant for the approval and its result is refused.
-  Stop every gateway of a release without leases before one with them starts, or its running executions are ended.
+  settings, a reminder) and for interrupted calls and approvals. A lost notification is therefore sent within about 15
+  s, plus the time notifications always wait for more requests. A search takes one step for each workspace; how long
+  that is with very many workspaces has not been measured. Other work it left is noticed through its audit entry, or
+  waits for its due time or the hourly round.
+- **A call and an approval belong to the gateway that runs them.** Each running process has a random id and a lease of
+  30 s in `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an
+  approval renews the lease first and writes the id into the approval, but only if the lease still lives at that very
+  moment. The [record of a call](12-audit-log.md#before-a-call) holds the same id and is written under the same condition.
+  A gateway without a lease therefore runs no call and executes no approval until it has one again; the approval stays
+  approved. What belongs to a gateway that holds no lease any more is ended: a recorded call gets its entry with outcome
+  `unknown`, together with its approval. An executing approval without such a record, or one that names no gateway (from a
+  release before this), becomes `unknown` by itself. That takes about 45 s after a crash; until then the approval shows
+  as `executing`. If that gateway was only cut off from the database, it can sign no further grant for the call and its
+  result is refused. Stop every gateway of a release without leases before one with them starts, or its running
+  executions are ended.
+- **One that can't be ended doesn't hold up the others.** Whatever another transaction holds is passed over until a later
+  round. Each has 5 s, a round spends about 20 s on calls, and the next one goes on where it ended.
+- **Without a database that can be written, no call with such a record reaches a service,** a read neither: for example
+  while its disk is full.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

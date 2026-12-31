@@ -213,7 +213,8 @@ ordinary widening admin changes while it is open.
    `v: 2`; receipts from brokers before R2 carry neither). `redacted_not_personal` is an entry it redacts for you
    on a connection you may read; check the connections in `withheld_receipts` yourself too. A result that stays
    `incomplete` across the gateway's checkpoints means the gateway is not logging what the broker does: treat that
-   as this compromise too.
+   as this compromise too. An upload in `files_unfinished` has an entry that doesn't describe its file: the gateway says
+   it stopped while the upload ran. Compare the entry's `started` with when it really stopped.
 3. Check the connections' service account ids and the broker-local change log (`kelso-broker state log`, or
    `--export` for a signed copy) for changes made during the incident. Review the broker receipts for writes that no
    human approved.

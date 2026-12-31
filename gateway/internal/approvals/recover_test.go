@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // approved is a held call that may run now.
@@ -75,6 +77,87 @@ func TestAnotherGatewayExecutes(t *testing.T) {
 		t.Fatalf("a late result made it %s", r.Status)
 	}
 	w.leftOver(second, 0)
+}
+
+// An execution whose call is recorded ends with the call's entry, so it isn't ended here without one.
+func TestRecoverLeavesRecordedCalls(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.approved("recorded")
+	if _, err := w.svc.Claim(w.ctx, w.wsp, id); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(fmt.Sprintf(`INSERT INTO call_starts (workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id,
+			approval_id, chain, op, tier, outcome, rules, grants, started_at)
+		SELECT workspace_id, 'aud_1', executor, 'call', 'call_1', 'con_1', 'github', 'brk_1', id, '{}', 'op', 'typed', 'ask', '{}', '{x}', now()
+		FROM approvals WHERE id = '%s'`, id))
+	w.leasesEnd()
+	second := w.service(approvals.Config{})
+	if n, err := second.Recover(w.ctx, w.wsp); err != nil || n != 0 || w.row(id).Status != string(core.ApprovalExecuting) {
+		t.Fatalf("ended %d (%v), it is %s", n, err, w.row(id).Status)
+	}
+	w.exec(`DELETE FROM call_starts`)
+	w.leftOver(second, 1)
+}
+
+// An approval that somebody holds in an open transaction is passed over, in every round, and one that can't end doesn't stop
+// the others either.
+func TestRecoverPassesAHeldApproval(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	order := []core.ApprovalID{w.approved("a"), w.approved("b"), w.approved("c")}
+	slices.Sort(order) // as Recover takes them
+	first, second := order[0], order[1]
+	for _, id := range order {
+		if _, err := w.svc.Claim(w.ctx, w.wsp, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.leasesEnd()
+	w.exec(`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''no''; END'`)
+	w.exec(fmt.Sprintf(`CREATE TRIGGER refuse BEFORE UPDATE ON approvals FOR EACH ROW WHEN (OLD.id = '%s') EXECUTE FUNCTION refuse()`, second))
+	other := w.service(approvals.Config{})
+	held, free, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			_, err := q.ApprovalGetForUpdate(w.ctx, string(w.wsp), string(first))
+			close(held)
+			<-free
+			return err
+		})
+	}()
+	<-held
+	for i, want := range []int{1, 0} {
+		if n, err := other.Recover(w.ctx, w.wsp); err == nil || n != want {
+			t.Errorf("round %d ended %d, want %d: %v", i, n, want, err)
+		}
+	}
+	close(free)
+	<-done
+	w.exec(`DROP TRIGGER refuse ON approvals`)
+	w.leftOver(other, 2)
+}
+
+// An approval whose end takes for ever keeps the next one waiting for some seconds, not for the whole round.
+func TestRecoverHasLimitedTimeForEach(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	order := []core.ApprovalID{w.approved("a"), w.approved("b")}
+	slices.Sort(order) // as Recover takes them
+	for _, id := range order {
+		if _, err := w.svc.Claim(w.ctx, w.wsp, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.leasesEnd()
+	w.exec(`CREATE FUNCTION stall() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(120); RETURN NEW; END'`)
+	w.exec(fmt.Sprintf(`CREATE TRIGGER stall BEFORE UPDATE ON approvals FOR EACH ROW WHEN (OLD.id = '%s') EXECUTE FUNCTION stall()`, order[0]))
+	ctx, cancel := context.WithTimeout(w.ctx, 25*time.Second)
+	defer cancel()
+	if n, err := w.service(approvals.Config{}).Recover(ctx, w.wsp); err == nil || n != 1 || w.row(order[1]).Status != string(core.ApprovalUnknown) {
+		t.Errorf("ended %d (%v), the second is %s", n, err, w.row(order[1]).Status)
+	}
 }
 
 // Executions of a release that wrote no owner are left over. They are found behind more than one page of live ones.

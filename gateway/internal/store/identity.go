@@ -82,6 +82,7 @@ func OpenIdentity(ctx context.Context, dsn, schema string, opts Options) (*Ident
 	if cfg.ConnConfig.ConnectTimeout <= 0 {
 		cfg.ConnConfig.ConnectTimeout = 10 * time.Second
 	}
+	boundIdle(cfg.ConnConfig.RuntimeParams)
 	switch {
 	case opts.SearchPath != "":
 		cfg.ConnConfig.RuntimeParams["search_path"] = opts.SearchPath

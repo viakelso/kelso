@@ -290,6 +290,16 @@ func (k *Keys) ReleaseIn(ctx context.Context, q *store.Queries, wsp core.Workspa
 	return nil
 }
 
+// FinishCallIn records the outcome of a call whose gateway is gone, on the key it ran for. A call without a key, or whose
+// key is finished or freed, has nothing to record.
+func (k *Keys) FinishCallIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, call core.CallID, o Outcome) error {
+	if _, err := q.IdempotencyFinishCall(ctx, store.IdempotencyFinishCallParams{ResponseStatus: int32(o.Status), //nolint:gosec // an HTTP status
+		CallID: string(call), Response: o.Meta, ExpiresAt: k.clock.Now().Add(k.retention), WorkspaceID: string(wsp)}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	return nil
+}
+
 // Sweep starts the retention of the workspace's keys whose request was lost or whose approval ended since the last
 // one, and deletes its expired keys (the gateway's minute sweep); Begin prunes only its own scope's.
 func (k *Keys) Sweep(ctx context.Context, wsp core.WorkspaceID) (int64, error) {

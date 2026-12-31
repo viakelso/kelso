@@ -851,10 +851,8 @@ func paceWait(base time.Duration, attempt int, id string) time.Duration {
 // the router before sending (no broker, the gateway's in-flight limit): no grant reached a broker.
 func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (resp *kit.Response, notSent bool, err error) {
 	wsp := c.call.Descriptor.Workspace
-	if c.call.Approval != "" {
-		if err := c.rt.cfg.Approvals.UseGrant(c, wsp, c.call.Approval); err != nil {
-			return nil, false, err
-		}
+	if err := c.useGrant(); err != nil {
+		return nil, false, err
 	}
 	signed, gid, err := c.sign(p.Slot, rh)
 	if err != nil {
@@ -872,6 +870,9 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
+	if err := c.start(gid); err != nil {
+		return nil, false, err
+	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex, Body: p.Body})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -886,6 +887,47 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 	c.unexecuted(false, res.Result, gid, rh)
 	resp, err = c.response(res, gid, rh)
 	return resp, false, err
+}
+
+// useWait is how long counting a grant of an approved call may take. No client waits for such a call and could end it.
+const useWait = 5 * time.Second
+
+// useGrant counts the next request of an approved call against its approval, before its grant is signed. When the database
+// doesn't answer in time nothing is signed, and the grant may count as used.
+func (c *runCtx) useGrant() error {
+	if c.call.Approval == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(c, useWait)
+	defer cancel()
+	err := c.rt.cfg.Approvals.UseGrant(ctx, c.call.Descriptor.Workspace, c.call.Approval)
+	if err != nil && ctx.Err() != nil && c.Err() == nil {
+		return c.unrecorded(err)
+	}
+	return err
+}
+
+// start commits that the request under grant gid may run (core.RunRequest.Started), as the last step before the router
+// gets it. When that fails the grant is not sent. A write that has sent another one before may have changed something, so
+// its outcome is unknown and no caller is invited to repeat it.
+func (c *runCtx) start(gid []byte) error {
+	if c.call.Started == nil {
+		return nil
+	}
+	err := c.call.Started(c, c.broker, gid)
+	if err == nil {
+		return nil
+	}
+	c.unexecuted(true, nil, nil, nil)
+	return c.unrecorded(err)
+}
+
+// unrecorded is the error of a request that wasn't sent because the database didn't take its record.
+func (c *runCtx) unrecorded(err error) error {
+	if open, ok := c.Value(openGrantsKey{}).(*atomic.Int64); ok && open.Load() > 0 && c.call.Descriptor.Op.Kind != manifest.KindRead {
+		return kelso.Wrap(problem.UnknownOutcome, err, "kelso couldn't record the call's next request, so it wasn't sent; check at the service before trying again")
+	}
+	return kelso.Wrap(problem.Transient, err, "kelso couldn't record the request, so it wasn't sent")
 }
 
 // response turns a broker's answer into the op code's response: the receipt is recorded, a refusal or failure

@@ -36,17 +36,32 @@ type FileObject struct {
 	Hosts        []string `json:"hosts"`
 	SHA256Source string   `json:"sha256_source"`
 	Binding      string   `json:"binding"`
+	// Unfinished marks the upload of a call whose gateway ended before the call did (12 Before a call): the entry was
+	// written by another gateway, which knows neither hosts nor files. It counts only on an interrupted entry.
+	Unfinished bool `json:"unfinished"`
+	// interrupted says that the entry is one of those: outcome unknown, code CodeGatewayRestart.
+	interrupted bool
 }
+
+// CodeGatewayRestart is the refusal code of a call whose gateway ended before it knew the outcome.
+const CodeGatewayRestart = "gateway_restart"
 
 // ParseFileObject reads the file object of a call entry body. ok is false when the body has none or doesn't
 // parse.
 func ParseFileObject(body []byte) (FileObject, bool) {
 	var e struct {
-		File *FileObject `json:"file"`
+		File   *FileObject `json:"file"`
+		Result struct {
+			Status string `json:"status"`
+		} `json:"result"`
+		Refusal struct {
+			Code string `json:"code"`
+		} `json:"refusal"`
 	}
 	if json.Unmarshal(body, &e) != nil || e.File == nil {
 		return FileObject{}, false
 	}
+	e.File.interrupted = e.Result.Status == "unknown" && e.Refusal.Code == CodeGatewayRestart
 	return *e.File, true
 }
 
@@ -65,6 +80,42 @@ const FileDirectionUpload = "upload"
 
 func (c FileCall) upload() bool { return c.File != nil && c.File.Direction == FileDirectionUpload }
 
+// unfinished reports whether the entry says rightly that it can't describe its file steps, falselyUnfinished that it says
+// so and must not: it would excuse a gateway from describing any upload.
+func (c FileCall) unfinished() bool { return c.upload() && c.File.Unfinished && c.File.interrupted }
+func (c FileCall) falselyUnfinished() bool {
+	return c.File != nil && c.File.Unfinished && !c.unfinished()
+}
+
+// UnfinishedFile is a file step the broker ran for a call whose gateway ended before the call did: the broker's word, with
+// nothing of the gateway's to compare it with.
+type UnfinishedFile struct {
+	Grant   string   `json:"grant"` // hex gid
+	Seq     uint64   `json:"seq"`
+	Hosts   []string `json:"hosts"`
+	RespD   string   `json:"respd,omitempty"` // hex SHA-256 of the service's answer
+	Outcome string   `json:"outcome"`
+}
+
+// UnfinishedFiles lists the file steps ReconcileFiles couldn't compare, in the receipts' order.
+func UnfinishedFiles(calls []FileCall, receipts []FileReceipt) (out []UnfinishedFile) {
+	seq := map[string]uint64{}
+	for _, c := range calls {
+		if c.unfinished() {
+			for _, g := range append([][]byte{c.Grant}, c.Grants...) {
+				seq[string(g)] = c.Seq
+			}
+		}
+	}
+	for _, r := range receipts {
+		if s, ok := seq[string(r.Grant)]; ok {
+			out = append(out, UnfinishedFile{Grant: hex.EncodeToString(r.Grant), Seq: s, Hosts: r.Hosts,
+				RespD: hex.EncodeToString(r.RespD), Outcome: r.Outcome})
+		}
+	}
+	return out
+}
+
 // FileReceipt is the part of a v3 receipt reconciliation compares.
 type FileReceipt struct {
 	Grant   []byte
@@ -80,7 +131,9 @@ type FileReceipt struct {
 // may be on any grant of an entry whose file object is an upload: every host it names must be one the entry lists,
 // whatever the outcome (a service that refused the file answered all the same). A v3 receipt on any grant of an
 // entry without a file object is a mismatch too, so a file step can't hide among the earlier grants of another call. A v3 receipt without an entry is
-// already receipt_without_entry in Reconcile and isn't reported again. Findings are ordered by grant id.
+// already receipt_without_entry in Reconcile and isn't reported again. The upload of a call whose gateway ended before it
+// (FileObject.Unfinished) has nothing to compare: UnfinishedFiles lists it. The same mark on any other entry is a mismatch,
+// with or without a receipt. Findings are ordered by grant id.
 func ReconcileFiles(calls []FileCall, receipts []FileReceipt) []Finding {
 	byGrant := make(map[string]FileCall, len(calls))
 	for _, c := range calls {
@@ -102,12 +155,20 @@ func ReconcileFiles(calls []FileCall, receipts []FileReceipt) []Finding {
 		}
 	}
 	var out []Finding
+	for _, c := range calls {
+		if c.falselyUnfinished() {
+			out = append(out, Finding{Kind: FindingFileMismatch, Grant: hex.EncodeToString(c.Grant), Seq: c.Seq})
+		}
+	}
 	for _, r := range receipts {
 		c, ok := byGrant[string(r.Grant)]
 		if !ok {
 			if c, ok = earlier[string(r.Grant)]; !ok || c.File != nil && !c.upload() {
 				continue
 			}
+		}
+		if c.unfinished() || c.falselyUnfinished() {
+			continue
 		}
 		f := Finding{Kind: FindingFileMismatch, Grant: hex.EncodeToString(r.Grant), Seq: c.Seq}
 		switch {

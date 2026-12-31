@@ -120,6 +120,15 @@ func noteSkipped(res *ReconcileResult, skipped []receiptSkip) {
 	res.Notes = append(res.Notes, fmt.Sprintf("%s: %d receipt(s) have a version this kelso doesn't know and were not compared, with their gateway entries: upgrade kelso and run again", tlog.FindingReceiptVersionUnknown, len(skipped)))
 }
 
+// noteUnfinished lists the upload steps of calls whose gateway ended before the call did: the reader sees each, as the
+// gateway's log describes none of them.
+func noteUnfinished(res *ReconcileResult, calls []tlog.GatewayCall, files map[uint64]*tlog.FileObject, rs []brokerlog.Receipt) {
+	res.FilesUnfinished = tlog.UnfinishedFiles(fileCalls(calls, files), fileReceipts(rs))
+	if n := len(res.FilesUnfinished); n > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("file_unfinished: the broker ran %d upload step(s) of calls whose gateway ended before the call did; the gateway has nothing to compare: see files_unfinished", n))
+	}
+}
+
 // fileFindings adds the comparison of v3 receipts with the entries' file objects (tlog.ReconcileFiles) to the
 // findings, in the same order Reconcile uses.
 func fileFindings(f []tlog.Finding, calls []tlog.GatewayCall, files map[uint64]*tlog.FileObject, rs []brokerlog.Receipt) []tlog.Finding {

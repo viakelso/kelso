@@ -102,7 +102,8 @@ type Querier interface {
 	// Moves an approval from one of @from to a terminal status and deletes its sealed input (08 rule 6). Returns the
 	// row when the transition happened, nothing otherwise (compare-and-set).
 	ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]Approval, error)
-	// Approvals that execute, with who executes them, by id after @after.
+	// Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
+	// the call. One that somebody holds is passed over: it may be ending.
 	ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error)
 	// Identical pending requests (same chain root and descriptor hash) that haven't expired (08 rule 4), oldest first.
 	// The caller joins the first whose session, taint and approver requirements match the new call's.
@@ -251,6 +252,31 @@ type Querier interface {
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
+	// Adds a grant before its request leaves. No row: the call was taken for lost, or its gateway's lease is over.
+	CallStartAppend(ctx context.Context, nextGrant []byte, workspaceID string, iD string, executor string) (int64, error)
+	// The first statement of the transaction that records the call's end: who deletes the row owns the end.
+	CallStartEnd(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// Whether the log has this very call's entry under the record's id: the record then came too late, from a commit nobody
+	// waited for any more. An entry that was erased or pruned no longer names its call; the id is random, so it is this call's too.
+	CallStartEntered(ctx context.Context, workspaceID string, iD string, callID string) (bool, error)
+	// The calls whose requests may be on their way to a service (gateway/internal/callstart; 12 Before a call). Every query
+	// filters by workspace_id explicitly; row-level security is the second line of defence.
+	// Records a call with its first grant, while its gateway holds its lease at this moment, and links to it the reserved
+	// Idempotency-Key it runs for. From then on the call's end decides the key's outcome and starts its retention, also if a sweep
+	// had taken the request for lost before. No row: no lease, or the key isn't reserved for this request any more, or
+	// names another call: a start that arrives very late must not take the key from the retry that runs by then. The CASE asks
+	// for the lease last, for the key's row may have to be waited for.
+	CallStartInsert(ctx context.Context, arg CallStartInsertParams) (int64, error)
+	// The recorded calls and who runs them, by id after @after.
+	CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error)
+	// How long any statement of this transaction waits for a lock.
+	CallStartLockWait(ctx context.Context, wait string, workspaceID string) error
+	// Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
+	// renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
+	// network stays held until the database notices.
+	CallStartTake(ctx context.Context, workspaceID string, iD string, executor string) ([]CallStart, error)
+	// Takes a call that this gateway itself has given up. No row: its end is recorded after all.
+	CallStartTakeOwn(ctx context.Context, workspaceID string, iD string) ([]CallStart, error)
 	// Proposals past their expiry become expired.
 	ChangeSetExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error)
@@ -668,6 +694,8 @@ type Querier interface {
 	// Records the outcome of the request that reserved the key; only once, and only for that request. expires_at is NULL
 	// while the outcome isn't final (a held call).
 	IdempotencyFinish(ctx context.Context, arg IdempotencyFinishParams) (int64, error)
+	// Records the outcome of a call whose gateway is gone, on the key it ran for, if that isn't finished.
+	IdempotencyFinishCall(ctx context.Context, arg IdempotencyFinishCallParams) (int64, error)
 	IdempotencyGet(ctx context.Context, workspaceID string, principalID string, key string) (IdempotencyKey, error)
 	// Idempotency keys of op calls (13 REST resources). Every query filters by workspace_id explicitly; row-level security
 	// is the second line of defence.
@@ -678,7 +706,9 @@ type Querier interface {
 	// Without an expiry: it is set once the outcome is final (IdempotencyFinish, IdempotencySettle).
 	IdempotencyReserve(ctx context.Context, arg IdempotencyReserveParams) (int64, error)
 	// Starts the retention of keys whose outcome became final without IdempotencyFinish: a held call whose approval
-	// ended, and a request that never finished and isn't running (running holds principal_id, a line feed and the key).
+	// ended, and a request that never finished and isn't running (running holds principal_id, a line feed and the key). A key
+	// whose call is recorded waits for the call's end, whichever gateway asks. As only a key with an expiry is ever deleted for
+	// its age, this is the one place that has to know.
 	IdempotencySettle(ctx context.Context, expiresAt time.Time, workspaceID string, lostBefore time.Time, running []string) (int64, error)
 	// Deletes a workspace's expired keys (the periodic sweep).
 	IdempotencySweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)

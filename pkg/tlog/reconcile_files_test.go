@@ -3,6 +3,7 @@ package tlog
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"testing"
 )
 
@@ -107,5 +108,43 @@ func TestReconcileFilesUploads(t *testing.T) {
 	dl := []FileCall{{Seq: 8, Grant: g(12), Grants: [][]byte{g(11), g(12)}, File: &FileObject{Hosts: []string{"api.example"}}}}
 	if f := ReconcileFiles(dl, []FileReceipt{{Grant: g(11), Hosts: []string{"elsewhere.example"}, RespD: other, Outcome: "ok"}}); len(f) != 0 {
 		t.Fatalf("a download's earlier grant compared: %+v", f)
+	}
+}
+
+// The upload of a call whose gateway ended before the call did can't be compared: every step the broker ran is listed, and
+// is no finding. The mark excuses nothing else: not a completed upload, not a failure of another kind, not a download.
+func TestReconcileFilesUnfinished(t *testing.T) {
+	g := func(n byte) []byte { return bytes.Repeat([]byte{n}, 16) }
+	entry := func(file, status, code string) *FileObject {
+		f, ok := ParseFileObject([]byte(`{"file":` + file + `,"result":{"status":"` + status + `"},"refusal":{"code":"` + code + `"}}`))
+		if !ok {
+			t.Fatal("no file object")
+		}
+		return &f
+	}
+	const mark = `{"direction":"upload","unfinished":true}`
+	calls := []FileCall{
+		{Seq: 1, Grant: g(2), Grants: [][]byte{g(1), g(2)}, File: entry(mark, "unknown", CodeGatewayRestart)},
+		{Seq: 2, Grant: g(3), Grants: [][]byte{g(3)}, File: entry(mark, "ok", "")},
+		{Seq: 3, Grant: g(4), Grants: [][]byte{g(4)}, File: entry(mark, "unknown", "unknown_outcome")},
+		{Seq: 4, Grant: g(5), Grants: [][]byte{g(5)}, File: entry(`{"unfinished":true}`, "unknown", CodeGatewayRestart)},
+		{Seq: 5, Grant: g(6), Grants: [][]byte{g(6)}, File: entry(`{"direction":"upload"}`, "unknown", CodeGatewayRestart)},
+		{Seq: 6, Grant: g(7), Grants: [][]byte{g(7)}, File: entry(mark, "failed", "transient")}, // the broker has no receipt
+	}
+	var rs []FileReceipt
+	for n := byte(1); n <= 6; n++ {
+		rs = append(rs, FileReceipt{Grant: g(n), Hosts: []string{"files.example"}, RespD: bytes.Repeat([]byte{1}, 32), Outcome: "ok"})
+	}
+	var seqs []uint64
+	for _, f := range ReconcileFiles(calls, rs) {
+		seqs = append(seqs, f.Seq)
+	}
+	if !slices.Equal(seqs, []uint64{2, 3, 4, 5, 6}) {
+		t.Errorf("findings on entries %v", seqs)
+	}
+	got := UnfinishedFiles(calls, rs)
+	if len(got) != 2 || got[0].Grant != hex.EncodeToString(g(1)) || got[1].Seq != 1 || got[1].Hosts[0] != "files.example" ||
+		got[1].RespD == "" || got[1].Outcome != "ok" {
+		t.Errorf("listed %+v", got)
 	}
 }

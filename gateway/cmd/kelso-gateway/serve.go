@@ -44,6 +44,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/browsers"
+	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/confirm"
@@ -326,6 +327,8 @@ type gateway struct {
 	notify   *notify.Service // approval notifications (ADR-0054)
 	events   *events.Queue   // subscriptions and the event queue
 	idem     *idempotency.Keys
+	calls    *pipeline.Pipeline
+	starts   *callstart.Records
 	admin    *admin.Admin    // its periodic work: the OAuth flow sweep
 	team     *team.Service   // Reconcile, at start and in the sweep
 	watches  *events.Watches // watches, their sources and the intake of broker batches
@@ -753,6 +756,12 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
+	if g.idem, err = idempotency.New(st.WithWorkspace, clock, f.idempotencyRetention); err != nil {
+		return err
+	}
+	if g.starts, err = callstart.New(callstart.Config{Store: st, Lease: g.lease, Audit: alog, Approvals: apr, Keys: g.idem, Clock: clock, Log: log}); err != nil {
+		return err
+	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
 		Filter: tg.Filter(filter.New()),
 		Taints: g.taint, Delimiter: tg.Delimiter(),
@@ -766,6 +775,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		MCPServers: rt, Pins: engine, // vendor MCP tools
 		Stages:       g.files.Stages,           // UP
 		Activity:     pipeline.StoreActivity{}, // connection health: each call's outcome on its connection
+		Starts:       g.starts,                 // each call is recorded before its first request leaves
 		OnAuditError: func(err error) { log.Error("audit append", "err", err.Error()) },
 		OnLateError: func(call core.CallID, step pipeline.Step, err error) {
 			log.Error("call failed after the service answered", "call", string(call), "step", string(step), "err", err.Error())
@@ -773,7 +783,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	screenReads = pl
+	screenReads, g.calls = pl, pl
 	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
 		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, MayUse: mayUse,
 		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
@@ -874,18 +884,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if n := len(cli.List()); n > 0 {
 		log.Info("serving CLI downloads", "builds", n, "dir", f.cliDownloads)
 	}
-	idem, err := idempotency.New(st.WithWorkspace, clock, f.idempotencyRetention)
-	if err != nil {
-		return err
-	}
-	g.idem = idem
 	identities := routing.StoreIdentities(st.WithWorkspace)
 	accounts := routing.NewAccounts(cat, identities) // REST and /mcp choose accounts alike
 	bodies, err := f.limits.bodies(log)
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access,
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,

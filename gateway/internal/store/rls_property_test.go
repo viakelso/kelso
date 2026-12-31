@@ -892,6 +892,8 @@ func value(c column, checks []string, marker string) (any, bool) {
 		return `{"m":"` + marker + `"}`, true
 	case "_text":
 		return []string{marker}, true
+	case "_bytea":
+		return [][]byte{[]byte(marker)}, true
 	}
 	return nil, false
 }

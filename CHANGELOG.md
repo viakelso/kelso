@@ -55,6 +55,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - Lists say when they are not complete, and why. A write the service didn't confirm ends as `unknown_outcome`, never as
   an error that invites a second try. So does a write the service answered when kelso then fails to finish the call; a
   `not_found` after an answer is always the service's own.
+- A call that was running when its gateway stopped is in the audit log too, with outcome `unknown` and the code
+  `gateway_restart`, and a retry with its `Idempotency-Key` gets `unknown_outcome` instead of a second write. This needs a
+  database that can be written: without one no call reaches a service. Reads that an operation declares, downloads and
+  credential actions aren't covered yet. `kelso audit reconcile` lists uploads that ended this way as `files_unfinished`; an
+  older `kelso` reports `file_mismatch` for them, so update the CLI with the gateway.
 - An open event stream ends when its access token expires or is revoked, its person signs out or its user is disabled,
   with `event: error` and `unauthenticated` or `user_disabled`. An API client gets a new access token and opens the
   stream again with `Last-Event-ID`; it misses no event. The Go and TypeScript SDKs and `kelso events tail` do that by

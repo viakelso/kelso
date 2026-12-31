@@ -289,8 +289,6 @@ func sameClass(a, b core.OpRef) bool {
 // rawFields are a raw call's audit fields: the class and the request's shape, never its query text, variables or
 // body.
 func (r *run) rawFields(f map[string]any) {
-	f["tier"] = string(r.desc.Tier)
-	f["op"] = r.def.Op.ID // "http.raw" or "graphql.raw": what audit reconciliation reads as the receipt's tier (pkg/tlog EntryOp)
 	if o := r.desc.Op; o != nil {
 		// The whole class, so a replay of the decision (policyreplay) decides on what was decided then.
 		c := map[string]any{"by": o.ClassifiedBy, "kind": o.Kind, "risk": o.Risk, "effects": nonNil(o.Effects),

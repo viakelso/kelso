@@ -72,7 +72,8 @@ at `<base>/v1.2.3`, and its manifest must name that version.
   already). A Postgres on another host needs `sslmode=verify-full` in each URL, and `sslrootcert=/path/ca.pem` (a file
   the gateway's user can read) for a private CA; the gateway refuses to connect unverified. Where nobody else can reach
   the network between them, `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS=true` in the installer's environment accepts it, and a
-  re-run keeps that. Create the roles as `compose/initdb/10-kelso-roles.sh` does. The installer writes the `kelso_app` URL to
+  re-run keeps that. On such a Postgres also set the TCP keepalive
+  ([Operations](../docs/design/16-operations.md#configuration), "A lost machine"). Create the roles as `compose/initdb/10-kelso-roles.sh` does. The installer writes the `kelso_app` URL to
   `etc/gateway/database_url` and the identity URL to `etc/gateway/identity_database_url` (0640, readable by the
   gateway's user), and `gateway.env` names them with `KELSO_DATABASE_URL_FILE` and
   `KELSO_IDENTITY_DATABASE_URL_FILE`, so the running gateway's environment holds no password.

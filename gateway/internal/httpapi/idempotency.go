@@ -9,6 +9,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -92,6 +93,7 @@ func (s *Server) idempotent(ctx context.Context, p core.Principal, key string, r
 	defer keys.Running(p.Workspace, scope, key)()
 	ended, freed := false, false
 	res, err := call(&pipeline.Ending{
+		Key: &callstart.Key{Scope: scope, Key: key, Hash: h},
 		In: func(ctx context.Context, q *store.Queries, resp pipeline.CallResponse, err error) error {
 			var res gen.CallOpResponseObject
 			if err == nil {

@@ -40,15 +40,29 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	var resp CallResponse
 	defer p.cfg.Results.recorded(wsp, id)
 	ended, after := false, (func(context.Context))(nil)
+	var tried core.ApprovalStatus // how the call's transaction ends the approval
 	r.joint = &Ending{
 		In: func(ctx context.Context, q *store.Queries, _ CallResponse, err error) (ferr error) {
 			p.cfg.Results.record(wsp, id)
-			after, ferr = p.cfg.Approvals.FinishIn(ctx, q, wsp, id, resultOf(err))
+			res := resultOf(err)
+			tried = res.Status
+			after, ferr = p.cfg.Approvals.FinishIn(ctx, q, wsp, id, res)
 			return ferr
 		},
 		Done: func() { ended = true },
 	}
 	finish := func(res core.ExecutionResult, err error) {
+		if !ended && r.left() {
+			// Whoever records the call's end ends the approval with it. That may have been this call, without knowing.
+			if tell := after; r.start != nil && tell != nil {
+				r.start.Told(func(ctx context.Context) {
+					if a, err := p.cfg.Approvals.Get(ctx, wsp, id); err == nil && a.Status == tried {
+						tell(ctx)
+					}
+				})
+			}
+			return
+		}
 		if !ended { // the call's end couldn't be recorded, or an internal op has none
 			p.cfg.Results.record(wsp, id)
 			after = nil
