@@ -100,7 +100,7 @@ a change takes seconds to minutes rather than a full gate. `make check-changed P
 
 | Changed                                | Runs                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Go files in a module                   | gofmt; `go vet`, `golangci-lint` and `go test -race` on their packages; `go vet` on every package that imports them; `brokerdeps` for `broker`, `pkg` and `api` |
+| Go files in a module                   | gofmt; `go vet`, `golangci-lint` and `go test -race` on their packages; `go vet` on every package that imports them; `sqlguard` on their packages (SQL stays in the gateway's store, tests included); `brokerdeps` for `broker`, `pkg` and `api` |
 | `screen/`, `browser/`                  | also `make test-timing`                                                                  |
 | a module's `go.mod` / `go.sum`         | `go mod tidy -diff`, the whole module as above, `govulncheck`                            |
 | `web/`                                 | `make web`; also `make e2e-real` for `web/apps/admin`, `make sdk-ts-dev` for `web/packages/sdk-ts` |
