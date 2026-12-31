@@ -138,7 +138,7 @@ export class AppsWorld {
       app({ id: digestApp, name: "Nightly digest", redirect_uris: ["https://digest.example/cb"], jwks_url: "https://digest.example/jwks.json", scopes: ["catalog:read", "ops:read", "events:read", "events:watch"] }),
     ]);
     this.consents = new Map([
-      [boardApp, { app: boardApp, name: "Example app", scopes: ["catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "agents:mint"], connections: [githubCon, slackCon], rules: [], consented_at: iso(now - 2 * 86400e3) }],
+      [boardApp, { app: boardApp, name: "Example app", scopes: ["catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "agents:mint"], connections: [githubCon, slackCon], rules: [], consented_at: iso(now - 2 * 86400e3), access: { ends_at: iso(now + 5 * 86400e3), unless_used: true, soon: true, until_ended: false } }],
       [digestApp, { app: digestApp, name: "Nightly digest", scopes: ["catalog:read", "ops:read", "events:read", "events:watch"], connections: [githubCon], rules: ["slack"], consented_at: iso(now - 86400e3) }],
     ]);
     const sub = (s: Partial<S["Subscription"]> & Pick<S["Subscription"], "id">): [string, S["Subscription"]] => [s.id, { content: "full", system_types: [], ttl_s: 259200, watches: 0, unacked: 0, dead_letters: 0, streaming: false, created_at: iso(now - 2 * 86400e3), owner: user, ...s }];

@@ -584,7 +584,8 @@ export interface paths {
         /**
          * Keep an access until the user ends it, used or not.
          * @description As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-         *     does a maximum of whoever runs kelso.
+         *     does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
+         *     for it; a device that signs in again is a new one.
          */
         put: operations["keepAccessUntilEnded"];
         post?: never;
@@ -9014,7 +9015,7 @@ export interface operations {
                     connections?: string[];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
-                    /** @description Keep the login until the user ends it. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */
+                    /** @description Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */
                     until_ended?: boolean;
                     scopes?: string[];
                     /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */

@@ -22,35 +22,49 @@ func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder strin
 	}
 	var end core.AccessEnd
 	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		accesses, err := q.LockLivingAccesses(ctx, string(p.Workspace), &user, holder)
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), &user)
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		accesses = slices.DeleteFunc(accesses, func(id string) bool { return slices.Contains(stopped, id) })
-		if len(accesses) == 0 {
+		found, err := s.keepAll(ctx, q, p, user, holder, how)
+		if err == nil && !found {
 			return errNotFound("access")
 		}
-		if how != core.KeepNow {
-			if err := q.LiftIdleLimit(ctx, how == core.KeepUntilEnded, string(p.Workspace), accesses); err != nil {
-				return kelso.Wrap(problem.Internal, err, "")
-			}
-		}
-		if err := q.UseAccesses(ctx, string(p.Workspace), accesses); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		ends, err := accessEnds(ctx, q, p.Workspace, user)
 		if err != nil {
 			return err
 		}
+		ends, err := accessEnds(ctx, q, p.Workspace, user)
 		end = ends[holder]
-		return s.appendAudit(ctx, q, p.Workspace, "access.kept", map[string]any{"by": string(p.ID), "holder": holder,
-			"accesses": accesses, "asked": keepAsked[how], "until_ended": end.Kept})
+		return err
 	})
 	return end, asKelso(err)
+}
+
+// keepAll keeps every living access that user gave to holder, since the lists show one end for each holder. It reports whether
+// there is one.
+func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principal, user, holder string, how core.Keep) (bool, error) {
+	accesses, err := q.LockLivingAccesses(ctx, string(p.Workspace), &user, holder)
+	if err != nil {
+		return false, kelso.Wrap(problem.Internal, err, "")
+	}
+	stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), &user)
+	if err != nil {
+		return false, kelso.Wrap(problem.Internal, err, "")
+	}
+	accesses = slices.DeleteFunc(accesses, func(id string) bool { return slices.Contains(stopped, id) })
+	if len(accesses) == 0 {
+		return false, nil
+	}
+	if how != core.KeepNow {
+		if err := q.LiftIdleLimit(ctx, how == core.KeepUntilEnded, string(p.Workspace), accesses); err != nil {
+			return false, kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	if err := q.UseAccesses(ctx, string(p.Workspace), accesses); err != nil {
+		return false, kelso.Wrap(problem.Internal, err, "")
+	}
+	ends, err := accessEnds(ctx, q, p.Workspace, user)
+	if err != nil {
+		return false, err
+	}
+	return true, s.appendAudit(ctx, q, p.Workspace, "access.kept", map[string]any{"by": string(p.ID), "holder": holder,
+		"accesses": accesses, "asked": keepAsked[how], "until_ended": ends[holder].Kept})
 }
 
 // keepAsked says in the audit log what the person asked for: until_ended alone is false for a prolonging and for a restriction.

@@ -30,6 +30,8 @@ test("devices says under which CLI an agent was registered, and which came from 
         { ...base, id: "dev_namelessnamelessnameless", kind: "device", name: "" },
         { ...base, id: "agt_fromclifromclifromclifro", kind: "agent", name: "nightly", parent: "dev_namelessnamelessnameless" },
         { ...base, id: "agt_fromwebfromwebfromwebfro", kind: "agent", name: "reviewer", parent: "me" },
+        { ...base, id: "agt_closedclosedclosedclosed", kind: "agent", name: "closed", parent: "me", stopped: true },
+        { ...base, id: "agt_maximummaximummaximummax", kind: "agent", name: "quarterly", parent: "me", access: { ends_at: new Date(Date.now() + 3 * 86400e3).toISOString(), unless_used: true, soon: true, until_ended: true } },
       ],
     },
   });
@@ -40,6 +42,15 @@ test("devices says under which CLI an agent was registered, and which came from 
   await expect(nightly).toContainText("under dev_namelessnamelessnameless");
   await expect(nightly).not.toContainText("registered from the web");
   await expect(page.locator("[data-id=agt_fromwebfromwebfromwebfro]")).toContainText("registered from the web");
+  // One whose work session was closed shows no end as if it still worked, and can be removed.
+  const closed = page.locator("[data-id=agt_closedclosedclosedclosed]");
+  await expect(closed).toContainText("It has stopped");
+  await expect(closed).not.toContainText("in 1");
+  await expect(closed.getByRole("button", { name: "Remove closed" })).toBeVisible();
+  // The one that ends soon is on top, and one that is kept and ends all the same says why.
+  const quarterly = page.getByTestId("signed-in").filter({ hasText: /under|registered/ }).first();
+  await expect(quarterly).toContainText("quarterly");
+  await expect(quarterly).toContainText("this end stays");
   await axe(page, "devices with agents from the CLI and the web");
 });
 
@@ -88,6 +99,11 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Review bot");
   await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  // What happens when nobody chooses is checked, beside the choice for an agent that works rarely.
+  const end = page.getByTestId("agent-end");
+  await expect(end.getByRole("radio", { name: /When it isn't used/ })).toBeChecked();
+  await expect(end.getByRole("radio", { name: /Only when I end it/ })).toBeVisible();
+  await end.getByRole("radio", { name: /At a time I choose/ }).check();
   await page.getByLabel("Login ends after").selectOption("24h");
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
@@ -111,4 +127,41 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   await issued.getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
   await expect(page.getByTestId("signed-in").filter({ hasText: "Review bot" })).toBeVisible();
+});
+
+test("keeping an access until its person ends it takes a confirmation, and letting it end again doesn't", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  const laptop = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]");
+  const ends = laptop.getByTestId("access-end");
+  await expect(ends).toContainText("unless it is used before");
+  // Its end is a month away: nothing to keep once. The agent beside it was only lent an access.
+  await expect(ends.getByRole("button", { name: "Keep it: laptop" })).toHaveCount(0);
+  await expect(page.locator("[data-id=agt_triagetriagetriagetriage]").getByTestId("access-end")).toHaveCount(0);
+  await ends.getByRole("button", { name: "Keep until I end it: laptop" }).click();
+  await confirmStepUp(page, "Keep an access until you end it");
+  await expect(ends).toContainText("When you end it");
+  const { stepUps, log } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("Access of: laptop");
+  expect(log.filter((x) => x.path.startsWith("/v1/me/accesses/")).map((x) => x.method)).toContain("PUT");
+  await axe(page, "devices with a kept access");
+  await ends.getByRole("button", { name: "End it when unused: laptop" }).click();
+  await expect(ends).toContainText("unless it is used before");
+  expect((await mockLog()).stepUps).toHaveLength(stepUps.length);
+});
+
+test("an agent login can be kept until its person ends it, and names no other end", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Quarterly report");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByRole("radio", { name: /Only when I end it/ }).check();
+  await expect(page.getByLabel("Login ends after")).toHaveCount(0);
+  await axe(page, "connect with a kept login");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toContainText("Ends only when you end it");
+  const { stepUps, log } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it");
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody) as Record<string, unknown>;
+  expect(sent.until_ended).toBe(true);
+  expect(sent).not.toHaveProperty("ttl");
 });
