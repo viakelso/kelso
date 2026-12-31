@@ -205,8 +205,19 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
   await answered;
 }
 
-/** axe runs the WCAG 2.1 AA rules on the page as it is now and fails on any violation. */
+/**
+ * axe runs the WCAG 2.1 AA rules on the settled page and fails on any violation. A button that fades to another look
+ * has colours on the way that nobody is meant to read, and whether they pass depends on the moment. So it waits until no
+ * transition or animation runs; one that never ends (a spinner) is checked as it is.
+ */
 export async function axe(page: Page, what: string): Promise<void> {
+  await page.evaluate(async () => {
+    for (;;) {
+      const ending = document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime));
+      if (ending.length === 0) return;
+      await Promise.allSettled(ending.map((a) => a.finished));
+    }
+  });
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(
     r.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`),
