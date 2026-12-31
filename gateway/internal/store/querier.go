@@ -618,10 +618,13 @@ type Querier interface {
 	// reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
 	// doesn't name its subscription here.
 	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error)
+	// Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
+	// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
+	// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
+	EventHandOut(ctx context.Context, arg EventHandOutParams) ([]int64, error)
 	EventInsert(ctx context.Context, arg EventInsertParams) error
 	// The subscription with the most queued bytes (the workspace cap drops its oldest events first).
 	EventLargestBacklog(ctx context.Context, workspaceID string) ([]EventLargestBacklogRow, error)
-	EventMarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	// Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 	// reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 	// policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
@@ -631,8 +634,6 @@ type Querier interface {
 	EventPendingGap(ctx context.Context, workspaceID string, subscriptionID string) (EventPendingGapRow, error)
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
-	// Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
-	EventUnmarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
@@ -1271,7 +1272,6 @@ type Querier interface {
 	SubReserve(ctx context.Context, n int64, workspaceID string, iD string) (int64, error)
 	// The caller checked @pos <= delivered_through under the row lock.
 	SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error
-	SubSetDelivered(ctx context.Context, pos int64, workspaceID string, iD string) error
 	SubStreamEpoch(ctx context.Context, workspaceID string, iD string) ([]int64, error)
 	// NULL arguments keep the current value.
 	SubUpdate(ctx context.Context, arg SubUpdateParams) (int64, error)

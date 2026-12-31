@@ -316,6 +316,56 @@ func (q *Queries) EventExpiredSubs(ctx context.Context, workspaceID string, now 
 	return items, nil
 }
 
+const eventHandOut = `-- name: EventHandOut :many
+WITH s AS (
+  UPDATE subscriptions SET delivered_through = GREATEST(delivered_through, ($2::bigint[])[cardinality($2::bigint[])])
+  WHERE workspace_id = $1 AND id = $4 AND ($5::bigint = 0 OR stream_epoch = $5::bigint)
+  RETURNING id
+)
+UPDATE event_queue q SET deliveries = q.deliveries + 1
+FROM s
+WHERE q.workspace_id = $1 AND q.subscription_id = s.id AND q.position = ANY($2::bigint[])
+  AND q.deliveries < $3::integer
+RETURNING q.position
+`
+
+type EventHandOutParams struct {
+	WorkspaceID    string
+	Positions      []int64
+	Max            int32
+	SubscriptionID string
+	Epoch          int64
+}
+
+// Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
+// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
+// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
+func (q *Queries) EventHandOut(ctx context.Context, arg EventHandOutParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, eventHandOut,
+		arg.WorkspaceID,
+		arg.Positions,
+		arg.Max,
+		arg.SubscriptionID,
+		arg.Epoch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var position int64
+		if err := rows.Scan(&position); err != nil {
+			return nil, err
+		}
+		items = append(items, position)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventInsert = `-- name: EventInsert :exec
 INSERT INTO event_queue (workspace_id, subscription_id, position, event_id, type, source_id, taint, body_enc, body_bytes,
                          created_at, expires_at, visibility_scope)
@@ -388,16 +438,6 @@ func (q *Queries) EventLargestBacklog(ctx context.Context, workspaceID string) (
 		return nil, err
 	}
 	return items, nil
-}
-
-const eventMarkDelivered = `-- name: EventMarkDelivered :exec
-UPDATE event_queue SET deliveries = deliveries + 1
-WHERE workspace_id = $1 AND subscription_id = $2 AND position = ANY($3::bigint[])
-`
-
-func (q *Queries) EventMarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error {
-	_, err := q.db.Exec(ctx, eventMarkDelivered, workspaceID, subscriptionID, positions)
-	return err
 }
 
 const eventPage = `-- name: EventPage :many
@@ -519,18 +559,6 @@ func (q *Queries) EventStats(ctx context.Context, workspaceID string, subscripti
 	var i EventStatsRow
 	err := row.Scan(&i.N, &i.Bytes)
 	return i, err
-}
-
-const eventUnmarkDelivered = `-- name: EventUnmarkDelivered :exec
-UPDATE event_queue SET deliveries = deliveries - 1
-WHERE workspace_id = $1 AND subscription_id = $2 AND position = ANY($3::bigint[])
-  AND deliveries > 0
-`
-
-// Takes back one delivery each of events that no reader was given. Run under SubGetForUpdate.
-func (q *Queries) EventUnmarkDelivered(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error {
-	_, err := q.db.Exec(ctx, eventUnmarkDelivered, workspaceID, subscriptionID, positions)
-	return err
 }
 
 const eventWorkspaceBytes = `-- name: EventWorkspaceBytes :one
@@ -1016,16 +1044,6 @@ WHERE workspace_id = $2 AND id = $3
 // The caller checked @pos <= delivered_through under the row lock.
 func (q *Queries) SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, subSetAcked, pos, workspaceID, iD)
-	return err
-}
-
-const subSetDelivered = `-- name: SubSetDelivered :exec
-UPDATE subscriptions SET delivered_through = GREATEST(delivered_through, $1::bigint)
-WHERE workspace_id = $2 AND id = $3
-`
-
-func (q *Queries) SubSetDelivered(ctx context.Context, pos int64, workspaceID string, iD string) error {
-	_, err := q.db.Exec(ctx, subSetDelivered, pos, workspaceID, iD)
 	return err
 }
 

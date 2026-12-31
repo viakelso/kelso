@@ -38,7 +38,7 @@
 //     minute, so a workspace can exceed it in between by what its subscriptions take in a minute (each still capped).
 //     A page or stream batch holds about MaxPageBytes of plaintext. Long-poll and stream limits are per instance:
 //     with n instances behind a balancer a principal can hold n times as many.
-//   - Deliveries are counted per read, not per position: parallel long-polls of one subscription that each get the
+//   - Deliveries are counted per event handed out, not per position: parallel long-polls of one subscription that each get the
 //     same event count one delivery each, so MaxDeliveries is reached sooner by a consumer that polls in parallel.
 //   - DeleteForChain with an empty client deletes every subscription of the root (user revocation only). It
 //     deletes by owner key, so an agent's subscriptions (owner agt_…) go with the agent's chain, not the app's.

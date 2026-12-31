@@ -3,7 +3,6 @@ package events
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"time"
 
@@ -99,14 +98,12 @@ type eventStream struct {
 	release func()
 	w       *waiter
 
-	mu      sync.Mutex
-	pos     uint64 // the last position handed out: a read of the queue starts after it
-	counted uint64 // the last position read into buf: up to it, reading an event again is no new delivery
-	buf     []item
-	bufCh   <-chan struct{} // the wake channel when buf was filled: once it fires, buf is served only if still current
-	bufAt   time.Time       // before buf was read: a later check of the access doesn't make what the policy said any newer
-	few     bool            // the last preparation failed: readFrom.few
-	closed  bool
+	mu     sync.Mutex
+	pos    uint64 // the last position handed out: a read of the queue starts after it
+	buf    []item
+	bufAt  time.Time // before buf was read: a later check of the access doesn't make what the policy said any newer
+	few    bool      // the last preparation failed: readFrom.few
+	closed bool
 }
 
 // Next implements core.EventStream: the next event, waiting without a database connection until one is queued,
@@ -124,18 +121,13 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	if len(e.buf) > 0 && e.rd.Stale() {
 		e.buf = nil
 	}
-	if len(e.buf) > 0 {
-		select {
-		case <-e.bufCh: // a wake (an enqueue, or possibly a newer stream): check before serving more of the buffer
-			if err := e.current(ctx); err != nil {
-				e.buf = nil
-				return core.Delivery{}, err
+	for {
+		if len(e.buf) > 0 && !e.s.outdated(e.bufAt) {
+			d, ok, err := e.first(ctx)
+			if ok || err != nil {
+				return d, err
 			}
-			e.bufCh = e.w.c()
-		default:
 		}
-	}
-	for len(e.buf) == 0 || e.s.outdated(e.bufAt) {
 		e.buf = nil
 		ch, at := e.w.c(), time.Now()
 		p, sess, err := e.rd.allowed(ctx)
@@ -145,7 +137,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		few := e.few
 		e.few = true
 		items, more, err := e.s.deliver(ctx, p, sess, e.id,
-			readFrom{pos: &e.pos, counted: e.counted, begun: at, few: few}, streamBatch, e.epoch)
+			readFrom{pos: &e.pos, begun: at, few: few}, streamBatch, e.epoch)
 		switch {
 		case errors.Is(err, errOutdated):
 			continue
@@ -160,12 +152,9 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		if len(items) > 0 {
 			// Again: access may have ended before the last of them was queued. What is refused here comes again.
 			if _, _, err := e.rd.allowed(ctx); err != nil {
-				fresh := slices.DeleteFunc(items, func(it item) bool { return it.pos <= e.counted })
-				e.s.takeBack(ctx, p.Workspace, e.id, fresh)
 				return core.Delivery{}, err
 			}
-			e.counted = max(e.counted, items[len(items)-1].pos)
-			e.buf, e.bufCh, e.bufAt = items, ch, at
+			e.buf, e.bufAt = items, at
 			continue
 		}
 		if more { // the events before were all dropped
@@ -175,9 +164,22 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			return core.Delivery{}, err
 		}
 	}
+}
+
+// first hands out the first event of the buffer, and only then counts it: what stays in the buffer when the stream ends was
+// not delivered. It asks the database, which also says whether the stream is still the subscription's. Not ok: another
+// reader acked the event or got its last delivery, so the queue has to be read again.
+func (e *eventStream) first(ctx context.Context) (d core.Delivery, ok bool, err error) {
 	it := e.buf[0]
+	out, err := e.s.handOut(ctx, e.rd.p.Workspace, e.id, []item{it}, e.epoch, e.bufAt)
+	if err != nil {
+		return core.Delivery{}, false, err
+	}
+	if len(out) == 0 {
+		return core.Delivery{}, false, e.current(ctx)
+	}
 	e.buf, e.pos = e.buf[1:], it.pos
-	return core.Delivery{Cursor: it.cursor, Event: it.body}, nil
+	return core.Delivery{Cursor: it.cursor, Event: it.body}, true, nil
 }
 
 // current answers core.ErrStreamReplaced once a newer stream replaced this one, and subscription_gone once the
