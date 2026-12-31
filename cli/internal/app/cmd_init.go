@@ -55,7 +55,7 @@ func init() {
 			{Name: "child-ops", Kind: argv.String, Help: "what the child may run: read (default), all, or op globs, comma-separated"},
 			{Name: "child-ttl", Kind: argv.String, Help: "lend the child a part of its parent's sign-in, with tokens that live this long and renew by themselves, e.g. 8h (default: a login of its own, which you confirm in the browser)"},
 			{Name: "dry-run", Kind: argv.Bool, Help: "show what would be written and write nothing"},
-			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the preselections answer (also without a terminal)"},
+			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the preselections answer (also without a terminal). On a terminal a child's new login still waits for you to confirm it in the browser"},
 			{Name: "no-test", Kind: argv.Bool, Help: "skip the test read after writing"},
 		}},
 		run: runInit,
@@ -839,11 +839,18 @@ func (inv *invocation) childChange(ctx context.Context, c *initChild, old *profi
 			}
 		}
 	}
-	wider := widerLimits(oldIDs, old.Ops, old.TTL, c)
+	oldTTL := old.TTL
+	if c.own != nil {
+		oldTTL = c.TTL // it says nothing about a login of its own
+		if inv.str("child_ttl") != "" {
+			inv.note("Child profile %s has a login of its own, which --child-ttl doesn't change; `kelso profile init %s --lent` lends it one instead.", c.Name, c.Name)
+		}
+	}
+	wider := widerLimits(oldIDs, old.Ops, oldTTL, c)
 	switch {
 	case len(wider) > 0:
 		c.Change = "widened"
-	case sameSet(oldIDs, c.Connections) && sameSet(old.Ops, c.Ops) && ttlOf(old.TTL) == ttlOf(c.TTL):
+	case sameSet(oldIDs, c.Connections) && sameSet(opLimit(old.Ops), opLimit(c.Ops)) && ttlOf(oldTTL) == ttlOf(c.TTL):
 		c.Change = "unchanged"
 	default:
 		c.Change = "narrowed"

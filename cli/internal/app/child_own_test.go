@@ -1,6 +1,9 @@
 package app
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -66,12 +69,13 @@ func TestAChildsOwnLoginNeedsAPersonAgain(t *testing.T) {
 		p.ok(p.term("", "profile", "init", "acme-ro"))
 		return p
 	}
+	next := "kelso profile init acme-ro"
 	refused := func(p *profiles, says string) {
 		p.t.Helper()
 		sent := len(p.g.Exchanges) + len(p.g.Policy.Logins)
 		for _, run := range []func(...string) result{p.run, func(a ...string) result { return p.term("", a...) }} {
 			r := p.fails(run("whoami", "--profile", "acme-ro"), "reauth_required", 4)
-			if !slices.Contains(errNext(p.t, r), "kelso profile init acme-ro") || !strings.Contains(r.err, says) {
+			if !slices.Contains(errNext(p.t, r), next) || !strings.Contains(r.err, says) {
 				p.t.Errorf("%s", r.err)
 			}
 		}
@@ -83,6 +87,17 @@ func TestAChildsOwnLoginNeedsAPersonAgain(t *testing.T) {
 		p := setup(t)
 		p.dropChildTokens()
 		refused(p, "has ended")
+	})
+	t.Run("ended, with a chosen end", func(t *testing.T) {
+		was := next
+		defer func() { next = was }()
+		p := setup(t)
+		for _, end := range []string{" --until-ended", " --ttl 48h"} {
+			next = was + end
+			p.ok(p.term("", strings.Fields(next)[1:]...))
+			p.dropChildTokens()
+			refused(p, "has ended")
+		}
 	})
 	for name, change := range map[string][2]string{
 		"other ops":         {`ops = ["*.get"]`, `ops = ["*"]`},
@@ -104,6 +119,86 @@ func TestAChildsOwnLoginNeedsAPersonAgain(t *testing.T) {
 			refused(p, "aren't the ones that a person confirmed")
 			if r := p.ok(p.run("logout", "--profile", "acme-ro")); r.json(t)["revoked"] != true || !p.g.FamilyRevoked() {
 				t.Errorf("the refused child can't be signed out: %s %s", r.out, r.err)
+			}
+		})
+	}
+}
+
+// What config.toml says otherwise but means the same is no other limit: a connection by its id, and no ops for all of them.
+func TestAChildsLimitsInOtherWords(t *testing.T) {
+	for name, words := range map[string][2]string{
+		"the id for the name": {`"github-acme"`, `"con_acme"`},
+		"every op":            {`ops = ["*.get"]`, `ops = ["*", "*.get"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProfiles(t)
+			p.childSetup()
+			src := strings.ReplaceAll(childConfig, "%GW%", p.g.URL())
+			other := strings.Replace(src, words[0], words[1], 1)
+			if name == "every op" {
+				src = strings.Replace(src, `ops = ["*.get"]`+"\n", "", 1)
+			}
+			p.config(src)
+			p.ok(p.term("", "profile", "init", "acme-ro"))
+			for _, src := range []string{other, src} {
+				p.config(src)
+				p.ok(p.run("whoami", "--profile", "acme-ro"))
+			}
+		})
+	}
+}
+
+// When a new login can't be saved, no login before it goes on under the new limits, and none is left behind at the gateway that nobody
+// can use.
+func TestAChildsLoginThatCantBeSaved(t *testing.T) {
+	broken := func(p *profiles) {
+		lock := filepath.Join(p.dir("acme-ro"), "tokens.lock")
+		if err := errors.Join(os.RemoveAll(lock), os.Mkdir(lock, 0o700)); err != nil { // no tokens.json can be written without it
+			p.t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		before, again []string
+		late          bool // it breaks once the new limits are recorded
+		stays         bool // the login before, which nothing uses, since config.toml says something else
+	}{
+		"before the record":        {stays: true},
+		"after the record":         {late: true},
+		"lent, after the record":   {late: true, again: []string{"--lent"}},
+		"after a lent one, record": {late: true, before: []string{"--lent"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProfiles(t)
+			p.childSetup()
+			src := strings.ReplaceAll(childConfig, "%GW%", p.g.URL())
+			p.config(strings.Replace(src, `ops = ["*.get"]`, `ops = ["*"]`, 1))
+			p.ok(p.term("", append([]string{"profile", "init", "acme-ro"}, c.before...)...))
+			old := p.agentIDs()
+			p.config(src)
+			if !c.late {
+				broken(p)
+			}
+			p.said = func(s string) {
+				if c.late && (strings.Contains(s, "has a login of its own") || strings.Contains(s, "works in a new work session")) {
+					broken(p)
+				}
+			}
+			r := p.term("", append([]string{"profile", "init", "acme-ro"}, c.again...)...)
+			p.said = nil
+			if r.code == 0 {
+				t.Fatalf("saved: %s", r.err)
+			}
+			if err := os.Remove(filepath.Join(p.dir("acme-ro"), "tokens.lock")); err != nil {
+				t.Fatal(err)
+			}
+			if r := p.run("whoami", "--profile", "acme-ro"); len(c.before)+len(c.again) == 0 && r.code == 0 {
+				t.Errorf("the login before goes on: %s", r.out)
+			}
+			if toks, err := (config.Store{Dir: p.dir("acme-ro")}).Tokens().Load(t.Context()); c.late && len(c.again) == 0 && err == nil {
+				t.Errorf("tokens are left: %v", toks.Session)
+			}
+			if got := p.agentIDs(); c.stays && !slices.Equal(got, old) || c.late && len(c.again) == 0 && len(got) != 0 {
+				t.Errorf("agents %v, before %v\n%s", got, old, r.err)
 			}
 		})
 	}
@@ -170,6 +265,10 @@ func TestTheFirstUseLendsNothingUnasked(t *testing.T) {
 	if !slices.Contains(errNext(t, r), "kelso profile init acme-ro") || len(p.g.Exchanges)+len(p.g.Sessions)+len(p.g.Policy.Agents) != 0 {
 		t.Errorf("%s", r.err)
 	}
+	r = p.fails(p.term("", "session", "new", "--profile", "acme-ro"), "session_required", 4)
+	if !slices.Contains(errNext(t, r), "kelso profile init acme-ro") || len(p.g.Exchanges)+len(p.g.Sessions)+len(p.g.Policy.Agents) != 0 {
+		t.Errorf("session new: %s", r.err)
+	}
 	p.config(src)
 	p.ok(p.term("", "whoami", "--profile", "acme-ro"))
 }
@@ -203,5 +302,31 @@ func TestInitGivesAChildItsOwnLogin(t *testing.T) {
 	}
 	if _, err := (config.Store{Dir: p.dir("acme-ro")}).Tokens().Load(t.Context()); err == nil {
 		t.Error("the wider login is still there")
+	}
+}
+
+// kelso init on a child whose connections stand in config.toml by name writes their ids, and a lifetime means nothing to a login of its
+// own: neither is another limit, so the login stays and works.
+func TestInitLeavesTheSameLimitsAlone(t *testing.T) {
+	p, _ := initWorld(t)
+	p.ok(p.term("", "init", "--yes", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "*.get"))
+	f, src := p.configFile(t)
+	id := f.Profile["acme-ro"].Connections[0]
+	head, child, ok := strings.Cut(string(src), "[profile.acme-ro]")
+	if !ok || !strings.Contains(child, id) {
+		t.Fatalf("no child with %s in\n%s", id, src)
+	}
+	p.config(head + "[profile.acme-ro]" + strings.Replace(child, id, "github-work", 1))
+	p.ok(p.term("", "profile", "init", "acme-ro"))
+	made := len(p.g.Policy.Logins)
+	for _, more := range [][]string{nil, {"--child-ttl", "4h"}} {
+		r := p.ok(p.run(append([]string{"init", "--yes", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro",
+			"--child-ops", "*.get"}, more...)...))
+		child, _ := r.json(t)["child"].(map[string]any)
+		if child["change"] != "unchanged" || child["minted"] != true || len(p.g.Policy.Logins) != made ||
+			(len(more) > 0) != strings.Contains(r.err, "profile init acme-ro --lent") {
+			t.Fatalf("%v: %v\n%s", more, child, r.err)
+		}
+		p.ok(p.run("whoami", "--profile", "acme-ro"))
 	}
 }

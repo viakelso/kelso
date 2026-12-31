@@ -78,12 +78,12 @@ func (inv *invocation) openChild(r resolve.Resolved) (*session, error) {
 		return nil, configError(err)
 	}
 	if meta != nil && meta.Child != nil && meta.Child.Own != nil {
-		if meta.Child.Parent != c.parentName || !sameSet(slices.Collect(maps.Keys(meta.Child.Connections)), c.cfg.Connections) ||
-			!sameSet(meta.Child.Own.Ops, c.cfg.Ops) {
-			return nil, childNeedsPerson(c.name, "the limits of profile "+c.name+" in config.toml aren't the ones that a person confirmed for its login")
+		if meta.Child.Parent != c.parentName || !sameConnections(meta.Child.Connections, c.cfg.Connections) ||
+			!sameSet(opLimit(meta.Child.Own.Ops), opLimit(c.cfg.Ops)) {
+			return nil, childNeedsPerson(c.name, *meta.Child.Own, "the limits of profile "+c.name+" in config.toml aren't the ones that a person confirmed for its login")
 		}
 		return inv.openStoreWith(c.store, merged, func(context.Context, *kelso.Tokens) (*kelso.Tokens, error) {
-			return nil, childNeedsPerson(c.name, "the login of profile "+c.name+" has ended")
+			return nil, childNeedsPerson(c.name, *meta.Child.Own, "the login of profile "+c.name+" has ended")
 		})
 	}
 	return inv.openStoreWith(c.store, merged, func(ctx context.Context, _ *kelso.Tokens) (*kelso.Tokens, error) {
@@ -91,10 +91,38 @@ func (inv *invocation) openChild(r resolve.Resolved) (*session, error) {
 	})
 }
 
-// childNeedsPerson refuses a child with a login of its own that works again only once a person confirms a new one.
-func childNeedsPerson(name, why string) error {
+// sameConnections reports whether refs, a child's connections as config.toml has them now, are those that recorded pinned by id. A
+// name and its id are the same connection.
+func sameConnections(recorded map[string]string, refs []string) bool {
+	ids := slices.Collect(maps.Values(recorded))
+	now := make([]string, len(refs))
+	for i, ref := range refs {
+		if now[i] = recorded[ref]; now[i] == "" {
+			now[i] = ref
+		}
+	}
+	return sameSet(ids, now)
+}
+
+// opLimit is what a child's ops limit: nothing when * is among them, as when there are none.
+func opLimit(ops []string) []string {
+	if slices.Contains(ops, "*") {
+		return nil
+	}
+	return ops
+}
+
+// childNeedsPerson refuses a child with a login of its own that works again only once a person confirms a new one, with the same end.
+func childNeedsPerson(name string, own config.OwnLogin, why string) error {
+	next := []string{"kelso", "profile", "init", name}
+	switch {
+	case own.UntilEnded:
+		next = append(next, "--until-ended")
+	case own.TTL != "":
+		next = append(next, "--ttl", own.TTL)
+	}
 	return resolveErr(&resolve.Error{Code: problem.ReauthRequired, Message: why + "; ask the user to run the command below on a terminal and confirm it in a browser",
-		Next: [][]string{{"kelso", "profile", "init", name}}})
+		Next: [][]string{next}})
 }
 
 // prepareChild brings the child's config.json in line with its parent's and makes sure that it has a key.
@@ -144,6 +172,22 @@ type mintOptions struct {
 	confirm    bool // kelso profile init: accept connections whose label now names another id
 	// own: a login of the child's own, which the person confirms; nil lends a part of the parent's.
 	own *config.OwnLogin
+	// replaces: what the child has now ends with this (mintChildNow), unlike at a renewal.
+	replaces bool
+}
+
+// record writes the child's profile.json. The tokens that it replaces go first: whatever breaks off from here on, no login goes on under
+// limits that aren't its own.
+func (c *child) record(ctx context.Context, meta *config.Meta, opt mintOptions) error {
+	if opt.replaces {
+		if err := saveChildTokens(ctx, c, nil); err != nil {
+			return configError(err)
+		}
+	}
+	if err := c.store.SaveMeta(meta); err != nil {
+		return configError(err)
+	}
+	return nil
 }
 
 // mintChild mints the child's tokens from the parent: it pins the child's connections, makes sure the child has its
@@ -181,7 +225,7 @@ func (inv *invocation) mintChild(ctx context.Context, c *child, opt mintOptions)
 	}
 	meta.Child.Connections = pinned
 	if opt.own != nil {
-		return inv.mintOwn(ctx, parent, c, meta, pmeta.LoginID, *opt.own)
+		return inv.mintOwn(ctx, parent, c, meta, pmeta.LoginID, opt)
 	}
 	if meta.Child.Own != nil { // its session belongs to the login that ends
 		meta.Child.Own, meta.Child.Session = nil, nil
@@ -200,8 +244,9 @@ func (inv *invocation) mintChild(ctx context.Context, c *child, opt mintOptions)
 	}
 	switch {
 	case opt.newSession || meta.Child.Session == nil:
-		// The first use lends the child something only where its config.toml says so (ttl): else the person is asked for a login of its own.
-		if !inv.interactive() || !opt.newSession && !opt.confirm && c.cfg.TTL == "" {
+		// The first use, also by kelso session new, lends the child something only where its config.toml says so (ttl): else the
+		// person is asked for a login of its own.
+		if !inv.interactive() || meta.Child.Session == nil && !opt.confirm && c.cfg.TTL == "" {
 			return nil, sessionRequired(c.name)
 		}
 		why := "started from this terminal"
@@ -240,14 +285,15 @@ func (inv *invocation) mintChild(ctx context.Context, c *child, opt mintOptions)
 		return nil, clierr.New("exchange_failed", clierr.ExitOther, "minting profile "+c.name+" from "+c.parentName+" failed: "+output.Clean(err.Error()),
 			"check the profile's connections and ops in config.toml against the parent's sign-in")
 	}
-	if err := c.store.SaveMeta(meta); err != nil {
-		return nil, configError(err)
+	if err := c.record(ctx, meta, opt); err != nil {
+		return nil, err
 	}
 	return toks, nil
 }
 
 // mintOwn registers an agent for the child's key and gives it a login of its own within the child's limits, which the person confirms.
-func (inv *invocation) mintOwn(ctx context.Context, parent *session, c *child, meta *config.Meta, loginID string, own config.OwnLogin) (*kelso.Tokens, error) {
+func (inv *invocation) mintOwn(ctx context.Context, parent *session, c *child, meta *config.Meta, loginID string, opt mintOptions) (*kelso.Tokens, error) {
+	own := *opt.own
 	key, err := inv.childKey(c)
 	if err != nil {
 		return nil, err
@@ -276,9 +322,7 @@ func (inv *invocation) mintOwn(ctx context.Context, parent *session, c *child, m
 		now := inv.env.Now().UTC().Truncate(time.Second)
 		meta.Child.Own = &own
 		meta.Child.Session = &config.SessionMeta{WSID: toks.Session, ParentLoginID: loginID, CreatedAt: &now}
-		if err = c.store.SaveMeta(meta); err != nil {
-			err = configError(err)
-		}
+		err = c.record(ctx, meta, opt)
 	}
 	if err != nil {
 		inv.takeBack(ctx, parent, ar.Id)

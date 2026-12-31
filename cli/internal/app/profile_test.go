@@ -32,6 +32,8 @@ type profiles struct {
 	tty  bool
 	// browser, when set, runs as the browser a sign-in opens (stdout then reads as a terminal).
 	browser func()
+	// said, when set, gets each piece of standard error when it is written.
+	said func(string)
 }
 
 func newProfiles(t *testing.T) *profiles {
@@ -78,8 +80,14 @@ func (p *profiles) runIn(stdin string, args ...string) result {
 	if p.browser != nil {
 		openURL = func(string) error { p.browser(); return nil }
 	}
+	stderr := writerFunc(func(b []byte) (int, error) {
+		if p.said != nil {
+			p.said(string(b))
+		}
+		return errb.Write(b)
+	})
 	code := Run(context.Background(), Env{
-		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, StdinTTY: p.tty,
+		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: stderr, StdinTTY: p.tty,
 		StdoutTTY: p.browser != nil, OpenURL: openURL,
 		Getenv: func(k string) string { return env[k] },
 		Environ: func() []string {

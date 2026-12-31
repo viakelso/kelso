@@ -474,10 +474,12 @@ A child gets one of two logins:
   does ([05](05-identity-and-tokens.md#an-agents-own-access)), with the child's connections and ops as its limits. It goes on
   by itself, with its work session and its taint, also when the parent signs out: until a person ends it, or until the profile
   hasn't been used for 30 days or the time that whoever runs kelso has set. `--until-ended` and `--ttl` work as there. The
-  profile records what was confirmed. When `connections` or `ops` in `config.toml` say something else, also something
+  profile records what was confirmed (`child.own`). When `connections` or `ops` in `config.toml` say something else, also something
   narrower, kelso refuses the child with `reauth_required` until a person runs the command again: otherwise a limit that
-  somebody wrote there would not hold. A new login replaces the one before, which ends then; a denied one changes nothing.
-  `kelso session new` makes a new login too, since the work session belongs to it.
+  somebody wrote there would not hold. A connection's name and its id are the same there, and so are `["*"]` and no `ops`.
+  `kelso mcp` reads `config.toml` when it starts: one that runs already goes on with the limits confirmed before. A new login
+  replaces the one before, which ends then; a denied one changes nothing. `kelso session new` makes a new login too, since the
+  work session belongs to it.
 - **Lent,** with `kelso profile init acme-ro --lent`, without a confirmation: `kelso` registers an agent
   under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the
   `kelso agent token --lent` path). It renews itself from the parent the same way while the parent is signed in, and takes a

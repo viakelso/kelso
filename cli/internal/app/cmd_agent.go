@@ -381,8 +381,11 @@ func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, bo
 		"a login of its own for the agent "+a.Name)
 	var ce *clierr.Error
 	if errors.As(err, &ce) && ce.Code == "step_up_required" {
-		return nil, nil, clierr.New(ce.Code, ce.Exit, "nobody confirmed the agent's login in time",
-			"run the command again and open the link in a browser, on any device; or add --lent, which needs no confirmation and ends with your own sign-in")
+		hint := "run the command again and open the link in a browser, on any device"
+		if slices.ContainsFunc(inv.cmd.spec.Flags, func(f argv.Flag) bool { return f.Name == "lent" }) {
+			hint += "; or add --lent, which needs no confirmation and ends with your own sign-in"
+		}
+		return nil, nil, clierr.New(ce.Code, ce.Exit, "nobody confirmed the agent's login in time", hint)
 	}
 	if err != nil {
 		return nil, nil, err

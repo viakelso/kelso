@@ -34,6 +34,19 @@
             "parent_login_id": { "$ref": "#/$defs/login_id" },
             "created_at": { "type": "string", "format": "date-time" }
           }
+        },
+        "own": {
+          "type": "object",
+          "description": "Present when the child has a login of its own, which a person confirmed (24 Child profiles), instead of a part of its parent's: what was confirmed, besides connections. The child is refused while config.toml says something else.",
+          "additionalProperties": false,
+          "required": ["agent"],
+          "properties": {
+            "agent": { "type": "string", "pattern": "^agt_[a-z2-7]{26}$", "description": "The agent whose login it is." },
+            "ops": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 200 }, "description": "The op globs as config.toml had them. Absent: every op." },
+            "ttl": { "type": "string", "minLength": 2, "maxLength": 32, "description": "The end chosen for it, as a duration from when it was made (48h)." },
+            "until_ended": { "const": true, "description": "It goes on until a person ends it, however long it isn't used." }
+          },
+          "not": { "required": ["ttl", "until_ended"] }
         }
       }
     }
