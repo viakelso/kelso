@@ -321,6 +321,9 @@ is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends 
   and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
   revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.
   The gateway lets in only the one that connected last and logs each such renewal, and revoking the pool ends both.
+  With `pool repin --grant-keys` the pool's host has every store trust the grant keys that the gateway has at that moment. Whoever
+  has the gateway's identity key then too can give all of them keys of their own, so that key is replaced first. The gateway can't
+  start this itself.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
   a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).

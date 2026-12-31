@@ -28,6 +28,7 @@ const (
 	statesJob   = "connection states"
 	eventsJob   = "event queues"
 	keptJob     = "kept items"
+	ordersJob   = "orders to destroy"
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
@@ -131,6 +132,12 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		// until it confirms.
 		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter, "browser_runs.over_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
+		remote(jobs.Job{Name: ordersJob, Active: true, Delay: sweep, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if left, err := g.admin.SendOrders(ctx, wsp); err != nil || !left {
+				return 0, err
+			}
+			return sweep, nil
+		}}),
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
 				_, err := g.admin.SweepOAuthFlows(ctx, wsp)

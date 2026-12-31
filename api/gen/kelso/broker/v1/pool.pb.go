@@ -640,12 +640,16 @@ func (x *StoreRef) GetBrokerId() string {
 	return ""
 }
 
-// EnrolStore asks for a workspace's store. It can be repeated: the pool answers with the offer it made before.
+// EnrolStore asks for a workspace's store. It can be repeated: the pool answers with the offer it made before. For a workspace
+// whose store it removed it answers StoreRemoved, unless the gateway names that one in after.
 type EnrolStore struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Workspace string                 `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	// The managing app, "app_…". Empty: an ordinary workspace, which the pool refuses unless its host allows them.
-	App           string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	App string `protobuf:"bytes,2,opt,name=app,proto3" json:"app,omitempty"`
+	// The enrolment that the workspace had at this pool before, once the pool said that it is removed. Then the pool makes another
+	// one. So a gateway from an old copy, which doesn't know of the removal, gets none.
+	After         string `protobuf:"bytes,3,opt,name=after,proto3" json:"after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -690,6 +694,13 @@ func (x *EnrolStore) GetWorkspace() string {
 func (x *EnrolStore) GetApp() string {
 	if x != nil {
 		return x.App
+	}
+	return ""
+}
+
+func (x *EnrolStore) GetAfter() string {
+	if x != nil {
+		return x.After
 	}
 	return ""
 }
@@ -1374,11 +1385,12 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\bStoreRef\x12!\n" +
 	"\fenrolment_id\x18\x01 \x01(\tR\venrolmentId\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x1b\n" +
-	"\tbroker_id\x18\x03 \x01(\tR\bbrokerId\"<\n" +
+	"\tbroker_id\x18\x03 \x01(\tR\bbrokerId\"R\n" +
 	"\n" +
 	"EnrolStore\x12\x1c\n" +
 	"\tworkspace\x18\x01 \x01(\tR\tworkspace\x12\x10\n" +
-	"\x03app\x18\x02 \x01(\tR\x03app\"\xeb\x01\n" +
+	"\x03app\x18\x02 \x01(\tR\x03app\x12\x14\n" +
+	"\x05after\x18\x03 \x01(\tR\x05after\"\xeb\x01\n" +
 	"\n" +
 	"StoreOffer\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x12\x10\n" +

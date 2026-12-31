@@ -32,7 +32,8 @@ import (
 
 // The refusals and answers that every gateway must give a broker pool. The pool's side of them is tested in broker/cmd/kelso-broker.
 func TestPoolCases(t *testing.T) {
-	poolcases.RunGateway(t, func(t *testing.T) poolcases.Target { return newPoolWorld(t).target() })
+	soon := func(c *tunnelhub.Config) { c.AskAgain = time.Second } // the cases wait less than the default
+	poolcases.RunGateway(t, func(t *testing.T) poolcases.Target { return newPoolWorld(t, soon).target() })
 }
 
 // poolWorld is a gateway that takes pools.
@@ -59,6 +60,9 @@ func (p *poolWorld) target() poolcases.Target {
 		},
 		Remove: func(_ testing.TB, workspace string) error {
 			return p.hub.RemoveStore(p.ctx, core.WorkspaceID(workspace))
+		},
+		Again: func(_ testing.TB, workspace string) error {
+			return p.hub.WantStore(p.ctx, core.WorkspaceID(workspace), core.BrokerID(p.pool))
 		},
 		Restart: func(testing.TB) poolcases.Target {
 			p.start(func(c *tunnelhub.Config) { c.Pools = brokerpools.New(p.idn) })

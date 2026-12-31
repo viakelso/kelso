@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -66,23 +67,27 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	// The broker checks egress against the class kind and refuses a read grant for a tool its manifest classes
 	// as a write; an unknown tool is a write.
 	egress := d.Op.Kind
-	out, err := rc.sendMCP(&brokerv1.McpCall{Server: mc.Server, Tool: mc.Tool, Arguments: mc.Arguments,
-		ToolDefinitionHash: mc.TDH, Egress: egress}, mc.AH)
+	out, _, err := rc.sendMCP(&brokerv1.McpCall{Server: mc.Server, Tool: mc.Tool, Arguments: mc.Arguments,
+		ToolDefinitionHash: mc.TDH, Egress: egress}, mc.AH, "", string(call.Call)+".1")
 	grants, receipts := rc.executions()
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
 	rc.addOpenings(&res)
 	if err != nil {
-		slot := m.SignInSlot(srv) // the server's own sign-in, where it has one: what fills the empty slot
-		if slot == "" {
-			slot = srv.CredentialSlot()
-		}
-		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slot)
+		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slotToFill(m, srv))
 	}
 	res.Output = out
 	if mc.Tool != manifest.ToolsList {
 		res.Output = r.checkMCPBinaries(ctx, d, out)
 	}
 	return res, nil
+}
+
+// slotToFill is the slot a person fills for server srv: its own sign-in, where it has one.
+func slotToFill(m *manifest.Manifest, srv *manifest.MCP) string {
+	if slot := m.SignInSlot(srv); slot != "" {
+		return slot
+	}
+	return srv.CredentialSlot()
 }
 
 // emptySlot names what to do about a refusal for an empty credential slot (credential_missing): the connection's MCP
@@ -131,43 +136,48 @@ func (r *Runtime) checkMCPBinaries(ctx context.Context, d core.Descriptor, out [
 	return next
 }
 
-// sendMCP signs a grant for one mcp action and sends it; a refusal or failure becomes the caller's error.
-func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
+// sendMCP signs a grant for one mcp action and sends it as exec id; a refusal or failure becomes the caller's error. op is
+// the op the tool carries out, "" for a call of the tool as such. notSent is send's.
+func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []byte, notSent bool, err error) {
 	wsp := c.call.Descriptor.Workspace
 	if err := c.useGrant(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	signed, gid, err := c.signAction("", nil, func(act *grant.Action) {
+		dh := act.DH
 		*act = grant.Action{K: grant.ActionMCP, Srv: a.GetServer(), Tool: a.GetTool(),
 			TDH: append([]byte(nil), a.GetToolDefinitionHash()...), AH: append([]byte(nil), ah...), Egress: a.GetEgress()}
+		if op != "" {
+			act.Op, act.DH = op, dh
+		}
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	now := c.rt.cfg.Clock.Now()
 	hold := c.hold()
-	ex := &brokerv1.ExecRequest{ExecId: string(c.call.Call) + ".1", Grant: signed,
+	ex := &brokerv1.ExecRequest{ExecId: id, Grant: signed,
 		HoldMs:         uint32(hold.Milliseconds()), //nolint:gosec // G115: approvedHold
 		DeadlineUnixMs: now.Add(c.rt.cfg.Timeout + hold).UnixMilli(), Action: &brokerv1.ExecRequest_Mcp{Mcp: a}}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
 	if err := c.start(gid); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			c.addGrant(gid)
-			return nil, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
+			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
 		c.unexecuted(true, nil, nil, nil)
-		return nil, err
+		return nil, true, err
 	}
 	c.addGrant(gid)
 	c.unexecuted(false, res.Result, gid, ah)
 	r := res.Result
 	if r == nil {
-		return nil, kelso.New(problem.UnknownOutcome, "no result")
+		return nil, false, kelso.New(problem.UnknownOutcome, "no result")
 	}
 	if len(r.GetReceipt()) > 0 {
 		c.receipt(r, gid, ah)
@@ -175,17 +185,27 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte) ([]byte, error) {
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		return nil, mcpRefusal(r)
+		return nil, false, mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
-		return nil, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+		return nil, false, requestFailed(r)
 	default:
-		return nil, &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
+		return nil, false, &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 	}
 	m := r.GetMcp()
 	if m == nil || len(m.GetResult()) == 0 {
-		return nil, kelso.New(problem.UnknownOutcome, "no mcp result")
+		return nil, false, kelso.New(problem.UnknownOutcome, "no mcp result")
 	}
-	return m.GetResult(), nil
+	return m.GetResult(), false, nil
+}
+
+// requestFailed is the error of a request that failed at the service: its limit when the broker says how long to wait, which
+// is an MCP server's 429 (an API's reaches op code as an answer).
+func requestFailed(r *brokerv1.ExecResult) error {
+	if ms := r.GetRetryAfterMs(); ms > 0 {
+		return &kelso.Error{Code: problem.RateLimited, Detail: "the service's MCP server takes no more requests for now", Refusal: r.GetRefusal(),
+			RetryAfter: time.Duration(ms) * time.Millisecond}
+	}
+	return &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 }
 
 // mcpRefusal is refusalOf for a session with an MCP server: a credential_moved can come after its first request, so its text

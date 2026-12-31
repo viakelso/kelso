@@ -115,6 +115,64 @@ type fakeBroker struct {
 	mgmt         tunnelhub.Management // what the broker reports of its management (27); zero: remote
 	creationCap  *brokerlocal.Ceiling // the cap a CREATE is clipped to; nil: brokerlocal.DefaultCreationCap
 	consumers    uint32               // Hello.consumer_protocol
+	signIns      []string             // what the gateway asked and stored about sign-ins, with the grants sent by then
+	noPlace      error                // SignInBegins answers this
+	ordered      error                // SignInNumbered answers this
+	orders       tunnelhub.StoreOrders
+	refuses      map[string]string // a connection's order to destroy is refused with this
+}
+
+func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (core.SignInStart, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signIns = append(f.signIns, fmt.Sprintf("begins %s %s, sent %d", con, slot, len(f.grants)))
+	return core.SignInStart{Ordered: int64(len(f.signIns))}, f.noPlace
+}
+
+func (f *fakeBroker) SignInRefused(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began core.SignInStart) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signIns = append(f.signIns, fmt.Sprintf("refused %s %s of %d", con, slot, began.Ordered))
+	return ctx.Err()
+}
+
+func (f *fakeBroker) SignInNumbered(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string, began *core.SignInStart, number uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	of := ""
+	if began != nil {
+		of = fmt.Sprintf(" of %d", began.Ordered)
+	}
+	f.signIns = append(f.signIns, fmt.Sprintf("numbered %s %s %d%s, sent %d", con, slot, number, of, len(f.grants)))
+	return errors.Join(ctx.Err(), f.ordered)
+}
+
+func (f *fakeBroker) Orders(context.Context, core.WorkspaceID) (tunnelhub.StoreOrders, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.orders
+	out.Orders = slices.Clone(out.Orders)
+	return out, nil
+}
+
+func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if of.Epoch != f.orders.Epoch {
+		return false, nil
+	}
+	for i := range f.orders.Orders {
+		if h := &f.orders.Orders[i]; h.Connection == o.Connection && h.Slot == o.Slot && h.UpTo == o.UpTo {
+			if newer > 0 {
+				h.UpTo = newer
+				return false, nil
+			}
+			now := f.now()
+			h.ConfirmedAt, h.Unheard = &now, false
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeBroker) ConsumerProtocol(core.WorkspaceID, core.BrokerID) uint32 { return f.consumers }
@@ -348,7 +406,11 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 		f.waits = append(f.waits, time.Until(dl))
 	}
 	hang := f.checkHangs && req.Exec.GetCredential().GetOp() == "check"
+	online := f.online
 	f.mu.Unlock()
+	if !online {
+		return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "the broker is not connected")
+	}
 	if hang { // a broker that is connected but doesn't answer
 		<-ctx.Done()
 		return core.ExecResult{}, ctx.Err()
@@ -373,8 +435,16 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	}
 	f.grants = append(f.grants, g)
 	f.actions = append(f.actions, a)
-	res := &brokerv1.CredentialResult{}
+	res := &brokerv1.CredentialResult{Generation: uint64(len(f.grants))}
 	switch a.GetOp() {
+	case "destroy":
+		if code := f.refuses[g.Con]; code != "" {
+			return refused(code)
+		}
+		if a.GetGeneration() == 0 || a.GetGeneration() != g.Act.Gen {
+			return refused(grant.RefusalRequestMismatch)
+		}
+		res.Generation = 0
 	case "put", "rotate":
 		if f.opened {
 			return refused(brokerlocal.CodeWideningRequiresLocal)

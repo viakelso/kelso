@@ -342,6 +342,20 @@ func TestRefusalsOfAManagingAppAreItsOwn(t *testing.T) {
 	if n := refused(id, "m1", "insufficient_scope"); n < 1 || n > httpapi.DefaultRefusalAuditLimit.Burst {
 		t.Errorf("%d entries of the app for a route that isn't for it", n)
 	}
+	const op = "/v1/ops/github.repo.get"
+	nonce, err := home.tokens.DPoPNonce(t.Context(), home.cfg.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, gwOrigin+op, strings.NewReader(`{"input":{}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "DPoP "+tok)
+	r.Header.Set("DPoP", p.dpop.proof(t, http.MethodPost, gwOrigin+op, nonce, tok))
+	a := home.serve(r)
+	a.is(t, "a call to a service", http.StatusForbidden, "insufficient_scope")
+	if !strings.Contains(string(a.body), `"reached_service":"no"`) {
+		t.Errorf("a refused call doesn't say that nothing was sent: %s", a.body)
+	}
 	home.call(q.dpop, second, http.MethodGet, "/v1/me").is(t, "another app", http.StatusForbidden, "insufficient_scope")
 	if n := refused(string(q.app.ID), "m2", "insufficient_scope"); n != 1 {
 		t.Errorf("%d entries of another app", n)

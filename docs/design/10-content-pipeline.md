@@ -202,7 +202,9 @@ parameter names an auth action, a code parameter, a sign-in label next to it, a 
 the button below to log in", which catches a tracking redirect); the other signals are `noreply` + security keywords
 in the subject, automation headers, code near keywords, a weaker auth link (a token under another parameter name, an
 invite). An unsubscribe or preferences link (GitHub's `…/unsubscribe-auth/<token>`) is no signal, though its token
-is still removed) drops the whole item's subject, snippet, body, links and attachments. Recall comes first: a
+is still removed) drops the whole item's subject, snippet, body, links and attachments. Without a mail's headers kelso
+recognises less; where sign-in mail is held back, such a mail with a code or a password-reset subject counts as an
+automated one, and its marker says so (the item map's `no_headers`). Recall comes first: a
 sign-in code that reaches an agent can't be taken back, so a password reset or a sign-in alert from a person is the
 only security subject that still needs a second signal. Codes are found next to keywords and also standing alone on
 their own line next to sign-in words ("Enter this code to sign in:" / "QmZtRw"): digits, letters of any case,
@@ -338,6 +340,7 @@ A rule or pattern name is policy text, not output, so it must not hold anything 
 | keyed hash | `[kelso:hash email h_7kq2…]` | no (joins only) |
 | withheld | `[kelso:withheld injection w_9f2k]`, `[kelso:withheld reset-link w_3m1a]` | by approval: `kelso content release w_9f2k` |
 | whole item | `[kelso:removed auth-mail: sign-in code from accounts.example.com]` | no |
+| whole item, only because its headers are unknown | `[kelso:removed auth-mail: possible sign-in code read without mail headers from accounts.example.com]` | no; a person reads it in the mailbox, or lets [sensitive text](#sensitive-text) through |
 | filter unavailable | `[kelso:withheld filter-unavailable]` | retry later |
 | unreadable under a lock | `[kelso:withheld unreadable]` (binary a `never_pass` lock covers) | no; read it with a download op |
 | unclassified under a lock | `[kelso:withheld unclassified]` (an item an `auth_mail` lock covers, read without sender or subject) | read it with its headers |

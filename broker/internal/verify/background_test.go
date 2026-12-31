@@ -332,7 +332,7 @@ func TestBackgroundReadSaysItGotNoRoomForLong(t *testing.T) {
 			if d := busy(55 * time.Second); d != "" {
 				t.Fatalf("within a minute: %q", d)
 			}
-			if d := busy(130 * time.Second); !strings.Contains(d, "no background read of this connection has got through for 3 min") {
+			if d := busy(130 * time.Second); d != "no background read of this connection has got through since one was refused 3 min ago" {
 				t.Fatalf("after three minutes: %q", d)
 			}
 			h.clock.Advance(4 * time.Second) // the calls pause
@@ -344,10 +344,7 @@ func TestBackgroundReadSaysItGotNoRoomForLong(t *testing.T) {
 				t.Fatal("nothing said the second time")
 			}
 			// Nobody asks for a while. The next read isn't told that it waited.
-			for range 360 {
-				send(ordinaryCall)
-				h.clock.Advance(time.Second)
-			}
+			h.clock.Advance(3 * time.Hour)
 			if d := busy(55 * time.Second); d != "" {
 				t.Fatalf("after a pause: %q", d)
 			}
@@ -369,4 +366,19 @@ func TestBackgroundReadThatComesTooEarlyIsNotToldOfOthers(t *testing.T) {
 	}
 	h.clock.Advance(20 * time.Second)
 	expectStatus(t, send(backgroundRead), brokerv1.ExecResult_OK, "")
+}
+
+// Whoever backs off furthest waits longest, and is told so too.
+func TestBackgroundReadThatAsksRarelyIsTold(t *testing.T) {
+	h, _, send := backgroundHarness(t, manifest.RateGroup{RPS: 1, Burst: 4}, defaultRate())
+	for hour := range 4 {
+		for send(ordinaryCall).Frame.GetStatus() == brokerv1.ExecResult_OK {
+		}
+		res := send(backgroundRead)
+		expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+		if d := res.Frame.GetRefusalDetail(); (d != "") != (hour > 0) {
+			t.Fatalf("hour %d: %q", hour, d)
+		}
+		h.clock.Advance(time.Hour)
+	}
 }

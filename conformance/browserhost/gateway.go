@@ -105,6 +105,11 @@ func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client 
 
 // Connect is one connection of the host.
 
+// RenewCertificate refuses: the fake hands out no certificates.
+func (*FakeGateway) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("no certificates"))
+}
+
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
 	f, err := s.Receive()
 	if err != nil {

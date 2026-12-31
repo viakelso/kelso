@@ -789,9 +789,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
-	// Browser sessions (38). No host can enrol yet, so there is nothing to open.
+	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
-		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log}); err != nil {
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log,
+		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
 		return err
 	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
@@ -994,9 +995,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	mux := routes.New()
+	linkPath, link := g.browsers.Handler()                  // where brokers connect, browser hosts do
 	mux.Handle(downloads.Prefix, openapi.WorkspaceAny, cli) // public release binaries
 	if g.tunnelOrigin == "" {
 		hub.Mount(mux)
+		hub.MountLink(mux, linkPath, link)
 	} else {
 		// The tunnel has its own listener and origin: brokers verify discovery and the TLS binding for the origin they
 		// dial, over the same end-to-end TLS, so that listener serves both.
@@ -1012,6 +1015,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		g.tunnelIdentity = tid
 		tmux := routes.New()
 		hub.Mount(tmux)
+		hub.MountLink(tmux, linkPath, link)
 		tmux.Handle("GET /.well-known/kelso", openapi.WorkspaceHome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d, err := tdisc.Discovery(r.Context(), cfg.Workspace)
 			if err != nil {
@@ -1540,6 +1544,9 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
 	may := func(ctx context.Context) error {
+		if core.IsDestroying(ctx) {
+			return nil
+		}
 		if wsp != s.home {
 			if err := s.may(ctx, by); err != nil {
 				return err

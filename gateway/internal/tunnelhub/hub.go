@@ -72,8 +72,10 @@ func inflightLimited() error {
 // Tx runs fn in a transaction scoped to a workspace (store.Store.WithWorkspace).
 type Tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
 
-// Locators finds the workspace of a credential that names none (store.Identity).
+// Locators finds the workspace of a credential that names none, and keeps which role a key has (store.Identity).
 type Locators interface {
+	// ClaimKey claims a key for a role and a record, unless it was claimed before, and returns the claim that holds.
+	ClaimKey(ctx context.Context, wsp ids.WorkspaceID, key, role, record string, now time.Time) (store.KeyClaim, error)
 	AddLocator(ctx context.Context, kind store.LocatorKind, publicID string, wsp ids.WorkspaceID, expires *time.Time) error
 	Locate(ctx context.Context, kind store.LocatorKind, publicID string) (ids.WorkspaceID, error)
 	Located(ctx context.Context, kind store.LocatorKind) ([]string, error)

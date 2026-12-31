@@ -118,6 +118,7 @@ func (sess *session) raw(ctx context.Context, req *mcp.CallToolRequest, con stri
 	if strings.TrimSpace(con) == "" {
 		return sess.errorResult(ctx, kelso.New(problem.InvalidInput, "connection: name the account"))
 	}
+	handOver(ctx)
 	resp, err := sess.s.cfg.Pipeline.CallRaw(ctx, pipeline.RawCallRequest{Principal: sess.p, Connection: con,
 		Tier: tier, Input: in, DryRun: dryRun(req)})
 	if err != nil {

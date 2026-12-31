@@ -267,6 +267,41 @@ func TestRemoteMCPWriteAnswered401(t *testing.T) {
 	}
 }
 
+// A server that answers 429 has reached its limit: the result says so by the time to wait, whichever request of the session it
+// was. A write that got the answer stays an unknown outcome.
+func TestRemoteMCPLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, tool, header string
+		at                 int // the request it answers, from 1
+		status             int
+		want               brokerv1.ExecResult_Status
+		wait               uint32
+	}{
+		"the call":           {manifest.KindRead, fakes.MCPToolRead, "7", 5, 429, brokerv1.ExecResult_FAILED, 7000},
+		"the first request":  {manifest.KindRead, fakes.MCPToolRead, "", 1, 429, brokerv1.ExecResult_FAILED, 60000},
+		"a time long past":   {manifest.KindRead, fakes.MCPToolRead, "Thu, 01 Jan 2015 00:00:00 GMT", 5, 429, brokerv1.ExecResult_FAILED, 1000},
+		"a very long number": {manifest.KindRead, fakes.MCPToolRead, "99999999999999999999999", 5, 429, brokerv1.ExecResult_FAILED, 86400000},
+		"no limit, just bad": {manifest.KindRead, fakes.MCPToolRead, "7", 5, 503, brokerv1.ExecResult_FAILED, 0},
+		"a write":            {manifest.KindWrite, fakes.MCPToolWrite, "7", 5, 429, brokerv1.ExecResult_UNKNOWN_OUTCOME, 0},
+	} {
+		w := newMCPWorld(t, nil)
+		next, n := w.out.answer, 0
+		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+			if n++; n != tc.at {
+				return next(c, secret)
+			}
+			if !slices.Contains(c.KeepResponse, "Retry-After") {
+				t.Errorf("%s: the header isn't kept", name)
+			}
+			return &verify.Response{Status: tc.status, Header: http.Header{"Retry-After": {tc.header}}, Body: []byte(`{}`)}, nil
+		}
+		res := w.exec(w.cons["allow"], tc.tool, tc.kind, w.toolHash(tc.tool), `{}`)
+		if f := res.Frame; f.GetStatus() != tc.want || f.GetRetryAfterMs() != tc.wait {
+			t.Errorf("%s: %s, wait %d after %d requests", name, f.GetStatus(), f.GetRetryAfterMs(), n)
+		}
+	}
+}
+
 // TestPinnedReadsTheHashedName: the tool is found by the exact "name" member the hash covers; a definition naming
 // another tool in a member the hash leaves out (another spelling of name) can't stand in for the pinned one.
 func TestPinnedReadsTheHashedName(t *testing.T) {

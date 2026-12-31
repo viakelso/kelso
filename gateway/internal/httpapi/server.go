@@ -398,6 +398,8 @@ type reqInfo struct {
 	byToken      *core.Principal
 	// managing is the managing app whose token and proof were verified, admitted or not. It is no principal.
 	managing *core.ManagingCaller
+	// handed: the request's call went to the pipeline, or its Idempotency-Key to the store. Until then nothing was sent.
+	handed bool
 }
 
 func info(ctx context.Context) *reqInfo {

@@ -40,6 +40,9 @@ func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder strin
 			end = ends[holder]
 			return err
 		})
+		if store.IsDeadlock(err) {
+			continue
+		}
 		var behind *locatorsBehind
 		if !errors.As(err, &behind) {
 			return end, asKelso(err)

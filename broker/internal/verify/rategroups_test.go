@@ -269,3 +269,20 @@ func TestRequestsTakeTheirCost(t *testing.T) {
 		t.Fatalf("retry_after_ms %d, want 3000", ms)
 	}
 }
+
+// Background work takes its route's cost too: of a burst of 10 it may use half, so a second read that costs 3 waits.
+func TestBackgroundTakesItsCost(t *testing.T) {
+	h, _ := groupsHarness(t, func(m *manifest.Manifest) {
+		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 10}}
+		for i := range m.Ops {
+			m.Ops[i].RateGroup = "core"
+			if m.Ops[i].ID == "github.issue.get" {
+				m.Ops[i].RateCost, m.Ops[i].Background = 3, true
+			}
+		}
+	})
+	r := issueGet()
+	do := func() verify.Result { return h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, backgroundRead, r)), r) }
+	expectStatus(t, do(), brokerv1.ExecResult_OK, "")
+	expectStatus(t, do(), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+}

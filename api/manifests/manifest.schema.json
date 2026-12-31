@@ -814,6 +814,9 @@
                       "headers": {
                         "type": "string"
                       },
+                      "no_headers": {
+                        "type": "string"
+                      },
                       "keep": {
                         "type": "array",
                         "items": {
@@ -1554,6 +1557,54 @@
                   "type": "string",
                   "pattern": "^(imap|smtp)\\.[a-z_]+$",
                   "description": "ADR-0060: a mail verb of pkg/mailwire; a route has either a verb or a method and a path"
+                },
+                "tool": {
+                  "type": "object",
+                  "description": "a tool of one of the connector's MCP servers, in place of a method and a path",
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9_]*/)?[A-Za-z0-9_.-]{1,128}$",
+                      "description": "the tool's address: <server id>/<tool>, or the tool alone on a server without an id"
+                    },
+                    "returns": {
+                      "type": "object",
+                      "description": "the fields of the tool's structured answer the op reads (items[*].id), each with its JSON type; without one of them the op stops",
+                      "additionalProperties": {
+                        "enum": [
+                          "string",
+                          "integer",
+                          "number",
+                          "boolean",
+                          "object",
+                          "array"
+                        ]
+                      }
+                    },
+                    "hints": {
+                      "type": "object",
+                      "description": "annotations of the tool that have to stay as they are here; otherwise the op stops",
+                      "additionalProperties": false,
+                      "properties": {
+                        "readOnlyHint": {
+                          "type": "boolean"
+                        },
+                        "destructiveHint": {
+                          "type": "boolean"
+                        },
+                        "idempotentHint": {
+                          "type": "boolean"
+                        },
+                        "openWorldHint": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
                 }
               },
               "additionalProperties": false,
@@ -1564,8 +1615,17 @@
                     "path"
                   ],
                   "not": {
-                    "required": [
-                      "verb"
+                    "anyOf": [
+                      {
+                        "required": [
+                          "verb"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "tool"
+                        ]
+                      }
                     ]
                   }
                 },
@@ -1583,6 +1643,45 @@
                       {
                         "required": [
                           "path"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "tool"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "required": [
+                    "tool"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "method"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "path"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "verb"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "slot"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "base"
                         ]
                       }
                     ]
@@ -2001,6 +2100,9 @@
                     "type": "string"
                   },
                   "headers": {
+                    "type": "string"
+                  },
+                  "no_headers": {
                     "type": "string"
                   },
                   "keep": {

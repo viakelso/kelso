@@ -138,6 +138,22 @@ func (p *Pool) Accept(ctx context.Context, workspace string) error {
 	})
 }
 
+// RepinKeys is the host's decision that every store trusts the grant keys that the gateway has now, whoever signed them. The gateway
+// proves its identity to the pool, and that is what a store's first keys came with too. A store takes them with its next binding, for
+// which the pool connects again. It returns how many stores it asked.
+func (p *Pool) RepinKeys() (n int) {
+	p.mu.Lock()
+	for _, t := range p.members {
+		if t.entry.State == Bound {
+			t.repin = true
+			n++
+		}
+	}
+	p.mu.Unlock()
+	p.Reconnect()
+	return n
+}
+
 // RemoveCredential removes a damaged credential that keeps a store from being used.
 func (p *Pool) RemoveCredential(ctx context.Context, workspace, connection, slot string) error {
 	return p.inLane(ctx, workspace, func(t *member) error {

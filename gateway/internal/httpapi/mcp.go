@@ -48,6 +48,7 @@ func (s *Server) CallMCPTool(ctx context.Context, req gen.CallMCPToolRequestObje
 		}
 	}
 	con := string(req.Connection)
+	info(ctx).handed = true
 	resp, err := s.cfg.Pipeline.CallMCP(ctx, pipeline.MCPCallRequest{Principal: p, Connection: con, Tool: req.Body.Tool,
 		Arguments: args, DryRun: req.Params.KelsoDryRun != nil && *req.Params.KelsoDryRun})
 	if err != nil {

@@ -138,12 +138,19 @@ func (p *Proxy) trace(from net.Addr, host, side string, err error) {
 var errNotAllowed = errors.New("egress: not an allowed host")
 
 func (p *Proxy) dial(ctx context.Context, host string, port uint16) (net.Conn, error) {
-	if !p.Lease.Held() || !p.Rules.Allow(host, port) {
+	ok, named := p.Rules.Allow(host, port)
+	if !p.Lease.Held() || !ok {
 		return nil, errNotAllowed
+	}
+	d := p.Dialer
+	if !named {
+		public := *d
+		public.AllowPrivate = nil
+		d = &public
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	return p.Dialer.DialContext(ctx, "tcp", hostPort(host, port))
+	return d.DialContext(ctx, "tcp", hostPort(host, port))
 }
 
 // copy passes on what from sends until it stops sending. It asks the lease before every write: after a suspend the

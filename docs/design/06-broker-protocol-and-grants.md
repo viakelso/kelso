@@ -509,7 +509,8 @@ http-action = {
 mcp-action = {
   k: "mcp",
   srv: tstr, tool: tstr,
-  tdh: bstr .size 32,            ; tool definition hash (pinned)
+  ( tdh: bstr .size 32 //        ; tool definition hash (pinned), or
+    op: tstr, ? dh: bstr .size 32 ), ; the op the tool carries out, with its descriptor hash
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
   egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call
 }
@@ -1392,8 +1393,8 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. The broker reckons its boot time back from now by how long it has run, so a clock that is put right meanwhile moves it too. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
 | 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting; once they are kept out for long, that of `rate_limited` says so) | `ceiling_denied`, `rate_limited` |
-| 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
-| 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them); route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
+| 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp; an op's tool has no `tdh`) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
+| 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them), or the server and tool are a route of `op`; route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
 | 9 | reserved for approval evidence ([later](#approval-statement-and-checks)). A v1 broker refuses a grant that carries `appr`, so a gateway can't believe evidence was checked when it wasn't | `evidence_unsupported` |
 | 10 | outbound: URL inside the slot's resolved fence from the connection record; resolve, check addresses, connect to the checked address | `fence_violation`, `ssrf_blocked` |
 | 11 | send with the credential injected per the connector's auth spec; no cross-host redirects | `upstream_error` (FAILED) |
@@ -1418,6 +1419,10 @@ router's, are paced for the whole budget: a rate or rate group refusal carries i
 again at most 8 times, so a drained group still refuses its callers. A longer wait is the caller's `rate_limited`
 with `retry_after`. Declared reads ([10](10-content-pipeline.md)) are not paced: a refused one fails its call with
 `rate_limited` and the wait.
+
+An MCP server's own limit (429) is the caller's `rate_limited` too, with the time from its `Retry-After`, or a minute. The
+broker's result is `FAILED` with `upstream_error` and that `retry_after_ms`, since the request did go out; it isn't sent
+again by itself. A write that got this answer is `unknown_outcome` as after any other.
 
 ### Held requests
 
@@ -1696,8 +1701,9 @@ entered again is a new entry.
   answered as the act it was. The broker gives no number where it would refuse the entry anyway.
 - **Nobody's number ends because somebody else asks for one.** A slot has four open numbers, and a fifth ends its own
   oldest. The broker keeps 16,384 in all and gives none beyond that (`rate_limited`). One person gets 1,024 in ten
-  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so one
-  person can't use up what the others need.
+  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so that one
+  person doesn't use up what the others need. Each gateway counts this for itself and in memory: several gateways give a
+  person that many each, and a restart begins the count anew. The broker's own limit holds in any case.
 - **The digest of an entry goes after 24 hours,** or when the slot has got many newer ones. The number refuses the entry
   from then on, also as the same change.
 - **The person never reads about numbers.** The page and the CLI fetch one when the credential is typed, just before

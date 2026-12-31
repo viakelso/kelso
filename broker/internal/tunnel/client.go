@@ -262,7 +262,7 @@ func (cl *Client) Run(ctx context.Context) error {
 		start := time.Now()
 		welcomed, err := cl.session(ctx)
 		if Revoked(err) {
-			err = ErrRevoked
+			err = cl.c.Certificates.revoked
 		}
 		cl.setConnected(false)
 		if ctx.Err() != nil {

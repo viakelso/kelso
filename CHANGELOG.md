@@ -25,7 +25,7 @@ This will be the first public release. **There is no upgrade path from an instal
   for a pasted GitLab or Linear token.
 - GitLab.com connects with a sign-in (your own GitLab.com application) as well as with an access token. A self-managed
   instance takes an access token.
-- Background work, such as a long read, comes after a connection's other requests. When these keep it out for more than a
+- Background work, such as a long read, comes after a connection's other requests. When it gets no room for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
@@ -35,6 +35,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connector can name several MCP servers of its service. A tool of one of them is written with the server's name,
   `mail/search`, in lists, calls, pins and patterns; no connector uses that yet. `GET /v1/connections/{connection}/mcp/tools`
   returns `servers` in place of `server`, with an `error` for each one whose tools are missing, and `complete`.
+- An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
+  service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
+  missing.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -382,10 +385,13 @@ This will be the first public release. **There is no upgrade path from an instal
   removing it, have `drafts` too.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
-  certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
+  certainly didn't, as after a refused token, body or choice of account, else `unknown`. The lookup of an
+  `Idempotency-Key` says the same for a client that lost the answer; a call with a key that was refused before kelso
+  looked at the key doesn't say it, nor does a call refused for its DPoP proof.
 - A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
   gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
-  CLI say the same.
+  CLI say the same. The web admin says it of a refused call in the audit log and of an approved call that was refused, with
+  a link to the page where the limit is if the reader may open it; the audit entry has the place as `refusal.layer`.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles. `kelso init` and `kelso folder add` say what agents in the folder get. When a child profile is removed, its
   folder uses no wider profile in its place until you confirm it with `kelso folder confirm`.

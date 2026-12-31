@@ -24,6 +24,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	browserhostv1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -53,13 +55,23 @@ func (h *Hub) Mount(r *routes.Set) {
 	r.Handle(poolPath, openapi.WorkspaceAny, http.NotFoundHandler())
 }
 
+// MountLink adds the procedures of kelso.browserhost.v1.Link to r, served by handler (browsers.Service.Handler, at path),
+// with the client certificate in the request context for HostIn and RenewHost.
+func (h *Hub) MountLink(r *routes.Set, path string, handler http.Handler) {
+	mount(r, browserhostv1.File_kelso_browserhost_v1_link_proto.Services().ByName("Link"), peerCert(handler))
+	r.Handle(path, openapi.WorkspaceAny, http.NotFoundHandler())
+}
+
 // procedureClass is the workspace class of each of their procedures.
 var procedureClass = map[string]openapi.WorkspaceClass{
-	brokerv1connect.TunnelRegisterProcedure:         openapi.WorkspaceCredential, // the join token
-	brokerv1connect.TunnelConnectProcedure:          openapi.WorkspaceCredential, // the broker's certificate
-	brokerv1connect.TunnelRenewCertificateProcedure: openapi.WorkspaceCredential,
-	brokerv1connect.PoolConnectProcedure:            openapi.WorkspaceCredential, // the pool's certificate
-	brokerv1connect.PoolRenewCertificateProcedure:   openapi.WorkspaceCredential,
+	brokerv1connect.TunnelRegisterProcedure:            openapi.WorkspaceCredential, // the join token
+	brokerv1connect.TunnelConnectProcedure:             openapi.WorkspaceCredential, // the broker's certificate
+	brokerv1connect.TunnelRenewCertificateProcedure:    openapi.WorkspaceCredential,
+	brokerv1connect.PoolConnectProcedure:               openapi.WorkspaceCredential, // the pool's certificate
+	brokerv1connect.PoolRenewCertificateProcedure:      openapi.WorkspaceCredential,
+	browserhostv1connect.LinkConnectProcedure:          openapi.WorkspaceCredential, // the browser host's certificate
+	browserhostv1connect.LinkCarryProcedure:            openapi.WorkspaceCredential,
+	browserhostv1connect.LinkRenewCertificateProcedure: openapi.WorkspaceCredential,
 }
 
 // mount adds a route for each procedure of svc, so that a new one needs a class like any other route.
@@ -884,6 +896,9 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		return nil, denied
 	}
 	idPub := ed25519.PublicKey(m.GetIdentityPub())
+	if m.GetBrowserHost() {
+		return h.registerHost(ctx, req, tok)
+	}
 	if len(idPub) != ed25519.PublicKeySize || len(m.GetSealingPub()) != 32 ||
 		!sas.VerifySealingKey(m.GetIdentityPub(), m.GetSealingPub(), m.GetSealingPubSig()) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("identity or sealing key"))
@@ -913,7 +928,27 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	} else if isPool { // as in registerPool
 		return nil, denied
 	}
+	if isHost, err := h.isHost(ctx, wsp, brk); err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	} else if isHost { // a browser host's key opens no tunnel
+		return nil, denied
+	}
 	now := h.cfg.Clock.Now()
+	// The claim decides between registrations of one key as a broker, a pool and a host that run at the same time: the
+	// looks above can't, as each writes a table of its own.
+	if _, err := h.claimWith(ctx, wsp, tok, brk, store.KeyBroker, string(brk),
+		func(q *store.Queries) (bool, error) {
+			bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
+			return len(bs) != 0, err
+		},
+		func(t store.BrokerJoinToken) error {
+			if t.Kind != tokenBroker || t.GroupID == nil { // a browser host's: Register with browser_host
+				return errTokenRefused
+			}
+			return tokenFits(t, now, bundleHash)
+		}); err != nil {
+		return nil, err
+	}
 	var row store.Broker
 	var group string
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -925,7 +960,10 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			return denied
 		}
 		t := toks[0]
-		group = t.GroupID
+		if t.Kind != tokenBroker || t.GroupID == nil { // a browser host's: Register with browser_host
+			return denied
+		}
+		group = *t.GroupID
 		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(brk) {
 			return denied // bound to another registrant
 		}
@@ -974,10 +1012,8 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			}
 			return h.note(ctx, wsp, EventBrokerRejoined, map[string]any{"broker": string(brk), "join_token": tok.ID})(q)
 		}
-		if t.UsedByBrokerID != nil {
-			return denied
-		}
-		gs, err := q.BrokerGroupGet(ctx, string(wsp), t.GroupID)
+		// A new broker's token is bound to its key already (claimWith).
+		gs, err := q.BrokerGroupGet(ctx, string(wsp), group)
 		if err != nil || len(gs) != 1 {
 			return errors.Join(errors.New("tunnelhub: broker group"), err)
 		}
@@ -986,7 +1022,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			status = "active"
 		}
 		claims, _ := json.Marshal(hostClaims(m.GetHostClaims()))
-		row, err = q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: string(wsp), ID: string(brk), GroupID: t.GroupID,
+		row, err = q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: string(wsp), ID: string(brk), GroupID: group,
 			IdentityPub: m.GetIdentityPub(), SealingPub: m.GetSealingPub(), SealingPubSig: m.GetSealingPubSig(),
 			Status: status, Assurance: "none", Version: trim(m.GetVersion(), 64), Sas: code, HostClaims: claims,
 			JoinTokenID: tok.ID, JoinGid: h.cfg.GID, RegisteredFrom: peerHost(req.Peer().Addr), Now: now})
@@ -1126,7 +1162,7 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 		}
 		out.Group = gs[0].ID
 		if err := q.JoinTokenInsert(ctx, store.JoinTokenInsertParams{WorkspaceID: string(wsp), ID: id,
-			GroupID: gs[0].ID, SecretHash: secretHash, TrustBundleHash: bundleHash, CreatedBy: string(by),
+			GroupID: &gs[0].ID, SecretHash: secretHash, TrustBundleHash: bundleHash, CreatedBy: string(by),
 			ExpiresAt: out.ExpiresAt, Now: now}); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}

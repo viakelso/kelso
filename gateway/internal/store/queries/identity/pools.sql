@@ -47,9 +47,26 @@ WHERE id = @id::text AND status = 'active' RETURNING epoch;
 SELECT * FROM pool_stores WHERE pool_id = @pool_id AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id;
 
 -- name: PoolStoreWant :exec
-INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, created_at, changed_at)
-VALUES (@workspace_id, @pool_id, @app_id, 'wanted', @now, @now)
+INSERT INTO pool_stores (workspace_id, pool_id, app_id, state, follows, created_at, changed_at)
+SELECT @workspace_id, @pool_id, @app_id, 'wanted', (SELECT f.enrolment_id FROM former_pool_stores f
+  WHERE f.workspace_id = @workspace_id AND f.pool_id = @pool_id ORDER BY f.replaced_at DESC LIMIT 1), @now, @now
 ON CONFLICT (workspace_id) DO NOTHING;
+
+-- name: PoolStoreKeepFormer :exec
+-- Before PoolStoreForget. A store that was never offered leaves nothing.
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id, s.state, @now::timestamptz FROM pool_stores s
+WHERE s.workspace_id = @workspace_id AND s.enrolment_id IS NOT NULL;
+
+-- name: PoolStoreForget :exec
+-- The next one is inserted: in a closed workspace only an insert is refused.
+DELETE FROM pool_stores WHERE workspace_id = @workspace_id;
+
+-- name: FormerPoolStore :many
+SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id OR broker_id = @broker_id;
+
+-- name: FormerPoolStoreGone :exec
+UPDATE former_pool_stores SET state = 'removed' WHERE enrolment_id = @enrolment_id AND state <> 'removed';
 
 -- name: PoolStoreGet :many
 SELECT * FROM pool_stores WHERE workspace_id = @workspace_id;

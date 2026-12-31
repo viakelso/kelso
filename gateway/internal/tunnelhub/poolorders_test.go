@@ -1,0 +1,692 @@
+package tunnelhub_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/poolwire"
+)
+
+// open returns the orders that nobody confirmed at the pool's present connection.
+func (p *poolWorld) open(workspace string) []tunnelhub.Order {
+	p.t.Helper()
+	all, err := p.hub.Orders(p.ctx, core.WorkspaceID(workspace))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var out []tunnelhub.Order
+	for _, o := range all.Orders {
+		if o.ConfirmedAt == nil {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// A confirmation counts at the connection of the pool at which it was given: the store or its keys may have come back from a
+// backup before the next one. A higher number is another order.
+func TestAConfirmationCountsAtOneConnection(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, s := p.joinPool(), newBroker(t)
+	c := p.connectPool(pool)
+	workspace, app := p.want(t, true)
+	c.wanted(workspace)
+	ref := c.offer(s.poolKeys(t), enrolment, workspace, app)
+	c.binding()
+	order := func(connection string, upTo uint64) {
+		t.Helper()
+		if err := p.hub.RecordOrder(p.ctx, core.WorkspaceID(workspace), connection, "default", upTo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	order("con_a", 3)
+	order("con_b", 5)
+	if n := len(p.open(workspace)); n != 2 {
+		t.Fatalf("%d orders are open before the store heard of them, want 2", n)
+	}
+	c.catchUp(ref)
+	if o := p.open(workspace); len(o) != 0 {
+		t.Fatalf("open after the store caught up with them: %+v", o)
+	}
+	order("con_a", 3) // known already
+	if o := p.open(workspace); len(o) != 0 {
+		t.Errorf("the same order again opened %+v", o)
+	}
+	order("con_a", 4)
+	if o := p.open(workspace); len(o) != 1 || o[0].Connection != "con_a" || o[0].UpTo != 4 {
+		t.Errorf("open after a higher number: %+v, want con_a up to 4", o)
+	}
+
+	c = p.connectPool(pool)
+	if n := len(p.open(workspace)); n != 2 {
+		t.Errorf("%d orders are open at the pool's next connection, want both", n)
+	}
+	c.catchUp(ref)
+	if o := p.open(workspace); len(o) != 0 {
+		t.Errorf("open after it caught up again: %+v", o)
+	}
+}
+
+// inUse is a workspace with a store that has its permit.
+func (p *poolWorld) inUse(managed bool) (pool *fakeBroker, c *poolClient, workspace core.WorkspaceID, brk core.BrokerID) {
+	p.t.Helper()
+	pool, s := p.joinPool(), newBroker(p.t)
+	c = p.connectPool(pool)
+	ws, app := p.want(p.t, managed)
+	c.wanted(ws)
+	ref := c.offer(s.poolKeys(p.t), enrolment, ws, app)
+	c.binding()
+	c.catchUp(ref)
+	return pool, c, core.WorkspaceID(ws), s.id
+}
+
+func (p *poolWorld) order(wsp core.WorkspaceID, connection string) {
+	p.t.Helper()
+	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+		return p.hub.OrderDestroyed(ctx, q, wsp, connection, []string{"default"})
+	}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *poolWorld) hubTx(wsp core.WorkspaceID, fn func(ctx context.Context, q *store.Queries) error) error {
+	return p.st.WithWorkspace(p.ctx, wsp, func(q *store.Queries) error { return fn(p.ctx, q) })
+}
+
+func (p *poolWorld) qIn(wsp core.WorkspaceID, fn func(q *store.Queries) error) {
+	p.t.Helper()
+	if err := p.st.WithWorkspace(p.ctx, wsp, fn); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+const (
+	conA = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	conB = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+// The store's OK over its tunnel counts only for the order that was sent, at the connection of the pool at which it was sent.
+func TestAnAnswerOverTheTunnelConfirmsOneOrder(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, _, wsp, _ := p.inUse(true)
+	p.order(wsp, conA)
+	before, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || before.Epoch == 0 || len(before.Orders) != 1 || !before.Orders[0].Unheard {
+		t.Fatalf("%+v %v, want one order to send", before, err)
+	}
+	confirm := func(of tunnelhub.StoreOrders, want bool, what string) {
+		t.Helper()
+		if noted, err := p.hub.OrderConfirmed(p.ctx, wsp, of, of.Orders[0], 0); err != nil || noted != want {
+			t.Errorf("%s: noted %t %v, want %t", what, noted, err, want)
+		}
+	}
+	p.order(wsp, conA) // a sign-in may have begun since the first one
+	confirm(before, false, "an order with a lower number")
+	now, _ := p.hub.Orders(p.ctx, wsp)
+	confirm(now, true, "the order")
+	if o := p.open(string(wsp)); len(o) != 0 {
+		t.Errorf("still open: %+v", o)
+	}
+	p.order(wsp, conA)
+	now, _ = p.hub.Orders(p.ctx, wsp)
+	c := p.connectPool(pool)
+	away, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || away.Epoch != 0 {
+		t.Errorf("an order may go to a store that hasn't caught up: %+v %v", away, err)
+	}
+	confirm(away, false, "a store that hasn't caught up")
+	if _, err := p.hub.OrderConfirmed(p.ctx, wsp, now, now.Orders[0], 0); err != nil { // sent before the pool connected again
+		t.Fatal(err)
+	}
+	if o := p.open(string(wsp)); len(o) != 1 {
+		t.Errorf("an answer from before the pool's newest connection counts: %+v open", o)
+	}
+	_ = c
+}
+
+func (p *poolWorld) begins(wsp core.WorkspaceID, brk core.BrokerID) *core.SignInStart {
+	p.t.Helper()
+	began, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default")
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return &began
+}
+
+// signsIn is a whole sign-in that gets this number.
+func (p *poolWorld) signsIn(wsp core.WorkspaceID, brk core.BrokerID, number uint64) {
+	p.t.Helper()
+	if err := p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", p.begins(wsp, brk), number); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// later moves every sign-in under way into the past.
+func (p *poolWorld) later(d time.Duration) {
+	p.t.Helper()
+	if err := storetest.TryAdmin(p.t, p.db, fmt.Sprintf(`UPDATE sign_ins_under_way SET begun_at = begun_at - interval '%d seconds'`, int(d.Seconds()))); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// underWay is how many sign-ins the database has under way.
+func (p *poolWorld) underWay(want int) {
+	p.t.Helper()
+	if n := storetest.Count(p.t, p.db, "sign_ins_under_way"); n != want {
+		p.t.Errorf("%d sign-ins are kept as under way, want %d", n, want)
+	}
+}
+
+// another is a second gateway, whose clock is ahead.
+func (p *poolWorld) another(ahead time.Duration) *poolWorld {
+	other := *p.world
+	other.srv = nil
+	other.start(func(c *tunnelhub.Config) {
+		c.Pools = brokerpools.New(p.idn)
+		quick(c)
+		if ahead > 0 {
+			c.Clock = fakes.NewClock(time.Now().Add(ahead))
+		}
+	})
+	return &poolWorld{world: &other, pool: p.pool}
+}
+
+// Whatever the store may come to hold can be ordered destroyed, also a sign-in whose number wasn't known when the order came.
+func TestAnOrderCoversASignInUnderWay(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	numbered := func(began *core.SignInStart, n uint64) error {
+		return p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, n)
+	}
+	if err := numbered(&core.SignInStart{}, 1); err == nil {
+		t.Error("a sign-in that never began has a number")
+	}
+	if err := numbered(p.begins(wsp, brk), 0); err == nil {
+		t.Error("a store that gives no number is trusted with a sign-in")
+	}
+	p.signsIn(wsp, brk, 4)
+	p.order(wsp, conA)
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].UpTo <= 4 {
+		t.Fatalf("%+v doesn't cover sign-in 4", o)
+	}
+
+	first := p.begins(wsp, brk)
+	p.order(wsp, conA) // before the store's answer is here
+	second := p.begins(wsp, brk)
+	if err := numbered(first, 9); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a sign-in that was ordered destroyed goes on, because another one began: %v", err)
+	}
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].UpTo != 9 {
+		t.Errorf("%+v, want the order raised to sign-in 9", o)
+	}
+	if err := numbered(second, 9); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a number that the store will retire when it hears the order: %v", err)
+	}
+	if err := numbered(second, 10); err != nil {
+		t.Errorf("a sign-in after the order: %v", err)
+	}
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].UpTo != 9 {
+		t.Errorf("%+v: the next sign-in is covered by the old order", o)
+	}
+}
+
+// catchUpFrom is catchUp for a store that says this of itself.
+func (c *poolClient) catchUpFrom(ref *brokerv1.StoreRef, l poolwire.List) {
+	c.t.Helper()
+	st := &brokerv1.StoreStanding{Store: ref, Parts: 1, Highest: l.Highest}
+	for _, r := range l.Retired {
+		st.Retired = append(st.Retired, &brokerv1.Retirement{ConnectionId: r.Connection, Slot: r.Slot, UpTo: r.UpTo})
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: st}})
+	w := c.next().GetWord()
+	if w == nil {
+		c.t.Fatal("no word")
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_CaughtUp{CaughtUp: &brokerv1.StoreCaughtUp{Store: ref, Digest: w.GetDigest()}}})
+	if f := c.next(); f.GetPermit() == nil {
+		c.t.Fatalf("%v, want a permit", f)
+	}
+}
+
+func refOf(wsp core.WorkspaceID, brk core.BrokerID) *brokerv1.StoreRef {
+	return &brokerv1.StoreRef{EnrolmentId: enrolment, Workspace: string(wsp), BrokerId: string(brk)}
+}
+
+// upTo is the one order there is, confirmed or not.
+func (p *poolWorld) upTo(wsp core.WorkspaceID) (upTo uint64, confirmed bool) {
+	p.t.Helper()
+	all, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || len(all.Orders) != 1 {
+		p.t.Fatalf("%+v %v, want one order", all, err)
+	}
+	return all.Orders[0].UpTo, all.Orders[0].ConfirmedAt != nil
+}
+
+// The pool connects again while a person is at the service's page. The store then says that the slot is retired up to the number
+// before the credential it holds. Taken for an order, that would destroy the new credential, and the old one is replaced by then.
+func TestAReportDuringASignInDestroysNothing(t *testing.T) {
+	inSlot5 := poolwire.List{Highest: 6, Retired: []poolwire.Retirement{{Connection: conA, Slot: "default", UpTo: 4}}}
+	for name, tc := range map[string]struct{ ordered, numbered, refused bool }{
+		"while the person is at the service":        {numbered: true},
+		"before the store's answer is here":         {},
+		"after an order, at the service":            {ordered: true, numbered: true, refused: true},
+		"after an order, before the store's answer": {ordered: true, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPoolWorld(t, quick)
+			pool, _, wsp, brk := p.inUse(true)
+			p.signsIn(wsp, brk, 5)
+			began := p.begins(wsp, brk)
+			if tc.numbered {
+				if err := p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, 6); err != nil {
+					t.Fatal(err)
+				}
+				began = nil
+			}
+			if tc.ordered {
+				p.order(wsp, conA)
+			}
+			p.connectPool(pool).catchUpFrom(refOf(wsp, brk), inSlot5)
+			err := p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, 6)
+			upTo, _ := p.upTo(wsp)
+			if refused := kelso.CodeOf(err) == problem.Conflict; refused != tc.refused || !refused && err != nil || (upTo >= 6) != tc.refused {
+				t.Errorf("sign-in 6: %v, and the slot is retired up to %d; want it refused and destroyed: %t", err, upTo, tc.refused)
+			}
+		})
+	}
+}
+
+// The gateway doesn't know every number that a store gave: it came back from a backup, or the pool's host set a credential. An
+// order covers these too, or it would be confirmed while the credential can still be read.
+func TestAnOrderCoversWhatTheGatewayDidNotKnow(t *testing.T) {
+	inSlot8 := poolwire.List{Highest: 8, Retired: []poolwire.Retirement{{Connection: conA, Slot: "default", UpTo: 7}}}
+	t.Run("after a restore of the gateway", func(t *testing.T) {
+		p := newPoolWorld(t, quick)
+		pool, _, wsp, brk := p.inUse(true)
+		p.signsIn(wsp, brk, 4) // the newest one in the backup
+		p.order(wsp, conA)
+		p.connectPool(pool).catchUpFrom(refOf(wsp, brk), inSlot8)
+		if upTo, confirmed := p.upTo(wsp); upTo != 8 || !confirmed {
+			t.Errorf("up to %d, confirmed %t, want sign-in 8 destroyed", upTo, confirmed)
+		}
+	})
+	t.Run("two set on the pool's host", func(t *testing.T) {
+		p := newPoolWorld(t, quick)
+		_, _, wsp, _ := p.inUse(true)
+		p.order(wsp, conA)
+		answers := func(newer uint64) bool {
+			t.Helper()
+			of, err := p.hub.Orders(p.ctx, wsp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			noted, err := p.hub.OrderConfirmed(p.ctx, wsp, of, of.Orders[0], newer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return noted
+		}
+		if noted := answers(2); noted {
+			t.Error("the store still holds sign-in 2, and that counts as destroyed")
+		}
+		if upTo, confirmed := p.upTo(wsp); upTo != 2 || confirmed {
+			t.Errorf("up to %d, confirmed %t, want an open order up to 2", upTo, confirmed)
+		}
+		if noted := answers(0); !noted {
+			t.Error("nothing is left, and that doesn't count")
+		}
+	})
+	t.Run("the next connection finds one that the host set", func(t *testing.T) {
+		p := newPoolWorld(t, quick)
+		pool, _, wsp, brk := p.inUse(true)
+		p.order(wsp, conA)
+		// Meanwhile another slot's sign-in had a higher number than the host's, so the store's highest is no news.
+		if err := p.hub.RecordOrder(p.ctx, wsp, conA, "stream", 8); err != nil {
+			t.Fatal(err)
+		}
+		p.connectPool(pool).catchUpFrom(refOf(wsp, brk), inSlot8)
+		all, err := p.hub.Orders(p.ctx, wsp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range all.Orders {
+			if o.UpTo != 8 {
+				t.Errorf("%s is ordered up to %d, and the store may hold 8 there", o.Slot, o.UpTo)
+			}
+		}
+	})
+	t.Run("a sign-in after the order stays", func(t *testing.T) {
+		p := newPoolWorld(t, quick)
+		pool, _, wsp, brk := p.inUse(true)
+		p.order(wsp, conA)
+		p.signsIn(wsp, brk, 8)
+		of, err := p.hub.Orders(p.ctx, wsp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if noted, err := p.hub.OrderConfirmed(p.ctx, wsp, of, of.Orders[0], 8); err != nil || !noted {
+			t.Errorf("the order doesn't count, because somebody signed in again: %t %v", noted, err)
+		}
+		p.connectPool(pool).catchUpFrom(refOf(wsp, brk), inSlot8)
+		if upTo, _ := p.upTo(wsp); upTo >= 8 {
+			t.Errorf("sign-in 8 came after the order and is ordered destroyed with it: up to %d", upTo)
+		}
+	})
+}
+
+// A sign-in that the gateway let in after an order isn't the order's, also while its number isn't known here. What nobody can explain is.
+func TestAnOrderLeavesTheSignInAfterIt(t *testing.T) {
+	inSlot8 := poolwire.List{Highest: 8, Retired: []poolwire.Retirement{{Connection: conA, Slot: "default", UpTo: 7}}}
+	type world struct {
+		*poolWorld
+		pool *fakeBroker
+		wsp  core.WorkspaceID
+		brk  core.BrokerID
+	}
+	// answers is the store's answer to the order: it holds this sign-in.
+	answers := func(w world, newer uint64) (noted bool) {
+		t.Helper()
+		of, err := w.hub.Orders(w.ctx, w.wsp)
+		if err != nil || len(of.Orders) != 1 {
+			t.Fatalf("%+v %v", of, err)
+		}
+		if noted, err = w.hub.OrderConfirmed(w.ctx, w.wsp, of, of.Orders[0], newer); err != nil {
+			t.Fatal(err)
+		}
+		return noted
+	}
+	reconnects := func(w world) { w.connectPool(w.pool).catchUpFrom(refOf(w.wsp, w.brk), inSlot8) }
+	replies := func(w world) {
+		if answers(w, 8) {
+			t.Error("the order counts as carried out, and nobody knows yet whose sign-in 8 is")
+		}
+	}
+	for name, sees := range map[string]func(world){"the pool connects again": reconnects, "the store answers the order late": replies} {
+		for _, confirmed := range []bool{false, true} {
+			setUp := func(t *testing.T) world {
+				w := world{poolWorld: newPoolWorld(t, quick)}
+				w.pool, _, w.wsp, w.brk = w.inUse(true)
+				w.signsIn(w.wsp, w.brk, 4)
+				w.order(w.wsp, conA)
+				if confirmed && !answers(w, 0) {
+					t.Fatal("the order isn't confirmed")
+				}
+				return w
+			}
+			numbered := func(w world, began *core.SignInStart, n uint64) error {
+				return w.hub.SignInNumbered(w.ctx, w.wsp, w.brk, conA, "default", began, n)
+			}
+			refused := func(w world, began *core.SignInStart) {
+				t.Helper()
+				if err := w.hub.SignInRefused(w.ctx, w.wsp, w.brk, conA, "default", *began); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stays := func(t *testing.T, w world) {
+				t.Helper()
+				if upTo, _ := w.upTo(w.wsp); upTo >= 8 {
+					t.Errorf("the order from before sign-in 8 is raised to %d", upTo)
+				}
+			}
+			covers := func(t *testing.T, w world) {
+				t.Helper()
+				sees(w)
+				if upTo, _ := w.upTo(w.wsp); upTo != 8 {
+					t.Errorf("ordered up to %d, and nobody can explain sign-in 8", upTo)
+				}
+			}
+			for what, run := range map[string]func(*testing.T, world){
+				"its number comes late": func(t *testing.T, w world) {
+					began := w.begins(w.wsp, w.brk)
+					sees(w)
+					stays(t, w)
+					if o := w.open(string(w.wsp)); len(o) != 1 && !confirmed {
+						t.Errorf("open: %+v, want the order", o)
+					}
+					if err := numbered(w, began, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
+					if !answers(w, 8) {
+						t.Error("the order doesn't count, though sign-in 8 is known")
+					}
+					stays(t, w)
+				},
+				"another one was refused": func(t *testing.T, w world) {
+					first, second := w.begins(w.wsp, w.brk), w.begins(w.wsp, w.brk)
+					refused(w, second)
+					sees(w)
+					stays(t, w)
+					if err := numbered(w, first, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
+				},
+				"it is refused, and the host set one": func(t *testing.T, w world) {
+					refused(w, w.begins(w.wsp, w.brk))
+					covers(t, w)
+				},
+				"another order comes": func(t *testing.T, w world) {
+					old := w.begins(w.wsp, w.brk)
+					w.order(w.wsp, conA)
+					w.underWay(0)
+					covers(t, w)
+					began := w.begins(w.wsp, w.brk)
+					refused(w, old) // isn't counted any more, and mustn't take the new one's place
+					w.connectPool(w.pool).catchUpFrom(refOf(w.wsp, w.brk), poolwire.List{Highest: 9})
+					if err := numbered(w, began, 9); err != nil {
+						t.Errorf("a sign-in after the second order: %v", err)
+					}
+				},
+				"its gateway stops, and another one goes on": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					there := w
+					there.poolWorld = w.another(0)
+					sees(there)
+					stays(t, w)
+					w.later(5 * time.Minute)
+					covers(t, there)
+				},
+				"its gateway stops, and others are refused meanwhile": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					w.later(3 * time.Minute)
+					refused(w, w.begins(w.wsp, w.brk))
+					sees(w)
+					stays(t, w)
+					w.later(3 * time.Minute)
+					refused(w, w.begins(w.wsp, w.brk))
+					covers(t, w) // the first one's time is over
+				},
+				"another one's refusal arrives late, at a gateway whose clock is behind": func(t *testing.T, w world) {
+					late := w.begins(w.wsp, w.brk)
+					w.later(3*time.Minute + 30*time.Second)
+					began := w.another(time.Minute).begins(w.wsp, w.brk) // there the first one's time is over
+					refused(w, late)
+					sees(w)
+					stays(t, w)
+					if err := numbered(w, began, 8); err != nil {
+						t.Errorf("a sign-in after the order: %v", err)
+					}
+				},
+				"it is given up, and the next one is not": func(t *testing.T, w world) {
+					w.begins(w.wsp, w.brk)
+					w.later(5 * time.Minute)
+					began := w.begins(w.wsp, w.brk)
+					sees(w)
+					stays(t, w)
+					w.underWay(1)
+					refused(w, began)
+					w.underWay(0)
+					covers(t, w)
+				},
+			} {
+				t.Run(fmt.Sprintf("%s, order confirmed %t: %s", name, confirmed, what), func(t *testing.T) { run(t, setUp(t)) })
+			}
+		}
+	}
+}
+
+// A store that has no place left takes no new sign-in. What it holds can still be ordered destroyed.
+func TestASignInKeepsThePlaceOfItsOrder(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default"); err != nil {
+		t.Fatal(err)
+	}
+	// As many places as a store can keep orders, less than one more.
+	n := (4<<20)/(len(conA)+len("default")+8) - 1
+	if err := storetest.TryAdmin(t, p.db, fmt.Sprintf(`INSERT INTO sign_in_places (workspace_id, connection_id, slot, after)
+		SELECT '%s', 'con_7' || translate(lpad(to_hex(i), 25, '0'), '0189', 'ghij'), 'default', 0 FROM generate_series(1, %d) i`, wsp, n)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conB, "default"); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a sign-in without a place for its order: %v", err)
+	}
+	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default"); err != nil {
+		t.Errorf("another sign-in in a slot that has its place: %v", err)
+	}
+	p.order(wsp, conA)
+	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+		return p.hub.OrderDestroyed(ctx, q, wsp, conB, []string{"default"})
+	}); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("an order for a slot nobody signed in to takes another's place: %v", err)
+	}
+}
+
+// Every other broker numbers nothing, and an ordinary workspace's store takes no order.
+func TestOnlyAManagedStoreTakesOrders(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	b := newBroker(t)
+	p.join(b)
+	if _, err := p.hub.SignInBegins(p.ctx, p.wsp, b.id, conA, "default"); err != nil {
+		t.Errorf("an ordinary broker's sign-in: %v", err)
+	}
+	if err := p.hub.SignInNumbered(p.ctx, p.wsp, b.id, conA, "default", nil, 0); err != nil {
+		t.Errorf("an ordinary broker's sign-in without a number: %v", err)
+	}
+	order := func(wsp core.WorkspaceID) error {
+		return p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+			return p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"})
+		})
+	}
+	if err := order(p.wsp); !errors.Is(err, brokerpools.ErrUnknown) {
+		t.Errorf("an order without a store in a pool: %v", err)
+	}
+	_, _, wsp, _ := p.inUse(false)
+	if err := order(wsp); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("an order for an ordinary workspace's store: %v", err)
+	}
+}
+
+// In a workspace that is being deleted no sign-in begins, whether its slot had one before or not. An order is still kept.
+func TestAClosedWorkspaceBeginsNoSignIn(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.st.CloseWorkspace(p.ctx, wsp, 1, time.Hour, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for _, con := range []string{conA, conB} {
+		if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, con, "default"); kelso.CodeOf(err) != problem.Conflict {
+			t.Errorf("a sign-in begins in a closed workspace: %v", err)
+		}
+	}
+	p.order(wsp, conA)
+}
+
+// When the pool is revoked nobody can tell what became of the store, so another pool gives the workspace a new one, and nothing of
+// the old one counts for it.
+func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	old, _, wsp, brk := p.inUse(true)
+	p.order(wsp, conA)
+	p.begins(wsp, brk)
+	other := p.joinPool()
+	if err := p.hub.WantStore(p.ctx, wsp, other.id); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a second store while the first one is there: %v", err)
+	}
+	if err := p.pools().Revoke(p.ctx, old.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c := p.connectPool(other)
+	if err := p.hub.WantStore(p.ctx, wsp, other.id); err != nil {
+		t.Fatal(err)
+	}
+	f := c.next()
+	if f.GetEnrol().GetWorkspace() != string(wsp) || f.GetEnrol().GetAfter() != "" {
+		t.Fatalf("%v, want the wish for a store that follows none at this pool", f)
+	}
+	s := newBroker(t)
+	ref := c.offer(s.poolKeys(t), "enr_bbbbbbbbbbbbbbbbbbbbbbbbbb", string(wsp), f.GetEnrol().GetApp())
+	c.binding()
+	c.catchUp(ref)
+	if all, err := p.hub.Orders(p.ctx, wsp); err != nil || len(all.Orders) != 0 || all.Broker != s.id {
+		t.Errorf("%+v %v: the new store seems to have confirmed what was ordered of the old one", all, err)
+	}
+	p.underWay(0)
+	var was store.Broker
+	p.qIn(wsp, func(q *store.Queries) error {
+		rows, err := q.BrokerGet(p.ctx, string(wsp), string(brk))
+		was = rows[0]
+		return err
+	})
+	if was.Status != "revoked" {
+		t.Errorf("the old store is a broker of the workspace still: %s", was.Status)
+	}
+	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default"); err == nil {
+		t.Error("a sign-in begins at the old store")
+	}
+}
+
+// A store whose broker an admin revoked is removed before there is another one.
+func TestARevokedStoreIsRemovedFirst(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, c, wsp, brk := p.inUse(true)
+	p.qIn(wsp, func(q *store.Queries) error { return q.BrokerRevoke(p.ctx, string(wsp), string(brk)) })
+	if err := p.hub.WantStore(p.ctx, wsp, pool.id); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a revoked store: %v", err)
+	}
+	if err := p.hub.RemoveStore(p.ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	f := c.next()
+	if f.GetRemove() == nil {
+		t.Fatalf("%v, want the order to remove it", f)
+	}
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: f.GetRemove().GetStore()}}})
+	for limit := time.Now().Add(20 * time.Second); p.hub.WantStore(p.ctx, wsp, pool.id) != nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(limit) {
+			t.Fatal("no new store after the old one was removed")
+		}
+	}
+	if f := c.next(); f.GetEnrol().GetAfter() != enrolment {
+		t.Errorf("%v, want the wish for the store after %s", f, enrolment)
+	}
+}
+
+// A closed workspace gets no other store either.
+func TestAClosedWorkspaceGetsNoOtherStore(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	old, _, wsp, _ := p.inUse(true)
+	if err := p.pools().Revoke(p.ctx, old.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, time.Hour, 7*24*time.Hour, "test", store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.hub.WantStore(p.ctx, wsp, p.joinPool().id); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a closed workspace asks for a store: %v", err)
+	}
+}

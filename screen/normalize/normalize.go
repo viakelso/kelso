@@ -48,7 +48,8 @@ type Text struct {
 	Flags Flags
 	lo    []int32
 	hi    []int32
-	n     int // original length
+	n     int  // original length
+	same  bool // S is what was read of the original, byte for byte; lo and hi are nil
 }
 
 // Span returns the byte range [start, end) of the original that covers the detection bytes [s, e). Out-of-range
@@ -56,6 +57,15 @@ type Text struct {
 func (t *Text) Span(s, e int) (int, int) {
 	if s < 0 {
 		s = 0
+	}
+	if t.same {
+		switch e = min(e, len(t.S)); {
+		case s < e:
+			return s, e
+		case s < len(t.S):
+			return s, s
+		}
+		return t.n, t.n
 	}
 	if e > len(t.lo) {
 		e = len(t.lo)
@@ -140,14 +150,45 @@ func Readings(src string) []*Text {
 
 func normalize(src string, o Options, links bool) *Text {
 	var f Flags
-	m := identity(cut(src, &f))
+	text := cut(src, &f)
 	ct := strings.ToLower(o.ContentType)
 	if ct == "message/rfc822" || (ct == "" && LooksLikeMIME(src)) {
-		m = decodeMIME(m, &f, &mapped{}, links, 0)
-	} else if ct == "text/html" || (ct == "" && LooksLikeHTML(src)) {
-		m = htmlToText(m, &f, links)
+		return finish(decodeMIME(identity(text), &f, &mapped{}, links, 0), f, len(src))
 	}
-	return finish(m, f, len(src))
+	if ct == "text/html" || (ct == "" && LooksLikeHTML(src)) {
+		return finish(htmlToText(identity(text), &f, links), f, len(src))
+	}
+	if plain(text) {
+		f.EncodedBlobs += countBlobs(text)
+		return &Text{S: text, Flags: f, n: len(src), same: true}
+	}
+	return finish(identity(text), f, len(src))
+}
+
+// plain reports whether every stage of finish leaves text as it is: printable ASCII, tabs and line ends.
+func plain(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if !plainByte[text[i]] {
+			return false
+		}
+	}
+	return true
+}
+
+// plainByte are the ASCII characters no stage changes.
+var plainByte = func() (t [256]bool) {
+	for c := range utf8.RuneSelf {
+		t[c] = !hidden(rune(c))
+	}
+	return t
+}()
+
+// plainRun returns the end of the run of plain characters of b that starts at i.
+func plainRun(b []byte, i int) int {
+	for i < len(b) && plainByte[b[i]] {
+		i++
+	}
+	return i
 }
 
 // cut returns what of src is read.
@@ -258,6 +299,11 @@ func Hidden(r rune) bool { return hidden(r) }
 func stripStage(src *mapped, f *Flags) *mapped {
 	out := &mapped{b: make([]byte, 0, len(src.b)), lo: make([]int32, 0, len(src.b)), hi: make([]int32, 0, len(src.b))}
 	for i := 0; i < len(src.b); {
+		if j := plainRun(src.b, i); j > i {
+			out.copyRange(src, i, j)
+			i = j
+			continue
+		}
 		if src.b[i] == 0x1b {
 			f.HiddenChars++
 			i = ansiEnd(src.b, i)
@@ -278,15 +324,38 @@ func stripStage(src *mapped, f *Flags) *mapped {
 // iterator advances; the pieces are collected and all map to the input segment they came from.
 func nfkcStage(src *mapped) *mapped {
 	out := &mapped{b: make([]byte, 0, len(src.b)), lo: make([]int32, 0, len(src.b)), hi: make([]int32, 0, len(src.b))}
+	for i := 0; i < len(src.b); {
+		// NFKC leaves ASCII as it is, but for the last character before another one, which that one may combine with.
+		j := i
+		for j < len(src.b) && src.b[j] < utf8.RuneSelf {
+			j++
+		}
+		if j < len(src.b) && j > i {
+			j--
+		}
+		out.copyRange(src, i, j)
+		// What follows, up to the next ASCII character, which combines with nothing before it.
+		for i = min(j+1, len(src.b)); i < len(src.b) && src.b[i] >= utf8.RuneSelf; {
+			i++
+		}
+		if j < i {
+			nfkc(out, src, j, i)
+		}
+	}
+	return out
+}
+
+// nfkc appends src bytes [from, to) in NFKC.
+func nfkc(out, src *mapped, from, to int) {
 	var it norm.Iter
-	it.Init(norm.NFKC, src.b)
+	it.Init(norm.NFKC, src.b[from:to])
 	var pending []byte
-	start := 0
+	start := from
 	for !it.Done() {
 		pending = append(pending, it.Next()...)
-		b := it.Pos()
+		b := from + it.Pos()
 		if b <= start {
-			if len(pending) > 4*len(src.b)+64 { // defensive: the iterator always advances eventually
+			if len(pending) > 4*(to-from)+64 { // defensive: the iterator always advances eventually
 				break
 			}
 			continue
@@ -298,7 +367,6 @@ func nfkcStage(src *mapped) *mapped {
 		}
 		pending, start = pending[:0], b
 	}
-	return out
 }
 
 // foldDigits folds decimal digits of other scripts (Arabic-Indic "٤٨٢٩١٣", Devanagari "४८२९१३", …) to ASCII, so a
@@ -309,6 +377,11 @@ func foldDigits(src *mapped) *mapped {
 	}
 	out := &mapped{b: make([]byte, 0, len(src.b)), lo: make([]int32, 0, len(src.b)), hi: make([]int32, 0, len(src.b))}
 	for i := 0; i < len(src.b); {
+		if j := plainRun(src.b, i); j > i {
+			out.copyRange(src, i, j)
+			i = j
+			continue
+		}
 		r, size := utf8.DecodeRune(src.b[i:])
 		if d, ok := digitValue(r); ok && r > unicode.MaxASCII {
 			out.emit([]byte{d}, src, i, i+size)
@@ -331,6 +404,11 @@ func foldDashes(src *mapped) *mapped {
 	groupByte := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' }
 	out := &mapped{b: make([]byte, 0, len(src.b)), lo: make([]int32, 0, len(src.b)), hi: make([]int32, 0, len(src.b))}
 	for i := 0; i < len(src.b); {
+		if j := plainRun(src.b, i); j > i {
+			out.copyRange(src, i, j)
+			i = j
+			continue
+		}
 		r, size := utf8.DecodeRune(src.b[i:])
 		if isDash(r) && i > 0 && groupByte(src.b[i-1]) && i+size < len(src.b) && groupByte(src.b[i+size]) {
 			out.emit([]byte{'-'}, src, i, i+size)
@@ -377,7 +455,7 @@ func hasOtherDigits(b []byte) bool {
 // digitValue returns the value of a decimal digit (Unicode Nd) as an ASCII digit. Every Nd range runs from a zero
 // in sets of ten.
 func digitValue(r rune) (byte, bool) {
-	if r < '0' || !unicode.Is(unicode.Nd, r) {
+	if r < '0' || r > '9' && r < 0x0660 || !unicode.Is(unicode.Nd, r) { // U+0660 is the first one that isn't ASCII
 		return 0, false
 	}
 	n := int64(r)
@@ -416,9 +494,10 @@ func ansiEnd(b []byte, i int) int {
 }
 
 // countBlobs counts runs of at least 64 base64 or hex characters.
-func countBlobs(b []byte) int {
+func countBlobs[T string | []byte](b T) int {
 	n, run := 0, 0
-	for _, c := range b {
+	for i := 0; i < len(b); i++ {
+		c := b[i]
 		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=' {
 			run++
 			continue

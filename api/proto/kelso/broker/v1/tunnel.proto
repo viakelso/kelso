@@ -62,6 +62,11 @@ message RegisterRequest {
   // A broker pool registers (pool.proto), which holds the credentials of many workspaces. The join token must have been made
   // for a pool. A token made for a broker is refused with it, and one made for a pool without it.
   bool pool = 9;
+  // A browser host registers (kelso.browserhost.v1, docs/design/38-browser-host.md Enrolment). The join token must have
+  // been made for a browser host; one made for a broker or a pool is refused with it, and one made for a host without it.
+  // A host sends no sealing key: sealing_pub and sealing_pub_sig stay empty. Its code is pkg/sas.DeriveHost. Its
+  // certificate opens kelso.browserhost.v1.Link only.
+  bool browser_host = 10;
 }
 
 message RegisterResult {
@@ -92,6 +97,8 @@ message RegisterResult {
   // ACTIVE: the owners' passkeys, dCBOR approver-set (api/cddl/broker-local.cddl), which kelso-broker join pins
   // (26 Owner-confirmed connections). Public keys only. Empty: nothing to pin.
   bytes approvers = 7;
+  // For a browser host: the host's id in the workspace ("brh_…"). broker_id is then the name in its certificate.
+  string browser_host_id = 8;
 }
 
 message RenewCertificateRequest {
@@ -482,6 +489,9 @@ message CredentialResult {
   // Whether account_id is the account's own (CredentialSlotState.account_id_steady).
   optional bool account_id_steady = 17;
   string variant = 18; // oauth.begin: the manifest's OAuth variant that runs; empty for an MCP server's own sign-in
+  // destroy: the number of the newer sign-in that the slot still holds, 0 when it holds none. The order didn't reach it: a
+  // gateway that didn't number it since the order orders again, up to this number.
+  uint64 newer = 19;
 }
 
 message ExecResult {
@@ -505,6 +515,8 @@ message ExecResult {
   bool stream = 8;
   // With status REFUSED and refusal "rate_limited", how long until the request
   // would fit the budget that refused it, in milliseconds; 0 when unknown. The gateway answers it as retry_after.
+  // With status FAILED and refusal "upstream_error" of an MCP action: the server answered 429, and how long it asks to
+  // wait (a minute when it doesn't say); 0 for any other failure.
   uint32 retry_after_ms = 9;
   MailResponse mail = 10; // a mail action's answer (ADR-0060)
   // With status REFUSED and refusal "endpoint_unreachable" (a credential action's identity probe, or a mail verb
