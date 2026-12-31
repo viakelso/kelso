@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, serviceOf, titlesOf } from "../lib/actions";
 import { batchHref, excludedText, filterOf, groupable, groupsOf, type HistoryFilter, labels, listQuery, maxBatch, merge, noFilter, opName, principalKind, queryOf, riskWhy, singleReasonText, targets } from "../lib/approvals";
+import { decided } from "../lib/decided";
 import { describe } from "../lib/errors";
 import { Link, p, useRouter } from "../lib/router";
 import { useConfirmWords, wordsFor } from "../lib/confirm-words";
@@ -1222,6 +1223,7 @@ function ReturnLink({ check, decided }: { check: { data: Schemas["ApprovalReturn
 }
 
 function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
+  const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: w.approval.connection });
   const s = w.approval.status;
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3" role="status" data-testid="wait-result">
@@ -1234,7 +1236,17 @@ function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
           </>
         ) : null}
       </p>
-      {w.problem ? <Alert variant="destructive">{describe(new ApiError(w.problem.status, w.problem))}</Alert> : null}
+      {w.problem ? <Alert variant="destructive">
+          {describe(new ApiError(w.problem.status, w.problem))}
+          {by?.link ? (
+            <>
+              {" "}
+              <Link to={by.link.to} className="font-medium underline underline-offset-2">
+                {by.link.label}
+              </Link>
+            </>
+          ) : null}
+        </Alert> : null}
       {w.result?.screening ? <ScreeningMarkers screening={w.result.screening} /> : null}
     </div>
   );

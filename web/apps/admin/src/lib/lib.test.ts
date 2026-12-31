@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 
 import { looksNarrowing, sameCeiling } from "./ceiling";
+import { decided } from "./decided";
 import { describe as describeError } from "./errors";
 import { describeOutcome, flowOutcome, isMessage, outcomeOf } from "./oauth";
 import { formatLabels, meetsAssurance, parseLabels, sameLabels } from "./groups";
@@ -74,7 +75,40 @@ describe("ceiling", () => {
   });
 });
 
+describe("decided", () => {
+  // The places the contract names (Schemas DecidedBy, layer): a new one without words would leave the reader with a code.
+  const layers = ["kelso", "service", "broker", "operator", "authorization", "workspace", "connection", "protection"];
+
+  it("has words for every place, and none for one it doesn't know", () => {
+    for (const layer of layers) expect(decided({ layer })?.text).toMatch(/\.$/);
+    for (const layer of ["later", "toString", undefined, 1]) expect(decided({ layer })).toBeUndefined();
+  });
+
+  it("links only to a page where the limit is", () => {
+    const to = (d: Parameters<typeof decided>[0]) => decided(d)?.link?.to;
+    expect(to({ layer: "workspace" })).toBe("/settings/permissions");
+    expect(to({ layer: "protection" })).toBe("/settings/permissions");
+    expect(to({ layer: "broker", connection: "con_a/b" })).toBe("/connections/con_a%2Fb");
+    expect(to({ layer: "broker" })).toBeUndefined();
+    for (const layer of ["kelso", "service", "operator"]) expect(to({ layer, connection: "con_a", own: true })).toBeUndefined();
+    // Those pages list the reader's own apps and agents only.
+    expect(to({ layer: "authorization" })).toBeUndefined();
+    expect(to({ layer: "authorization", own: true })).toBe("/devices");
+    expect(to({ layer: "authorization", own: true, app: "app_a" })).toBe("/apps");
+  });
+
+  it("tells an owner that the limit is theirs", () => {
+    expect(decided({ layer: "connection", caller: true })?.text).toContain("your connection");
+    expect(decided({ layer: "connection" })?.text).toContain("Only they");
+  });
+});
+
 describe("errors", () => {
+  it("says who can change the limit that refused", () => {
+    const problem = { type: "about:blank", title: "Denied by policy", status: 403, code: "policy_denied", decided_by: { layer: "workspace", changed_by: "workspace_admin" } } as Schemas["Problem"];
+    expect(describeError(new ApiError(403, problem))).toBe("Denied by policy. The workspace's permissions refused this. An owner or admin can change them.");
+  });
+
   it("explains a broker refusal code and keeps the code", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "request_mismatch" } as Schemas["Problem"]);
     expect(describeError(e)).toMatch(/^The broker refused the change: the request doesn't match .* \(request_mismatch\)\.$/);

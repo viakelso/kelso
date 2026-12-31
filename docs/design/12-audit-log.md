@@ -403,6 +403,10 @@ caller is told `unknown_outcome`: its `refusal` names the step that failed (`ste
 When the broker refused or failed the call's last request after an earlier write was answered, `refusal` also has the
 broker's code (`broker`), and the result's `last` is that grant's outcome, for an HTTP call too.
 
+When a limit refused the call, its `refusal` names the deciding rule (`rule`) and the place whose limit it is (`layer`),
+as the caller's `decided_by` does ([13](13-public-api-and-integrations.md#errors)). Where the caller isn't told the place,
+the entry leaves it out too, because the caller may read their own entries. Both are content.
+
 An entry's `receipt` is the receipt of its last grant (`grant`), and `receipts` lists every receipt the gateway
 received for the call, in grant order; a grant whose answer never came back (a timeout, a dropped tunnel) has none.
 An earlier grant (a page of a multi-page call, a retry) whose broker receipt is in `receipts` is logged: it is

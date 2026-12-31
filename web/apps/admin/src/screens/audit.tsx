@@ -9,11 +9,12 @@ import { useMemo, useState } from "react";
 import { serviceName } from "../lib/actions";
 import { type AuditCheck, checkAudit, forgetAnchors } from "../lib/audit";
 import { auditText, type AuditText } from "../lib/audit-i18n";
+import { decided } from "../lib/decided";
 import { type AuditFilter, auditFilterOf, auditKinds, auditListQuery, auditQueryOf, auditRangeError, noAuditFilter } from "../lib/audit-filter";
 import { pageLang } from "../lib/connstate";
 import { wholeEntry } from "../lib/home";
 import type { Lang } from "../lib/permissions";
-import { useRouter } from "../lib/router";
+import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -161,7 +162,7 @@ function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number;
               </span>
               {e.seq > size ? <Badge variant="warning">{t.afterCheckpoint}</Badge> : null}
             </div>
-            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} t={t} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
+            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} t={t} lang={lang} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
           </li>
         ))}
       </ol>
@@ -195,7 +196,15 @@ export function entryFields(entry: Record<string, unknown>): [string, string][] 
     });
 }
 
-function EntryBody({ entry, t }: { entry: Record<string, unknown>; t: AuditText }) {
+/** decidedOf explains a refused call's entry by the place it names (12, refusal.layer). */
+export function decidedOf(entry: Record<string, unknown>, me: string | undefined, lang: Lang) {
+  const { refusal: r, chain } = entry;
+  const own = typeof chain === "object" && chain !== null && "root" in chain && !!me && chain.root === me;
+  return typeof r === "object" && r !== null && "layer" in r ? decided({ layer: r.layer, connection: entry.connection, app: entry.app, own }, lang) : undefined;
+}
+
+function EntryBody({ entry, t, lang }: { entry: Record<string, unknown>; t: AuditText; lang: Lang }) {
+  const by = decidedOf(entry, useSession().me?.principal, lang);
   const event = typeof entry.event === "string" ? entry.event : undefined;
   return (
     <div className="flex flex-col gap-1">
@@ -208,6 +217,19 @@ function EntryBody({ entry, t }: { entry: Record<string, unknown>; t: AuditText 
             </Badge>
           ) : null}
         </span>
+      ) : null}
+      {by ? (
+        <p data-testid="decided-by">
+          {by.text}
+          {by.link ? (
+            <>
+              {" "}
+              <Link to={by.link.to} className="font-medium underline underline-offset-2">
+                {by.link.label}
+              </Link>
+            </>
+          ) : null}
+        </p>
       ) : null}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
         {entryFields(entry).map(([k, v]) => (

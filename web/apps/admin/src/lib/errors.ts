@@ -1,6 +1,8 @@
 import { ApiError } from "@kelso/sdk-ts";
 import { StepUpCancelled } from "@kelso/ui";
 
+import { decided } from "./decided";
+
 const messages: Record<string, string> = {
   unauthenticated: "Your session has ended. Sign in again.",
   step_up_required: "This change needs a fresh passkey confirmation.",
@@ -86,7 +88,9 @@ export function describe(e: unknown): string {
     const detail = e.problem?.detail && !e.problem?.errors?.length && (e.code === "invalid_input" || e.code === "broker_refused") && e.problem.detail !== refusal ? ` ${e.problem.detail}` : "";
     if (e.code === "use_not_permitted" && d) return `${base} ${d.charAt(0).toUpperCase()}${d.slice(1)}.`; // who can change it
     const fields = e.problem?.errors?.length ? ` ${e.problem.errors.map((x) => `${x.path}: ${x.message}`).join("; ")}` : "";
-    return `${explained ?? base}${extra}${detail}${fields}`;
+    const by = e.problem?.decided_by && decided(e.problem.decided_by);
+    const whole = `${explained ?? base}${extra}${detail}${fields}`;
+    return by ? `${whole.replace(/([^.)])$/, "$1.")} ${by.text}` : whole;
   }
   if (e instanceof DOMException && e.name === "NotAllowedError") return "The passkey prompt was closed or timed out.";
   if (e instanceof Error) return e.message;
