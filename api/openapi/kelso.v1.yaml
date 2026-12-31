@@ -8345,12 +8345,13 @@ components:
         arguments: { type: object, additionalProperties: true, description: "The tool's arguments; left out, {}." }
     MCPToolList:
       type: object
-      required: [connection, servers, tools]
+      required: [connection, servers, complete, tools]
       properties:
         connection: { type: string }
         servers:
           type: array
           items: { $ref: "#/components/schemas/MCPServerListed" }
+        complete: { type: boolean, description: "False when the tools of a server are missing; servers says which and why." }
         tools:
           type: array
           items: { $ref: "#/components/schemas/MCPTool" }
@@ -8361,6 +8362,13 @@ components:
         id: { type: string, description: The server's short name, if the connector has more than one. }
         url: { type: string }
         error: { type: string, description: The problem code of a server that couldn't be listed; its tools are missing. }
+        reason:
+          type: string
+          enum: [timeout, too_large]
+          x-enum-varnames: [ServerTimeout, ServerTooLarge]
+          description: >-
+            Set when the limits of the whole listing are why: it was over before the server had answered, or the server's
+            tools don't fit beside the others'.
     MCPTool:
       type: object
       required: [name, definition_hash, pin, class, known, definition]

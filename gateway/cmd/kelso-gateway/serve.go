@@ -803,9 +803,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
 		RawConnections: cat, RawClassifier: rt, Patterns: engine, // Raw requests
 		MCPServers: rt, Pins: engine, // vendor MCP tools
-		Stages:       g.files.Stages,           // UP
-		Activity:     pipeline.StoreActivity{}, // connection health: each call's outcome on its connection
-		Starts:       g.starts,                 // each call is recorded before its first request leaves
+		MaxResponse:  int64(f.maxResponseMiB) << 20, //nolint:gosec // G115: checked by CheckMaxResponse
+		Stages:       g.files.Stages,                // UP
+		Activity:     pipeline.StoreActivity{},      // connection health: each call's outcome on its connection
+		Starts:       g.starts,                      // each call is recorded before its first request leaves
 		OnAuditError: func(err error) { log.Error("audit append", "err", err.Error()) },
 		OnLateError: func(call core.CallID, step pipeline.Step, err error) {
 			log.Error("call failed after the service answered", "call", string(call), "step", string(step), "err", err.Error())

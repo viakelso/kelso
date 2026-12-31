@@ -99,11 +99,23 @@ func mcpTools(ctx context.Context, s *session, conn string) (*api.MCPToolList, e
 	return r.JSON200, nil
 }
 
+// unlisted says in words why the limits of the whole list left a server out.
+var unlisted = map[api.MCPServerListedReason]string{
+	api.ServerTimeout:  "it didn't answer in the time the whole list has",
+	api.ServerTooLarge: "its tools don't fit in the list beside those of the other servers",
+}
+
 // noteUnlisted says which servers of a connector with several didn't answer, so that nobody takes the list for whole.
 func (inv *invocation) noteUnlisted(list *api.MCPToolList) {
 	for _, s := range list.Servers {
 		if s.Error != nil {
-			inv.note("The tools of %s (%s) are missing: %s.", output.Clean(cmp.Or(deref(s.Id), "the server")), output.Clean(s.Url), output.Clean(*s.Error))
+			why := *s.Error
+			if s.Reason != nil {
+				if w, ok := unlisted[*s.Reason]; ok {
+					why = w
+				}
+			}
+			inv.note("The tools of %s (%s) are missing: %s.", output.Clean(cmp.Or(deref(s.Id), "the server")), output.Clean(s.Url), output.Clean(why))
 		}
 	}
 }
@@ -208,6 +220,9 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 	if list == nil {
 		if list, err = mcpTools(ctx, s, conn); err != nil {
 			return err
+		}
+		if all || changed {
+			inv.noteUnlisted(list)
 		}
 	}
 	byName := map[string]api.MCPTool{}

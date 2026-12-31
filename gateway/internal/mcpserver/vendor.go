@@ -94,7 +94,7 @@ func vendorListing(list pipeline.MCPToolList, q vendorQuery) (map[string]any, er
 		}
 		tools = append(tools, briefTool(t))
 	}
-	out := map[string]any{"connection": list.Connection, "servers": list.Servers, "tools": tools, "total": len(list.Tools)}
+	out := map[string]any{"connection": list.Connection, "servers": list.Servers, "complete": list.Complete, "tools": tools, "total": len(list.Tools)}
 	if next != "" {
 		out["next"] = next
 	}

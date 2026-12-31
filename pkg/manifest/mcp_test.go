@@ -3,6 +3,7 @@ package manifest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -307,6 +308,11 @@ func TestMCPServers(t *testing.T) {
 		mod  func(*Manifest)
 	}{
 		{"mcp_id", func(m *Manifest) { m.MCP[1].ID = "" }},
+		{"mcp_servers", func(m *Manifest) {
+			for i := len(m.MCP); i <= MaxMCPServers; i++ {
+				m.MCP = append(m.MCP, MCP{ID: fmt.Sprintf("s%d", i), URL: m.MCP[0].URL})
+			}
+		}},
 		{"mcp_id", func(m *Manifest) { m.MCP[1].ID = "mail" }},
 		{"mcp_id", func(m *Manifest) { m.MCP[1].ID = "Files" }},
 		{"mcp_id", func(m *Manifest) { m.MCP[1].ID = "tools" }}, // tools/list is the listing

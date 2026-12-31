@@ -5608,6 +5608,8 @@ export interface components {
         MCPToolList: {
             connection: string;
             servers: components["schemas"]["MCPServerListed"][];
+            /** @description False when the tools of a server are missing; servers says which and why. */
+            complete: boolean;
             tools: components["schemas"]["MCPTool"][];
         };
         MCPServerListed: {
@@ -5616,6 +5618,11 @@ export interface components {
             url: string;
             /** @description The problem code of a server that couldn't be listed; its tools are missing. */
             error?: string;
+            /**
+             * @description Set when the limits of the whole listing are why: it was over before the server had answered, or the server's tools don't fit beside the others'.
+             * @enum {string}
+             */
+            reason?: "timeout" | "too_large";
         };
         MCPTool: {
             /** @description The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here. */

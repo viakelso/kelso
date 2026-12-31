@@ -2765,6 +2765,24 @@ func (e Level) Valid() bool {
 	}
 }
 
+// Defines values for MCPServerListedReason.
+const (
+	ServerTimeout  MCPServerListedReason = "timeout"
+	ServerTooLarge MCPServerListedReason = "too_large"
+)
+
+// Valid indicates whether the value is a known member of the MCPServerListedReason enum.
+func (e MCPServerListedReason) Valid() bool {
+	switch e {
+	case ServerTimeout:
+		return true
+	case ServerTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MCPToolClassBy.
 const (
 	Default MCPToolClassBy = "default"
@@ -7436,9 +7454,15 @@ type MCPServerListed struct {
 	Error *string `json:"error,omitempty"`
 
 	// Id The server's short name
-	Id  *string `json:"id,omitempty"`
-	Url string  `json:"url"`
+	Id *string `json:"id,omitempty"`
+
+	// Reason Set when the limits of the whole listing are why: it was over before the server had answered, or the server's tools don't fit beside the others'.
+	Reason *MCPServerListedReason `json:"reason,omitempty"`
+	Url    string                 `json:"url"`
 }
+
+// MCPServerListedReason Set when the limits of the whole listing are why: it was over before the server had answered, or the server's tools don't fit beside the others'.
+type MCPServerListedReason string
 
 // MCPTool defines model for MCPTool.
 type MCPTool struct {
@@ -7490,6 +7514,8 @@ type MCPToolCall struct {
 
 // MCPToolList defines model for MCPToolList.
 type MCPToolList struct {
+	// Complete False when the tools of a server are missing; servers says which and why.
+	Complete   bool              `json:"complete"`
 	Connection string            `json:"connection"`
 	Servers    []MCPServerListed `json:"servers"`
 	Tools      []MCPTool         `json:"tools"`

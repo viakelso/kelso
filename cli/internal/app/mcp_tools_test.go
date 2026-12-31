@@ -53,10 +53,15 @@ func TestMCPToolsPinAndCall(t *testing.T) {
 	}
 	h.g.MCPToolLists[conID] = l
 
+	// One left out by the limits of the whole list says so in words, before "all" are pinned too.
+	late, slow := gen.ServerTimeout, h.g.MCPToolLists[conID]
+	slow.Servers = append(slices.Clone(l.Servers), gen.MCPServerListed{Id: &id, Url: "https://files.example.com/mcp", Error: &down, Reason: &late})
+	h.g.MCPToolLists[conID] = slow
 	r = h.run("mcp", "pin", "github", "--changed")
-	if r.code != 0 || len(h.g.StepUpRequests) != 1 {
+	if r.code != 0 || len(h.g.StepUpRequests) != 1 || !strings.Contains(r.err, "missing: it didn't answer in the time") {
 		t.Fatalf("pin --changed: %d %s %s", r.code, r.out, r.err)
 	}
+	h.g.MCPToolLists[conID] = l
 	put := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]
 	tools := (*put.Services)["work"].Tools
 	if tools == nil || len(*tools) != 1 || (*tools)["create_issue"] != "sha256:"+strings.Repeat("b", 64) {

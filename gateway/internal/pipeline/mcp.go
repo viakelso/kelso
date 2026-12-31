@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -92,14 +91,19 @@ type MCPToolClass struct {
 type MCPToolList struct {
 	Connection string      `json:"connection"`
 	Servers    []MCPServer `json:"servers"`
+	Complete   bool        `json:"complete"` // no server is missing
 	Tools      []MCPTool   `json:"tools"`
+
+	size int64 // of the server's answer
 }
 
-// MCPServer is a server of a listing. Error is the problem code of a server whose tools are missing from it.
+// MCPServer is a server of a listing. Error is the problem code of a server whose tools are missing from it; Reason says that
+// the listing's own time or size is why.
 type MCPServer struct {
-	ID    string `json:"id,omitempty"`
-	URL   string `json:"url"`
-	Error string `json:"error,omitempty"`
+	ID     string `json:"id,omitempty"`
+	URL    string `json:"url"`
+	Error  string `json:"error,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // mcpListOp names a listing in descriptors and decisions: a read of the server's tool definitions.
@@ -431,7 +435,7 @@ func mcpPreview(d core.Descriptor, args, def json.RawMessage) string {
 // it now. The listing serves the call, which has passed its own scope check: it needs no scope of its own (an agent
 // with ops:write alone can call a tool it may not list).
 func (r *run) currentTool(ctx context.Context, conn core.ConnectionRef, srv *manifest.MCP, address string) (MCPTool, error) {
-	list, _, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, srv.ID, true)
+	list, err := r.p.listTools(ctx, MCPListRequest{Principal: r.pr, Connection: string(conn.ID)}, srv.ID, true)
 	if err != nil {
 		return MCPTool{}, err
 	}
@@ -485,79 +489,141 @@ func (r *run) approvedMCP(ctx context.Context, cl core.Claimed) (core.RunRequest
 		Input: cl.Input, DH: r.dh, Approval: r.approval, MCP: r.mcp}, nil
 }
 
+// listAtOnce is how many servers of a connector are listed at a time: a connection runs four requests at once unless its
+// ceiling says otherwise, and the broker refuses the rest.
+const listAtOnce = 4
+
+// Why a server is missing from a listing although it may be well (MCPServer.Reason).
+const (
+	ListingTimeout  = "timeout"   // the listing's time was over before the server had answered
+	ListingTooLarge = "too_large" // its tools don't fit beside the others' in the listing's size
+)
+
 // ListMCPTools lists a connection's vendor tools: for each server one read of its tool definitions under its own call,
-// decided and logged as one. A server that can't be listed is named with its error and doesn't hide the others; if none
-// can, the first one's error is the answer. Each definition is screened like a tool's answer (a description is text the server
+// decided and logged as one. Together they get the time and the size that the listing of one server has. A server that can't
+// be listed, or not within them, is named with its error and doesn't hide the others; if none can, the first one's error is
+// the answer. Each definition is screened like a tool's answer (a description is text the server
 // wrote: injection in it is marked, filtered content removed); its hash, pin state and class are kelso's.
 func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
-	list, more, err := p.listTools(ctx, req, firstServer, false)
-	if err != nil && len(more) == 0 {
+	r := p.listing(req, false)
+	conn, m, err := r.listed(core.WithCall(ctx, r.call), req)
+	if err != nil {
 		return MCPToolList{}, err
 	}
-	lists, errs := make([]MCPToolList, len(more)), make([]error, len(more))
-	var wg sync.WaitGroup
-	for i, s := range more {
-		wg.Go(func() { lists[i], _, errs[i] = p.listTools(ctx, req, s.ID, false) })
+	most := p.cfg.MaxResponse
+	if l := m.Limits; l != nil && l.MaxResponseBytes > 0 {
+		most = min(most, l.MaxResponseBytes)
 	}
-	wg.Wait()
-	first, ok := err, err == nil
-	for i, l := range lists {
+	lctx, cancel := context.WithTimeout(ctx, p.cfg.ListTimeout)
+	defer cancel()
+	lists, errs, reasons := make([]MCPToolList, len(m.MCP)), make([]error, len(m.MCP)), make([]string, len(m.MCP))
+	var mu sync.Mutex
+	var size int64 // of the lists taken so far
+	one := func(i int) {
+		mu.Lock()
+		full := size >= most
+		mu.Unlock()
+		if lctx.Err() == nil && !full {
+			lists[i], errs[i] = p.listTools(lctx, req, m.MCP[i].ID, false)
+		}
+		if lctx.Err() != nil && (errs[i] != nil || lists[i].Tools == nil) {
+			lists[i], reasons[i] = MCPToolList{}, ListingTimeout
+			if errs[i] == nil {
+				errs[i] = kelso.New(problem.Transient, "the service's MCP servers took too long to list their tools")
+			}
+			return
+		}
 		if errs[i] != nil {
-			l.Servers = []MCPServer{{ID: more[i].ID, URL: more[i].URL, Error: string(kelso.CodeOf(errs[i]))}}
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		// The first list always fits: the broker holds each to the same limit.
+		if full || size > 0 && size+lists[i].size > most {
+			lists[i], reasons[i] = MCPToolList{}, ListingTooLarge
+			errs[i] = kelso.New(problem.LimitExceeded, "the tool lists of the service's MCP servers are too large together")
+			return
+		}
+		size += lists[i].size
+	}
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(listAtOnce, len(m.MCP)) {
+		wg.Go(func() {
+			for i := range next {
+				one(i)
+			}
+		})
+	}
+	for i := range m.MCP {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	list := MCPToolList{Connection: string(conn.ID), Complete: true, Servers: []MCPServer{}, Tools: []MCPTool{}}
+	ok := false
+	for i, s := range m.MCP {
+		listed := MCPServer{ID: s.ID, URL: s.URL, Reason: reasons[i]}
+		if errs[i] != nil {
+			listed.Error, list.Complete = string(kelso.CodeOf(errs[i])), false
+		}
+		if listed.Reason == ListingTimeout {
+			listed.Error = string(problem.Transient) // a cut read is no unknown outcome: asking again is safe
 		}
 		ok = ok || errs[i] == nil
-		list.Servers = append(list.Servers, l.Servers...)
-		list.Tools = append(list.Tools, l.Tools...)
-		list.Connection = cmp.Or(list.Connection, l.Connection)
+		list.Servers = append(list.Servers, listed)
+		list.Tools = append(list.Tools, lists[i].Tools...)
 	}
 	if !ok {
-		return MCPToolList{}, first
+		return MCPToolList{}, errs[0]
 	}
 	return list, nil
 }
 
-// firstServer asks listTools for the connector's first server; no server has it for an id.
-const firstServer = "/"
-
-// listTools is ListMCPTools; forCall marks the listing a tool call makes for itself (currentTool), which the call's
-// own scope check covers.
-//
-// It lists one server. With firstServer it returns the others too, so that their lists can be asked for next, and the
-// first server's error in its list.
-func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool) (MCPToolList, []manifest.MCP, error) {
-	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, forCall: forCall}
-	ctx = core.WithCall(ctx, r.call)
-	return r.listMCP(ctx, req, server)
+func (p *Pipeline) listing(req MCPListRequest, forCall bool) *run {
+	return &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, forCall: forCall}
 }
 
-func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (MCPToolList, []manifest.MCP, error) {
-	p := r.p
+// listTools lists the tools of one server. forCall marks the listing a tool call makes for itself (currentTool), which the
+// call's own scope check covers.
+func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool) (MCPToolList, error) {
+	r := p.listing(req, forCall)
+	return r.listMCP(core.WithCall(ctx, r.call), req, server)
+}
+
+// listed is the connection of a listing and its connector's manifest, for a caller who may list its tools. A refusal is
+// logged.
+func (r *run) listed(ctx context.Context, req MCPListRequest) (core.ConnectionRef, *manifest.Manifest, error) {
 	r.enter(StepAuthenticate)
+	refuse := func(err error) (core.ConnectionRef, *manifest.Manifest, error) {
+		return core.ConnectionRef{}, nil, r.refuse(ctx, err)
+	}
 	if r.pr.ID == "" || r.pr.Workspace == "" {
-		return MCPToolList{}, nil, r.refuse(ctx, kelso.New(problem.Unauthenticated, ""))
+		return refuse(kelso.New(problem.Unauthenticated, ""))
 	}
 	r.desc.Tier = core.TierMCP
 	if !r.forCall && !r.pr.HasScope(core.ScopeOpsRead) && !r.pr.HasScope(core.ScopeAdminConnections) &&
 		!r.pr.HasScope(core.ScopeAdminPersonalConnections) {
-		return MCPToolList{}, nil, r.refuse(ctx, core.MissingScope(r.pr, core.ScopeOpsRead))
+		return refuse(core.MissingScope(r.pr, core.ScopeOpsRead))
 	}
 	r.enter(StepResolve)
 	conn, m, err := r.mcpConnection(ctx, req.Connection)
 	if err != nil {
-		return MCPToolList{}, nil, r.refuse(ctx, err)
+		return refuse(err)
 	}
-	srv, more := &m.MCP[0], []manifest.MCP(m.MCP[1:])
-	if server != firstServer {
-		var ok bool
-		if srv, ok = m.MCPServer(server); !ok {
-			return MCPToolList{}, nil, r.refuse(ctx, kelso.New(problem.NotFound, "the connector has no such MCP server"))
-		}
-		more = nil
+	return conn, m, nil
+}
+
+func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (MCPToolList, error) {
+	p := r.p
+	conn, m, err := r.listed(ctx, req)
+	if err != nil {
+		return MCPToolList{}, err
 	}
-	listed := MCPServer{ID: srv.ID, URL: srv.URL}
-	fail := func(err error) (MCPToolList, []manifest.MCP, error) {
-		listed.Error = string(kelso.CodeOf(err))
-		return MCPToolList{Servers: []MCPServer{listed}}, more, err
+	fail := func(err error) (MCPToolList, error) { return MCPToolList{}, err }
+	srv, ok := m.MCPServer(server)
+	if !ok {
+		return fail(r.refuse(ctx, kelso.New(problem.NotFound, "the connector has no such MCP server")))
 	}
 	r.enter(StepDescribe)
 	if _, err := r.describeMCP(ctx, conn, m, srv, manifest.ToolsList, json.RawMessage(`{}`), nil); err != nil {
@@ -592,7 +658,9 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 		}
 	}
 	var tools []MCPTool
+	var size int64
 	r.shape = func(out json.RawMessage) (json.RawMessage, error) {
+		size = int64(len(out))
 		var res struct {
 			Tools []json.RawMessage `json:"tools"`
 		}
@@ -643,7 +711,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 		if tools == nil {
 			tools = []MCPTool{}
 		}
-		return json.Marshal(MCPToolList{Connection: string(conn.ID), Servers: []MCPServer{listed}, Tools: tools})
+		return json.Marshal(MCPToolList{Connection: string(conn.ID), Tools: tools})
 	}
 	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
 		Input: r.input, DH: r.dh, MCP: r.mcp})
@@ -654,7 +722,8 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 	if err := json.Unmarshal(resp.Output, &list); err != nil {
 		return fail(kelso.New(problem.Internal, "tool list"))
 	}
-	return list, more, nil
+	list.size = size
+	return list, nil
 }
 
 // mcpFields are a tool call's audit fields: the class, the tool, its definition hash and the arguments hash, never

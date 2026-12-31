@@ -375,10 +375,15 @@ several has an `id`, a short name:
 - **Nothing carries over between servers.** A pin or a pattern is for the server it names, and `*` never stands for one:
   otherwise the pattern for reads of one server would make a tool of another a read. Grants, approvals and the log name the
   server `<connector>/<id>`; the broker finds the address and the credential's slot for it in its own manifest and refuses
-  a name that isn't there. Policy rules have `mcp.server` for that name and `mcp.tool` for the tool's own, so a
-  rule on the tool alone holds on every server.
-- **The list is one read for each server**, each decided and logged by itself. A server that can't be listed is named with
-  its error, and the others are shown. A call lists only its own tool's server.
+  a name that isn't there.
+- **A policy rule that names only `mcp.tool` holds for that tool on every server**, of this connector and of any other the rule
+  covers. Whoever means one server names `mcp.server` too: `mcp.server: ["github/files"]`, `mcp.tool: ["get_me"]`.
+- **The list is one read for each server**, each decided and logged by itself, four at a time. Together they have the time and
+  the size that one server's list has (30 seconds; the response limit), so a slow server doesn't hold up the others' start and
+  sixteen don't fetch sixteen times as much. A server that can't be listed, or not within these limits (`reason`: `timeout`,
+  `too_large`), is named with its error, the others are shown, and `complete` is false; the admin page and the CLI say so before
+  they offer to pin. A call lists only its own tool's server.
+- **A connector has at most 16 servers**, which the manifest check enforces.
 - **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
   because the connection is chosen before the tool is known.
 

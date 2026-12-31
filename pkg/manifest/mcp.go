@@ -63,6 +63,9 @@ func (s MCPServers) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]MCP(s))
 }
 
+// MaxMCPServers is how many MCP servers a connector may name: a listing asks each of them.
+const MaxMCPServers = 16
+
 // MCP is one remote MCP server of a connector.
 type MCP struct {
 	// ID is the server's short name, needed as soon as the connector has a second one. The tools of a server with an ID
@@ -406,6 +409,9 @@ func (l *linter) mcp() {
 			}
 		}
 		return
+	}
+	if len(servers) > MaxMCPServers {
+		l.add("mcp", "mcp_servers", "%d servers; at most %d", len(servers), MaxMCPServers)
 	}
 	seen := map[string]bool{}
 	signIns := 0

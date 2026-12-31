@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/issued"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/tunnelwire"
 	"viakelso.com/kelso/screen"
 )
 
@@ -191,6 +192,10 @@ type Config struct {
 	// without Pins no tool is known.
 	MCPServers MCPServers
 	Pins       PinSource
+	// ListTimeout and MaxResponse bound a listing of tools over all servers of a connector: the time and the size of one
+	// answer. Defaults: opruntime.DefaultTimeout and tunnelwire.DefaultMaxResponse.
+	ListTimeout time.Duration
+	MaxResponse int64
 
 	// Activity (optional) notes each call's outcome on its connection in the transaction of the call's audit entry,
 	// for the connection's health view; StoreActivity implements it. Nil records nothing.
@@ -212,6 +217,12 @@ func New(cfg Config) (*Pipeline, error) {
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
+	}
+	if cfg.ListTimeout <= 0 {
+		cfg.ListTimeout = opruntime.DefaultTimeout
+	}
+	if cfg.MaxResponse <= 0 {
+		cfg.MaxResponse = tunnelwire.DefaultMaxResponse
 	}
 	if cfg.Results != nil && cfg.Taints != nil {
 		cfg.Results.taints = cfg.Taints // a result read in another work session taints it (Results.Look)

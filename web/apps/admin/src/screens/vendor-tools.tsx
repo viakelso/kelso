@@ -1,4 +1,4 @@
-import { Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, PlainText, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, PlainText, useStepUp } from "@kelso/ui";
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
@@ -28,6 +28,8 @@ const text: Record<Lang, {
   stepUpTools: string;
   saved: string;
   none: string;
+  missing: (servers: string[]) => string;
+  missingWhy: Record<"timeout" | "too_large", string>;
   saidByServer: string;
 }> = {
   en: {
@@ -50,6 +52,8 @@ const text: Record<Lang, {
     stepUpTools: "Tools",
     saved: "Saved.",
     none: "The server lists no tools.",
+    missing: (s) => `This list isn't complete. Tools are missing from ${s.join(", ")}. Pinning all covers only the tools shown.`,
+    missingWhy: { timeout: "no answer in time", too_large: "too large beside the others" },
     saidByServer: "Said by the server",
   },
 };
@@ -82,6 +86,13 @@ function pinBadge(t: Tool, tx: (typeof text)["en"]) {
   }
 }
 
+/** missingServers names each server whose tools aren't in the list, with why. */
+export function missingServers(list: Schemas["MCPToolList"] | undefined, why: Record<"timeout" | "too_large", string>): string[] {
+  return (list?.servers ?? [])
+    .filter((s) => s.error)
+    .map((s) => `${s.id ?? s.url} (${s.reason ? why[s.reason] : s.error})`);
+}
+
 /** hints are the annotations the server sets: shown as what it says, never as kelso's class. */
 function hints(t: Tool): string {
   const a = (t.definition as { annotations?: Record<string, unknown> }).annotations ?? {};
@@ -101,6 +112,7 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
   const tx = text[lang];
   const list = useLoad(() => api.listMCPTools(c.id), [api, c.id]);
   const tools = list.data?.tools ?? [];
+  const missing = missingServers(list.data, tx.missingWhy);
   const [picked, setPicked] = useState<Set<string> | undefined>();
   const [saved, setSaved] = useState(false);
   // Selected by default: what needs the owner, a tool not pinned or changed since.
@@ -151,7 +163,8 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
       </CardHeader>
       <CardContent>
         <ErrorAlert error={list.error ?? save.error} />
-        {tools.length === 0 && !list.error ? <p className="text-sm text-muted-foreground">{tx.none}</p> : null}
+        {missing.length ? <Alert variant="warning" data-testid="vendor-tools-missing">{tx.missing(missing)}</Alert> : null}
+        {tools.length === 0 && !missing.length && !list.error ? <p className="text-sm text-muted-foreground">{tx.none}</p> : null}
         <ul className="flex flex-col divide-y rounded-md border text-sm">
           {tools.map((t) => {
             const d = t.definition as { title?: string; description?: string };

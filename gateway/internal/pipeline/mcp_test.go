@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -543,7 +546,7 @@ func TestMCPSeveralServers(t *testing.T) {
 		return w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
 	}
 	l, err := list()
-	if err != nil || len(l.Servers) != 2 || len(l.Tools) != 2*len(vendorTools) {
+	if err != nil || !l.Complete || len(l.Servers) != 2 || len(l.Tools) != 2*len(vendorTools) {
 		t.Fatalf("%v: %+v", err, l)
 	}
 	known := map[string]bool{}
@@ -592,7 +595,7 @@ func TestMCPSeveralServers(t *testing.T) {
 		return answer(req)
 	}
 	l, err = list()
-	if err != nil || len(l.Tools) != len(vendorTools) || len(l.Servers) != 2 || l.Servers[0].Error != string(problem.Transient) || l.Servers[1].Error != "" ||
+	if err != nil || l.Complete || len(l.Tools) != len(vendorTools) || len(l.Servers) != 2 || l.Servers[0].Error != string(problem.Transient) || l.Servers[1].Error != "" ||
 		l.Connection == "" {
 		t.Fatalf("one server down: %v %+v", err, l)
 	}
@@ -600,6 +603,81 @@ func TestMCPSeveralServers(t *testing.T) {
 	if _, err = list(); kelso.CodeOf(err) != problem.Transient {
 		t.Fatalf("both down: %v", err)
 	}
+}
+
+// manyServers is twoServers with n servers, s0 and up.
+func manyServers(n int) func(*manifest.Manifest) {
+	return func(m *manifest.Manifest) {
+		twoServers(m)
+		m.Patterns, m.MCP = nil, nil
+		for i := range n {
+			m.MCP = append(m.MCP, manifest.MCP{ID: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://s%d.example.com/mcp", i)})
+		}
+	}
+}
+
+// The servers of a connector share one time and one size, and a server left out by either is named: a slow first server
+// doesn't keep the others from being asked, no more than four are asked at once, and the list says that it isn't complete.
+func TestMCPListingIsBounded(t *testing.T) {
+	const servers = 9
+	list := func(w *world) (pipeline.MCPToolList, error) {
+		return w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
+	}
+	bounded := func(w *world, timeout time.Duration, size int64) {
+		w.p = w.with(func(c *pipeline.Config) {
+			c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+			c.ListTimeout, c.MaxResponse = timeout, size
+		})
+		w.policy.Func = allowAll
+	}
+	t.Run("time", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(servers))
+		w.mcpServer(`{}`)
+		bounded(w, time.Second, 0)
+		answer := w.router.Func
+		var now, most atomic.Int32
+		w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			n := now.Add(1)
+			defer now.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			if req.Exec.GetMcp().GetServer() == "github/s0" {
+				time.Sleep(1200 * time.Millisecond)
+				return core.ExecResult{}, context.DeadlineExceeded
+			}
+			time.Sleep(20 * time.Millisecond)
+			return answer(req)
+		}
+		l, err := list(w)
+		if err != nil || l.Complete || len(l.Servers) != servers || len(l.Tools) != (servers-1)*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d servers, %d tools", err, l.Complete, len(l.Servers), len(l.Tools))
+		}
+		if s := l.Servers[0]; s.ID != "s0" || s.Reason != pipeline.ListingTimeout || s.Error != string(problem.Transient) {
+			t.Errorf("the slow server: %+v", s)
+		}
+		if most.Load() > 4 {
+			t.Errorf("%d servers were asked at once", most.Load())
+		}
+	})
+	t.Run("size", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(servers))
+		w.mcpServer(`{}`)
+		one := int64(len(`{"tools":[` + strings.Join(vendorTools, ",") + `]}`))
+		bounded(w, 0, 3*one)
+		l, err := list(w)
+		if err != nil || l.Complete || len(l.Servers) != servers || len(l.Tools) != 3*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d servers, %d tools", err, l.Complete, len(l.Servers), len(l.Tools))
+		}
+		left := 0
+		for _, s := range l.Servers {
+			if s.Reason == pipeline.ListingTooLarge && s.Error == string(problem.LimitExceeded) {
+				left++
+			}
+		}
+		if left != servers-3 {
+			t.Errorf("%d servers are named as left out, want %d: %+v", left, servers-3, l.Servers)
+		}
+	})
 }
 
 // An approved call runs on the server the approver saw.
