@@ -46,7 +46,8 @@ func TestRawRequestOnAnOpRouteNeedsTheOp(t *testing.T) {
 }
 
 // A raw request on a long read's route needs the reads that the route returns in the ceiling's ops, all of them, and not the
-// long read: a repository's comments are also those on pull requests.
+// long read: a repository's comments are also those on pull requests. The op of a single issue or pull request, whose route
+// fits the path too, isn't enough.
 func TestRawRequestOnALongReadsRouteNeedsWhatItReturns(t *testing.T) {
 	shipped, err := manifests.Get("github", 1)
 	if err != nil {
@@ -72,7 +73,11 @@ func TestRawRequestOnALongReadsRouteNeedsWhatItReturns(t *testing.T) {
 		{[]string{"github.issue.comment.list", "github.pull.list"}, "/issues/comments", true},
 		{[]string{"github.pull.list"}, "/issues/comments", false},
 		{[]string{"github.repo.activity.list"}, "/issues/comments", false},
+		{[]string{"github.issue.get"}, "/issues/comments", false},
+		{[]string{"github.issue.get", "github.issue.comment.list"}, "/issues/comments", false},
 		{[]string{"github.pull.review.list"}, "/pulls/comments", true},
+		{[]string{"github.pull.get"}, "/pulls/comments", false},
+		{[]string{"github.pull.get", "github.pull.checks.get"}, "/pulls/comments", false},
 		{[]string{"github.pull.list"}, "/pulls/comments", false},
 	} {
 		ceil := brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: c.ops, Raw: brokerlocal.TierAllow, MCP: brokerlocal.TierDeny,

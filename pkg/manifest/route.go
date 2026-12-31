@@ -191,12 +191,21 @@ type Class struct {
 	Template string
 }
 
-// RawAllowed reports whether a list of allowed ops lets a raw request run: it allows everything the request counts as on
-// one of the routes it matches.
+// RawAllowed reports whether a list of allowed ops lets a raw request run. Where a matched route names the reads it returns
+// (RawReads), the list must allow all of them: another route may fit the same path and stand for less. Otherwise one of
+// the matched ops is enough.
 func (c Class) RawAllowed(allowed func(op string) bool) bool {
-	return slices.ContainsFunc(c.Matches, func(m RouteMatch) bool {
-		return len(m.Raw) > 0 && !slices.ContainsFunc(m.Raw, func(op string) bool { return !allowed(op) })
-	})
+	named := false
+	for _, m := range c.Matches {
+		if len(m.Route.RawReads) == 0 {
+			continue
+		}
+		named = true
+		if len(m.Raw) == 0 || slices.ContainsFunc(m.Raw, func(op string) bool { return !allowed(op) }) {
+			return false
+		}
+	}
+	return named || slices.ContainsFunc(c.Ops, allowed)
 }
 
 // OpClass returns the classification an op declares.

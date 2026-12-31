@@ -291,8 +291,8 @@ runs no connector code, so a watch kind is data only:
   op with effects or a file, on one that isn't `background` and in a connector without `account`; the op needs pages and a
   preview. Each of its routes has `raw_reads`: the reads whose content a request there returns, all of them covered by the
   op. A raw request on the route counts as all of those reads and what they cover, not as the long read, for the policy and
-  for the operations that a token or a ceiling allows. Lint refuses a route without it, and a covered read that no route
-  returns;
+  for the operations that a token or a ceiling allows, also where the route of another op fits the path. Lint
+  refuses a route without it, and a covered read that no route returns;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
