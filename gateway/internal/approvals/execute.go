@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -124,18 +125,19 @@ func (s *Service) cancelOutdated(ctx context.Context, wsp core.WorkspaceID) (int
 	if err != nil || now == (core.Begun{}) {
 		return 0, err
 	}
-	total := 0
+	total, after := 0, ""
+	var errs []error
 	for {
 		var rows []store.ApprovalsFromBeforeRow
 		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.ApprovalsFromBefore(ctx, store.ApprovalsFromBeforeParams{Stops: now.Stops, Narrowings: now.Narrowings,
-				WorkspaceID: string(wsp), Now: s.now(), Lim: sweepBatch})
+				WorkspaceID: string(wsp), Now: s.now(), After: after, Lim: sweepBatch})
 			return err
 		}); err != nil {
-			return total, internal("outdated", err)
+			return total, errors.Join(append(errs, internal("outdated", err))...)
 		}
-		var errs []error
 		for _, r := range rows {
+			after = r.ID
 			code, what := CodeNarrowed, reasonNarrowed
 			if r.Stopped {
 				code, what = CodeStopped, reasonStopped
@@ -144,10 +146,10 @@ func (s *Service) cancelOutdated(ctx context.Context, wsp core.WorkspaceID) (int
 			case err == nil:
 				total++
 			case kelso.CodeOf(err) != problem.ApprovalClosed: // else it ended or runs meanwhile
-				errs = append(errs, err)
+				errs = append(errs, fmt.Errorf("approval %s: %w", r.ID, err)) // it keeps none of the others
 			}
 		}
-		if len(rows) < sweepBatch || len(errs) > 0 {
+		if len(rows) < sweepBatch {
 			return total, errors.Join(errs...)
 		}
 	}
@@ -159,12 +161,13 @@ const (
 )
 
 func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	total := 0
+	total, after := 0, ""
+	var errs []error
 	for {
 		var due []string
 		err := s.tx(ctx, wsp, func(q *store.Queries) error {
 			var err error
-			due, err = q.ApprovalDueExpiry(ctx, string(wsp), s.now(), sweepBatch)
+			due, err = q.ApprovalDueExpiry(ctx, string(wsp), s.now(), after, sweepBatch)
 			if err != nil {
 				return internal("due", err)
 			}
@@ -175,16 +178,18 @@ func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID) (int, 
 			return nil
 		})
 		if err != nil {
-			return total, err
+			return total, errors.Join(append(errs, err)...)
 		}
 		for _, id := range due {
+			after = id
 			if err := s.expireIfDue(ctx, wsp, core.ApprovalID(id)); err != nil {
-				return total, err
+				errs = append(errs, fmt.Errorf("approval %s: %w", id, err)) // it keeps none of the others
+				continue
 			}
+			total++
 		}
-		total += len(due)
 		if len(due) < sweepBatch {
-			return total, nil
+			return total, errors.Join(errs...)
 		}
 	}
 }

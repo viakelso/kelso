@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -139,6 +140,36 @@ func TestSweepExpiresWithAGap(t *testing.T) {
 	}
 	if p := w.read(w.appX, sub.ID, "", 10); len(p.Events) != 0 {
 		t.Fatalf("after the gap expired: %d events", len(p.Events))
+	}
+}
+
+// Events that can't be expired keep neither those of the other subscriptions nor the rest of the round.
+func TestSubscriptionsThatFailDontKeepTheOthers(t *testing.T) {
+	w := newWorld(t, func(c *events.QueueConfig) { c.Limits.WorkspaceQueueBytes = 20000 })
+	src := newSource()
+	good, big := w.create(w.appZ, core.SubscriptionRequest{TTL: time.Hour}), w.create(w.appZ, core.SubscriptionRequest{})
+	for i := range 5 {
+		w.enqueue(w.create(w.appX, core.SubscriptionRequest{TTL: time.Hour}).ID, w.event(src, "bad", itoa(i), "a", core.TaintNone))
+	}
+	w.enqueue(good.ID, w.event(src, "1", "v1", "a", core.TaintNone))
+	for i := range 10 {
+		w.enqueue(big.ID, w.event(src, "b", itoa(i), longText(2500), core.TaintNone))
+	}
+	w.audit.Fail = func(e core.AuditEntry) error {
+		if e.Event == core.EventSubscriptionGap && e.Fields["reason"] == "expired" && e.Fields["subscription"] != string(good.ID) {
+			return errors.New("no entry")
+		}
+		return nil
+	}
+	w.clock.Advance(2 * time.Hour)
+	if _, err := w.q.Sweep(w.ctx, w.wsp); err == nil {
+		t.Error("nobody is told of what failed")
+	}
+	if g := gaps(t, w.read(w.appZ, good.ID, "", 10)); len(g) != 1 || g[0].Data.Reason != "expired" {
+		t.Errorf("the events of the last one didn't expire: %+v", g)
+	}
+	if g := gaps(t, w.read(w.appZ, big.ID, "", 100)); len(g) != 1 || g[0].Data.Reason != "workspace_storage" {
+		t.Errorf("the workspace's limit didn't hold: %+v", g)
 	}
 }
 

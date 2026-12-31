@@ -96,19 +96,19 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved' AND expi
   AND kelso_lease_live(@executor::text);
 
 -- name: ApprovalDueExpiry :many
--- Open approvals past their expiry (sweeps).
+-- Open approvals past their expiry (sweeps), from an id on, so that one that can't be ended isn't read again and again.
 SELECT id FROM approvals
-WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at <= @now
-ORDER BY expires_at
+WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at <= @now AND id > @after
+ORDER BY id
 LIMIT @lim;
 
 -- name: ApprovalsFromBefore :many
 -- Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
--- app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+-- app's ceiling (37 The ceiling and the stop), from an id on. One past its expiry is left to the expiry.
 SELECT id, managed_epoch < @stops::bigint AS stopped FROM approvals
 WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at > @now
-  AND (managed_epoch < @stops OR managed_narrowings < @narrowings::bigint)
-ORDER BY expires_at
+  AND (managed_epoch < @stops OR managed_narrowings < @narrowings::bigint) AND id > @after
+ORDER BY id
 LIMIT @lim;
 
 -- name: ApprovalLockHolder :many

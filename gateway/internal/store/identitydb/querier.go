@@ -62,6 +62,7 @@ type Querier interface {
 	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made. A
 	// managed one is being made for as long as that takes.
 	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
+	// Those never tried first, then those whose next try has come.
 	DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error)
 	EndGatewayLease(ctx context.Context, instance string) error
 	EndMembership(ctx context.Context, now time.Time, accountID string, workspaceID string, userID string) (int64, error)
@@ -246,6 +247,9 @@ type Querier interface {
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
 	// None when another gateway took it up, the app chose again or it is finished.
 	PostponeSettling(ctx context.Context, nextSettle *time.Time, workspaceID string, seen *time.Time) (int64, error)
+	// Before each try: the pause doubles from first_secs up to most_secs. None when another gateway took the account up, or its time
+	// started again.
+	PostponeUnreachable(ctx context.Context, firstSecs float64, mostSecs float64, accountID string, waitSecs float64) ([]PostponeUnreachableRow, error)
 	// The caller holds the app's row.
 	PruneManagingAppCounts(ctx context.Context, appID string, limited string, since time.Time) error
 	// SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -492,6 +493,7 @@ func (s *Service) recordAlive(ctx context.Context, wsp core.WorkspaceID) error {
 // endAccesses revokes the accesses whose end has passed (05 The clock), each with all that hangs on it and the reason. A
 // request is refused from the end on, before this comes by.
 func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
+	var errs []error // one that can't be ended keeps none of the others
 	for after := ""; ; {
 		var ended []string
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
@@ -500,7 +502,7 @@ func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
 			return err
 		})
 		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
+			return errors.Join(append(errs, kelso.Wrap(problem.Internal, err, ""))...)
 		}
 		for _, id := range ended {
 			err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
@@ -508,11 +510,11 @@ func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
 				return err
 			})
 			if err != nil {
-				return asKelso(err)
+				errs = append(errs, fmt.Errorf("access %s: %w", id, asKelso(err)))
 			}
 		}
 		if len(ended) < maxPageSize {
-			return nil
+			return errors.Join(errs...)
 		}
 		after = ended[len(ended)-1]
 	}
@@ -530,9 +532,7 @@ func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int
 	if err := s.recordAlive(ctx, wsp); err != nil {
 		return 0, err
 	}
-	if err := s.endAccesses(ctx, wsp); err != nil {
-		return 0, err
-	}
+	errs := []error{s.endAccesses(ctx, wsp)}
 	total := 0
 	for after := ""; ; {
 		var lapsed []store.Device
@@ -542,19 +542,19 @@ func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int
 			return err
 		})
 		if err != nil {
-			return total, kelso.Wrap(problem.Internal, err, "")
+			return total, errors.Join(append(errs, kelso.Wrap(problem.Internal, err, ""))...)
 		}
 		for _, d := range lapsed {
 			done, err := s.sweepDevice(ctx, wsp, d.ID)
 			if err != nil {
-				return total, err
+				errs = append(errs, fmt.Errorf("device %s: %w", d.ID, err))
 			}
 			if done {
 				total++
 			}
 		}
 		if len(lapsed) < maxPageSize {
-			return total, nil
+			return total, errors.Join(errs...)
 		}
 		after = lapsed[len(lapsed)-1].ID
 	}

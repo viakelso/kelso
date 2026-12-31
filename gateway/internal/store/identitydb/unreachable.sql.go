@@ -101,9 +101,11 @@ func (q *Queries) DeleteAccountSessions(ctx context.Context, accountID string) e
 
 const dueUnreachable = `-- name: DueUnreachable :many
 SELECT account_id FROM unreachable_accounts
-WHERE waited >= make_interval(secs => $1::float8) ORDER BY account_id LIMIT $2
+WHERE waited >= make_interval(secs => $1::float8) AND (next_try IS NULL OR next_try <= now())
+ORDER BY next_try NULLS FIRST, account_id LIMIT $2
 `
 
+// Those never tried first, then those whose next try has come.
 func (q *Queries) DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error) {
 	rows, err := q.db.Query(ctx, dueUnreachable, waitSecs, most)
 	if err != nil {
@@ -204,8 +206,48 @@ func (q *Queries) ListUnreachable(ctx context.Context, most int32) ([]ListUnreac
 	return items, nil
 }
 
+const postponeUnreachable = `-- name: PostponeUnreachable :many
+UPDATE unreachable_accounts SET due_since = coalesce(due_since, now()), tries = tries + 1,
+  next_try = now() + make_interval(secs => least(power(2, least(tries, 20)) * $1::float8, $2::float8))
+WHERE account_id = $3 AND waited >= make_interval(secs => $4::float8) AND (next_try IS NULL OR next_try <= now())
+RETURNING due_since::timestamptz AS due_since, extract(epoch FROM next_try - now())::float8 AS pause_secs
+`
+
+type PostponeUnreachableRow struct {
+	DueSince  time.Time
+	PauseSecs float64
+}
+
+// Before each try: the pause doubles from first_secs up to most_secs. None when another gateway took the account up, or its time
+// started again.
+func (q *Queries) PostponeUnreachable(ctx context.Context, firstSecs float64, mostSecs float64, accountID string, waitSecs float64) ([]PostponeUnreachableRow, error) {
+	rows, err := q.db.Query(ctx, postponeUnreachable,
+		firstSecs,
+		mostSecs,
+		accountID,
+		waitSecs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PostponeUnreachableRow{}
+	for rows.Next() {
+		var i PostponeUnreachableRow
+		if err := rows.Scan(&i.DueSince, &i.PauseSecs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const restartUnreachable = `-- name: RestartUnreachable :exec
-UPDATE unreachable_accounts u SET since = e.at, waited = greatest('0', u.waited - (e.at - u.since))
+UPDATE unreachable_accounts u SET since = e.at, waited = greatest('0', u.waited - (e.at - u.since)),
+  due_since = NULL, tries = 0, next_try = NULL
 FROM (SELECT $2::timestamptz AS at) e
 WHERE u.account_id = $1 AND u.since < e.at
 `

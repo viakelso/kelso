@@ -1490,6 +1490,46 @@ func TestRoundCancelsWhatAStopLeft(t *testing.T) {
 	}
 }
 
+// More approvals than one read takes can't be ended, and never will be. One that comes after them all ends all the same, when it
+// expires and when a stop cancels it.
+func TestApprovalsThatFailDontKeepTheOthers(t *testing.T) {
+	t.Parallel()
+	const failing = 101
+	for event, status := range map[string]core.ApprovalStatus{approvals.EventExpired: core.ApprovalExpired, approvals.EventCancelled: core.ApprovalCancelled} {
+		t.Run(event, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.exec(fmt.Sprintf(`UPDATE workspaces SET pending_approvals_per_principal = %d WHERE workspace_id = '%s'`, failing+1, w.wsp))
+			for i := range failing {
+				w.hold(w.comment(fmt.Sprint("bad ", i)))
+			}
+			w.clock.Advance(time.Second)
+			last := w.hold(w.comment("last"))
+			w.exec(fmt.Sprintf(`ALTER TABLE approvals DISABLE TRIGGER USER; UPDATE approvals SET id = 'apr_zzzzzzzzzzzzzzzzzzzzzzzzzz' WHERE id = '%s';
+				ALTER TABLE approvals ENABLE TRIGGER USER`, last.ID))
+			w.audit.Fail = func(e core.AuditEntry) error {
+				if e.Event == event && e.Fields["approval"] != "apr_zzzzzzzzzzzzzzzzzzzzzzzzzz" {
+					return errors.New("no entry")
+				}
+				return nil
+			}
+			if event == approvals.EventExpired {
+				w.clock.Advance(48 * time.Hour)
+			} else {
+				w.svc = w.service(approvals.Config{InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
+					return core.Begun{Stops: 1}, false, nil
+				}})
+			}
+			if n, err := w.svc.Sweep(w.ctx, w.wsp); n != 1 || err == nil {
+				t.Errorf("%d ended, %v; want the one, and what failed", n, err)
+			}
+			if got := w.row("apr_zzzzzzzzzzzzzzzzzzzzzzzzzz").Status; got != string(status) {
+				t.Errorf("the last one is %s", got)
+			}
+		})
+	}
+}
+
 // Approvals from before a stop that fall due while the round is on are left to the next one: read again and again, a full
 // batch of them would keep the round going until its time is over.
 func TestRoundEndsWhenWhatAStopLeftFallsDue(t *testing.T) {

@@ -2,6 +2,7 @@ package tokens_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,45 @@ func TestTheChosenEndIsJudgedByOneClock(t *testing.T) {
 	storetest.EndFamilyAt(t, e.db, string(p.Family), -time.Second)
 	if _, err := e.refreshAt(dk, next.RefreshToken); oauthCode(err) != "invalid_grant" {
 		t.Errorf("a renewal past the end: %v", err)
+	}
+}
+
+// One access that can't be ended, or one device that can't be signed out, keeps none that comes after it.
+func TestWhatCantBeEndedKeepsNoOther(t *testing.T) {
+	e := setup(t)
+	type login struct{ device, family string }
+	var ended, lapsed []login
+	for range 2 {
+		_, _, p := e.device(allScope)
+		ended = append(ended, login{string(p.ID), string(p.Family)})
+	}
+	e.pass(40 * day)
+	for range 2 {
+		_, _, p := e.device(allScope)
+		if err := e.svc.RevokeFamily(e.ctx, e.wsp, p.Family, "test"); err != nil {
+			t.Fatal(err)
+		}
+		lapsed = append(lapsed, login{string(p.ID), string(p.Family)})
+	}
+	slices.SortFunc(ended, func(a, b login) int { return strings.Compare(a.family, b.family) })
+	slices.SortFunc(lapsed, func(a, b login) int { return strings.Compare(a.device, b.device) })
+	var out []string
+	e.audit.Fail = func(x core.AuditEntry) error {
+		if f, ok := x.Fields["families"].([]string); ok && slices.Contains(f, ended[0].family) || x.Fields["principal"] == lapsed[0].device {
+			return errors.New("no entry")
+		}
+		if x.Event == "device.signed_out" {
+			out = append(out, x.Fields["principal"].(string))
+		}
+		return nil
+	}
+	if _, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err == nil {
+		t.Error("nobody is told of what failed")
+	}
+	if e.familyOf(core.FamilyID(ended[0].family)).RevokedAt != nil || e.familyOf(core.FamilyID(ended[1].family)).RevokedAt == nil {
+		t.Error("the access after the one that can't be ended didn't end")
+	}
+	if slices.Contains(out, lapsed[0].device) || !slices.Contains(out, lapsed[1].device) {
+		t.Errorf("signed out %v, want %s too", out, lapsed[1].device)
 	}
 }
