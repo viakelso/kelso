@@ -941,6 +941,7 @@ type ManagedWorkspace struct {
 	Stops               int64
 	CreatedAt           time.Time
 	ChangedAt           time.Time
+	StateBefore         *string
 }
 
 type ManagingApp struct {
@@ -1572,6 +1573,11 @@ type WorkspaceRemoval struct {
 	LogCheckpoint          *string
 	LogKeys                json.RawMessage
 	LogKeptAt              *time.Time
+	OperatorsIn            *int64
+	StoppedIn              *int64
+	SettledIn              *int64
+	DraftsIn               *int64
+	ReopenedIn             *int64
 }
 
 type WriteMark struct {

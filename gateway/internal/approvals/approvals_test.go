@@ -1087,6 +1087,32 @@ func TestCancel(t *testing.T) {
 	}
 }
 
+// When a workspace is being deleted, whatever waits there is cancelled, also once the database lets nothing new begin.
+func TestWithdrawAll(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	a, b := w.hold(w.comment("one")), w.hold(w.comment("two"))
+	if _, err := w.svc.Cancel(w.ctx, w.agent, a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	c := w.hold(w.comment("three"))
+	w.exec(`UPDATE "` + w.db.IdentitySchema + `".instance SET operator_workspace = 'wsp_other'`) // the install's own can't be deleted
+	if err := w.store.CloseWorkspace(w.ctx, w.wsp, 1, time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second time nothing waits
+		if err := w.svc.WithdrawAll(w.ctx, w.wsp, []string{string(a.ID), string(b.ID), string(c.ID)}, "system", "the workspace is being deleted"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []core.ApprovalID{b.ID, c.ID} {
+		if got, err := w.svc.Get(w.ctx, w.wsp, id); err != nil || got.Status != core.ApprovalCancelled {
+			t.Errorf("%s: %+v %v", id, got.Status, err)
+		}
+		w.sealedGone(id)
+	}
+}
+
 // The requester's side never sees the preview (08 Delivery: previews only for those who may decide): not from Hold,
 // not when its call joins another leaf's approval, not from View, not from Cancel. A decider sees it.
 func TestRequesterSeesNoPreview(t *testing.T) {

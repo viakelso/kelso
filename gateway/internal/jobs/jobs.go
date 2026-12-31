@@ -62,6 +62,17 @@ type Job struct {
 	MaxPause time.Duration
 }
 
+// Partly is Run's error when only a part of its work failed. That counts and is logged like any failure, with the same pauses
+// in between, but the job goes on after Next, which is as Run's, and can be woken. So Run leaves the part that failed alone
+// itself for a while, and returns the error again until it has succeeded.
+type Partly struct {
+	Next time.Duration
+	Err  error
+}
+
+func (p *Partly) Error() string { return p.Err.Error() }
+func (p *Partly) Unwrap() error { return p.Err }
+
 // Directory lists the workspaces. *store.Identity implements it.
 type Directory interface {
 	Workspaces(ctx context.Context) ([]ids.WorkspaceID, error)
@@ -327,9 +338,11 @@ type lane struct {
 
 // state is how a job fares in one place.
 type state struct {
-	fails int
-	since time.Time
-	stuck bool // it goes on although its time is over
+	fails  int
+	since  time.Time
+	again  time.Time // when the pause after the last failure that was counted is over
+	partly bool      // the last round failed only in part
+	stuck  bool      // it goes on although its time is over
 }
 
 // done records a round's outcome, logs a failure or its end, and returns the pause before the next try, 0 after a success.
@@ -342,12 +355,18 @@ func (s *state) done(l *lane, wsp ids.WorkspaceID, err error) time.Duration {
 		*s = state{}
 		return 0
 	}
+	var p *Partly
+	if s.partly = errors.As(err, &p); s.partly && s.fails > 0 && time.Now().Before(s.again) {
+		s.stuck = false
+		return time.Until(s.again)
+	}
 	if s.fails == 0 {
 		s.since = time.Now()
 	}
 	s.fails++
 	s.stuck = false
 	pause := min(minPause<<min(s.fails-1, 20), l.job.MaxPause)
+	s.again = time.Now().Add(pause)
 	l.log.Warn("background work failed", "job", l.job.Name, "workspace", string(wsp), "failures", s.fails, "again_in", pause,
 		"err", err.Error())
 	return pause
@@ -409,11 +428,16 @@ func (l *lane) round(ctx context.Context, it *item) {
 	if it.removed || ctx.Err() != nil { // a gateway that stops hasn't failed
 		return
 	}
+	var p *Partly
 	switch pause := it.done(l, it.wsp, err); {
-	case err != nil:
+	case err != nil && !errors.As(err, &p):
 		next = pause // however often it is woken
 	default:
-		it.served = true
+		if p != nil {
+			next = p.Next
+		} else {
+			it.served = true
+		}
 		if next < 0 {
 			next = min(max(l.job.Delay, minPause)<<min(it.left, 20), max(l.job.Delay, l.job.MaxPause))
 			it.left++
@@ -423,6 +447,9 @@ func (l *lane) round(ctx context.Context, it *item) {
 				next = Idle - share(it.wsp, Idle/4)
 			}
 			next = max(next, l.job.Delay)
+		}
+		if p != nil {
+			next = min(next, pause)
 		}
 		if it.woken {
 			next = l.job.Delay
@@ -494,7 +521,7 @@ func (l *lane) remove(wsp ids.WorkspaceID) {
 	}
 }
 
-// wake brings wsp's next round forward, unless it waits after a failure. It reports whether the lane knows wsp.
+// wake brings wsp's next round forward, unless it waits after a failure of the whole round. It reports whether the lane knows wsp.
 func (l *lane) wake(wsp ids.WorkspaceID) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -504,7 +531,7 @@ func (l *lane) wake(wsp ids.WorkspaceID) bool {
 		return false
 	case it.pos < 0:
 		it.woken = true
-	case it.fails == 0:
+	case it.fails == 0 || it.partly:
 		if at := time.Now().Add(l.job.Delay); at.Before(it.at) {
 			it.at = at
 			if heap.Fix(&l.order, it.pos); it.pos == 0 {

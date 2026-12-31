@@ -672,6 +672,13 @@ type Querier interface {
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// Records a renewal: what was exchanged, lent or isn't bound to a key ends without one (kelso_family_end).
 	FamilyRenewed(ctx context.Context, workspaceID string, iD string) error
+	FenceClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
+	// What the beginning of a workspace's deletion ends on the workspace side (11 Deletion and crypto-shredding). Each can be
+	// repeated.
+	// Holds the workspace's mark as it is until the transaction ends. It comes before FenceClosedAt.
+	FenceHold(ctx context.Context, workspaceID string) error
+	// Until when this side keeps the audit log, and the time by which that counts.
+	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)
@@ -863,6 +870,10 @@ type Querier interface {
 	KeptRecipients(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
 	// The call that renewed an item. Then a closed workspace takes the item the call made, whose id is new (kelso_fence_kept).
 	KeptRenewed(ctx context.Context, arg KeptRenewedParams) error
+	// KeptDelete for an item that a caller's call took away at the service, or found gone there. One that a renewal has claimed
+	// (KeptClaim moved its next_try) stays: the renewal may have made a copy, and this record is the only trace of it. The
+	// renewal, or the keeper's next look, finds the copy or nothing. A given-up item is renewed no more.
+	KeptTaken(ctx context.Context, arg KeptTakenParams) (int64, error)
 	// Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
 	KeptTold(ctx context.Context, arg KeptToldParams) error
 	// How many items of a connection the service holds, and when the first of them acts by itself.
@@ -1157,6 +1168,11 @@ type Querier interface {
 	// nothing, and that of an agent lent by a sign-in counts for nobody (counts_for). A row that somebody holds is left to the
 	// next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
+	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding).
+	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string) ([]string, error)
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until

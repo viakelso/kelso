@@ -180,6 +180,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	}
 	// The deletions of workspaces, all in the home workspace's round: one that is nearly gone has no rounds of its own.
 	return append(all, jobs.Job{Name: deletionJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
+		Find: g.removal.Waiting, FindEvery: searchEvery,
 		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 			if wsp != g.cfg.Workspace {
 				return 0, nil

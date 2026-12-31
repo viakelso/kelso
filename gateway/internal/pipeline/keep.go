@@ -37,6 +37,9 @@ type KeepStore interface {
 	Renewed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, call core.CallID) error
 	// Unkeep drops an item whose recorded input holds match (nil: any).
 	Unkeep(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error
+	// Taken is Unkeep for an item that a caller's call took away at the service, or found gone there. One that a renewal is at
+	// work on stays, because the renewal may have made a copy.
+	Taken(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, op, item string, match json.RawMessage) error
 	// Tentative records a tentative item.
 	Tentative(ctx context.Context, wsp core.WorkspaceID, it store.KeptPutParams) error
 	// Retract drops a tentative item.
@@ -331,7 +334,11 @@ func (r *run) dropKept(ctx context.Context, q *store.Queries) error {
 	if err != nil {
 		return kelso.Wrap(problem.Internal, err, "unkeep")
 	}
-	return r.p.cfg.Keeps.Unkeep(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.def.Unkeep, item, match)
+	drop := r.p.cfg.Keeps.Taken
+	if r.renewal != nil { // it is the one at work on the item, and looked for a copy as well
+		drop = r.p.cfg.Keeps.Unkeep
+	}
+	return drop(ctx, q, r.pr.Workspace, r.def.Connection.ID, r.def.Unkeep, item, match)
 }
 
 // dropGone drops the item an unkeep op's input names when its execution found the item gone (Gone).
