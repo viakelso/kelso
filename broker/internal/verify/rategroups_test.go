@@ -193,7 +193,7 @@ func TestCallAsksForItsSharedLimitFirst(t *testing.T) {
 	expectStatus(t, call(h.conRO), brokerv1.ExecResult_OK, "")
 	groups.Share("con_other", "user")
 	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 0.1}}}
-	if err := groups.Background("con_other", m, "core", h.clock.Now()); ceiling.RetryAfter(err) != 10*time.Second {
+	if err := groups.Background("con_other", m, "core", 1, h.clock.Now()); ceiling.RetryAfter(err) != 10*time.Second {
 		t.Fatalf("background work beside two calls: %v (wait %v)", err, ceiling.RetryAfter(err))
 	}
 }
@@ -245,5 +245,27 @@ func TestBackgroundOpTakesItsShare(t *testing.T) {
 	// A raw request on the same route is a call of its own.
 	for range 2 {
 		expectStatus(t, read(ceiling.OpRawHTTP), brokerv1.ExecResult_OK, "")
+	}
+}
+
+// A request takes its route's cost from the group, a raw one on the same route the most it can cost there.
+func TestRequestsTakeTheirCost(t *testing.T) {
+	h, _ := groupsHarness(t, func(m *manifest.Manifest) {
+		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 10}}
+		for i := range m.Ops {
+			m.Ops[i].RateGroup = "core"
+			if m.Ops[i].ID == "github.issue.get" {
+				m.Ops[i].RateCost, m.Ops[i].Routes[0].RawRateCost = 3, 7
+			}
+		}
+	})
+	r := issueGet()
+	do := func(op string) verify.Result { return h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, op, r)), r) }
+	expectStatus(t, do("github.issue.get@1"), brokerv1.ExecResult_OK, "")
+	expectStatus(t, do(ceiling.OpRawHTTP), brokerv1.ExecResult_OK, "") // 3 + 7 of 10
+	res := do("github.issue.get@1")
+	expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+	if ms := res.Frame.GetRetryAfterMs(); ms != 3000 {
+		t.Fatalf("retry_after_ms %d, want 3000", ms)
 	}
 }

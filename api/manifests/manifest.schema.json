@@ -652,6 +652,11 @@
           },
           "description": "the rate group of raw requests under one of the prefixes, overriding rate_group"
         },
+        "rate_cost": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "how much a raw request that matches no op route takes from rate_group; one under prefix_rate_groups takes 1"
+        },
         "bases": {
           "type": "array",
           "description": "further raw bases, each with its own prefixes; a raw path picks its base by the prefix that holds it, and every base+prefix lies inside a prefix entry of the default fence",
@@ -1598,6 +1603,16 @@
                   "type": "string",
                   "description": "the rate group requests on this route draw from, overriding the op's"
                 },
+                "rate_cost": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "how much a request on this route takes from its rate group, overriding the op's"
+                },
+                "raw_rate_cost": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "how much a raw request on this route takes, where one can ask for more than the op does"
+                },
                 "verb": {
                   "type": "string",
                   "pattern": "^(imap|smtp)\\.[a-z_]+$",
@@ -1642,6 +1657,11 @@
           "rate_group": {
             "type": "string",
             "description": "the rate group the op's calls draw from; a manifest with one rate group binds every op to it by default"
+          },
+          "rate_cost": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "how much one request takes from the rate group, for a service that weighs its requests; default 1. rps and burst of the group count in the same measure"
           },
           "background": {
             "type": "boolean",

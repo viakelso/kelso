@@ -73,6 +73,9 @@ This will be the first public release. **There is no upgrade path from an instal
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
   this version. With an older one on either side it works as before, without that record.
+- Gmail requests count by what Google charges for them: reading a whole message is thirty times as much as asking for news.
+  Together they stay within Google's limit of 6,000 units a minute for each person. An idle connection can read 50 whole
+  messages at once and then 50 a minute; before, Google could refuse requests that kelso had let through.
 - Files: downloads and staged uploads, with size limits and a check of what is sent against what was approved.
 - A file link works only for the access that made it: for the `/v1` and `/mcp` tokens of that sign-in or agent login, but
   no longer for another app or a later sign-in of the same person on the same device.
