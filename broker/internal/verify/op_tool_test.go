@@ -7,8 +7,10 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/ceiling"
+	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -26,10 +28,10 @@ func newOpToolWorld(t *testing.T) *mcpWorld {
 		m.Patterns = nil
 		m.RateGroups = map[string]manifest.RateGroup{"tools": {RPS: 0.1, Burst: 10}}
 		m.Ops = append(m.Ops,
-			manifest.Op{ID: "github.ticket.get", Version: 1, Kind: manifest.KindRead, Risk: 1, RateCost: 2, Routes: []manifest.Route{{RateGroup: "tools",
+			manifest.Op{ID: "github.ticket.get", Version: 1, Kind: manifest.KindRead, Risk: 1, RateCost: 2, Scopes: []string{"issues:read"}, Routes: []manifest.Route{{RateGroup: "tools",
 				Tool: &manifest.ToolRoute{Name: fakes.MCPToolRead, Returns: map[string]string{"number": "integer"},
 					Hints: map[string]bool{"readOnlyHint": true}}}}},
-			manifest.Op{ID: "github.ticket.create", Version: 1, Kind: manifest.KindWrite, Risk: 3, Effects: []string{manifest.EffectOutward},
+			manifest.Op{ID: "github.ticket.create", Version: 1, Kind: manifest.KindWrite, Risk: 3, Effects: []string{manifest.EffectOutward}, Scopes: []string{"issues:write"},
 				Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: fakes.MCPToolWrite}}}})
 	})
 	exec, err := verify.New(verify.Config{BrokerID: w.brokerID, Workspace: workspace, Boot: w.clock.Now().Add(-time.Minute),
@@ -145,6 +147,48 @@ func TestOpToolChanged(t *testing.T) {
 	}
 }
 
+// TestOpToolLostArguments: a tool that declares none of its arguments any more is not called with them: it would ignore what
+// kelso narrows the call down with.
+func TestOpToolLostArguments(t *testing.T) {
+	w := newOpToolWorld(t)
+	tool, _ := w.env.GitHubMCP.Tool(fakes.MCPToolRead)
+	tool.InputSchema = map[string]any{"type": "object"}
+	w.env.GitHubMCP.SetTool(tool)
+	expectStatus(t, w.execOp(w.cons["deny"], readByTool, fakes.MCPToolRead, ticketArgs, nil),
+		brokerv1.ExecResult_REFUSED, grant.RefusalDefinitionChanged)
+	if n := len(w.env.GitHubMCP.Calls()); n != 0 {
+		t.Errorf("%d calls", n)
+	}
+}
+
+// TestOpToolScopes: whether a credential may be used is asked with the operation's scopes for each request of the session, so
+// a product that agreed to less than the credential holds can use what it agreed to. A call of a tool as such names no scopes.
+func TestOpToolScopes(t *testing.T) {
+	w := newOpToolWorld(t)
+	if _, err := w.state.SetHostList(brokerlocal.HostList{Hosted: true, Products: []brokerlocal.Product{{ID: "planner", Apps: []string{"app_1"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	cred := store.Credential{Connection: w.cons["allow"], Slot: "default", Kind: store.KindOAuth2, Scopes: []string{"issues:read", "issues:write"},
+		Consents: []store.Consent{{Consumer: store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, Scopes: []string{"issues:read"}, Generation: 1}}}
+	send := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		whom, scopes := c.Asks()
+		if err := w.state.Permit(cred, whom, scopes); err != nil {
+			return nil, verify.NotPermitted(err)
+		}
+		return send(c, secret)
+	}
+	planner := func(g *grant.Grant) { g.Act.Consumer = "app_1" }
+	expectStatus(t, w.execOp(w.cons["allow"], readByTool, fakes.MCPToolRead, ticketArgs, planner), brokerv1.ExecResult_OK, "")
+	expectStatus(t, w.execOp(w.cons["allow"], writeByTool, fakes.MCPToolWrite, `{"owner":"kelso","repo":"api","title":"x"}`, planner),
+		brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
+	expectStatus(t, w.execAs("app_1", w.cons["allow"], fakes.MCPToolRead, w.toolHash(fakes.MCPToolRead), ticketArgs),
+		brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
+	if n := len(w.env.GitHubMCP.Calls()); n != 1 {
+		t.Errorf("%d calls, want the permitted read alone", n)
+	}
+}
+
 // TestOpToolRateGroup: the call draws its cost from the group of its route, so an operation costs its service's limit
 // whichever way it goes.
 func TestOpToolRateGroup(t *testing.T) {
@@ -153,4 +197,19 @@ func TestOpToolRateGroup(t *testing.T) {
 		expectStatus(t, w.execOp(w.cons["deny"], readByTool, fakes.MCPToolRead, ticketArgs, nil), brokerv1.ExecResult_OK, "")
 	}
 	expectStatus(t, w.execOp(w.cons["deny"], readByTool, fakes.MCPToolRead, ticketArgs, nil), brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+}
+
+// execAs calls tool as such, a write by default, for the app signed as consumer.
+func (w *mcpWorld) execAs(consumer, con, tool string, tdh []byte, args string) verify.Result {
+	w.t.Helper()
+	ah, err := grant.JSONHash([]byte(args))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	g := w.baseGrant(con, "x", issueGet())
+	g.Act = grant.Action{K: grant.ActionMCP, Srv: fakes.ServiceGitHub, Tool: tool, Egress: manifest.KindWrite, TDH: tdh, AH: ah, Consumer: consumer}
+	g.Cls = grant.Class{Kind: manifest.KindWrite, Eff: []grant.Effect{}}
+	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: g.Act.Egress, ToolDefinitionHash: tdh, Arguments: []byte(args)}
+	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "a-" + tool, Grant: w.sign(w.gk, g),
+		Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
 }

@@ -219,27 +219,81 @@ func (w *schemaWalk) has(s any, path []string, t string) bool {
 	return slices.ContainsFunc(branches(m, "anyOf", "oneOf", "allOf"), func(b any) bool { return w.has(b, path, t) })
 }
 
-// takes reports whether schema s describes the value v: every member is a field the schema names, and none it requires
-// is missing. A member the schema doesn't name is refused even where JSON Schema lets it pass, since the server would ignore it.
-func (w *schemaWalk) takes(s, v any) bool {
-	if s == true {
-		return true
-	}
-	m, ok := w.resolve(s)
-	if !ok || !w.takesOwn(m, v) {
-		return false
-	}
-	for _, b := range branches(m, "allOf") {
-		if !w.takes(b, v) {
+// takes reports whether schema s describes the value v: s allows it, and every member of an object in v is declared somewhere in
+// what s says about that object. An undeclared member is refused even where JSON Schema lets it pass, since the server would
+// ignore it.
+func (w *schemaWalk) takes(s, v any) bool { return w.fits([]any{s}, nil, v, true) }
+
+// fits reports whether v fits all of todo and the schemas of seen, which allow v already. declared asks for each member to be
+// declared by one of them; without it only what they forbid counts. In a oneOf that is one part alone: two parts that each
+// declare a half of v are two calls, not one.
+func (w *schemaWalk) fits(todo []any, seen []map[string]any, v any, declared bool) bool {
+	for len(todo) > 0 {
+		s := todo[0]
+		todo = slices.Clip(todo[1:])
+		if s == true {
+			continue
+		}
+		m, ok := w.resolve(s)
+		if !ok || !allows(m, v) {
 			return false
 		}
+		seen = append(slices.Clip(seen), m)
+		todo = append(todo, branches(m, "allOf")...)
+		if parts := branches(m, "anyOf"); len(parts) > 0 {
+			parts = slices.DeleteFunc(parts, func(p any) bool { return !w.fits([]any{p}, nil, v, false) })
+			if len(parts) == 0 {
+				return false
+			}
+			todo = append(todo, parts...)
+		}
+		if parts := branches(m, "oneOf"); len(parts) > 0 {
+			return slices.ContainsFunc(parts, func(p any) bool {
+				return w.fits(append([]any{p}, todo...), seen, v, declared)
+			})
+		}
 	}
-	some := branches(m, "anyOf", "oneOf")
-	return len(some) == 0 || slices.ContainsFunc(some, func(b any) bool { return w.takes(b, v) })
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			of, free := memberSchemas(seen, k)
+			if len(of) == 0 && declared || !w.fits(of, nil, x, declared && !free) {
+				return false
+			}
+		}
+	case []any:
+		var of []any
+		for _, m := range seen {
+			if items, ok := m["items"]; ok {
+				of = append(of, items)
+			}
+		}
+		return !slices.ContainsFunc(v, func(x any) bool { return !w.fits(of, nil, x, declared) })
+	}
+	return true
 }
 
-// takesOwn is takes without the schema's combinations.
-func (w *schemaWalk) takesOwn(m map[string]any, v any) bool {
+// memberSchemas returns what the schemas ms of an object say about its member k: each one's property of that name or, where it
+// has none, its schema for further members. free says that one of the latter takes values of any kind, so nothing in them can
+// be declared.
+func memberSchemas(ms []map[string]any, k string) (of []any, free bool) {
+	for _, m := range ms {
+		props, _ := m["properties"].(map[string]any)
+		if p, ok := props[k]; ok {
+			of = append(of, p)
+			continue
+		}
+		if rest, _ := m["additionalProperties"].(map[string]any); len(rest) > 0 {
+			of = append(of, rest)
+			free = free || !slices.ContainsFunc([]string{"type", "properties", "items", "$ref", "allOf", "anyOf", "oneOf"},
+				func(kw string) bool { return hasKey(rest, kw) })
+		}
+	}
+	return of, free
+}
+
+// allows reports whether m itself allows v, without its combinations and without what it says about v's members.
+func allows(m map[string]any, v any) bool {
 	if enum, ok := m["enum"].([]any); ok && !slices.ContainsFunc(enum, func(e any) bool { return reflect.DeepEqual(e, v) }) {
 		return false
 	}
@@ -258,14 +312,19 @@ func (w *schemaWalk) takesOwn(m map[string]any, v any) bool {
 		}
 	case map[string]any:
 		t = "object"
-		if !w.takesMembers(m, x) {
-			return false
+		for _, r := range branches(m, "required") {
+			if k, _ := r.(string); !hasKey(x, k) {
+				return false
+			}
+		}
+		props, _ := m["properties"].(map[string]any)
+		for k := range x {
+			if m["additionalProperties"] == false && !hasKey(props, k) {
+				return false
+			}
 		}
 	case []any:
 		t = "array"
-		if items, ok := m["items"]; ok && slices.ContainsFunc(x, func(e any) bool { return !w.takes(items, e) }) {
-			return false
-		}
 	}
 	return m["type"] == nil || hasType(m, t)
 }
@@ -279,26 +338,6 @@ func typeList(m map[string]any) []string {
 		}
 	}
 	return out
-}
-
-func (w *schemaWalk) takesMembers(m, v map[string]any) bool {
-	for _, r := range branches(m, "required") {
-		if k, _ := r.(string); !hasKey(v, k) {
-			return false
-		}
-	}
-	props, named := m["properties"].(map[string]any)
-	rest, open := m["additionalProperties"].(map[string]any)
-	if !named && !open {
-		return m["additionalProperties"] != false || len(v) == 0
-	}
-	for k, x := range v {
-		switch p, ok := props[k]; {
-		case ok && !w.takes(p, x), !ok && (!open || !w.takes(rest, x)):
-			return false
-		}
-	}
-	return true
 }
 
 func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }

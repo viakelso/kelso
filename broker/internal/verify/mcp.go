@@ -158,13 +158,17 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if ck.signIn != "" {
 		slot, variants = ck.signIn, nil
 	}
+	var scopes []string // of each request, the first ones included: a session is opened for one call
+	if ck.tool != nil {
+		scopes = ck.tool.op.Scopes
+	}
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
 		method := http.MethodPost
 		if r.Method != "" {
 			method = r.Method
 		}
 		do := func() (*Response, error) {
-			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Slot: slot,
+			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
 				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: mcpclient.ResponseHeaders})

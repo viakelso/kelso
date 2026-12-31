@@ -76,6 +76,51 @@ func TestToolFits(t *testing.T) {
 	}
 }
 
+// TestToolTakes: every member kelso sends has to be declared somewhere in what the schema says about it, at each depth, and
+// each part of a composition keeps its own limits. A server that dropped its declarations ignores what kelso sends.
+func TestToolTakes(t *testing.T) {
+	const props = `"properties":{"query":{"type":"string"},"limit":{"type":"integer"}}`
+	const args = `{"query":"a","limit":1}`
+	for name, c := range map[string]struct {
+		schema, args string
+		want         bool
+	}{
+		"flat":                        {`{"type":"object",` + props + `}`, args, true},
+		"nothing declared":            {`{"type":"object"}`, args, false},
+		"nothing declared, none sent": {`{"type":"object"}`, `{}`, true},
+		"open, nothing declared":      {`{"type":"object","additionalProperties":true}`, args, false},
+		"an empty map schema":         {`{"type":"object","additionalProperties":{}}`, args, false},
+		"no schema at all":            {`{}`, args, false},
+		"a map":                       {`{"type":"object","additionalProperties":{"type":["string","integer"]}}`, args, true},
+		"a map of other values":       {`{"type":"object","additionalProperties":{"type":"string"}}`, args, false},
+		"a map of anything":           {`{"type":"object","additionalProperties":{"description":"Any."}}`, `{"a":{"b":[{"c":1}]}}`, true},
+		"a map of open objects":       {`{"type":"object","additionalProperties":{"type":"object"}}`, `{"a":{"b":1}}`, false},
+		"nested, declared":            {`{"properties":{"in":{"type":"object",` + props + `}}}`, `{"in":` + args + `}`, true},
+		"nested, nothing declared":    {`{"properties":{"in":{"type":"object"}}}`, `{"in":` + args + `}`, false},
+		"nested, any value":           {`{"properties":{"in":true}}`, `{"in":` + args + `}`, false},
+		"in a list, nothing declared": {`{"properties":{"in":{"type":"array","items":{"type":"object"}}}}`, `{"in":[` + args + `]}`, false},
+		"a list of anything":          {`{"properties":{"in":{"type":"array"}}}`, `{"in":[` + args + `]}`, false},
+		"allOf, split":                {`{"type":"object","allOf":[{"properties":{"query":{"type":"string"}}},{"properties":{"limit":{"type":"integer"}}}]}`, args, true},
+		"allOf, split under one":      {`{"allOf":[{"properties":{"in":{"properties":{"query":{"type":"string"}}}}},{"properties":{"in":{"properties":{"limit":{"type":"integer"}}}}}]}`, `{"in":` + args + `}`, true},
+		"allOf, one is closed":        {`{"allOf":[{` + props + `},{"properties":{"query":{"type":"string"}},"additionalProperties":false}]}`, args, false},
+		"allOf, they disagree":        {`{"allOf":[{` + props + `},{"properties":{"limit":{"type":"string"}}}]}`, args, false},
+		"allOf, one needs more":       {`{"allOf":[{` + props + `},{"required":["page"]}]}`, args, false},
+		"allOf, one declares nothing": {`{"allOf":[{` + props + `},{"type":"object"}]}`, args, true},
+		"allOf, none declares it":     {`{"allOf":[{"properties":{"query":{"type":"string"}}},{"type":"object"}]}`, args, false},
+		"anyOf beside the properties": {`{` + props + `,"anyOf":[{"required":["query"]},{"required":["page"]}]}`, args, true},
+		"anyOf, none fits":            {`{` + props + `,"anyOf":[{"required":["pages"]},{"required":["page"]}]}`, args, false},
+		"anyOf, declared by a misfit": {`{"properties":{"query":{"type":"string"}},"anyOf":[{"properties":{"limit":{"type":"integer"}},"required":["page"]},{"type":"object"}]}`, args, false},
+		"oneOf, a member of each":     {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{"properties":{"limit":{"type":"integer"}}}]}`, args, false},
+		"oneOf, the second has both":  {`{"oneOf":[{"properties":{"query":{"type":"string"}}},{` + props + `}]}`, args, true},
+	} {
+		def := `{"name":"search","inputSchema":` + c.schema + `}`
+		rt := Route{Tool: &ToolRoute{Name: "search"}}
+		if err := (Op{Kind: KindRead}).ToolFits(rt, []json.RawMessage{json.RawMessage(def)}, json.RawMessage(c.args)); (err == nil) != c.want {
+			t.Errorf("%s: %v, want it to fit: %t", name, err, c.want)
+		}
+	}
+}
+
 // TestToolFitsEndsOnBranching: a server's schema that refers to itself in several branches costs a bounded walk.
 func TestToolFitsEndsOnBranching(t *testing.T) {
 	op, rt := searchOp()
