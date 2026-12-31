@@ -92,6 +92,9 @@ func (d *download) run(ctx context.Context, t netguard.Target) error {
 			}
 			return err
 		}
+		if sentBefore && d.o.providerRule(d.c.Call) != nil { // the first hop is asked with its credential or slot
+			return fail(grant.RefusalRedirectRefused, true, "a rule of the service began before the redirect was followed")
+		}
 		req, err := d.request(ctx, method, t, hop)
 		if err != nil {
 			return err

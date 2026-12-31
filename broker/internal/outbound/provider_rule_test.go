@@ -84,3 +84,67 @@ func TestRuleBeginsBeforeTheSecondRequest(t *testing.T) {
 		t.Errorf("%d requests reached the API, want 1", n)
 	}
 }
+
+// The rule begins while the service answers with a redirect. It isn't followed, neither for a file, with the credential or without,
+// nor for an ordinary read. The first request was sent, so the outcome isn't the refusal that says nothing was.
+func TestRuleBeginsBeforeARedirectIsFollowed(t *testing.T) {
+	var ahead atomic.Int64
+	w := newFWorldClock(t, func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) })
+	con := w.fconn("filesvc", filesCeiling(4), newSecret("rule"))
+	m, ok := w.state.Manifests().Get("filesvc", 1)
+	if !ok {
+		t.Fatal("no manifest")
+	}
+	m.Manifest.ProviderRules = []manifest.ProviderRule{demoRule(time.Now().Add(30 * time.Minute))}
+	rec, _, err := w.state.Record(con)
+	must(t, err)
+	file := func(op string) func(string) (brokerv1.ExecResult_Status, string) {
+		return func(url string) (brokerv1.ExecResult_Status, string) {
+			return w.run(step{con: con, op: op, url: url, redir: u64(1)}).status()
+		}
+	}
+	read := func(url string) (brokerv1.ExecResult_Status, string) {
+		c := callFor(rec, m, httpReq{method: http.MethodGet, url: url})
+		c.Redirects = 1
+		c.Grant.Act.Consumer = "app_01"
+		_, err := w.out.Do(w.ctx, c)
+		if err == nil {
+			return brokerv1.ExecResult_OK, ""
+		}
+		if !sent(err) {
+			t.Errorf("a read says that nothing was sent: %v", err)
+		}
+		return brokerv1.ExecResult_FAILED, code(err)
+	}
+	for _, c := range []struct {
+		what, first, second string
+		send                func(url string) (brokerv1.ExecResult_Status, string)
+		refusal             string
+	}{
+		{"a file", hostAPI + "/files/1/content", hostAPI + "/files/2/content", file("filesvc.file.download@1"), grant.RefusalRedirectRefused},
+		{"a file without the credential", hostStore + "/s/1", hostStore + "/s/2", file("filesvc.signed.download@1"), grant.RefusalRedirectRefused},
+		{"a read", hostAPI + "/items/1", hostAPI + "/items/2", read, grant.RefusalUpstreamError},
+	} {
+		var crossing atomic.Bool
+		w.svc.handle(c.first, func(rw http.ResponseWriter, r *http.Request) {
+			if crossing.Load() {
+				ahead.Store(int64(31 * time.Minute))
+			}
+			redirectTo("https://"+c.second)(rw, r)
+		})
+		w.svc.handle(c.second, serve([]byte("data"), "text/plain"))
+		for _, cross := range []bool{false, true} {
+			crossing.Store(cross)
+			ahead.Store(0)
+			w.svc.reset()
+			want, wantRefusal, hits := brokerv1.ExecResult_OK, "", 2
+			if cross {
+				want, wantRefusal, hits = brokerv1.ExecResult_FAILED, c.refusal, 1
+			}
+			st, refusal := c.send("https://" + c.first)
+			if n := len(w.svc.all()); st != want || refusal != wantRefusal || n != hits {
+				t.Errorf("%s, crossing the date %t: %s %q, %d requests", c.what, cross, st, refusal, n)
+			}
+		}
+	}
+}

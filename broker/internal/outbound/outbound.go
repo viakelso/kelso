@@ -161,9 +161,12 @@ func (o *Outbound) permitSlot(ctx context.Context, c verify.Call) error {
 }
 
 // providerRule refuses a request that a rule of the service keeps off its way (09 A provider's rule). The executor asks before it
-// takes a call on; here every request asks as it goes out, so also a poll, a stream, a call that waited and one that is sent
-// again. A request whose use nobody stated is an agent's.
+// takes a call on; here every request asks as it goes out, so also a poll, a stream, a call that waited, one that is sent again
+// and one that follows a redirect. A request whose use nobody stated is an agent's.
 func (o *Outbound) providerRule(c verify.Call) error {
+	if len(c.Manifest.Manifest.ProviderRules) == 0 {
+		return nil
+	}
 	if err := state.ProviderRule(c.Manifest.Manifest, c.Grant.Act.Use, c.Way(), o.c.Now()); err != nil {
 		return verify.NotPermitted(err)
 	}
@@ -422,6 +425,9 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		// a 307 or 308 would send a write's method and body (and the credential) to a path no route admitted.
 		if uint64(len(via)) > c.Redirects || (via[0].Method != http.MethodGet && via[0].Method != http.MethodHead) {
 			return http.ErrUseLastResponse // not followed: the redirect is the answer
+		}
+		if o.providerRule(c) != nil {
+			return netguard.ErrRedirect // not the rule's refusal, which says that nothing was sent
 		}
 		return netguard.RedirectPolicy(func(nt netguard.Target) error {
 			if !brokerlocal.InFence(fence, nt) {
