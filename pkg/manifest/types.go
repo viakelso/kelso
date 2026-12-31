@@ -802,12 +802,15 @@ type ConfMap struct {
 
 // ItemMap groups fields of one message so item classes (auth_mail) can act on the whole item.
 type ItemMap struct {
-	Path    string            `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
-	Sender  string            `json:"sender,omitempty"`  // relative path of the sender address
-	Subject string            `json:"subject,omitempty"` // relative path of the subject
-	Headers string            `json:"headers,omitempty"` // relative path of a [{name, value}] header list
-	Keep    []string          `json:"keep,omitempty"`    // relative paths kept when the item is dropped (from, date, labels)
-	Fields  map[string]string `json:"fields,omitempty"`  // other named relative paths (snippet, body, links)
+	Path    string `json:"path"`              // the item root, e.g. "messages[*]" or "" for the whole output
+	Sender  string `json:"sender,omitempty"`  // relative path of the sender address
+	Subject string `json:"subject,omitempty"` // relative path of the subject
+	Headers string `json:"headers,omitempty"` // relative path of a [{name, value}] header list
+	// NoHeaders is the relative path of a boolean that is false when the message was read with its headers. With anything
+	// else there a message with a code or a password reset counts as an automated one.
+	NoHeaders string            `json:"no_headers,omitempty"`
+	Keep      []string          `json:"keep,omitempty"`   // relative paths kept when the item is dropped (from, date, labels)
+	Fields    map[string]string `json:"fields,omitempty"` // other named relative paths (snippet, body, links)
 }
 
 // AnswersWith says that a write's answer shows the item the read op Op shows. The write isn't decided as that read. When

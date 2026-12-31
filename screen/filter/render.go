@@ -685,7 +685,11 @@ func (b *builder) replaceItem(it *item, d itemDec, v any) any {
 		}
 		fallthrough
 	case d.class == screen.ItemAuthMail:
-		text = markers.AuthMail(it.res.What, it.res.Domain, d.d.kindOnly)
+		what := it.res.What
+		if it.res.Unsure {
+			what = "possible " + what + " read without mail headers"
+		}
+		text = markers.AuthMail(what, it.res.Domain, d.d.kindOnly)
 	case d.d.rule != "" && d.d.rule != "lock":
 		text = markers.RemovedRule(d.d.rule)
 	default:

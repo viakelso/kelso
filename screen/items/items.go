@@ -9,6 +9,8 @@
 // security keywords in the subject, automation headers (List-Id, Auto-Submitted, X-Auto-Response-Suppress), a
 // one-time code near keywords, a weaker auth link (a token under another name, an invite; an unsubscribe link is
 // no signal; with a List-Id and no other automation header, the link and the header count as one). Recall comes first: a sign-in code that reaches an agent can't be taken back.
+//
+// A mail read without its headers (Mail.NoHeaders) may be an automated one: with a code or a reset subject it counts as one.
 package items
 
 import (
@@ -21,7 +23,7 @@ import (
 )
 
 // Version is the item classifier version, part of the screening block's pipeline string.
-const Version = 1
+const Version = 2
 
 // Signal is one reason an item may be auth mail.
 type Signal string
@@ -50,6 +52,7 @@ type Mail struct {
 	Sender        string // "Name <addr>" or a bare address
 	Subject       string
 	Headers       []Header
+	NoHeaders     bool // the mail was read without its headers, so nothing is known of its automation
 	HasOTP        bool
 	HasAuthLink   bool
 	HasSignInLink bool
@@ -62,10 +65,27 @@ type Result struct {
 	Score    float32
 	What     string // "sign-in code", "sign-in link", "security mail": for the marker
 	Domain   string // the sender's domain, lower-case; for the marker
+	// Unsure says that the mail counts as auth mail only because its headers are unknown.
+	Unsure bool
 }
 
 // ClassifyAuthMail classifies m. senders is the connection's configured auth-mail sender list (see SenderListed).
 func ClassifyAuthMail(m Mail, senders []string) Result {
+	r := classify(m, senders)
+	if !m.NoHeaders || r.AuthMail {
+		return r
+	}
+	// A weak link alone isn't enough: every newsletter and notification has one.
+	if !m.HasOTP && !ResetSubject(m.Subject) {
+		return r
+	}
+	m.Headers = []Header{{Name: "Auto-Submitted", Value: "auto-generated"}}
+	r = classify(m, senders)
+	r.Unsure = r.AuthMail
+	return r
+}
+
+func classify(m Mail, senders []string) Result {
 	addr := Address(m.Sender)
 	r := Result{Domain: domainOf(addr)}
 	if addr != "" && SenderListed(m.Sender, senders) {
