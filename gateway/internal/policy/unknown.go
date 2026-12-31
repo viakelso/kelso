@@ -272,13 +272,13 @@ func exceptionKept(r Rule) Rule {
 	return Rule{Match: r.Match, When: when, Outcome: core.OutcomeDeny}
 }
 
-// setsAside reports whether k, a rule of an owner's entry, is the one kept against the workspace's exception r.
-func (k *Rule) setsAside(r *Rule) bool {
-	if !strings.HasPrefix(strings.TrimPrefix(k.ID, ownerPrefix), keptPrefix+keptException) {
+// setsAside reports whether r, a rule of an owner's entry, is the one kept against the workspace's exception x.
+func (r *Rule) setsAside(x *Rule) bool {
+	if !strings.HasPrefix(strings.TrimPrefix(r.ID, ownerPrefix), keptPrefix+keptException) {
 		return false
 	}
-	want := exceptionKept(*r)
-	return k.When == want.When && sameJSONAny(k.Match, want.Match)
+	want := exceptionKept(*x)
+	return r.When == want.When && sameJSONAny(r.Match, want.Match)
 }
 
 // allowsUnknown reports whether r is somebody's choice that requests kelso doesn't recognise run (op.known: false).

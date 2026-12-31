@@ -326,6 +326,7 @@ func TestLaterExceptionLeavesOthersAsTheyWere(t *testing.T) {
 		{"an exception for reads before", forbid, gets, "/x", blanket, core.OutcomeAsk},
 		{"an exception for other changes before", forbid, posts, "/x", blanket, core.OutcomeAsk},
 		{"an exception for this change before", forbid, posts, "/ok", blanket, core.OutcomeAllow},
+		{"a conditional exception for this change before", forbid, "{ id: cond, match: { op: { known: false } }, when: 'tier == \"http\"', outcome: allow }", "/x", blanket, core.OutcomeAllow},
 		{"a condition", forbid, "", "/x", `{ id: all, match: { op: { known: false } }, when: 'tier == "http"', outcome: allow }`, core.OutcomeAsk},
 		{"a rule on typed calls alone", "", typed, "/x", blanket, core.OutcomeAllow},
 		{"a rule on an action", "", untyped, "/x", blanket, core.OutcomeAsk},
@@ -343,6 +344,9 @@ func TestLaterExceptionLeavesOthersAsTheyWere(t *testing.T) {
 		con, e := withKept(prev, next, mine(nil), nil)
 		if got := decideMine(t, next, con, post); got.Outcome != c.want || got.Approvers.Reviewers {
 			t.Errorf("%s: after, %+v, want %s; kept %+v", c.name, got, c.want, e.keep)
+		}
+		if c.ops == "" && c.want == core.OutcomeAllow && len(e.keep) != 0 {
+			t.Errorf("%s: nothing asked, yet something is kept: %+v", c.name, e.keep)
 		}
 		if again, e := withKept(prev, next, con, nil); len(e.keep) != 0 || decideMine(t, next, again, post).Outcome != c.want {
 			t.Errorf("%s: kept twice: %+v", c.name, e.keep)
