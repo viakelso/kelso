@@ -25,6 +25,8 @@ type Problem struct {
 	Call     string `json:"call,omitempty"`
 	Approval string `json:"approval,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	// DecidedBy is the limit that refused the request, nil when it wasn't one or the gateway didn't say.
+	DecidedBy *DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService says whether a request of the refused call may have reached the service: "no" (certainly not)
 	// or "unknown". Read "", and any other value, as "unknown". Neither says that a retry is safe.
 	ReachedService string         `json:"reached_service,omitempty"`
@@ -40,6 +42,14 @@ type Problem struct {
 	// Next holds the commands that would fix or continue the call, each an argv array. The CLI fills it; the
 	// gateway never sends it.
 	Next [][]string `json:"next,omitempty"`
+}
+
+// DecidedBy is the place whose limit refused a request, the deciding rule's id when it has one, and who can change it (13
+// Errors). Values may be added.
+type DecidedBy struct {
+	Layer     string `json:"layer"`
+	Rule      string `json:"rule,omitempty"`
+	ChangedBy string `json:"changed_by"`
 }
 
 // Choice is one candidate of an ambiguity: Ref names it ("github@github-work", or a profile name for

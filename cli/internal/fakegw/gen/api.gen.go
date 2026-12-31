@@ -6581,6 +6581,18 @@ type DeadLetterPage struct {
 	Next *string `json:"next,omitempty"`
 }
 
+// DecidedBy The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name.
+type DecidedBy struct {
+	// ChangedBy nobody, service, broker_operator, operator (of the gateway), grantor (whoever gave the token its access) or workspace_admin. Values may be added.
+	ChangedBy string `json:"changed_by"`
+
+	// Layer kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is.
+	Layer string `json:"layer"`
+
+	// Rule The deciding rule's id.
+	Rule *string `json:"rule,omitempty"`
+}
+
 // DeviceAuthorization defines model for DeviceAuthorization.
 type DeviceAuthorization struct {
 	// ClientAddress The address the device request came from. Display-escaped.
@@ -8232,6 +8244,9 @@ type Problem struct {
 
 	// Code Stable error code; the registry is api/problem.
 	Code ErrorCode `json:"code"`
+
+	// DecidedBy The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name.
+	DecidedBy *DecidedBy `json:"decided_by,omitempty"`
 
 	// Detail A rule id
 	Detail *string `json:"detail,omitempty"`

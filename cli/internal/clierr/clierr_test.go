@@ -116,6 +116,25 @@ func TestLimitSettingHint(t *testing.T) {
 	}
 }
 
+// The hint says whose limit it was: the policy's explanation helps only where a policy decided, and a layer this CLI
+// doesn't know keeps the code's own hint.
+func TestLimitHint(t *testing.T) {
+	for layer, want := range map[string]string{
+		"kelso": "no setting changes it", "service": "the service refused it", "broker": "`kelso-broker ceiling apply`",
+		"operator": "the gateway's operator", "authorization": "whoever gave it", "workspace": "kelso policy explain",
+		"protection": "kelso policy explain", "later": "kelso policy explain", "": "kelso policy explain",
+	} {
+		p := &kelso.Problem{Code: "policy_denied", Detail: "d", Status: 403, DecidedBy: &kelso.DecidedBy{Layer: layer}}
+		if layer == "" {
+			p.DecidedBy = nil
+		}
+		e := FromProblem(p)
+		if !strings.Contains(e.Hint, want) || strings.Contains(want, "explain") != strings.Contains(e.Hint, "explain") || e.DecidedBy != p.DecidedBy {
+			t.Errorf("%q: %+v", layer, e)
+		}
+	}
+}
+
 // The hint doesn't invite a retry of a write the service may have received.
 func TestReachedServiceHint(t *testing.T) {
 	for _, code := range problem.Codes() {

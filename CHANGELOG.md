@@ -143,6 +143,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
   certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
+- A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
+  gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
+  CLI say the same.
 - A CLI for people and agents, with profiles, a folder map and `kelso init`, and an MCP server that can serve several
   profiles.
 - A public REST API and a Go SDK. `kelso mcp` uses only an exchanged token, and now also renews the sign-in once a

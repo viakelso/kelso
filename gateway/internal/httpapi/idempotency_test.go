@@ -320,6 +320,9 @@ func TestIdempotentRefusalIsRedecided(t *testing.T) {
 	me := w.principal()
 	if r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k-deny"); r.problem()["code"] != string(problem.PolicyDenied) {
 		t.Fatalf("denied: %d %s", r.code, r.body)
+	} else if by, _ := r.problem()["decided_by"].(map[string]any); by["layer"] != "workspace" || by["rule"] != "read-only" ||
+		by["changed_by"] != "workspace_admin" || r.problem()["detail"] != "read-only" {
+		t.Errorf("the refusal's place: %s", r.body)
 	}
 	w.policy.Func = allow
 	if r := w.send(me, http.MethodPost, commentPath, comment("LGTM"), "Idempotency-Key", "k-deny"); r.code != http.StatusOK ||

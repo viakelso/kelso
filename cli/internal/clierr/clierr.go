@@ -44,6 +44,8 @@ type Error struct {
 	Detail   string `json:"detail,omitempty"`
 	Approval string `json:"approval,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	// DecidedBy is the problem's decided_by.
+	DecidedBy *kelso.DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService is the problem's reached_service: "no", "unknown", or "" when the gateway didn't say.
 	ReachedService string               `json:"reached_service,omitempty"`
 	RetryAfter     *int                 `json:"retry_after,omitempty"`
@@ -187,6 +189,9 @@ func FromProblem(p *kelso.Problem) *Error {
 		msg = p.Code
 	}
 	hint := hintFor(p.Code)
+	if h := limitHint(p); h != "" {
+		hint = h
+	}
 	switch {
 	case p.Code == "insufficient_scope":
 		hint = scopeHint(p.Detail)
@@ -206,7 +211,7 @@ func FromProblem(p *kelso.Problem) *Error {
 	}
 	return &Error{
 		Code: p.Code, Exit: exit, Message: msg, Hint: hint, Status: p.Status, Detail: p.Detail,
-		Approval: p.Approval, Refusal: p.Refusal, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
+		Approval: p.Approval, Refusal: p.Refusal, DecidedBy: p.DecidedBy, ReachedService: p.ReachedService, RetryAfter: p.RetryAfter, FitCapS: p.FitCapS, Setting: p.Setting, Limit: p.Limit, Errors: p.Errors,
 		Choices: p.Choices, Next: p.Next,
 	}
 }
@@ -274,6 +279,30 @@ func scopeHint(scope string) string {
 		return "sign in at the top level with it: `kelso login --admin --audit`"
 	case oauthscope.SessionOnly(scope):
 		return "sign in at the top level: `kelso login --admin`"
+	}
+	return ""
+}
+
+// limitHint says whose limit refused a call and who can change it, "" for a problem that doesn't name one.
+func limitHint(p *kelso.Problem) string {
+	if p.DecidedBy == nil {
+		return ""
+	}
+	switch p.DecidedBy.Layer {
+	case "kelso":
+		return "this is a fixed rule of kelso; no setting changes it"
+	case "service":
+		return "the service refused it; the connected account needs the permission there"
+	case "broker":
+		return "the connection's ceiling at the broker doesn't allow it; the broker's operator can widen it on its host: `kelso-broker ceiling apply`"
+	case "operator":
+		return "the gateway's operator set this in its configuration"
+	case "authorization":
+		return "the access this token was given doesn't include it; whoever gave it can change that"
+	case "workspace":
+		return "the workspace's permissions refuse it, and an admin can change them; `kelso policy explain` shows which rule decided"
+	case "protection":
+		return "one of kelso's protections refused it; `kelso policy explain` shows which rule decided"
 	}
 	return ""
 }

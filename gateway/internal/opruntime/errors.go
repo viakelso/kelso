@@ -49,7 +49,7 @@ func ErrorFor(err error) error {
 		case kit.ErrAuthInvalid:
 			e.Code, e.Detail = problem.UpstreamError, string(kit.ErrAuthInvalid)
 		case kit.ErrSourceForbidden:
-			e.Code = problem.SourceForbidden
+			e.Code, e.Layer = problem.SourceForbidden, kelso.LayerService
 		case kit.ErrNotFound:
 			e.Code = problem.NotFound
 		case kit.ErrRateLimited:
