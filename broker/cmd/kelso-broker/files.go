@@ -314,10 +314,18 @@ func (a *app) writeJoinFilesCap() {
 			st.CreationCap.Files, st.CreationCap.MaxFileBytes = jc.Files, jc.MaxFileBytes
 			changed = true
 		}
-		if derr == nil && now == a.cfg.AllowChangesCap {
-			changed = allowChanges(st) || changed || !brokerlocal.FilesAllowUpload(st.CreationCap)
-			st.CreationCap.Files = brokerlocal.TierAllow
+		if a.cfg.AllowChangesCap == "" {
+			return changed
 		}
+		if derr != nil || now != a.cfg.AllowChangesCap {
+			a.log.Warn("the settings changed since join --allow-changes: new connections keep to them, and nothing more is allowed")
+			return changed
+		}
+		changed = allowChanges(st) || changed || !brokerlocal.FilesAllowUpload(st.CreationCap)
+		if !brokerlocal.HasFileFields(st.CreationCap) {
+			st.CreationCap.MaxFileBytes = ceiling.JoinCreationCap().MaxFileBytes // without one, each manifest's maximum counts
+		}
+		st.CreationCap.Files = brokerlocal.TierAllow
 		return changed
 	})
 	if err != nil {

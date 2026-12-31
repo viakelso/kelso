@@ -296,6 +296,13 @@ func TestJoinAllowChangesOpensUploads(t *testing.T) {
 	h := joinedFilesHost(t, grant.FileProtocol)
 	capOnceRunning := func(t *testing.T) (c brokerlocal.Ceiling) { // the end of t stops the broker
 		h.t = t
+		dir := h.dir
+		t.Cleanup(func() { // after the broker has stopped
+			waitFor(t, "the control socket to close", func() bool {
+				_, err := callControl(context.Background(), dir, controlRequest{Cmd: "status", Args: json.RawMessage("{}")})
+				return errors.Is(err, errNoDaemon)
+			})
+		})
 		a := h.runFiles(grant.FileProtocol)
 		waitFor(t, "the join's choice to be settled", func() bool {
 			cfg, err := loadConfig(h.dir)
@@ -321,10 +328,25 @@ func TestJoinAllowChangesOpensUploads(t *testing.T) {
 		{"never joined with it", func() {}, false},
 		{"joined again with it", func() { h.rejoin("--allow-changes") }, true},
 		{"narrowed", func() { h.ok(narrow, "settings", "apply") }, false},
-		{"joined with it, then narrowed", func() {
+		{"joined with it, then the settings shown applied again", func() {
 			h.rejoin("--allow-changes")
-			h.ok(strings.Replace(narrow, `"rps":5`, `"rps":4`, 1), "settings", "apply")
+			if out := h.ok(h.ok("", "settings", "show"), "settings", "apply"); !strings.Contains(out, "--allow-changes") {
+				t.Errorf("nothing says that the join's choice is off: %s", out)
+			}
 		}, false},
+		{"joined with it, then settings that are refused", func() {
+			h.rejoin("--allow-changes")
+			h.fails("", strings.Replace(narrow, `"access":"read"`, `"access":"none"`, 1), "settings", "apply")
+		}, true},
+		{"narrowed again", func() { h.ok(narrow, "settings", "apply") }, false},
+		{"limits without files, then joined with it", func() {
+			t.Run("taking the file limits away", func(t *testing.T) { // which only a broker with its gateway does
+				capOnceRunning(t)
+				h.ok(strings.Replace(narrow, `"files":"read","max_file_bytes":26214400,`, "", 1), "settings", "apply")
+			})
+			h.t = t
+			h.rejoin("--allow-changes")
+		}, true},
 		{"joined with it, then without", func() { h.rejoin("--allow-changes"); h.rejoin() }, true},
 	} {
 		h.t = t
@@ -335,13 +357,40 @@ func TestJoinAllowChangesOpensUploads(t *testing.T) {
 			}
 		})
 	}
-	first := newHost(t)
-	first.gw.FileProtocol = grant.FileProtocol
-	first.join("--allow-changes")
-	h = first
-	if c := capOnceRunning(t); !open(c) {
-		t.Fatalf("the cap after a first join: %+v", c)
+	for name, again := range map[string]func(){
+		"once":             func() {},
+		"twice":            func() { h.rejoin("--allow-changes") },
+		"again without it": func() { h.rejoin() },
+		"limits without files": func() {
+			h.ok(`{"creation_cap":{"access":"read","ops":["*"],"raw":"deny","mcp":"deny","rate":{"rps":5,"burst":20,"concurrency":4}},"max_inflight":7}`,
+				"settings", "apply")
+			h.rejoin("--allow-changes")
+		},
+	} {
+		h = newHost(t)
+		h.gw.FileProtocol = grant.FileProtocol
+		h.join("--allow-changes")
+		again()
+		t.Run("a new host joined "+name, func(t *testing.T) {
+			if c := capOnceRunning(t); !open(c) {
+				t.Fatalf("the cap: %+v", c)
+			}
+		})
 	}
+}
+
+// A broker joined twice before it met its gateway still gets the join cap's file fields.
+func TestJoinCapFilesAfterASecondJoin(t *testing.T) {
+	h := newHost(t)
+	h.gw.FileProtocol = grant.FileProtocol
+	h.join()
+	h.rejoin()
+	a := h.runFiles(grant.FileProtocol)
+	waitFor(t, "the join cap's file fields", func() bool {
+		st, err := a.state.Settings()
+		return err == nil && st.CreationCap.Files == brokerlocal.TierRead && st.CreationCap.MaxFileBytes != nil &&
+			*st.CreationCap.MaxFileBytes == 25<<20
+	})
 }
 
 // Behind a gateway before file support the cap keeps no file fields, the config keeps them pending, and a local change

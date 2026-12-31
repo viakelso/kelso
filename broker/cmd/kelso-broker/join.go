@@ -109,7 +109,9 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		JoinGatewayIdentity: gatewayid.Fingerprint(gid), BindingOnly: in.BindingOnly,
 		CAFile: in.CAFile, OutboundAllowPrivate: in.AllowPrivate, FilesCapPending: !joined} // files.go
 	if prev, err := loadConfig(dir); err == nil {
-		cfg.AllowChangesCap = prev.AllowChangesCap // a join that hasn't met its gateway yet still counts
+		// What a join before this one left for the first Welcome is still to be done.
+		cfg.FilesCapPending = cfg.FilesCapPending || prev.FilesCapPending
+		cfg.AllowChangesCap = prev.AllowChangesCap
 	}
 	roots, err := gatewayRoots(cfg, opts.gatewayRoots)
 	if err != nil {
