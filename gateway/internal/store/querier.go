@@ -13,9 +13,9 @@ import (
 type Querier interface {
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
-	// Adds the time in which no gateway ran, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
 	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
-	// anew. The sum ends at five years: with a last use from a database whose clock was wrong, the end would else overflow.
+	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
 	AllowForPause(ctx context.Context, workspaceID string) (int64, error)
 	// The connections a user may let an app use: the workspace's active shared connections and the user's own personal
 	// ones, in label order.
@@ -1175,6 +1175,7 @@ type Querier interface {
 	// Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
 	// clock is read once the row is locked: an update that waited for the row evaluates its conditions again.
 	RecordAccessUse(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// Never goes back: a machine that starts with an old clock would else count the time in which kelso ran as a pause, at each start.
 	RecordAlive(ctx context.Context, workspaceID string) error
 	// Keeps the taint of references read by or delivered to an owner (chain_hash) until @expires_at, in one statement.
 	// Within its TTL a reference's taint only rises; an expired record is replaced; a new record extends the TTL. The

@@ -187,6 +187,10 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Backup and restore
 
+**After a restore, look through the devices, agents and apps, and sign out or revoke again what was withdrawn since the
+backup.** The restored database has forgotten it, and the time since the backup [doesn't count as time without
+use](05-identity-and-tokens.md#the-clock).
+
 Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
 because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
 store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then

@@ -12,16 +12,15 @@ import (
 )
 
 const allowForPause = `-- name: AllowForPause :execrows
-UPDATE token_families f
-SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM clock_timestamp() - greatest(w.alive_at, f.last_used_at)))::integer
+UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
 FROM workspaces w
 WHERE w.workspace_id = $1 AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
-  AND w.alive_at < clock_timestamp() - interval '1 day' AND f.last_used_at < clock_timestamp()
+  AND kelso_pause(f, w) > interval '0'
 `
 
-// Adds the time in which no gateway ran, if it was longer than a day, to the lag of the last use of each access: nobody could use it
+// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
 // then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
-// anew. The sum ends at five years: with a last use from a database whose clock was wrong, the end would else overflow.
+// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
 func (q *Queries) AllowForPause(ctx context.Context, workspaceID string) (int64, error) {
 	result, err := q.db.Exec(ctx, allowForPause, workspaceID)
 	if err != nil {
@@ -2011,9 +2010,10 @@ func (q *Queries) RecordAccessUse(ctx context.Context, workspaceID string, iD st
 }
 
 const recordAlive = `-- name: RecordAlive :exec
-UPDATE workspaces SET alive_at = clock_timestamp() WHERE workspace_id = $1
+UPDATE workspaces SET alive_at = greatest(alive_at, clock_timestamp()) WHERE workspace_id = $1
 `
 
+// Never goes back: a machine that starts with an old clock would else count the time in which kelso ran as a pause, at each start.
 func (q *Queries) RecordAlive(ctx context.Context, workspaceID string) error {
 	_, err := q.db.Exec(ctx, recordAlive, workspaceID)
 	return err

@@ -48,6 +48,16 @@ func Alive(t testing.TB, db *testkit.DB, ago time.Duration) {
 	exec(t, db, `UPDATE workspaces SET alive_at = clock_timestamp() - make_interval(secs => $1)`, ago.Seconds())
 }
 
+// AliveAgo is how long ago a gateway last ran.
+func AliveAgo(t testing.TB, db *testkit.DB) time.Duration {
+	t.Helper()
+	var s float64
+	if err := db.Admin.QueryRow(t.Context(), `SELECT extract(epoch FROM clock_timestamp() - alive_at)::float8 FROM workspaces`).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(s * float64(time.Second))
+}
+
 // NoIdleLimit makes a time without use end no access.
 func NoIdleLimit(t testing.TB, db *testkit.DB) {
 	t.Helper()

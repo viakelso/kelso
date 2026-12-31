@@ -17,6 +17,7 @@ func TestTimeInWhichKelsoWasOffIsNoTimeWithoutUse(t *testing.T) {
 	for name, back := range map[string]func(e *env){
 		"two gateways start": func(e *env) { e.ask(tokens.DefaultAccessLimits); e.ask(tokens.DefaultAccessLimits) },
 		"the machine slept":  func(e *env) { e.sweep(); e.sweep() },
+		"nobody counted it":  func(*env) {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
@@ -35,12 +36,13 @@ func TestTimeInWhichKelsoWasOffIsNoTimeWithoutUse(t *testing.T) {
 			if _, err := e.verify(over.AccessToken, overKey, "/v1"); code(err) != problem.AuthorizationInactive {
 				t.Errorf("over before the pause: %v", err)
 			}
-			// A second pause counts too, and what is used after it starts anew.
+			e.sweep() // a gateway that runs on has counted it by the time of a second pause
 			storetest.SwitchedOff(t, e.db, pause)
 			back(e)
 			if end := e.endOf(p.ID); end == nil || !in(*end, 21*day) {
 				t.Fatalf("after a second pause: %+v", end)
 			}
+			e.sweep()
 			storetest.PassTime(t, e.db, 22*day)
 			if end := e.endOf(p.ID); end != nil {
 				t.Errorf("after 32 days without use while kelso ran: %+v", end)
@@ -127,6 +129,56 @@ func TestAPauseOfACentury(t *testing.T) {
 	e.ask(limits)
 	if _, err := e.verify(dev.AccessToken, k, "/v1"); code(err) != problem.AuthorizationInactive {
 		t.Errorf("a request: %v", err)
+	}
+}
+
+// When a machine wakes, a request or a renewal may come before any round. It isn't refused: a client that hears that its access is
+// over throws its tokens away. What comes then is a use, and the round after it adds no pause to that.
+func TestWhoComesFirstAfterASleep(t *testing.T) {
+	e := setup(t)
+	dev, k, p := e.device(allScope)
+	other, ok, op := e.device(allScope)
+	over, overKey, vp := e.device(allScope)
+	e.usedBefore(vp.Family, 40*day, daySec)
+	storetest.SwitchedOff(t, e.db, 35*day)
+	if _, err := e.refreshAt(k, dev.RefreshToken); err != nil {
+		t.Errorf("a renewal: %v", err)
+	}
+	both := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := e.verify(other.AccessToken, ok, "/v1")
+			both <- err
+		}()
+	}
+	for range 2 {
+		if err := <-both; err != nil {
+			t.Errorf("a request: %v", err)
+		}
+	}
+	if _, err := e.refreshAt(overKey, over.RefreshToken); err == nil {
+		t.Error("one that was over before the pause is renewed")
+	}
+	if _, err := e.verify(over.AccessToken, overKey, "/v1"); code(err) != problem.AuthorizationInactive {
+		t.Errorf("one that was over before the pause: %v", err)
+	}
+	e.sweep()
+	if end := e.endOf(op.ID); end == nil || !in(*end, 31*day) {
+		t.Errorf("used after the pause: %+v", end)
+	}
+	if end := e.endOf(p.ID); end == nil || !in(*end, 31*day) {
+		t.Errorf("only renewed after the pause: %+v", end)
+	}
+}
+
+// A machine that starts with an old clock doesn't count the time in which kelso ran as a pause: the stored time never goes back.
+func TestTheStoredTimeNeverGoesBack(t *testing.T) {
+	e := setup(t)
+	storetest.Alive(t, e.db, -10*day) // as a start finds it whose clock is ten days behind
+	e.ask(tokens.DefaultAccessLimits)
+	e.sweep()
+	if ago := storetest.AliveAgo(t, e.db); ago > -9*day {
+		t.Errorf("the stored time went from 10 days ahead to %s ago", ago)
 	}
 }
 
