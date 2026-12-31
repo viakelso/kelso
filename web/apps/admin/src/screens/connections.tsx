@@ -1202,7 +1202,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
           <Field label={t.fields.label} htmlFor="ad-label">
             <Input id="ad-label" value={label} onChange={(e) => setLabel(e.target.value)} pattern="[a-z0-9][a-z0-9\-]{0,62}" required />
           </Field>
-          <Field label={t.fields.sharedOrPersonal} htmlFor="ad-scope">
+          <Field label={t.fields.sharedOrPersonal} htmlFor="ad-scope" hint={t.create.scopeHint}>
             <Select id="ad-scope" value={scope} onChange={(e) => setScope(e.target.value as "shared" | "personal")} required>
               {scope ? null : <option value="">{t.create.choose}</option>}
               <option value="shared">{t.scope.shared}</option>
