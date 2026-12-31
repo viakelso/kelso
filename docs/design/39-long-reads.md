@@ -424,16 +424,21 @@ the rate. A call that comes just after one waits until the bucket has its next r
 **Who waits** is known for each call and each source. A refused call counts until it is served, or until 5 seconds after
 the wait it was told. A call that joins others counts no longer than they do until it asks again, so calls that give up
 one after another don't add up. A poll that the connection's limit refused counts from shortly before the scheduler
-tries it again until it is served, or until 5 seconds after that time. Shortly before is as long as the connection's
-last background request took, at least 5 seconds, so such a request has usually ended when the poll comes. Until then
+tries it again until it is served, or until 5 seconds after that time. Shortly before is as long as the
+connection's longest background request of the last ten minutes took, at least 5 seconds, so such a request has usually
+ended when the poll comes. A slow one that already runs when a poll first asks still makes that poll wait. Until then
 background requests may run, so the waits of many watches don't add up either.
 
 **A reader that is kept out for long learns it.** Other requests come first, so they can use up everything. The refusal
 stays `rate_limited` with its wait. When no background request of the connection has got through for a minute beyond the
 wait that the first refused one was told, `detail` also says so, with the number of minutes. The broker counts them in
-memory, for each connection. One that gets through ends the count, and so does a pause of five minutes in which nobody
-asks. The text doesn't say whose requests they are, since other connections may share the limit. An ordinary call never
-gets it, and neither does a page that could send at least one request.
+memory, for each connection. One that gets through ends the count, and so does a pause of two hours in which nobody
+asks. An ordinary call never gets the text, and neither does a page that could send at least one request.
+
+**What isn't told:** why none got through. It is usually other requests, also those of other connections that share the
+limit, but it can be the wait of a second limit behind the first. A read that never gets through isn't told either while
+another one of its connection does, even if that one takes from another rate group. After a restart of the broker the
+count begins anew.
 
 **Mark new operations only.** A broker that doesn't know the mark treats the operation as an ordinary call.
 
