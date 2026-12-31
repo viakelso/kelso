@@ -66,6 +66,7 @@ func (s *Server) CallOpAny(ctx context.Context, req gen.CallOpAnyRequestObject) 
 	// The per-connection call on the chosen connection, by id.
 	r1 := gen.CallOpRequestObject{Connection: gen.ConnectionPath(acct.Connection.ID), Op: req.Op}
 	call := func(end *pipeline.Ending) (gen.CallOpResponseObject, error) {
+		info(ctx).handed = true
 		resp, err := s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: p, Connection: string(r1.Connection),
 			Op: req.Op, Input: input, DryRun: dry, Ending: end})
 		if err != nil {

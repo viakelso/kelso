@@ -65,6 +65,7 @@ func (s *Server) callRaw(ctx context.Context, con string, tier core.Tier, in rea
 	if err != nil {
 		return nil, err
 	}
+	info(ctx).handed = true
 	resp, err := s.cfg.Pipeline.CallRaw(ctx, pipeline.RawCallRequest{Principal: p, Connection: con, Tier: tier,
 		Input: in, DryRun: dry != nil && *dry})
 	if err != nil {

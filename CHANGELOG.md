@@ -385,7 +385,9 @@ This will be the first public release. **There is no upgrade path from an instal
   removing it, have `drafts` too.
 - `Idempotency-Key` on writes, watches and subscriptions, with a lookup of what became of a request.
 - The error of a refused call says in `reached_service` whether the call may have reached the service: `no` when it
-  certainly didn't, else `unknown`. The lookup of an `Idempotency-Key` says the same for a client that lost the answer.
+  certainly didn't, as after a refused token, body or choice of account, else `unknown`. The lookup of an
+  `Idempotency-Key` says the same for a client that lost the answer; a call with a key that was refused before kelso
+  looked at the key doesn't say it, nor does a call refused for its DPoP proof.
 - A refusal says in `decided_by` which place decided (the workspace's policy, the broker's ceiling, the token's own limits, the
   gateway's configuration, a protection, a fixed rule or the service) and who can change it. The texts for agents and in the
   CLI say the same.

@@ -79,6 +79,7 @@ func (s *Server) CallOp(ctx context.Context, req gen.CallOpRequestObject) (gen.C
 	}
 	dry := req.Params.KelsoDryRun != nil && *req.Params.KelsoDryRun
 	call := func(end *pipeline.Ending) (gen.CallOpResponseObject, error) {
+		info(ctx).handed = true
 		resp, err := s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: p, Connection: string(req.Connection),
 			Op: req.Op, Input: input, DryRun: dry, Ending: end})
 		if err != nil {
@@ -117,9 +118,15 @@ func (s *Server) callResponse(ctx context.Context, resp pipeline.CallResponse) (
 	}
 	cr, err := callResult(resp)
 	if err != nil {
-		return nil, err
+		return nil, unrendered(resp.Call, err)
 	}
 	return gen.CallOp200JSONResponse(cr), nil
+}
+
+// unrendered is the error of a call that ran and whose result can't be rendered. It counts as sent, so outcomeOf keeps
+// the Idempotency-Key and a retry doesn't run the call again.
+func unrendered(call core.CallID, err error) error {
+	return &kelso.Error{Code: problem.Internal, Call: string(call), Sent: true, Err: err}
 }
 
 // GetCatalog lists every op the caller can call on at least one visible connection, with the outcome the active
