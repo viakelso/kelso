@@ -77,10 +77,7 @@ func (h *Host) open(c *conn, o *v1.Open) {
 	default:
 		ctx, end := context.WithCancelCause(c.ctx)
 		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end, fence: &cdp.Fence{}, conn: c}
-		if r.streams == nil {
-			r.streams = map[uint64]*stream{}
-		}
-		r.streams[st.id] = st
+		r.add(st)
 		r.cdp++
 		c.streams++
 		b, j, link := r.browser, h.journalOf(r.lines), o.GetLink()
@@ -88,7 +85,7 @@ func (h *Host) open(c *conn, o *v1.Open) {
 			h.carry(ctx, c.carry, st, link, b, j)
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			delete(r.streams, st.id)
+			delete(r.streams, st)
 			r.cdp--
 			c.streams--
 		})
@@ -106,10 +103,19 @@ func (h *Host) streamLimit() int {
 	return n
 }
 
+// add puts a stream among the run's. Another stream with the same id, of another connection, stays: an old one still
+// ending must not take the new one's place, or its fence would go unclosed at the next hand-over.
+func (r *run) add(st *stream) {
+	if r.streams == nil {
+		r.streams = map[*stream]struct{}{}
+	}
+	r.streams[st] = struct{}{}
+}
+
 // closeStreams ends the streams of a run below a number, or all of them for 0. Once it returns, none of them passes
 // anything to the browser any more, so a new holder of control may be acknowledged. The caller holds h.mu.
 func (r *run) closeStreams(below uint64, why v1.Closed_Reason) {
-	for _, st := range r.streams {
+	for st := range r.streams {
 		if below == 0 || st.number < below {
 			st.close(why)
 		}

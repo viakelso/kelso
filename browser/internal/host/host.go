@@ -30,9 +30,9 @@ import (
 	"viakelso.com/kelso/pkg/clock"
 )
 
-// window is how many questions of a browser wait for an answer: those of a whole lease at the quickest pace. The one before
-// them was asked at least a lease ago, so its answer couldn't give any time.
-const window = int(deadline.Max / (deadline.Min / 3))
+// quickest is the shortest time between two questions about one lease, also after a very short grant. So the questions
+// of one lease are bounded however short a grant the gateway gives (window).
+const quickest = time.Second
 
 // Config is what a Host needs. All of it is required, except Limits.
 type Config struct {
@@ -98,10 +98,10 @@ type run struct {
 	granted            time.Duration // the length of the last lease given
 	browser            backend.Browser
 	lines              *journal.Session
-	moved              time.Duration     // the end that the browser knows
-	token              [sha256.Size]byte // the hash of the agent's token; zero: none
-	streams            map[uint64]*stream
-	cdp                int // CDP streams among them
+	moved              time.Duration        // the end that the browser knows
+	token              [sha256.Size]byte    // the hash of the agent's token; zero: none
+	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
+	cdp                int                  // CDP streams among them
 }
 
 // question is a question about a lease that waits for its answer.
@@ -135,8 +135,12 @@ func (h *Host) every(granted time.Duration) time.Duration {
 	if granted > 0 && granted < l {
 		l = granted
 	}
-	return l / 3
+	return max(l/3, quickest)
 }
+
+// window is how many questions of a browser or a viewer wait for an answer: those of a whole lease at the quickest pace.
+// The one before them was asked at least a lease ago, so its answer couldn't give any time. The caller holds h.mu.
+func (h *Host) window() int { return int(h.lease()/quickest) + 1 }
 
 // New returns a Host. It does nothing until it is connected.
 func New(cfg Config) *Host {
@@ -584,7 +588,7 @@ func (h *Host) ask(p *profile) {
 		h.conn.waits, h.conn.since = true, r.asked
 	}
 	r.questions = h.forget(r.questions)
-	r.questions = append(r.questions[max(len(r.questions)-window+1, 0):], question{h.question, r.asked})
+	r.questions = append(r.questions[max(len(r.questions)-h.window()+1, 0):], question{h.question, r.asked})
 	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Renew{Renew: &v1.Renew{RequestId: h.question, Idle: durationpb.New(r.asked - r.used),
 		Subject: &v1.Renew_Profile{Profile: &v1.Held{ProfileId: r.profile, Number: p.want.GetNumber()}}}}})
 }

@@ -174,7 +174,7 @@ func (h *Host) drop(c *conn) {
 			if r == nil {
 				continue
 			}
-			for _, st := range r.streams {
+			for st := range r.streams {
 				if st.conn == c {
 					st.close(v1.Closed_REASON_ENDED)
 				}

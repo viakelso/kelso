@@ -770,7 +770,7 @@ func TestQuestionsWithoutAnswers(t *testing.T) {
 		if i%2 == 1 { // one in two gets lost
 			w.tell(yes(q))
 		}
-		if n := asked(w.h); n > window {
+		if n := asked(w.h); n > w.h.window() {
 			t.Fatalf("%d questions are open", n)
 		}
 	}
@@ -1080,5 +1080,47 @@ func TestSettings(t *testing.T) {
 	w.reached("p", 1, v1.Failure_FAILURE_GONE) // longer than the lease of the Settings
 	if h := w.h; h.streamLimit() != 8 {
 		t.Errorf("the gateway's stream limit isn't kept: %d", h.streamLimit())
+	}
+}
+
+// After a short grant the worker asks every second, and an answer to any question of the last lease still counts: a slow
+// line ends nothing that its answers would have kept.
+func TestShortGrantsKeepTheQuestionsOfALease(t *testing.T) {
+	w := newWire(t, nil)
+	w.runs("p", 1, "a")
+	w.tell(want("p", 2, "a"))
+	q := w.question()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: q, Lease: durationpb.New(3 * time.Second)}}})
+	w.reached("p", 2, 0)
+	var first uint64
+	for i := range 40 {
+		w.clock.Advance(time.Second)
+		w.h.Tick()
+		if q := w.question(); i == 0 {
+			first = q
+		}
+	}
+	w.h.mu.Lock()
+	r := w.h.profiles["p"].run
+	before, asked := r.until, len(r.questions)
+	w.h.mu.Unlock()
+	if asked < 40 {
+		t.Fatalf("%d questions kept of 40 within one lease", asked)
+	}
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: first, Lease: durationpb.New(deadline.Default)}}})
+	w.h.mu.Lock()
+	after := r.until
+	w.h.mu.Unlock()
+	if after <= before {
+		t.Errorf("the answer to the first question of a short grant gave nothing: until %v, before %v", after, before)
+	}
+	// And the worker asks no quicker than every second, so that this stays bounded.
+	w.h.Tick()
+	select {
+	case f := <-w.c.out:
+		if f.GetRenew() != nil {
+			t.Errorf("asked again within the same second")
+		}
+	default:
 	}
 }
