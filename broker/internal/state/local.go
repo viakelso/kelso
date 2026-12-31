@@ -268,6 +268,7 @@ func (s *State) LocalUpgradeConnection(ctx context.Context, id string, major uin
 	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.endNumbers(id, "")
 	var next brokerlocal.ConnectionRecord
 	revision, err := s.updateRecord(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(id)
@@ -322,6 +323,7 @@ func (s *State) LocalDeleteConnection(ctx context.Context, id string) error {
 	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.endNumbers(id, "")
 	err := s.update(func(tx *store.Tx) error {
 		prev, ok, err := tx.Record(id)
 		if err != nil {
@@ -416,6 +418,7 @@ func (s *State) LocalDeleteCredential(ctx context.Context, con, slot string) err
 	defer s.destroyRetired(ctx) // after the unlock: the key backend may be slow
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.endNumbers(con, slot)
 	var existed bool
 	err := s.update(func(tx *store.Tx) error {
 		rec, ok, err := tx.Record(con)

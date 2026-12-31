@@ -47,7 +47,22 @@ func checkBinding(wsp, brk, con, slot string) bool {
 // Seal encrypts plaintext to the broker's X25519 sealing public key (32 bytes) with the fixed suite (base mode, no
 // AAD) and info = Info(ten, brk, con, slot, destination...). The result is enc ‖ ciphertext. Every binding value must be set.
 func Seal(recipientPub []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error) {
-	if !checkBinding(wsp, brk, con, slot) || len(plaintext) > MaxPlaintext {
+	if !checkBinding(wsp, brk, con, slot) {
+		return nil, ErrParams
+	}
+	return seal(recipientPub, Info(wsp, brk, con, slot, destination...), plaintext)
+}
+
+// SealEntry is Seal with info = EntryInfo(number, …).
+func SealEntry(recipientPub, number []byte, wsp, brk, con, slot string, destination []string, plaintext []byte) ([]byte, error) {
+	if !checkBinding(wsp, brk, con, slot) || len(number) != NumberSize {
+		return nil, ErrParams
+	}
+	return seal(recipientPub, EntryInfo(number, wsp, brk, con, slot, destination...), plaintext)
+}
+
+func seal(recipientPub, info, plaintext []byte) ([]byte, error) {
+	if len(plaintext) > MaxPlaintext {
 		return nil, ErrParams
 	}
 	pub, err := ecdh.X25519().NewPublicKey(recipientPub)
@@ -62,14 +77,29 @@ func Seal(recipientPub []byte, wsp, brk, con, slot string, destination []string,
 	if err != nil {
 		return nil, err
 	}
-	return hpke.Seal(pk, kdf, aead, Info(wsp, brk, con, slot, destination...), plaintext)
+	return hpke.Seal(pk, kdf, aead, info, plaintext)
 }
 
 // Open reverses Seal with the broker's sealing private key. The broker passes its own workspace and broker id, the
 // connection and slot of the ChangeProposal and its own record's destination, so a blob sealed for any other binding fails (seal_mismatch). Any
 // failure is ErrOpen or ErrParams.
 func Open(opener Opener, wsp, brk, con, slot string, destination []string, blob []byte) ([]byte, error) {
-	if opener == nil || !checkBinding(wsp, brk, con, slot) || opener.Curve() != ecdh.X25519() {
+	if !checkBinding(wsp, brk, con, slot) {
+		return nil, ErrParams
+	}
+	return open(opener, Info(wsp, brk, con, slot, destination...), blob)
+}
+
+// OpenEntry reverses SealEntry.
+func OpenEntry(opener Opener, number []byte, wsp, brk, con, slot string, destination []string, blob []byte) ([]byte, error) {
+	if !checkBinding(wsp, brk, con, slot) || len(number) != NumberSize {
+		return nil, ErrParams
+	}
+	return open(opener, EntryInfo(number, wsp, brk, con, slot, destination...), blob)
+}
+
+func open(opener Opener, info, blob []byte) ([]byte, error) {
+	if opener == nil || opener.Curve() != ecdh.X25519() {
 		return nil, ErrParams
 	}
 	if len(blob) < Overhead || len(blob) > MaxPlaintext+Overhead {
@@ -83,7 +113,7 @@ func Open(opener Opener, wsp, brk, con, slot string, destination []string, blob 
 	if err != nil {
 		return nil, err
 	}
-	pt, err := hpke.Open(sk, kdf, aead, Info(wsp, brk, con, slot, destination...), blob)
+	pt, err := hpke.Open(sk, kdf, aead, info, blob)
 	if err != nil {
 		return nil, ErrOpen
 	}
