@@ -10004,7 +10004,7 @@ type CreateAgentLoginJSONBody struct {
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
 	Scopes    *[]string                            `json:"scopes,omitempty"`
 
-	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work session may end it sooner: after a day without use, and after 7 days.
+	// Ttl Go duration, 1m to 720h: the login ends then, used or not. Its work sessions follow each other until then, each with what the one before had read (taint); closing one ends the login.
 	Ttl string `json:"ttl"`
 }
 

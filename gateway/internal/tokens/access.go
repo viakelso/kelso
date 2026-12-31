@@ -384,8 +384,8 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 }
 
 // tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key. l has
-// entered its session (enterSession). A token of an app that names an earlier session matches when that one went on in
-// the family's: it acts in the family's session, so a renewal doesn't cut off the tokens still in use.
+// entered its session (enterSession). A token that names an earlier session matches when that one went on in the
+// family's: it acts in the family's session, so a renewal doesn't cut off the tokens still in use.
 func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l *lineage) (bool, error) {
 	leaf := l.leaf()
 	if c.Sub != leaf.PrincipalID || !slices.Equal(chainOfAct(c.Sub, c.Act), l.chain) || c.Kelso.Lvl != leaf.Level ||
@@ -395,7 +395,7 @@ func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l
 	if c.Kelso.Wsid == deref(leaf.Wsid) {
 		return true, nil
 	}
-	if c.Kelso.Wsid == "" || leaf.Wsid == nil || !appOwn(l) {
+	if c.Kelso.Wsid == "" || leaf.Wsid == nil || !outlivesSession(l) {
 		return false, nil
 	}
 	ws, err := currentSession(ctx, q, l.wsp, c.Kelso.Wsid)
