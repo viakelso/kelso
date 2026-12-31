@@ -61,7 +61,7 @@ func runMCP(ctx context.Context, inv *invocation) error {
 		e := profile.Unconfirmed(entry.Folder)
 		return mcpshim.ServeAmbiguous(ctx, inv.env.Stdin, inv.env.Stdout, mcpshim.Ambiguity{Code: string(e.Code), Message: e.Message,
 			Next: e.Next, Dir: entry.Dir, Version: Version,
-			Fix: "The user runs `kelso folder confirm " + shellPath(entry.Folder.Path) + "` on a terminal, then restarts this server."})
+			Fix: "The user runs `" + confirmCommand(entry.Folder) + "` on a terminal, then restarts this server."})
 	case len(served) > 1:
 		return inv.runMCPProfiles(ctx, served, entry, services)
 	case len(served) == 1 && served[0] != entry.Folder.Default:
@@ -149,30 +149,12 @@ func (inv *invocation) mcpFolderProfiles(ctx context.Context) ([]string, *profil
 	if entry == nil || len(entry.Folder.Profiles) < 2 {
 		return nil, nil, nil
 	}
-	return servedProfiles(cfg.File, entry.Folder.Profiles), entry, nil
-}
-
-// servedProfiles are the allowed profiles but a login profile whose child is also allowed: the child exists to
-// limit its parent for agents, so the parent stays the person's, reached with --profile.
-func servedProfiles(f *profile.File, allowed []string) []string {
-	var out []string
-	for _, name := range allowed {
-		superseded := false
-		for _, other := range allowed {
-			if p := f.Profile[other]; p != nil && p.IsChild() && p.Parent == name {
-				superseded = true
-			}
-		}
-		if !superseded {
-			out = append(out, name)
-		}
-	}
-	return out
+	return profile.Served(cfg.File, entry.Folder.Profiles), entry, nil
 }
 
 // agentsGet says in one sentence what agents get in a folder that allows these profiles.
 func agentsGet(f *profile.File, allowed []string) string {
-	served := servedProfiles(f, allowed)
+	served := profile.Served(f, allowed)
 	s := "Agents here get " + joinAnd(served) + " through `kelso mcp`"
 	var parents []string
 	for _, n := range allowed {

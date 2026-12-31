@@ -51,22 +51,31 @@ func TestARemovedChildLeavesNoWiderProfile(t *testing.T) {
 			}
 
 			r := p.ok(p.term("acme-ro\n", "profile", "remove", "acme-ro"))
-			if !strings.Contains(r.err, "kelso folder confirm ~/work/acme") {
+			confirm := "kelso folder confirm ~/work/acme"
+			if name == "alone" {
+				confirm += " --profile '<name>'" // without it the command would only ask for one
+			}
+			if !strings.Contains(r.err, "`"+confirm+"`") {
 				t.Errorf("the removal doesn't say what the folder waits for: %s", r.err)
 			}
 			before := len(p.g.Requests())
 			if got, ins := servedTools(t, p); !slices.Equal(got, []string{"kelso_session_info"}) ||
-				!strings.Contains(ins, "acme-ro was removed") || !strings.Contains(ins, "kelso folder confirm") || strings.Contains(ins, "--profile") {
+				!strings.Contains(ins, "acme-ro was removed") || !strings.Contains(ins, "`"+confirm+"`") {
 				t.Errorf("served %v: %s", got, ins)
 			}
 			r = p.fails(p.run("whoami"), "profile_not_allowed", 2)
 			if !strings.Contains(r.err, "acme-ro was removed") {
 				t.Errorf("%s", r.err)
 			}
+			// Named, the removed child gets the same answer, and the profiles that are left aren't offered in its place.
+			r = p.fails(p.run("whoami", "--profile", "acme-ro"), "profile_not_allowed", 2)
+			if !strings.Contains(r.err, "acme-ro was removed") || r.errJSON(t)["choices"] != nil {
+				t.Errorf("%s", r.err)
+			}
 			if n := len(p.g.Requests()); n != before {
 				t.Errorf("%d requests to the gateway", n-before)
 			}
-			// Only a person confirms, and neither init nor another entry is a way round it.
+			// Only a person confirms; init asks for a terminal too, and the folder takes no second entry.
 			p.fails(p.run("folder", "add", ".", "--profile", "default"), "config", 2)
 			p.fails(p.run("folder", "confirm"), "terminal_required", 4)
 			p.fails(p.run("init", "--profile", "default", "--no-test"), "terminal_required", 4)
@@ -110,5 +119,52 @@ func TestARemovedLoginAsksNothing(t *testing.T) {
 	p.ok(p.run("whoami"))
 	if got, _ := servedTools(t, p); !slices.Contains(got, "default_only") {
 		t.Fatalf("served %v", got)
+	}
+}
+
+// A profile that isn't allowed in a waiting folder is told that the folder waits, not which profiles are left. Confirming
+// other profiles than the entry's default takes the default and the settings of the ones left out with it.
+func TestConfirmingOtherProfiles(t *testing.T) {
+	p := newProfiles(t)
+	p.childSetup()
+	p.ok(p.term("", "login", "--profile", "home", "--gateway", p.g.URL()))
+	p.config(strings.ReplaceAll(childConfig, "%GW%", p.g.URL()) + "\n[profile.home]\ngateway = \"" + p.g.URL() + "\"\n" +
+		"\n[[folder]]\npath = \"~/work/acme\"\nprofiles = [\"default\"]\ndefault = \"default\"\nremoved = [\"acme-ro\", \"acme-rw\"]\n" +
+		"\n[folder.profile.default]\nfocus = { services = [\"github\"] }\n")
+	p.cwd = p.mkdir("work/acme")
+	r := p.fails(p.run("whoami", "--profile", "home"), "profile_not_allowed", 2)
+	if !strings.Contains(r.err, "profiles acme-ro, acme-rw were removed") || r.errJSON(t)["choices"] != nil {
+		t.Errorf("%s", r.err)
+	}
+	p.ok(p.term("y\n", "folder", "confirm", "--profile", "home"))
+	p.ok(p.run("whoami"))
+	b, err := os.ReadFile(filepath.Join(p.userDir(), "config.toml"))
+	if err != nil || !strings.Contains(string(b), `profiles = ["home"]`) || strings.Contains(string(b), "folder.profile") ||
+		strings.Contains(string(b), "\ndefault = ") {
+		t.Errorf("%v\n%s", err, b)
+	}
+}
+
+// Without a folder entry the question itself says when a login applies by itself in the child's place, since the answer
+// decides it. Whoever removes a login, or a child that changes nothing there, reads nothing new.
+func TestRemovingAChildSaysWhatAppliesElsewhere(t *testing.T) {
+	const applies = "Where no folder entry applies"
+	for _, tc := range []struct{ name, config, remove, want string }{
+		{"the default", "default_profile = \"acme-ro\"\n" + childConfig, "acme-ro", applies + ", agents and commands then get default."},
+		{"two profiles, none chosen", childConfig, "acme-ro", applies + ", agents and commands then get default."},
+		{"two logins left", "default_profile = \"acme-ro\"\n" + childConfig + "\n[profile.home]\ngateway = \"%GW%\"\n", "acme-ro",
+			applies + ", kelso then chooses no profile."},
+		{"not the default", "default_profile = \"default\"\n" + childConfig, "acme-ro", ""},
+		{"a login", "\n[profile.default]\ngateway = \"%GW%\"\n", "default", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProfiles(t)
+			p.childSetup()
+			p.config(strings.ReplaceAll(tc.config, "%GW%", p.g.URL()))
+			r := p.term("no\n", "profile", "remove", tc.remove)
+			if r.code != 4 || !strings.Contains(r.err, tc.want) || (tc.want == "") == strings.Contains(r.err, applies) {
+				t.Errorf("exit %d: %s", r.code, r.err)
+			}
+		})
 	}
 }

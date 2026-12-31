@@ -225,17 +225,20 @@ set: it chooses for commands that need one profile, and an MCP server can serve 
 
 A child profile limits what agents get in a folder. When it is removed, the login that is left would take its place, and
 the agents would have more than before without anybody having decided it. So `kelso profile remove` keeps the entry and
-notes the child in its `removed` list, if a login profile is left in it, or no profile at all (then `default_profile` would
-apply). While `removed` is there:
+notes the child in its `removed` list, if without the child `kelso mcp` would serve, or a command would use, a login that it
+doesn't now, or if no profile is left (then `default_profile` would apply). While `removed` is there:
 
 - `kelso mcp` serves no tool of any profile, only `kelso_session_info`, which says why. It calls no gateway.
-- A command that names no profile fails with `profile_not_allowed`, and `next` is `kelso folder confirm <path>`. The
-  refusal doesn't name the profiles that are left. `--profile` with one of them still works: it is a choice, not a fallback,
-  and a folder entry is no boundary for whoever chooses ([24](24-agent-interface.md#choosing-the-profile)).
+- A command that names no profile fails with `profile_not_allowed`, and `next` is `kelso folder confirm <path>`, with
+  `--profile` where none is left. So does one that names the removed child. The refusal doesn't name the profiles that are
+  left. `--profile` with one of them still works: it is a choice, not a fallback, and a folder entry is no boundary for
+  whoever chooses ([24](24-agent-interface.md#choosing-the-profile)).
 - A person ends it on a terminal: `kelso folder confirm` shows what agents will get, asks, and takes the profiles that are
   left or those named with `--profile`. `kelso init` does it too, and in such a folder needs a terminal.
 
-An entry that is left with other children only goes on, and so does one that loses a login profile. Editing `config.toml` by
+Every other entry goes on, such as one with another child of the same login, and so does one that loses a login profile. Where
+no folder entry applies nothing waits: the question of `kelso profile remove` says which login then applies by itself, if
+the child was `default_profile` or one login is all that is left, and the answer decides it. Editing `config.toml` by
 hand is the person's own decision.
 
 ### Naming

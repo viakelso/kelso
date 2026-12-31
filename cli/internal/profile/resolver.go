@@ -290,6 +290,9 @@ func (r *Resolver) FolderEntry(ctx context.Context, in resolve.Inputs) (*Entry, 
 // chooseProfile applies rules 2 to 6; explicit is the name rule 1 (inside profiles/), 2 or 3 chose.
 func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (name, overrides string, err error) {
 	if explicit != "" {
+		if entry != nil && f.Profile[explicit] == nil && slices.Contains(entry.Folder.Removed, explicit) {
+			return "", "", Unconfirmed(entry.Folder)
+		}
 		if f.Profile[explicit] == nil {
 			return "", "", rerr(problem.InvalidInput, "no profile "+explicit+" in config.toml", profileChoices(f.Names())...)
 		}
@@ -308,37 +311,100 @@ func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (n
 		return explicit, overrides, nil
 	}
 	if entry != nil {
-		switch {
-		case len(entry.Folder.Removed) > 0:
+		if len(entry.Folder.Removed) > 0 {
 			return "", "", Unconfirmed(entry.Folder)
-		case len(entry.Folder.Profiles) == 1:
-			return entry.Folder.Profiles[0], "", nil
-		case entry.Folder.Default != "":
-			return entry.Folder.Default, "", nil
+		}
+		if n := folderChoice(entry.Folder.Profiles, entry.Folder.Default); n != "" {
+			return n, "", nil
 		}
 		return "", "", rerr(problem.ProfileAmbiguous, fmt.Sprintf("folder %s allows %d profiles and has no default; pass --profile or set KELSO_PROFILE",
 			entry.Folder.Path, len(entry.Folder.Profiles)), profileChoices(entry.Folder.Profiles)...)
 	}
-	switch {
-	case f.DefaultProfile != "":
-		return f.DefaultProfile, "", nil
-	case len(f.Profile) == 1:
-		return f.Names()[0], "", nil
-	case len(f.Profile) == 0:
+	if n := folderChoice(f.Names(), f.DefaultProfile); n != "" {
+		return n, "", nil
+	}
+	if len(f.Profile) == 0 {
 		return "", "", rerr(problem.Unauthenticated, "no profile yet: run `kelso login --gateway https://…`")
 	}
 	return "", "", rerr(problem.ProfileAmbiguous, fmt.Sprintf("%d profiles and no folder entry or default_profile applies; pass --profile or set KELSO_PROFILE",
 		len(f.Profile)), profileChoices(f.Names())...)
 }
 
+// Served are the allowed profiles but a login profile whose child is also allowed: the child exists to
+// limit its parent for agents, so the parent stays the person's, reached with --profile.
+func Served(f *File, allowed []string) []string {
+	var out []string
+	for _, name := range allowed {
+		superseded := false
+		for _, other := range allowed {
+			if p := f.Profile[other]; p != nil && p.IsChild() && p.Parent == name {
+				superseded = true
+			}
+		}
+		if !superseded {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Unconfirmed is the refusal of a folder entry whose child profile was removed. It names no profile that is left: an
 // agent would take it as the way on.
 func Unconfirmed(f *Folder) *resolve.Error {
+	what := "profile " + strings.Join(f.Removed, "") + " was removed"
+	if len(f.Removed) > 1 {
+		what = "profiles " + strings.Join(f.Removed, ", ") + " were removed"
+	}
 	e := rerr(problem.ProfileNotAllowed, fmt.Sprintf(
-		"profile %s was removed, which folder %s used; kelso chooses no other here until a person confirms what agents may use",
-		strings.Join(f.Removed, ", "), f.Path))
-	e.Next = [][]string{{"kelso", "folder", "confirm", f.Path}}
+		"%s, which folder %s used; kelso chooses no other here until a person confirms what agents may use", what, f.Path))
+	e.Next = [][]string{append([]string{"kelso", "folder", "confirm", f.Path}, ConfirmArgs(f)...)}
 	return e
+}
+
+// ConfirmArgs are what `kelso folder confirm <path>` needs besides the path: a profile, where the entry has none left.
+func ConfirmArgs(f *Folder) []string {
+	if len(f.Profiles) == 0 {
+		return []string{"--profile", "<name>"}
+	}
+	return nil
+}
+
+// folderChoice is the profile that applies by itself among names: def, or the only one; "" when nothing chooses.
+func folderChoice(names []string, def string) string {
+	switch {
+	case def != "":
+		return def
+	case len(names) == 1:
+		return names[0]
+	}
+	return ""
+}
+
+// Elsewhere is the profile that applies by itself where no folder entry does, now and once name is removed.
+func Elsewhere(f *File, name string) (now, then string) {
+	def := f.DefaultProfile
+	if def == name {
+		def = ""
+	}
+	return folderChoice(f.Names(), f.DefaultProfile), folderChoice(without(f.Names(), name), def)
+}
+
+// widens reports whether the folder would by itself give more once its child name is removed: `kelso mcp` would serve, or
+// commands would use, a login they don't now, or the entry has no profile left, so that default_profile would apply.
+func widens(f *File, fe *Folder, name string) bool {
+	rest, def := without(fe.Profiles, name), fe.Default
+	if def == name {
+		def = ""
+	}
+	served := Served(f, fe.Profiles)
+	for _, n := range Served(f, rest) {
+		if p := f.Profile[n]; (p == nil || !p.IsChild()) && !slices.Contains(served, n) {
+			return true
+		}
+	}
+	n := folderChoice(rest, def)
+	p := f.Profile[n]
+	return len(rest) == 0 || n != "" && (p == nil || !p.IsChild()) && n != folderChoice(fe.Profiles, fe.Default)
 }
 
 func ruleSource(rule resolve.Rule) string {

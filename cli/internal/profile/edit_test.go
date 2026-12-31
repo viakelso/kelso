@@ -220,8 +220,8 @@ func TestSetDefaultProfile(t *testing.T) {
 	}
 }
 
-// Which entries wait for a person after a removal: those a child leaves with a login profile or with none, and those that
-// waited already. A child leaves another child in place, and a login another login.
+// Which entries wait for a person after a removal: those that would by themselves give a login they didn't before, those
+// with nothing left, and those that waited already.
 func TestRemoveProfileNotesAChild(t *testing.T) {
 	const profiles = `[profile.acme]
 gateway = "https://a.example"
@@ -246,6 +246,10 @@ parent = "acme"
 		"child, another login":  {`profiles = ["home", "acme-ro"]`, "acme-ro", []string{"home"}, []string{"acme-ro"}},
 		"child alone":           {`profiles = ["acme-ro"]`, "acme-ro", []string{}, []string{"acme-ro"}},
 		"child, a child left":   {`profiles = ["acme-rw", "acme-ro"]`, "acme-ro", []string{"acme-rw"}, nil},
+		"parent, a child left":  {`profiles = ["acme", "acme-ro", "acme-rw"]`, "acme-ro", []string{"acme", "acme-rw"}, nil},
+		"login was served":      {"profiles = [\"home\", \"acme-ro\"]\ndefault = \"home\"", "acme-ro", []string{"home"}, nil},
+		"login was the default": {"profiles = [\"acme\", \"acme-ro\"]\ndefault = \"acme\"", "acme-ro", []string{"acme"}, []string{"acme-ro"}},
+		"child was the default": {"profiles = [\"home\", \"acme-ro\"]\ndefault = \"acme-ro\"", "acme-ro", []string{"home"}, []string{"acme-ro"}},
 		"login, a login left":   {`profiles = ["acme", "home"]`, "home", []string{"acme"}, nil},
 		"login alone":           {`profiles = ["home"]`, "home", nil, nil},
 		"login, waits already":  {"profiles = [\"home\"]\nremoved = [\"acme-ro\"]", "home", []string{}, []string{"acme-ro", "home"}},
@@ -278,5 +282,14 @@ parent = "acme"
 	}
 	if _, err := FromBytes("config.toml", []byte("[[folder]]\npath = \"~/x\"\nprofiles = []\n"), t.TempDir()); err == nil {
 		t.Error("an entry without profiles that waits for nobody is accepted")
+	}
+}
+
+// An entry rewritten as a whole goes on waiting.
+func TestRenderFolderKeepsTheWait(t *testing.T) {
+	src := RenderFolder(&Folder{Path: "~/x", Profiles: []string{"acme"}, Removed: []string{"acme-ro"}})
+	c, err := FromBytes("config.toml", []byte("[profile.acme]\ngateway = \"https://a.example\"\n\n"+src+"\n"), t.TempDir())
+	if err != nil || !slices.Equal(c.File.Folder[0].Removed, []string{"acme-ro"}) {
+		t.Fatalf("%v\n%s", err, src)
 	}
 }

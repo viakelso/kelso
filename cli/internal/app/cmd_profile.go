@@ -132,8 +132,8 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 	if _, err := profile.FromBytes(paths.Config, src, paths.Home); err != nil {
 		return clierr.New("config", clierr.ExitUsage, "removing it would make config.toml invalid: "+err.Error(), "change it with `kelso config edit`")
 	}
-	if err := inv.confirmName(ctx, fmt.Sprintf("Remove profile %s: sign it out, delete %s and remove it from config.toml and its folders?",
-		name, config.ProfileDir(paths.UserDir, name)), name); err != nil {
+	if err := inv.confirmName(ctx, fmt.Sprintf("Remove profile %s: sign it out, delete %s and remove it from config.toml and its folders?%s",
+		name, config.ProfileDir(paths.UserDir, name), afterChild(cfg.File, name)), name); err != nil {
 		return err
 	}
 	// config.toml first, under its lock and from the file as it is now: a profile it still names keeps its
@@ -154,7 +154,7 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 	for _, fe := range next.File.Folder {
 		if slices.Contains(fe.Removed, name) {
 			inv.note("Folder %s allowed %s. kelso chooses no profile there until you run `%s`.", output.Clean(fe.Path), name,
-				output.Clean("kelso folder confirm "+shellPath(fe.Path)))
+				output.Clean(confirmCommand(fe)))
 		}
 	}
 	dir := config.ProfileDir(paths.UserDir, name)
@@ -174,6 +174,30 @@ func runProfileRemove(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	return inv.print(map[string]any{"removed": name, "revoked": revoked}, nil)
+}
+
+// afterChild says what applies where no folder entry does once the child name is removed, "" when that gives no more than now.
+func afterChild(f *profile.File, name string) string {
+	if !f.Profile[name].IsChild() {
+		return ""
+	}
+	now, then := profile.Elsewhere(f, name)
+	switch {
+	case then != "" && then != now && !f.Profile[then].IsChild():
+		return " Where no folder entry applies, agents and commands then get " + then + "."
+	case then == "" && now == name:
+		return " Where no folder entry applies, kelso then chooses no profile."
+	}
+	return ""
+}
+
+// confirmCommand is the command that ends the wait of folder entry f, as a person types it.
+func confirmCommand(f *profile.Folder) string {
+	s := "kelso folder confirm " + shellPath(f.Path)
+	if args := profile.ConfirmArgs(f); len(args) > 0 {
+		s += " " + shellJoin(args)
+	}
+	return s
 }
 
 // removeProfileDir deletes a profile's directory, which must be a real directory directly under profiles/.

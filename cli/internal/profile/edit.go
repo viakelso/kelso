@@ -400,10 +400,9 @@ func stripComment(s string) string {
 }
 
 // RemoveProfile deletes [profile.<name>] and its sub-tables, drops the name from every folder entry (an entry left
-// without profiles is deleted, a default naming it removed) and default_profile when it names it. An entry that a child
-// leaves with a login profile, or with none, notes the child in removed and stays, so that no wider profile takes the
-// child's place there; one that waits already goes on waiting. Folder entries
-// are rewritten through their profiles and default lines; an entry laid out otherwise is ErrHandEdit.
+// without profiles is deleted, a default naming it removed) and default_profile when it names it. An entry that would by
+// itself give more without the child (widens) notes the child in removed and stays; one that waits already goes on
+// waiting. Folder entries are rewritten through their profiles and default lines; an entry laid out otherwise is ErrHandEdit.
 func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 	// Folder entries, last first so earlier line numbers stay valid.
 	for i := len(f.Folder) - 1; i >= 0; i-- {
@@ -417,7 +416,7 @@ func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 			return nil, ErrHandEdit
 		}
 		rest := without(fe.Profiles, name)
-		waits := len(fe.Removed) > 0 || f.Profile[name] != nil && f.Profile[name].IsChild() && !onlyChildren(f, rest)
+		waits := len(fe.Removed) > 0 || f.Profile[name] != nil && f.Profile[name].IsChild() && widens(f, fe, name)
 		if len(rest) == 0 && !waits {
 			end := blockEnd(src, h)
 			// Sub-tables of this entry ([folder.focus]) end the block too; remove them with it.
@@ -477,16 +476,6 @@ func RemoveProfile(src []byte, f *File, name string) ([]byte, error) {
 		}
 	}
 	return src, nil
-}
-
-// onlyChildren reports whether names are child profiles, at least one.
-func onlyChildren(f *File, names []string) bool {
-	for _, n := range names {
-		if p := f.Profile[n]; p == nil || !p.IsChild() {
-			return false
-		}
-	}
-	return len(names) > 0
 }
 
 func containsStr(l []string, s string) bool {
