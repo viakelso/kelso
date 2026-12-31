@@ -7448,7 +7448,7 @@ type ManagedWorkspace struct {
 	// DeletedBy In deleting and deleted.
 	DeletedBy *ManagedWorkspaceDeletedBy `json:"deleted_by,omitempty"`
 
-	// ExternalId In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id.
+	// ExternalId In every state but deleted. kelso keeps nothing of it after that, not even a hash, and finds no deleted workspace by it. The operator's backups may still hold it (backups_until).
 	ExternalId *ManagedExternalId `json:"external_id,omitempty"`
 	Id         string             `json:"id"`
 
@@ -7495,7 +7495,7 @@ type ManagedWorkspaceAnswer struct {
 	// DeletedBy In deleting and deleted.
 	DeletedBy *ManagedWorkspaceAnswerDeletedBy `json:"deleted_by,omitempty"`
 
-	// ExternalId In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id.
+	// ExternalId In every state but deleted. kelso keeps nothing of it after that, not even a hash, and finds no deleted workspace by it. The operator's backups may still hold it (backups_until).
 	ExternalId *ManagedExternalId `json:"external_id,omitempty"`
 
 	// History The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes).

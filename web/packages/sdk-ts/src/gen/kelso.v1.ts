@@ -3656,8 +3656,9 @@ export interface paths {
         };
         /**
          * The app's workspaces, or the one of a customer.
-         * @description Oldest first, in every state, deleted ones included. With external_id at most one of the answers isn't deleted.
-         *     Without it, deleted ones come without their external_id: know them by their id.
+         * @description Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+         *     one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+         *     there is nothing to delete, because a create may still be on its way.
          *     An empty list is no refusal and ends no access.
          */
         get: operations["listManagedWorkspaces"];
@@ -3666,7 +3667,8 @@ export interface paths {
          * Create a workspace for one customer of the app.
          * @description `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
          *     with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
-         *     included. Once it is deleted, the id is free and a new workspace gets a new kelso id.
+         *     included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+         *     after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
          *
          *     The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
          *     A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
@@ -3711,10 +3713,13 @@ export interface paths {
         post?: never;
         /**
          * Delete a workspace and destroy its credentials.
-         * @description In every state. All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days,
-         *     in which the workspace can be restored without its credentials. A repeat carries the order out again, also after
-         *     it was confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of
-         *     what was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         * @description In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+         *     workspace of a customer who came back.
+         *
+         *     All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days, in which the
+         *     workspace can be restored without its credentials. A repeat carries the order out again, also after it was
+         *     confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of what
+         *     was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -7281,7 +7286,7 @@ export interface components {
         };
         ManagedWorkspace: {
             id: string;
-            /** @description In every state but deleted. kelso doesn't keep it readable after that, so a deleted workspace has it only in an answer to a request that names it, the list with external_id. */
+            /** @description In every state but deleted. kelso keeps nothing of it after that, not even a hash, and finds no deleted workspace by it. The operator's backups may still hold it (backups_until). */
             external_id?: components["schemas"]["ManagedExternalId"];
             state: components["schemas"]["ManagedWorkspaceState"];
             policy: components["schemas"]["ManagedPolicyView"];
