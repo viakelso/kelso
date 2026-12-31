@@ -1,0 +1,125 @@
+{
+  "args": {
+    "limit": 4
+  },
+  "input": {
+    "limit": 4
+  },
+  "op": "google.drive.file.search@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "created": "2026-01-14T08:30:00Z",
+          "folder": "1FolderProjects00000000000000000",
+          "id": "1DocumentRoadmap0000000000000000",
+          "mime_type": "application/vnd.google-apps.document",
+          "modified": "2026-01-14T08:30:00Z",
+          "name": "Roadmap 2026",
+          "owner": "alice.tester@example.com",
+          "starred": true,
+          "url": "https://drive.google.com/file/d/1DocumentRoadmap0000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T07:30:00Z",
+          "folder": "1FolderProjects00000000000000000",
+          "id": "1SheetBudget00000000000000000000",
+          "mime_type": "application/vnd.google-apps.spreadsheet",
+          "modified": "2026-01-14T07:30:00Z",
+          "name": "Budget",
+          "owner": "bob@example.com",
+          "url": "https://drive.google.com/file/d/1SheetBudget00000000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T06:30:00Z",
+          "folder": "0RootOfMyDrive",
+          "id": "1TextNotes0000000000000000000000",
+          "mime_type": "text/plain",
+          "modified": "2026-01-14T06:30:00Z",
+          "name": "Ann's notes.txt",
+          "owner": "alice.tester@example.com",
+          "size": 23,
+          "url": "https://drive.google.com/file/d/1TextNotes0000000000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T05:30:00Z",
+          "folder": "0RootOfMyDrive",
+          "id": "1DocumentInjection00000000000000",
+          "mime_type": "application/vnd.google-apps.document",
+          "modified": "2026-01-14T05:30:00Z",
+          "name": "Read me first",
+          "owner": "mallory@outside.example.net",
+          "url": "https://drive.google.com/file/d/1DocumentInjection00000000000000/view"
+        }
+      ],
+      "next": "kc1.ATTtjbXcRFKq2eLAO_dvnaWoqmYnkcJZjDK_HrGllGVAew"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "created": "2026-01-14T04:30:00Z",
+          "folder": "1FolderProjects00000000000000000",
+          "id": "1PdfReport0000000000000000000000",
+          "mime_type": "application/pdf",
+          "modified": "2026-01-14T04:30:00Z",
+          "name": "Report.pdf",
+          "owner": "alice.tester@example.com",
+          "size": 11,
+          "url": "https://drive.google.com/file/d/1PdfReport0000000000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T03:30:00Z",
+          "folder": "0RootOfMyDrive",
+          "id": "1TextLatin0000000000000000000000",
+          "mime_type": "text/plain",
+          "modified": "2026-01-14T03:30:00Z",
+          "name": "alt.txt",
+          "owner": "alice.tester@example.com",
+          "size": 5,
+          "url": "https://drive.google.com/file/d/1TextLatin0000000000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T02:30:00Z",
+          "folder": "0RootOfMyDrive",
+          "id": "1ImageLogo0000000000000000000000",
+          "mime_type": "image/png",
+          "modified": "2026-01-14T02:30:00Z",
+          "name": "Logo.png",
+          "owner": "alice.tester@example.com",
+          "size": 9,
+          "url": "https://drive.google.com/file/d/1ImageLogo0000000000000000000000/view"
+        },
+        {
+          "created": "2026-01-14T01:30:00Z",
+          "folder": "0RootOfMyDrive",
+          "id": "1ShortcutRoadmap0000000000000000",
+          "mime_type": "application/vnd.google-apps.shortcut",
+          "modified": "2026-01-14T01:30:00Z",
+          "name": "Roadmap (shortcut)",
+          "owner": "alice.tester@example.com",
+          "shortcut": {
+            "file": "1DocumentRoadmap0000000000000000",
+            "mime_type": "application/vnd.google-apps.document"
+          },
+          "url": "https://drive.google.com/file/d/1ShortcutRoadmap0000000000000000/view"
+        }
+      ],
+      "next": "kc1.ATjH6-qw8C19h73Ii40b2QQ-On6P5C5Zd3YsmUlECvSkxw"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files?fields=files%28id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29%29%2CnextPageToken%2CincompleteSearch&includeItemsFromAllDrives=true&orderBy=modifiedTime+desc&pageSize=4&q=trashed+%3D+false&supportsAllDrives=true"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files?fields=files%28id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29%29%2CnextPageToken%2CincompleteSearch&includeItemsFromAllDrives=true&orderBy=modifiedTime+desc&pageSize=4&pageToken=4&q=trashed+%3D+false&supportsAllDrives=true"
+    }
+  ],
+  "summary": "Search files in Google Drive in work: – –"
+}

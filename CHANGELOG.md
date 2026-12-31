@@ -65,7 +65,11 @@ This will be the first public release. **There is no upgrade path from an instal
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
-  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). No connector has such a limit yet.
+  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google's Drive server has such a limit.
+- Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
+  document (`google.drive.file.text.get`). Raw requests to a file, its content and the file list now count as these operations; before,
+  they counted as unknown reads. The same can be read through Google's Drive MCP server, with an OAuth app marked for AI agents and a
+  sign-in of its own; no call takes that way yet.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

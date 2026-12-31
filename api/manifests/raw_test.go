@@ -439,13 +439,27 @@ func TestRawGoogle(t *testing.T) {
 		{"POST", "/calendar/v3/freeBusy", manifest.ByPattern, manifest.KindRead, "google.read.calendar_freebusy", ""},
 		{"GET", "/calendar/v3/users/me/settings", manifest.ByDefault, manifest.KindRead, "", ""},
 		{"POST", "/calendar/v3/calendars/primary/acl", manifest.ByDefault, manifest.KindWrite, "", ""},
-		// Drive, no ops.
-		{"GET", "/drive/v3/files", manifest.ByDefault, manifest.KindRead, "", "https://www.googleapis.com/drive/v3/files"},
-		{"GET", "/drive/v3/files/f1/export", manifest.ByDefault, manifest.KindRead, "", ""},
+		// Drive.
+		{"GET", "/drive/v3/files", manifest.ByOp, manifest.KindRead, "", "https://www.googleapis.com/drive/v3/files"},
+		{"GET", "/drive/v3/files/f1", manifest.ByOp, manifest.KindRead, "", ""},
+		{"GET", "/drive/v3/files/f1/export", manifest.ByOp, manifest.KindRead, "", ""},
 		{"DELETE", "/drive/v3/files/f1", manifest.ByPattern, manifest.KindWrite, "google.write.drive_delete", ""},
 		{"POST", "/upload/drive/v3/files", manifest.ByPattern, manifest.KindWrite, "google.write.drive_upload", "https://www.googleapis.com/upload/drive/v3/files"},
 		{"POST", "/drive/v3/files/f1/permissions", manifest.ByDefault, manifest.KindWrite, "", ""},
 	})
+	// Drive answers a file's details and its content on one path: who may only see the details can't fetch the content there.
+	const details, text = "google.drive.file.get@1", "google.drive.file.text.get@1"
+	for _, c := range []struct {
+		path    string
+		allowed []string
+		want    bool
+	}{{"/drive/v3/files/f1", []string{details}, false}, {"/drive/v3/files/f1", []string{text}, false}, {"/drive/v3/files/f1", []string{details, text}, true},
+		{"/drive/v3/files/f1/export", []string{details}, false}, {"/drive/v3/files/f1/export", []string{text}, true}} {
+		got, err := r.Classify("GET", c.path)
+		if err != nil || got.RawAllowed(func(op string) bool { return slices.Contains(c.allowed, op) }) != c.want {
+			t.Errorf("GET %s with %q allowed: not %v (%v)", c.path, c.allowed, c.want, err)
+		}
+	}
 	checkRefused(t, r, b, append([]rawRefusal{
 		// Settings (forwarding, filters, delegates, send-as) and push notifications are left out.
 		{"POST", "/gmail/v1/users/me/settings/forwardingAddresses", manifest.ErrOutsideRaw},

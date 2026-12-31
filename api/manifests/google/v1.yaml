@@ -7,6 +7,10 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.22.0 Drive: google.drive.file.search and get find files and give their details, and google.drive.file.text.get reads the text
+#          of a document, by the API or by the tools of Google's Drive MCP server, with an OAuth app and a sign-in of its own
+#          (slots mcp_app and mcp). Nothing takes the tools yet. Raw requests on their paths count as these operations. An existing
+#          connection gains the slots with a refresh.
 #   1.21.0 Gmail requests count by what Google charges for them (rate_cost), within its limit of 6,000 quota units a minute
 #          for each person. Before, ten requests a second of any kind could be several times that.
 #   1.20.0 Changes to mail labels, drafts and events no longer cover the read of what they change; google.draft.send,
@@ -57,7 +61,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.21.0
+version: 1.22.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 auth:
@@ -80,7 +84,7 @@ auth:
           - https://www.googleapis.com/auth/gmail.modify
           - https://www.googleapis.com/auth/calendar.events
           - https://www.googleapis.com/auth/calendar.calendarlist.readonly
-          # 1.7.0: Drive, for the raw tier (no ops). Both are restricted scopes; drive.readonly reads only.
+          # 1.7.0: Drive. Both are restricted scopes; drive.readonly reads only.
           - https://www.googleapis.com/auth/drive.readonly
           - https://www.googleapis.com/auth/drive
           - openid
@@ -146,8 +150,23 @@ fence:
     - https://www.googleapis.com/upload/drive/v3/
     # 1.8.0: Gmail's media upload path, for mail with an attachment.
     - https://gmail.googleapis.com/upload/gmail/v1/
+    # 1.22.0: Google's MCP server for Drive, for a connection without the sign-in below.
+    - https://drivemcp.googleapis.com/mcp/v1
   oauth:
     - https://oauth2.googleapis.com/token
+  mcp:
+    - https://drivemcp.googleapis.com/mcp/v1
+    - https://openidconnect.googleapis.com/v1/userinfo
+# Google's own MCP servers (31 Operations through a tool). They take a sign-in made with an OAuth app that is marked for AI
+# agents at Google, so it has a slot of its own.
+mcp:
+  - id: drive
+    url: https://drivemcp.googleapis.com/mcp/v1
+    client: own
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles
+      url: https://developers.google.com/workspace/guides/quota-usage-tiers
 # If-Match: the calendar writes' PATCH (1.2.0) and DELETE (1.6.0) apply only to the event version they checked.
 headers:
   request: [If-Match]
@@ -307,7 +326,13 @@ rate_groups:
     assumption: "Google Calendar API default limit of 600 queries per minute per user for any registered app (10 per second); kelso assumes half of it"
     poll_share: 0.5
     sources_at_cap: 50
-  # 1.7.0: raw requests to Drive (no ops, no polls).
+  drive_tools:
+    rps: 0.25
+    burst: 15
+    assumption: "Google states no limit for each minute. About 35 calls of tools within a minute reached the limit of one user at its Gmail server (tried 2026-12); kelso assumes the same here and sends 30 at most"
+    poll_share: 0.5
+    sources_at_cap: 1
+  # 1.7.0: Drive, no polls.
   drive:
     rps: 5
     assumption: "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar"
@@ -655,6 +680,79 @@ ops:
       pii:
         organizer.email: email
         "attendees[*].email": email
+  # --- Drive (routes relative to the Drive base) ---
+  # A name is free text by whoever may edit the file, and so is its content; kelso knows the owner's address only.
+  - id: google.drive.file.search
+    version: 1
+    rate_group: drive
+    kind: read
+    scopes: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive"]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    covers: [google.drive.file.get]
+    routes:
+      - { method: GET, path: /files, base: "https://www.googleapis.com/drive/v3/" }
+      - tool:
+          name: drive/search_files
+          returns: { "files[*].id": string, "files[*].title": string, "files[*].mimeType": string, "files[*].parentId": string, "files[*].owner": string, "files[*].createdTime": string, "files[*].modifiedTime": string, "files[*].fileSize": string, "files[*].starred": boolean, "files[*].trashed": boolean, "files[*].viewUrl": string, "files[*].shortcutDetails.targetFileId": string, "files[*].shortcutDetails.targetMimeType": string, nextPageToken: string }
+          hints: { readOnlyHint: true }
+        rate_group: drive_tools
+    identity: { type: google.drive.file, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+      authors: { "items[*].name": "items[*].owner" }
+      pii: { "items[*].owner": email }
+  # The same path returns the file's content to a raw request (alt=media), so one counts as both reads.
+  - id: google.drive.file.get
+    version: 1
+    rate_group: drive
+    kind: read
+    scopes: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive"]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    routes:
+      - { method: GET, path: "/files/{file}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
+      - tool:
+          name: drive/get_file_metadata
+          returns: { "id": string, "title": string, "mimeType": string, "parentId": string, "owner": string, "createdTime": string, "modifiedTime": string, "fileSize": string, "starred": boolean, "trashed": boolean, "viewUrl": string, "shortcutDetails.targetFileId": string, "shortcutDetails.targetMimeType": string }
+          hints: { readOnlyHint: true }
+        rate_group: drive_tools
+    identity: { type: google.drive.file, id: /id }
+    content:
+      free_text: [name]
+      authors: { name: owner }
+      pii: { owner: email }
+  # The details first, which name the type; by the tool only when it gives no text.
+  - id: google.drive.file.text.get
+    version: 1
+    rate_group: drive
+    kind: read
+    scopes: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive"]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi
+    covers: [google.drive.file.get]
+    routes:
+      - { method: GET, path: "/files/{file}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
+      - { method: GET, path: "/files/{file}/export", base: "https://www.googleapis.com/drive/v3/" }
+      - tool:
+          name: drive/read_file_content
+          returns: { title: string, fileContent: string }
+          hints: { readOnlyHint: true }
+        rate_group: drive_tools
+      - tool:
+          name: drive/get_file_metadata
+          returns: { title: string, mimeType: string, id: string }
+          hints: { readOnlyHint: true }
+        rate_group: drive_tools
+    identity: { type: google.drive.file, id: /id }
+    content:
+      free_text: [name, text]
   # Writes that reach attendees mail them as the account: outward, with attendees as the rule field "attendee".
   - id: google.calendar.event.create
     version: 1

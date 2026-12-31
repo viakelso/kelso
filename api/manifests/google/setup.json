@@ -2,7 +2,7 @@
   "connector": "google",
   "variants": [
     {
-      "after": "Google warns that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the Gmail, Calendar and Drive permissions with a box for each (read, send and label mail; see and edit calendar events; see the calendar list; see, and edit, your Drive files: tick the ones the connection should have; Drive is used by raw requests only), and returns here. The connection then shows the Gmail address as its account and its health turns ok. While the app's publishing status is Testing, Google ends the sign-in after 7 days: the connection's health then says sign_in_expired, and you sign in again or publish the app.",
+      "after": "Google warns that it hasn't verified the app (it is yours, so choose Advanced, then Go to the app), lists the Gmail, Calendar and Drive permissions with a box for each (read, send and label mail; see and edit calendar events; see the calendar list; see, and edit, your Drive files: tick the ones the connection should have; agents find files and read the text of documents; anything else in Drive takes raw requests), and returns here. The connection then shows the Gmail address as its account and its health turns ok. While the app's publishing status is Testing, Google ends the sign-in after 7 days: the connection's health then says sign_in_expired, and you sign in again or publish the app.",
       "secret": {
         "asks": "the client secret of your Google OAuth client (its Client ID goes in --client-id)",
         "link": {
@@ -38,7 +38,7 @@
             "label": "Google Drive API",
             "url": "https://console.cloud.google.com/apis/library/drive.googleapis.com"
           },
-          "text": "Enable the Google Drive API too if agents should reach Drive (raw requests only; kelso has no Drive ops). Without it Drive requests fail and the rest works."
+          "text": "Enable the Google Drive API too if agents should reach Drive: they find files and read the text of documents, and anything else takes raw requests. Without it Drive requests fail and the rest works."
         },
         {
           "link": {
@@ -318,7 +318,7 @@
       },
       "steps": [
         {
-          "text": "This sign-in reads, labels, drafts and sends mail, and reaches Drive (raw requests only; kelso has no Drive ops). It can't reach the calendar: agents aren't offered calendar operations. Google restricts its Gmail and Drive scopes, so an app offered to the public needs Google's verification and a yearly security assessment. For the calendar as well, use the full sign-in, or a second connection with the calendar and sending sign-in. If one broker holds both, it refuses the second sign-in (account_pinned_elsewhere) unless its operator first runs this on the broker host, with the second connection's id for SECOND_ID: kelso-broker connection set SECOND_ID --allow-shared-account=true. That gives up the broker's protection against the gateway binding this account to a second connection with a wider ceiling, so give each connection's ceiling only what its part needs."
+          "text": "This sign-in reads, labels, drafts and sends mail, and finds files in Drive and reads the text of documents; anything else in Drive takes raw requests. It can't reach the calendar: agents aren't offered calendar operations. Google restricts its Gmail and Drive scopes, so an app offered to the public needs Google's verification and a yearly security assessment. For the calendar as well, use the full sign-in, or a second connection with the calendar and sending sign-in. If one broker holds both, it refuses the second sign-in (account_pinned_elsewhere) unless its operator first runs this on the broker host, with the second connection's id for SECOND_ID: kelso-broker connection set SECOND_ID --allow-shared-account=true. That gives up the broker's protection against the gateway binding this account to a second connection with a wider ceiling, so give each connection's ceiling only what its part needs."
         },
         {
           "link": {

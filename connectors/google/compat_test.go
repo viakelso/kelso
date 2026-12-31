@@ -45,7 +45,9 @@ func TestCompatWithPrevious(t *testing.T) {
 	// 1.20.0: google.message.labels.update, google.calendar.event.update and google.calendar.event.respond no longer
 	// cover the read of what they change (compat_op_covers), on the same terms; the event's update still does when it
 	// sets the attendees (covers_when).
-	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened", "compat_files_limit",
+	// 1.22.0 adds Google's Drive MCP server on the same terms: its fence entry and slot.
+	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened",
+		"compat_fence_slot", "compat_files_limit",
 		"compat_op_covers", "compat_op_covers", "compat_op_covers"}
 	if !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)

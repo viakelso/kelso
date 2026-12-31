@@ -405,7 +405,8 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   slot. While the slot `mcp` is filled, the MCP servers get it and nothing else does; while it is empty, they get the
   connection's own. Which one is decided by an action's first request, also for an operation that a tool carries out. Later
   requests never change to the other sign-in; if theirs is gone, they fail. Failing to end the session doesn't change a finished
-  action. All servers of the connector share it. No connector uses it yet.
+  action. All servers of the connector share it. Google's server for Drive is such a one
+  ([09](09-connectors.md#google-reading-by-its-mcp-servers)).
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without

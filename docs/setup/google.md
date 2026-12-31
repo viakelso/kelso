@@ -17,12 +17,13 @@ The full sign-in (`oauth_app`) asks for these scopes, and no wider ones (no `htt
 | `gmail.modify` | restricted | `google.message.labels.update` (archive, mark read, label), `google.message.trash` and `untrash`, the drafts: `google.draft.list`, `get`, `create`, `attach.create`, `update`, `delete`, `send`; it also covers reading and sending |
 | `calendar.events` | sensitive | `google.calendar.event.list`, `get`, `create`, `update`, `respond`, `delete`, the calendar watch |
 | `calendar.calendarlist.readonly` | sensitive | `google.calendar.list` |
-| `drive.readonly` | restricted | raw requests to Drive that read (`kelso http <connection> GET /drive/v3/files ...`); kelso has no Drive ops |
+| `drive.readonly` | restricted | `google.drive.file.search`, `get`, `google.drive.file.text.get`, and raw requests to Drive that read (`kelso http <connection> GET /drive/v3/files ...`) |
 | `drive` | restricted | raw requests to Drive that write (create, update, copy, upload, delete, share); each needs the raw tier and, unless a pattern classifies it, a person |
 | `openid`, `email` | basic | the account's address for a credential without a mail read scope (the identity probe's fallback) |
 
-Drive (google 1.7.0) is used by raw requests only, under the connection ceiling's raw tier
-([09 Raw tiers per connector](../design/09-connectors.md#raw-tiers-per-connector)): enable the Google Drive API in the
+Agents find files in Drive and read the text of documents (google 1.22.0). Everything else in Drive, such as a file's bytes, sharing
+and changes, takes raw requests under the connection ceiling's raw tier
+([09 Raw tiers per connector](../design/09-connectors.md#raw-tiers-per-connector)). Enable the Google Drive API in the
 project and tick the Drive permissions you want at sign-in (leaving them unticked makes the sign-in report
 `scopes_missing`, which only Drive requests feel). A connection created before 1.7.0 lacks Drive's fence
 entries: an owner updates it (the connection's page, Connector updates, or `kelso connections refresh <connection>`)
@@ -155,6 +156,22 @@ A connection added before this release gets the line once, when the upgraded gat
    Audience and choose **Publish app** (In production). The app stays unverified. The warning stays, and at most 100
    people can ever sign in with it over the project's lifetime. Google's verification requests for the Gmail scopes
    concern apps offered to the public. Staying in Testing works too, if you sign in again each week.
+
+## A second app for Google's MCP servers
+
+You don't need this today: kelso's operations use Google's API. Google also runs MCP servers for AI agents, and lets only an
+OAuth app in that is marked for them. To make kelso ready for the one for Drive, or to give agents its tools as they are, add a
+second app to the same connection:
+
+1. Enable the MCP API of Drive (`drivemcp.googleapis.com`) in the project, beside the Drive API itself.
+2. Create another client under Clients: Application type **Web application**, with **Use this client for an AI-powered agent**
+   ticked and the same redirect URI as the first. Leave the first client unmarked: Google asks for a client of its own for each
+   kind of use.
+3. On the connection's page, set this client under the app for the MCP servers, then sign in there with the **same account**.
+   Another account is refused (`account_mismatch`). A connection made before google 1.22.0 is updated first (Connector
+   updates, or `kelso connections refresh <connection>`).
+
+Google counts 5,000 calls a day for each project, and the connection's health shows about how many are used.
 
 ## The OAuth client and its redirect URI
 

@@ -81,6 +81,7 @@ type Env struct {
 	Clock *clock.Fake
 
 	Calendar *Calendar // Google Calendar on HostCalendar
+	Drive    *Drive    // Google Drive on the same host
 	Files    *FileHost // HostFiles and HostFilesStorage (filehost.go)
 
 	srv *http.Server
@@ -149,6 +150,7 @@ func start() (*Env, error) {
 	env.Slack = newSlack(env.Tokens)
 	env.Gmail = newGmail(env.Tokens)
 	env.Calendar = newCalendar(env.Tokens)
+	env.Drive = newDrive(env.Tokens)
 	env.Clock = clock.NewFake(ScriptEpoch)
 	env.GitHub.Script = NewScript(env.Clock, env.GitHub.scriptAuth)
 	env.Slack.Script = NewScript(env.Clock, env.Slack.scriptAuth)
@@ -178,7 +180,7 @@ func start() (*Env, error) {
 		HostOAuth:     env.OAuth.handler(),
 
 		HostAtlassianCloud: atlassianSite(env.Jira.handler(), env.Confluence.handler()), HostJiraServer: env.Jira.handler(),
-		HostCalendar:    env.Calendar.handler(),
+		HostCalendar:    googleAPIs(env.Calendar.handler(), env.Drive.handler()),
 		HostLinear:      env.Linear.handler(),
 		HostGitLab:      env.GitLab.handler(),
 		HostNotion:      env.Notion.handler(),

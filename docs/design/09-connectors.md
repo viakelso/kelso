@@ -296,6 +296,9 @@ runs no connector code, so a watch kind is data only:
   op. A raw request on the route counts as all of those reads and what they cover, not as the long read, for the policy and
   for the operations that a token or a ceiling allows, also where the route of another op fits the path. Lint
   refuses a route without it, and a covered read that no route returns;
+- `raw_reads` also on a route of another read where a raw request can return more than the op does: it names the op and the other
+  reads of the connector. Google Drive answers a file's details and, with `alt=media`, its content on one path, so a raw
+  request there counts as both, and a token that allows only the details can't fetch the content;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -771,7 +774,7 @@ the event description read were lower, and rise to its 200000:
 | Setting | Default | What it bounds |
 |---|---|---|
 | `max_items` | 100 | the messages one list, search, draft list or thread page or history record returns, and the message ids a message summary's `references` lists (1.11.0; the root and the nearest, as the mail connector's, [32](32-mail.md#ops)). A list page also stays within the request cap of one op run (below); a page asks for 20 unless it says, a thread page for `max_items`. A history record's messages and references past it are named in `truncated` (1.13.0) |
-| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
+| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), the longest text `google.drive.file.text.get` returns (on the same terms) and a file's name, an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
 
@@ -801,6 +804,30 @@ A watch's events are projected as the read op projects them, with the connection
 normaliser the connection's config as op code gets it. A stored value that isn't a count projects a watch's items
 with the defaults instead of refusing the batch, which would skip it with a gap and lose its changes. A history
 record's messages are never cut in a watch: each is an event.
+
+#### Google: files in Drive
+
+Three operations read Drive (1.22.0). `google.drive.file.search` finds files by words in the content or the name, by type, folder and time of the
+last change; `google.drive.file.get` gives one file's details; `google.drive.file.text.get` reads a document's text. By the API the text is
+the file's own when that is text in UTF-8, or Google's export: plain text of a document or presentation, and the first sheet of a
+spreadsheet as CSV, which `truncated` names with `null` because the export says nothing of other sheets. Google makes no export of more than
+10 MB. Any other type is refused (`invalid_input`). A search for words in the content comes in Google's order, any other with the newest change
+first. A name and a text are free text of whoever may edit the file.
+
+#### Google: reading by its MCP servers
+
+Since manifest 1.22.0 the three operations that read Drive have a second way: the tools of Google's Drive MCP server
+([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
+Google lets only an OAuth app that is marked for AI agents in there, so it has an app (slot `mcp_app`) and a sign-in (slot `mcp`)
+of its own. Input and output are the same both ways, with these differences:
+
+- **The text is the one Google makes of a file for AI agents** (`text_from: converted`), also of a PDF and other types whose text the
+  API doesn't give. It can differ from the file a little, and of a spreadsheet it is a description. A text of 300,000 characters came
+  whole; Google says that a very large one may not be, without a sign, so a longer one is named in `truncated` with `null`. A picture
+  without text gives `text_from: none`.
+- **A page of a search can be short or empty** and still have a next one: only a page without `next` is the last.
+- **Limits:** 5,000 calls a day ([a daily limit](#a-daily-limit)), and a limit for each minute that Google doesn't state. kelso sends at
+  most 30 a minute (rate group `drive_tools`).
 
 #### GitHub, GitLab, Jira, Linear, Mattermost, Notion and Slack: settings and fixed bounds
 
