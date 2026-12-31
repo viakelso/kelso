@@ -160,15 +160,14 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 	now := h.cfg.Clock.Now()
 	// The claim decides between registrations of one key as a host, a broker and a pool that run at the same time. Its
 	// record is the host the key is for: a new one, or the one the key was claimed for before.
-	claim, err := h.claimWith(ctx, wsp, tok, key, store.KeyBrowserHost, ids.New(ids.PrefixBrowserHost))
-	if errors.Is(err, errNoToken) {
-		return nil, denied
-	}
+	claim, err := h.claimWith(ctx, wsp, tok, key, store.KeyBrowserHost, ids.New(ids.PrefixBrowserHost),
+		func(q *store.Queries) (bool, error) {
+			hs, err := q.BrowserHostByKey(ctx, string(wsp), string(key))
+			return len(hs) != 0, err
+		},
+		func(t store.BrokerJoinToken) error { return hostTokenFits(t, key, now, bundleHash) })
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
-	}
-	if claim.Role != store.KeyBrowserHost {
-		return nil, denied
+		return nil, err
 	}
 	var row store.BrowserHost
 	var replaced *string // the token of a host that came with a new one
@@ -181,20 +180,11 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 			return denied
 		}
 		t := toks[0]
-		if t.Kind != tokenHost || t.HostName == nil || t.HostScope == nil {
-			return denied
-		}
 		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(key) {
 			return denied // bound to another registrant
 		}
-		if t.LocalKey != nil && *t.LocalKey != string(key) {
-			return denied // made for the key of another host
-		}
-		if t.UsedAt != nil || (t.UsedByBrokerID == nil && !now.Before(t.ExpiresAt)) {
-			return denied
-		}
-		if subtle.ConstantTimeCompare(t.TrustBundleHash, bundleHash) != 1 {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("the gateway keys changed since the token was created; create a new join token"))
+		if err := hostTokenFits(t, key, now, bundleHash); err != nil {
+			return err
 		}
 		// A key is a broker's or a host's, never both.
 		if bs, err := q.BrokerGet(ctx, string(wsp), string(key)); err != nil || len(bs) != 0 {
@@ -204,8 +194,11 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		if err != nil {
 			return err
 		}
-		if len(hs) == 1 && hs[0].ID != claim.Record {
+		if len(hs) == 1 && claim.Record != "" && hs[0].ID != claim.Record {
 			return denied
+		}
+		if len(hs) == 0 && claim.Record == "" {
+			return denied // it had a record when the token was checked
 		}
 		if len(hs) == 0 {
 			// Its record may have another key now: this one is then an older key of that host, which opens nothing.
@@ -221,8 +214,9 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		// A host that waits for its code may come with a new token, as when its setup runs again. So may an active one whose
 		// certificate never reached it: with a local token for its key it gets one at once, with any other it waits for a
-		// person to compare its new code. A host that is paused, withdrawn or gone never does.
-		if (len(hs) == 1 && hs[0].Status != HostPending && hs[0].Status != HostActive) || t.UsedByBrokerID != nil {
+		// person to compare its new code. A host that is paused, withdrawn or gone never does. A new host's token is bound
+		// to its key already (claimWith).
+		if len(hs) == 1 && (hs[0].Status != HostPending && hs[0].Status != HostActive || t.UsedByBrokerID != nil) {
 			return denied
 		}
 		if named, err := q.BrowserHostByName(ctx, string(wsp), *t.HostName); err != nil {
@@ -512,25 +506,81 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event st
 	return row, err
 }
 
-var errNoToken = errors.New("tunnelhub: no such join token")
+// errTokenRefused is a join token that doesn't let this key register in this role.
+var errTokenRefused = connect.NewError(connect.CodePermissionDenied, errors.New("join token refused"))
 
-// claimWith is claim for a registration with tok, which must be a join token of wsp that hasn't been used: a claim for
-// whoever sends somebody's public key would keep that key from its owner. errNoToken: it isn't.
-func (h *Hub) claimWith(ctx context.Context, wsp core.WorkspaceID, tok JoinToken, key core.BrokerID, role, record string) (store.KeyClaim, error) {
-	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+// errOtherRole is a key that registered in the other role before. The token stays bound to it.
+var errOtherRole = connect.NewError(connect.CodePermissionDenied, errors.New(
+	"join token refused: this key is registered as a broker or as a browser host already, and the token is now bound to it; register with a new key and a new token"))
+
+// hostTokenFits checks that a join token lets key register as a browser host now.
+func hostTokenFits(t store.BrokerJoinToken, key core.BrokerID, now time.Time, bundleHash []byte) error {
+	switch {
+	case t.Kind != tokenHost || t.HostName == nil || t.HostScope == nil:
+		return errTokenRefused
+	case t.LocalKey != nil && *t.LocalKey != string(key): // made for the key of another host
+		return errTokenRefused
+	}
+	return tokenFits(t, now, bundleHash)
+}
+
+// tokenFits checks what a join token of either kind needs: not used up, not expired unless it is bound, made with the
+// gateway keys of now.
+func tokenFits(t store.BrokerJoinToken, now time.Time, bundleHash []byte) error {
+	if t.UsedAt != nil || (t.UsedByBrokerID == nil && !now.Before(t.ExpiresAt)) {
+		return errTokenRefused
+	}
+	if subtle.ConstantTimeCompare(t.TrustBundleHash, bundleHash) != 1 {
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("the gateway keys changed since the token was created; create a new join token"))
+	}
+	return nil
+}
+
+// claimWith claims key for a registration with tok, unless known reports that the key has a record of this role in
+// wsp already, whose claim is made: then it returns no claim, and the registration goes on as before. Otherwise the
+// claim is written only after tok was checked with fits and bound to key, in one transaction: a refused registration,
+// or one token sent with many keys, would leave claims for good. A key that has the other role is refused then, and the
+// token stays bound to it. Binding again for the same key is nothing, so a registration that stopped after it can be
+// asked again. The error is the one to answer with.
+func (h *Hub) claimWith(ctx context.Context, wsp core.WorkspaceID, tok JoinToken, key core.BrokerID, role, record string,
+	known func(q *store.Queries) (bool, error), fits func(store.BrokerJoinToken) error) (c store.KeyClaim, err error) {
+	claim := false
+	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
 		}
-		if len(toks) != 1 || toks[0].UsedAt != nil || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
-			return errNoToken
+		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+			return errTokenRefused
 		}
-		return nil
+		if k, err := known(q); err != nil || k {
+			return err
+		}
+		t := toks[0]
+		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(key) {
+			return errTokenRefused // bound to another registrant
+		}
+		if err := fits(t); err != nil {
+			return err
+		}
+		claim = true
+		return q.JoinTokenBind(ctx, string(key), string(wsp), tok.ID)
 	})
-	if err != nil {
-		return store.KeyClaim{}, err
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		return store.KeyClaim{}, ce
 	}
-	return h.claim(ctx, wsp, key, role, record)
+	if err == nil && claim {
+		c, err = h.claim(ctx, wsp, key, role, record)
+	}
+	if err != nil {
+		h.cfg.Log.ErrorContext(ctx, "a key's claim", "err", err)
+		return store.KeyClaim{}, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
+	}
+	if claim && c.Role != role {
+		return store.KeyClaim{}, errOtherRole
+	}
+	return c, nil
 }
 
 // claim claims key for role and record, or returns the claim that holds (store.KeyClaim).

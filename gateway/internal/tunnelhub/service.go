@@ -936,12 +936,18 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	now := h.cfg.Clock.Now()
 	// The claim decides between registrations of one key as a broker, a pool and a host that run at the same time: the
 	// looks above can't, as each writes a table of its own.
-	if c, err := h.claimWith(ctx, wsp, tok, brk, store.KeyBroker, string(brk)); errors.Is(err, errNoToken) {
-		return nil, denied
-	} else if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
-	} else if c.Role != store.KeyBroker {
-		return nil, denied
+	if _, err := h.claimWith(ctx, wsp, tok, brk, store.KeyBroker, string(brk),
+		func(q *store.Queries) (bool, error) {
+			bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
+			return len(bs) != 0, err
+		},
+		func(t store.BrokerJoinToken) error {
+			if t.Kind != tokenBroker || t.GroupID == nil { // a browser host's: Register with browser_host
+				return errTokenRefused
+			}
+			return tokenFits(t, now, bundleHash)
+		}); err != nil {
+		return nil, err
 	}
 	var row store.Broker
 	var group string
@@ -1006,9 +1012,7 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			}
 			return h.note(ctx, wsp, EventBrokerRejoined, map[string]any{"broker": string(brk), "join_token": tok.ID})(q)
 		}
-		if t.UsedByBrokerID != nil {
-			return denied
-		}
+		// A new broker's token is bound to its key already (claimWith).
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), group)
 		if err != nil || len(gs) != 1 {
 			return errors.Join(errors.New("tunnelhub: broker group"), err)

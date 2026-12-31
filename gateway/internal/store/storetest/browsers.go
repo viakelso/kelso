@@ -122,3 +122,22 @@ func Waiting(t testing.TB, db *testkit.DB, table string) (n int) {
 	}
 	return n
 }
+
+// KeyRoles are the keys that have a role (key_roles on the identity side), with their role.
+func KeyRoles(t testing.TB, db *testkit.DB) map[string]string {
+	t.Helper()
+	rows, err := db.Admin.Query(t.Context(), `SELECT key_id, role FROM `+pgx.Identifier{db.IdentitySchema, "key_roles"}.Sanitize())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type claim struct{ Key, Role string }
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[claim])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	for _, c := range all {
+		roles[c.Key] = c.Role
+	}
+	return roles
+}

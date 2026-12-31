@@ -439,3 +439,97 @@ func TestATokenGivesOneCertificate(t *testing.T) {
 		t.Errorf("%d certificates", certs)
 	}
 }
+
+// A registration with a token of the other kind is refused before the key is claimed: the right one with the same
+// token works after it.
+func TestAWrongTokenClaimsNothing(t *testing.T) {
+	t.Run("a host's token as a broker", func(t *testing.T) {
+		w := newHostWorld(t)
+		b := newBroker(t)
+		tok := w.hostToken(tunnelhub.HostToken{Name: "den", Local: "den", Key: b.id})
+		if _, err := w.client(nil).Register(w.ctx, connect.NewRequest(b.registerRequest(t, tok))); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("as a broker: %v", err)
+		}
+		if role, ok := storetest.KeyRoles(t, w.db)[string(b.id)]; ok {
+			t.Errorf("the key is claimed as a %s", role)
+		}
+		if r, err := w.registerHost(b, tok); err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_ACTIVE {
+			t.Errorf("as a host after that: %v, %v", r, err)
+		}
+	})
+	t.Run("a broker's token as a host", func(t *testing.T) {
+		w := newHostWorld(t)
+		b := newBroker(t)
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.registerHost(b, jt.Token); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("as a host: %v", err)
+		}
+		if role, ok := storetest.KeyRoles(t, w.db)[string(b.id)]; ok {
+			t.Errorf("the key is claimed as a %s", role)
+		}
+		if r, err := w.client(nil).Register(w.ctx, connect.NewRequest(b.registerRequest(t, jt.Token))); err != nil || r.Msg.GetStatus() != brokerv1.RegisterResult_STATUS_PENDING {
+			t.Errorf("as a broker after that: %v, %v", r, err)
+		}
+	})
+}
+
+// A token that is bound to a key, or made for one, claims no other key, however many try.
+func TestATokenOfAnotherKeyClaimsNothing(t *testing.T) {
+	w := newHostWorld(t)
+	b := newBroker(t)
+	bound := w.hostToken(tunnelhub.HostToken{Name: "office"})
+	if _, err := w.registerHost(b, bound); err != nil {
+		t.Fatal(err)
+	}
+	other := newBroker(t)
+	local := w.hostToken(tunnelhub.HostToken{Name: "den", Local: "den", Key: other.id})
+	var strangers []*fakeBroker
+	for range 3 {
+		s := newBroker(t)
+		strangers = append(strangers, s)
+		for _, tok := range []string{bound, local} {
+			if _, err := w.registerHost(s, tok); connect.CodeOf(err) != connect.CodePermissionDenied {
+				t.Errorf("a stranger's key: %v", err)
+			}
+		}
+	}
+	roles := storetest.KeyRoles(t, w.db)
+	for _, s := range strangers {
+		if role, ok := roles[string(s.id)]; ok {
+			t.Errorf("a stranger's key is claimed as a %s", role)
+		}
+	}
+	if len(roles) != 1 || roles[string(b.id)] != store.KeyBrowserHost {
+		t.Errorf("claims %v", roles)
+	}
+}
+
+// Two keys that come at once with one token: one binds it and is claimed, the other is refused and isn't.
+func TestTwoKeysWithOneTokenAtOnce(t *testing.T) {
+	w := newHostWorld(t)
+	tok := w.hostToken(tunnelhub.HostToken{Name: "office"})
+	keys := []*fakeBroker{newBroker(t), newBroker(t)}
+	release := w.hold("broker_join_tokens", tokenID(t, tok))
+	done := make(chan error, 2)
+	for _, b := range keys {
+		req := b.hostRequest(t, tok)
+		go func() { _, err := w.client(nil).Register(w.ctx, connect.NewRequest(req)); done <- err }()
+	}
+	w.waitFor("broker_join_tokens", 2)
+	release()
+	refused := 0
+	for range keys {
+		switch err := <-done; {
+		case connect.CodeOf(err) == connect.CodePermissionDenied:
+			refused++
+		case err != nil:
+			t.Error(err)
+		}
+	}
+	if roles := storetest.KeyRoles(t, w.db); refused != 1 || len(roles) != 1 {
+		t.Errorf("%d refused, claims %v", refused, roles)
+	}
+}
