@@ -94,6 +94,7 @@ type fakeBroker struct {
 	pinned       bool                     // put and rotate answer account_pinned_elsewhere
 	sealMismatch bool                     // put and rotate answer seal_mismatch
 	entryUsed    bool                     // put and rotate answer entry_used
+	opened       bool                     // put, rotate and oauth.begin answer widening_requires_local
 	unreachable  string                   // put and rotate answer endpoint_unreachable with this detail
 	checkRefusal string                   // check answers this refusal when set
 	checkHangs   bool                     // check never answers: Execute waits for its context
@@ -359,6 +360,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	res := &brokerv1.CredentialResult{}
 	switch a.GetOp() {
 	case "put", "rotate":
+		if f.opened {
+			return refused(brokerlocal.CodeWideningRequiresLocal)
+		}
 		p := f.held[a.GetChangeId()]
 		if p == nil || g.Act.Change != a.GetChangeId() || p.GetConnectionId() != g.Con || p.GetSlot() != a.GetSlot() {
 			return refused(grant.RefusalRequestMismatch)
@@ -397,6 +401,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 			res.AccountKind = f.checkKind
 		}
 	case "oauth.begin":
+		if f.opened {
+			return refused(brokerlocal.CodeWideningRequiresLocal)
+		}
 		if res.Variant = a.GetVariant(); res.Variant == "" {
 			if f.beginRuns == "" {
 				return refused(grant.RefusalRequestMismatch)
@@ -1632,6 +1639,39 @@ func TestCredentialPutIsSealedAndGranted(t *testing.T) {
 	}
 	w.broker.mu.Lock()
 	w.broker.unreachable = ""
+	w.broker.mu.Unlock()
+	// A connection opened on its broker's host before it had an account: the refusal says how it gets one, or the person is stuck.
+	con := c.Id
+	w.broker.mu.Lock()
+	w.broker.opened = true
+	w.broker.mu.Unlock()
+	for _, c := range []struct {
+		name, want string
+		do         func() error
+	}{
+		{"sign-in", "kelso-broker oauth start --connection " + con, func() error {
+			_, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+			return err
+		}},
+		{"token", "kelso-broker credential set --connection " + con + " --slot default", func() error {
+			_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "default", Sealed: sealed}})
+			return err
+		}},
+		{"OAuth app", "kelso-broker credential set --connection " + con + " --slot app --client-id CLIENT_ID, then kelso-broker oauth start", func() error {
+			_, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+				Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: tg.Broker, Op: gen.Put, Slot: "app", Sealed: sealed}})
+			return err
+		}},
+	} {
+		var ke *kelso.Error
+		if err := c.do(); !errors.As(err, &ke) || ke.Refusal != brokerlocal.CodeWideningRequiresLocal || !strings.Contains(ke.Detail, c.want) ||
+			strings.Contains(ke.Detail, "read only") { // read only narrows the access alone, so the broker would refuse again
+			t.Errorf("%s on an opened connection without an account: %v", c.name, err)
+		}
+	}
+	w.broker.mu.Lock()
+	w.broker.opened = false
 	w.broker.mu.Unlock()
 	// The OAuth app's client id and secret go the same way (sealed together); the connection then shows the client id.
 	res, err = w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
