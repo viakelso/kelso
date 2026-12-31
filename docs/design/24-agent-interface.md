@@ -435,7 +435,7 @@ change printed, until a person confirms it on a terminal (`kelso profile init ac
 
 A child profile is created the first time it's used, from the parent, without the browser: `kelso` registers an agent
 under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the R1
-`kelso agent token` path). It renews itself from the parent the same way while the parent is signed in. Narrowing
+`kelso agent token --lent` path). It renews itself from the parent the same way while the parent is signed in. Narrowing
 needs no step-up ([05](05-identity-and-tokens.md#human-authentication)).
 
 **Work sessions.** Each child profile has one work session of its own, so taint and pseudonyms carry over from one
@@ -487,8 +487,8 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
   entries and pins stay. `kelso login --profile new --gateway <url>` creates a profile.
 - Signing in again on a signed-in profile makes a new device sign-in and ends the previous one, which signs the old
   device out with the agents registered under it ([05](05-identity-and-tokens.md#act-chains)):
-  their logins stop working, and `kelso agent token` gives them new ones. That follows from agents belonging to the
-  device sign-in that made them, but the person running `kelso login` to renew or change scopes doesn't expect it,
+  their logins stop working, and `kelso agent token` gives them new ones. That follows from lent agents belonging to the
+  device sign-in that made them (one with a login of its own goes on), but the person running `kelso login` to renew or change scopes doesn't expect it,
   so the CLI names those agents before the browser step and ends the previous sign-in only once the new one is
   confirmed: stopping there, or a denied code, keeps both.
 - `kelso login` for a profile in the user config refuses without an interactive terminal (`terminal_required`), as

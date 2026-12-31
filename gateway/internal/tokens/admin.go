@@ -37,19 +37,27 @@ type caller struct {
 func (s *Service) asCaller(ctx context.Context, p core.Principal, fn func(q *store.Queries, c *caller) error) error {
 	st := s.standing(ctx, p.Workspace)
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		c, err := s.resolveCaller(ctx, q, p, st)
-		if refused := late(err); refused != nil && !p.DPoP {
-			return refused.unproven()
-		}
+		c, err := s.admitted(ctx, q, p, st)
 		if err != nil {
 			return err
-		}
-		if st.Epoch != p.ManagedEpoch {
-			return errRevoked
 		}
 		return fn(q, c)
 	})
 	return st.Fault(asKelso(err), p.DPoP)
+}
+
+func (s *Service) admitted(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing) (*caller, error) {
+	c, err := s.resolveCaller(ctx, q, p, st)
+	if refused := late(err); refused != nil && !p.DPoP {
+		return nil, refused.unproven()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if st.Epoch != p.ManagedEpoch {
+		return nil, errRevoked
+	}
+	return c, nil
 }
 
 // resolveCaller checks the caller again in the transaction; st is what standing said before it.
@@ -97,7 +105,16 @@ func (c *caller) by() string { return cmp.Or(c.app(), string(c.p.ID)) }
 
 // hasAgent reports whether the agent is the caller's to see and remove.
 func (c *caller) hasAgent(a store.Agent) bool {
-	return a.OwnerUserID == string(c.root) && (c.web || a.ParentID == string(c.p.ID) && (c.app() == "" || deref(a.AppID) == c.app()))
+	if a.OwnerUserID != string(c.root) {
+		return false
+	}
+	own := a.ParentID == a.OwnerUserID && a.AppID == nil // it has an access of its own (CreateAgentLogin)
+	return c.web || a.ParentID == string(c.p.ID) && (c.app() == "" || deref(a.AppID) == c.app()) || own && isDevice(c.p)
+}
+
+// isDevice reports whether p is a person's signed-in CLI itself, and nothing that was lent from it.
+func isDevice(p core.Principal) bool {
+	return p.App == "" && p.Kind == ids.KindDevice && p.Family != "" && len(p.Chain.IDs) == 2
 }
 
 func (c *caller) seesSession(ws store.WorkSession) bool {
@@ -220,6 +237,9 @@ func (s *Service) ListAgents(ctx context.Context, p core.Principal, pg core.Toke
 		case app != "":
 			rows, err = q.ListAgentsByApp(ctx, store.ListAgentsByAppParams{WorkspaceID: string(p.Workspace), ParentID: string(p.ID),
 				AppID: &app, After: after, Lim: lim + 1})
+		case isDevice(p):
+			rows, err = q.ListAgentsForDevice(ctx, store.ListAgentsForDeviceParams{WorkspaceID: string(p.Workspace), Device: string(p.ID),
+				OwnerUserID: string(c.root), After: after, Lim: lim + 1})
 		default:
 			rows, err = q.ListAgentsByParent(ctx, string(p.Workspace), string(p.ID), after, lim+1)
 		}

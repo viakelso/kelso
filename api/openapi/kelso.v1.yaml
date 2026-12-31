@@ -1268,7 +1268,7 @@ paths:
       x-kelso-scopes: []
       summary: Register an agent principal and its DPoP key under the calling device (05 Act chains).
       x-kelso-stability: beta
-      x-kelso-cli: kelso agent token
+      x-kelso-cli: kelso agent token|import
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1294,20 +1294,22 @@ paths:
       operationId: createAgentLogin
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+      summary: Give an agent that the caller registered an access of its own (step-up). Shown once.
       description: |
-        A user's web session only, with a passkey step-up: the agent must have been registered under the user
-        itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+        A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+        outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+        for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+        end it. The
         gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
         user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
         may give an agent) and the connection constraint asked for, and the end asked for. The answer
-        carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-        import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+        carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+        import`, and `kelso agent token` keeps them in the agent's directory.
       x-kelso-stability: beta
-      x-kelso-cli: kelso agent import
+      x-kelso-cli: kelso agent token|import
       x-kelso-step-up:
         summary: "Issue a login for agent {agent}"
-        fields: [connections, ttl, until_ended, scopes, resources]
+        fields: [connections, ops, ttl, until_ended, scopes, resources]
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
@@ -1327,6 +1329,12 @@ paths:
                     the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every
                     connection the user can use.
                   items: { type: string, maxLength: 63 }
+                ops:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  description: The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+                  items: { type: string, maxLength: 128 }
                 ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list." }
                 until_ended: { type: boolean, description: "Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit." }
                 scopes:

@@ -1528,30 +1528,34 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateAgentLoginWithBody Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithBody(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -5978,15 +5982,17 @@ func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// CreateAgentLoginWithBody Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes any type of body and a specified content type.
 //
@@ -6003,15 +6009,17 @@ func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, par
 	return c.Client.Do(req)
 }
 
-// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21176,30 +21184,34 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*DeleteAgentResponse, error)
 
-	// CreateAgentLoginWithBodyWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithBodyWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error)
 
-	// CreateAgentLoginWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLoginWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -35675,15 +35687,17 @@ func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent
 	return ParseDeleteAgentResponse(rsp)
 }
 
-// CreateAgentLoginWithBodyWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35696,15 +35710,17 @@ func (c *ClientWithResponses) CreateAgentLoginWithBodyWithResponse(ctx context.C
 	return ParseCreateAgentLoginResponse(rsp)
 }
 
-// CreateAgentLoginWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLoginWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

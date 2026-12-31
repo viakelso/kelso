@@ -694,12 +694,39 @@ func (inv *invocation) stepUpIfMatch(ctx context.Context, s *session, method, ro
 		return "", clierr.New("insufficient_scope", clierr.ExitDenied, "this change needs the top level",
 			"run `kelso login --admin` (a passkey in the browser, 15 minutes), then run the command again")
 	}
+	return inv.confirmAs(ctx, s, asTop(s), method, route, params, body, ifMatch, summary)
+}
+
+// confirmer is the login that asks for a confirmation and then makes the request: a confirmation holds for that one alone.
+type confirmer struct {
+	api    *api.ClientWithResponses
+	status func(ctx context.Context, id string) (*kelso.StepUpStatus, error)
+	ended  func(ctx context.Context) error // why the confirmation isn't found any more, nil if not because of the login
+}
+
+func asTop(s *session) confirmer {
+	return confirmer{api: s.admin(), status: s.client.StepUpStatus, ended: func(ctx context.Context) error {
+		if s.client.HasTopLevel(ctx, kelso.ResourceAPI) {
+			return nil
+		}
+		return clierr.New("step_up_required", clierr.ExitDenied, "the top-level sign-in expired before the step-up finished",
+			"run kelso login --admin again, then retry")
+	}}
+}
+
+// asSelf confirms with the CLI's own login, for what needs no top level.
+func asSelf(s *session) confirmer {
+	return confirmer{api: s.api(), status: s.client.OwnStepUpStatus, ended: func(context.Context) error { return nil }}
+}
+
+func (inv *invocation) confirmAs(ctx context.Context, s *session, by confirmer, method, route string, params map[string]string, body any,
+	ifMatch, summary string) (string, error) {
 	generic, err := output.Normalize(body)
 	if err != nil {
 		return "", err
 	}
 	// The hash binds the workspace the request is for: the session's, as GET /v1/me names it.
-	me, err := s.admin().GetMeWithResponse(ctx)
+	me, err := by.api.GetMeWithResponse(ctx)
 	if err := check(me, err, http.StatusOK); err != nil {
 		return "", err
 	}
@@ -724,13 +751,13 @@ func (inv *invocation) stepUpIfMatch(ctx context.Context, s *session, method, ro
 		p := maps.Clone(params)
 		sreq.Params = &p
 	}
-	r, err := s.admin().StepUpOptionsWithResponse(ctx, nil, api.StepUpOptionsJSONRequestBody{RequestHash: hash, Request: sreq, Summary: summary})
+	r, err := by.api.StepUpOptionsWithResponse(ctx, nil, api.StepUpOptionsJSONRequestBody{RequestHash: hash, Request: sreq, Summary: summary})
 	if err := check(r, err, http.StatusOK); err != nil {
 		// A workspace that confirms through its identity provider refuses a passkey step-up (ADR-0027 §1): the
 		// step-up is then a confirmation challenge confirmed at the provider (§2.6).
 		var p *kelso.Problem
 		if errors.As(err, &p) && p.Code == "confirmation_method_mismatch" {
-			return inv.stepUpUpstream(ctx, s, hash, sreq, shown)
+			return inv.stepUpUpstream(ctx, s, by, hash, sreq, shown)
 		}
 		return "", err
 	}
@@ -748,17 +775,16 @@ func (inv *invocation) stepUpIfMatch(ctx context.Context, s *session, method, ro
 		if err := inv.env.Sleep(ctx, 2*time.Second); err != nil {
 			return "", err
 		}
-		st, err := s.client.StepUpStatus(ctx, cid)
+		st, err := by.status(ctx, cid)
 		var p *kelso.Problem
 		if errors.As(err, &p) && p.Code == "step_up_denied" {
 			return "", clierr.New("step_up_denied", clierr.ExitDenied, "the passkey step was denied in the browser; nothing was changed",
 				"if you didn't run this command, sign out the device that did (kelso devices list, kelso devices revoke) and tell your administrator")
 		}
 		if errors.As(err, &p) && p.Code == "not_found" {
-			if !s.client.HasTopLevel(ctx, kelso.ResourceAPI) {
-				// The hand-off is bound to the top-level family, which ended (expired or revoked) while waiting.
-				return "", clierr.New("step_up_required", clierr.ExitDenied, "the top-level sign-in expired before the step-up finished",
-					"run kelso login --admin again, then retry")
+			// The hand-off is bound to the login that asked, which may have ended (expired or revoked) while waiting.
+			if err := by.ended(ctx); err != nil {
+				return "", err
 			}
 			return "", clierr.New("step_up_required", clierr.ExitDenied, "this gateway has no passkey hand-off for the CLI",
 				"make this change in the web admin")

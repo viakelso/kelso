@@ -369,6 +369,15 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
+  device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
+  that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
+  confirmation names the agent, the machine, the connections and the end. **This breaks scripts that nobody watches:** they need
+  the new `--lent`, which lends the agent a part of your own sign-in without a confirmation, as before (8 hours by default, at most
+  168h). Without it the command waits for the confirmation and fails if nobody gives it. In the output, `expires_at` is there
+  only with a chosen end, `lent` says which of the two it is, and `connections` and `ops` take the place of `constraints` for a login
+  of its own. Agents set up before go on as they are.
+- `kelso agent list` and `kelso agent remove` also cover your agents with a login of their own, whichever way they were made.
 - A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
   --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso
   sets still hold. `access.chosen` in the list of devices says which agent has such an end.

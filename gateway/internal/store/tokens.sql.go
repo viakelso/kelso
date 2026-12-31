@@ -23,6 +23,20 @@ func (q *Queries) AccessChosenEnd(ctx context.Context, workspaceID string, iD st
 	return not_after, err
 }
 
+const agentToOwner = `-- name: AgentToOwner :execrows
+UPDATE agents SET parent_id = owner_user_id
+WHERE workspace_id = $1 AND id = $2 AND parent_id = $3 AND status = 'active'
+`
+
+// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+func (q *Queries) AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error) {
+	result, err := q.db.Exec(ctx, agentToOwner, workspaceID, iD, parentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const allowForPause = `-- name: AllowForPause :execrows
 UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
 FROM workspaces w
@@ -753,6 +767,24 @@ func (q *Queries) GetWorkSession(ctx context.Context, workspaceID string, iD str
 	return i, err
 }
 
+const hasOwnAgentNamed = `-- name: HasOwnAgentNamed :one
+SELECT EXISTS (SELECT 1 FROM agents
+WHERE workspace_id = $1 AND parent_id = $2 AND app_id IS NULL AND name = $3 AND id <> $4 AND status = 'active')
+`
+
+// Whether a person has another active agent of that name that belongs to them.
+func (q *Queries) HasOwnAgentNamed(ctx context.Context, workspaceID string, ownerUserID string, name string, iD string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOwnAgentNamed,
+		workspaceID,
+		ownerUserID,
+		name,
+		iD,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAgent = `-- name: InsertAgent :one
 INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -1291,6 +1323,61 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 		parentID,
 		after,
 		lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ParentID,
+			&i.OwnerUserID,
+			&i.Name,
+			&i.Jkt,
+			&i.Status,
+			&i.CreatedAt,
+			&i.LastSeenAt,
+			&i.LastSeenAddress,
+			&i.AppID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentsForDevice = `-- name: ListAgentsForDevice :many
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+WHERE workspace_id = $1 AND (parent_id = $2 OR parent_id = owner_user_id AND app_id IS NULL)
+  AND owner_user_id = $3 AND status = 'active' AND id > $4
+ORDER BY id
+LIMIT $5
+`
+
+type ListAgentsForDeviceParams struct {
+	WorkspaceID string
+	Device      string
+	OwnerUserID string
+	After       string
+	Lim         int32
+}
+
+// Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+func (q *Queries) ListAgentsForDevice(ctx context.Context, arg ListAgentsForDeviceParams) ([]Agent, error) {
+	rows, err := q.db.Query(ctx, listAgentsForDevice,
+		arg.WorkspaceID,
+		arg.Device,
+		arg.OwnerUserID,
+		arg.After,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

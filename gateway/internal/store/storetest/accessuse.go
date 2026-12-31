@@ -292,8 +292,9 @@ func LivingFamilies(t testing.TB, db *testkit.DB, access string) (n int) {
 	return n
 }
 
-// HoldAccess locks an access. free fails the test unless something waits for it that holds none of what hangs on it.
-func HoldAccess(t testing.TB, db *testkit.DB, access string) (free func()) {
+// HoldAccess locks an access. free fails the test unless something waits for it that holds none of what hangs on it, and none of
+// the accesses after it.
+func HoldAccess(t testing.TB, db *testkit.DB, access string, after ...string) (free func()) {
 	t.Helper()
 	tx := begin(t, db)
 	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE id = $1 FOR UPDATE`, access); err != nil {
@@ -302,8 +303,9 @@ func HoldAccess(t testing.TB, db *testkit.DB, access string) (free func()) {
 	return func() {
 		t.Helper()
 		waitForLock(t, db)
-		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE parent_family_id = $1 FOR UPDATE NOWAIT`, access); err != nil {
-			t.Errorf("it holds what hangs on the access before the access itself: %v", err)
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM token_families WHERE parent_family_id = $1 OR id = ANY($2)
+			FOR UPDATE NOWAIT`, access, after); err != nil {
+			t.Errorf("it holds what comes after the access before the access itself: %v", err)
 		}
 		if err := tx.Rollback(t.Context()); err != nil {
 			t.Fatal(err)

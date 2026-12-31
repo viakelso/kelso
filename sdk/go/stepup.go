@@ -176,12 +176,22 @@ var ErrStepUpMismatch = errors.New("kelso: step-up status for another challenge"
 // family that requested the challenge; a CLI opens step-ups for admin requests, so this asks as AdminHTTPClient does
 // (the top-level token while it lasts).
 func (c *Client) StepUpStatus(ctx context.Context, id string) (*StepUpStatus, error) {
+	return c.stepUpStatus(ctx, c.AdminHTTPClient(ResourceAPI), id)
+}
+
+// OwnStepUpStatus is StepUpStatus for a challenge that was requested with the login's own token (API), also while there is a
+// top-level one.
+func (c *Client) OwnStepUpStatus(ctx context.Context, id string) (*StepUpStatus, error) {
+	return c.stepUpStatus(ctx, c.HTTPClient(ResourceAPI), id)
+}
+
+func (c *Client) stepUpStatus(ctx context.Context, hc *http.Client, id string) (*StepUpStatus, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint("/v1/auth/step-up/"+url.PathEscape(id)), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.AdminHTTPClient(ResourceAPI).Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
