@@ -7,9 +7,10 @@ import (
 )
 
 // SetupExcludedReasons lists what next changes against prev that setup mode never covers (30 Never in setup): a trust
-// change (a source or author marked trusted), a tier-2 classification (a request pattern or a pinned tool), and turning
-// the protection against steering off, for the workspace or a connection. They stay in change sets, where the owner
-// sees each one. Empty means setup mode may activate next. A nil prev counts as the defaults.
+// change (a source or author marked trusted), a tier-2 classification (a request pattern, a pinned tool, or tools running
+// on any definition), changes kelso doesn't recognise without a person (unknown: allow), and turning the protection
+// against steering off, for the workspace or a connection. They stay in change sets, where the owner sees each one.
+// Empty means setup mode may activate next. A nil prev counts as the defaults.
 func SetupExcludedReasons(prev, next *Document) []string {
 	if next == nil {
 		return nil
@@ -43,9 +44,27 @@ func SetupExcludedReasons(prev, next *Document) []string {
 			out = append(out, fmt.Sprintf("permissions for %s: the protection against steering is off", l))
 		}
 	}
+	anyTool, anyChange := "%s: tools run on any definition, reviewed or not", "%s: changes kelso doesn't recognise run without a person"
+	if np.toolDefinitions("") == ToolDefinitionsAny && pp.toolDefinitions("") != ToolDefinitionsAny {
+		out = append(out, fmt.Sprintf(anyTool, "permissions"))
+	}
+	if np.unknown("") == UnknownAllow && pp.unknown("") != UnknownAllow {
+		out = append(out, fmt.Sprintf(anyChange, "permissions"))
+	}
 	for _, l := range slices.Sorted(maps.Keys(next.Connections)) {
 		_, existed := prevConns[l]
 		out = append(out, classificationReasons(pp, np, existed, l)...)
+		// As for steering: a new connection that follows the workspace changes nothing here.
+		wasTools, wasUnknown := np.toolDefinitions(""), np.unknown("")
+		if existed {
+			wasTools, wasUnknown = pp.toolDefinitions(l), pp.unknown(l)
+		}
+		if np.toolDefinitions(l) == ToolDefinitionsAny && wasTools != ToolDefinitionsAny {
+			out = append(out, fmt.Sprintf(anyTool, "permissions for "+l))
+		}
+		if np.unknown(l) == UnknownAllow && wasUnknown != UnknownAllow {
+			out = append(out, fmt.Sprintf(anyChange, "permissions for "+l))
+		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

@@ -38,7 +38,7 @@ func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {
 // NoIdleLimit makes a time without use end no access.
 func NoIdleLimit(t testing.TB, db *testkit.DB) {
 	t.Helper()
-	exec(t, db, `CREATE OR REPLACE FUNCTION kelso_idle_limit() RETURNS interval LANGUAGE sql IMMUTABLE AS 'SELECT NULL::interval'`)
+	exec(t, db, `UPDATE workspaces SET access_idle_default_s = NULL`)
 }
 
 // Unbind takes the key off a token family, as of a client that sends bearer tokens.
@@ -190,4 +190,32 @@ func AddWatch(t testing.TB, db *testkit.DB, wsp, owner, family, source string, p
 		VALUES ($1, $2, 'con_a', 'k', '{}', '{e}', 'sub_a', $3, 60, $4, ARRAY[$4], $4, 'c', jsonb_build_object('family', $5::text),
 		CASE WHEN $6 THEN 'paused' ELSE 'active' END, CASE WHEN $6 THEN 'user' END)`,
 		wsp, ids.New(ids.PrefixWatch), source, owner, family, paused)
+}
+
+// AgeFamily makes a token family as if it was made that long ago.
+func AgeFamily(t testing.TB, db *testkit.DB, family string, ago time.Duration) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET created_at = clock_timestamp() - make_interval(secs => $2) WHERE id = $1`, family, ago.Seconds())
+}
+
+// KeepAccess is an access that its person keeps until they end it.
+func KeepAccess(t testing.TB, db *testkit.DB, access string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET idle_lifted = true WHERE id = $1 OR counts_for = $1`, access)
+}
+
+// AccessEnd is when an access ends if nothing more happens.
+func AccessEnd(t testing.TB, db *testkit.DB, access string) (at time.Time) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT kelso_family_end(f, w, true) FROM token_families f JOIN workspaces w USING (workspace_id)
+		WHERE f.id = $1`, access).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// AskAccessLimits leaves stricter limits waiting for a yes: accesses would end after so many seconds without use.
+func AskAccessLimits(t testing.TB, db *testkit.DB, idle int) {
+	t.Helper()
+	exec(t, db, `UPDATE workspaces SET access_limits_asked = jsonb_build_object('idle_default_s', $1::int, 'idle_max_s', 0, 'age_max_s', 0)`, idle)
 }

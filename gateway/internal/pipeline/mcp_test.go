@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/policy"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -19,16 +22,17 @@ import (
 type toolPins struct {
 	mu   sync.Mutex
 	pins map[string][]byte
+	any  bool
 }
 
-func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef) (map[string][]byte, error) {
+func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef, bool) (map[string][]byte, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := map[string][]byte{}
 	for k, v := range p.pins {
 		out[k] = v
 	}
-	return out, nil
+	return out, p.any, nil
 }
 
 func (p *toolPins) pin(tool string, h []byte) {
@@ -233,6 +237,166 @@ func TestMCPListingPinStates(t *testing.T) {
 	}
 	if !strings.Contains(string(by["frobnicate"].Definition), "Does something") {
 		t.Errorf("definition %s", by["frobnicate"].Definition)
+	}
+}
+
+// Where tools run on any definition, the patterns classify a tool whether it is pinned, was pinned on an earlier definition
+// or isn't, and the call is bound to the definition the server lists now. Pinned definitions only: a tool that isn't, whether a pattern
+// describes is told apart from one nothing describes, as unknown: allow doesn't let it run.
+func TestMCPToolsOnAnyDefinition(t *testing.T) {
+	for _, anyDefinition := range []bool{false, true} {
+		w := newWorld(t)
+		sent := w.mcpServer(`{"result":{"content":[]}}`)
+		w.pins.any = anyDefinition
+		w.pins.pin("create_issue", make([]byte, 32)) // pinned on an earlier definition
+		var got core.Descriptor
+		w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+			if d.MCP != nil && d.MCP.Tool != manifest.ToolsList && (got.MCP == nil || got.MCP.Tool != d.MCP.Tool) {
+				got = d // the call itself, which is decided before what its answer shows
+			}
+			return allowAll(d, dc)
+		}
+		if _, err := w.callTool("get_me", `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if got.Op.Known() != anyDefinition || got.MCP.Unpinned == anyDefinition {
+			t.Errorf("any %v: get_me is decided as %+v, %+v", anyDefinition, got.Op, got.MCP)
+		}
+		if _, err := w.callTool("frobnicate", `{}`); err != nil || got.Op.Known() || got.MCP.Unpinned == anyDefinition {
+			t.Errorf("any %v: a tool nothing describes: %v %+v %+v", anyDefinition, err, got.Op, got.MCP)
+		}
+		_, _ = w.callTool("create_issue", `{}`)
+		bound := make([]byte, 32)
+		if anyDefinition {
+			bound = toolHash(t, vendorTools[1])
+		}
+		if last := (*sent)[len(*sent)-1]; last.GetTool() != "create_issue" || !bytes.Equal(last.GetToolDefinitionHash(), bound) {
+			t.Errorf("any %v: the broker got %s on %x, want %x", anyDefinition, last.GetTool(), last.GetToolDefinitionHash(), bound)
+		}
+		list, err := w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead),
+			Connection: "work-github"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tl := range list.Tools {
+			if want := anyDefinition && tl.Name != "frobnicate"; tl.Known != want {
+				t.Errorf("any %v: %s is listed as known %v", anyDefinition, tl.Name, tl.Known)
+			}
+		}
+	}
+}
+
+// cachedPolicy is a policy source whose cache still has the settings from before a change.
+type cachedPolicy struct {
+	*policy.StaticSource
+	latest *policy.StaticSource
+}
+
+func (c cachedPolicy) LatestPolicy(ctx context.Context, wsp core.WorkspaceID) (*policy.Policy, error) {
+	return c.latest.LatestPolicy(ctx, wsp)
+}
+
+// Settings changed while a call lists the tools hold for its order: a tool that isn't known any more, or is pinned on another
+// definition, isn't called, though the gateway's cache still has the old settings.
+func TestMCPSettingsChangedWhileListing(t *testing.T) {
+	compile := func(tools string) *policy.Policy {
+		doc, err := policy.ParseDocument([]byte("version: 1\nconnections: { work-github: {} }\npermissions: { read: allow, " +
+			"write: allow, outward: allow, high_risk: allow, unknown: allow, " + tools + " }\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := policy.Compile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	pinned := func(hash []byte) string {
+		return "services: { work-github: { tools: { get_me: \"" + manifest.ToolHashString(hash) + "\" } } }"
+	}
+	listed, other := toolHash(t, vendorTools[0]), bytes.Repeat([]byte{7}, 32)
+	write := []string{core.ScopeOpsRead, core.ScopeOpsWrite}
+	for name, c := range map[string]struct {
+		then   string
+		scopes []string
+		code   problem.Code // "": the tool is called
+		detail string
+	}{
+		"nothing changed":               {then: "tool_definitions: any", scopes: write},
+		"pinned definitions only":       {then: "tool_definitions: pinned", scopes: write, code: problem.PolicyDenied, detail: "needs an approval now"},
+		"no longer a read":              {then: "tool_definitions: pinned", scopes: write[:1], code: problem.InsufficientScope},
+		"pinned on what the call found": {then: pinned(listed), scopes: write},
+		"pinned on another definition":  {then: pinned(other), scopes: write, code: problem.DefinitionChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			src := cachedPolicy{policy.NewStaticSource(), policy.NewStaticSource()}
+			src.Set(w.wsp, compile("tool_definitions: any"))
+			src.latest.Set(w.wsp, compile("tool_definitions: any"))
+			eng := policy.NewEngine(src)
+			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+				return eng.Decide(context.Background(), d, dc)
+			}
+			w.p = w.with(func(c *pipeline.Config) {
+				c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, eng, w.rt, eng
+				c.Stands = func(_ context.Context, d core.Descriptor) (core.Principal, error) { // as the tokens service asks for a scope
+					if scope := map[string]string{"read": core.ScopeOpsRead, "write": core.ScopeOpsWrite}[d.Op.Kind]; !d.Principal.HasScope(scope) {
+						return core.Principal{}, kelso.New(problem.InsufficientScope, scope)
+					}
+					return d.Principal, nil
+				}
+			})
+			sent := w.mcpServer(`{"result":{"content":[]}}`)
+			answer := w.router.Func
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if req.Exec.GetMcp().GetTool() == manifest.ToolsList {
+					src.latest.Set(w.wsp, compile(c.then))
+				}
+				return answer(req)
+			}
+			_, err := w.callTool("get_me", `{}`, c.scopes...)
+			var tools []string
+			for _, m := range *sent {
+				tools = append(tools, m.GetTool())
+			}
+			if c.code == "" {
+				if err != nil || len(tools) != 2 || !bytes.Equal((*sent)[1].GetToolDefinitionHash(), listed) {
+					t.Fatalf("%v, the broker got %v", err, tools)
+				}
+				return
+			}
+			if kelso.CodeOf(err) != c.code || !strings.Contains(err.Error(), c.detail) {
+				t.Errorf("%v, want %s", err, c.code)
+			}
+			if len(tools) != 1 || tools[0] != manifest.ToolsList {
+				t.Errorf("the broker got %v, want the listing only", tools)
+			}
+		})
+	}
+}
+
+// A tool that changes between the listing and the call isn't called. Bound to a pin it needs a review; bound to what was just
+// listed it needs only another call.
+func TestMCPToolChangedBeforeTheCall(t *testing.T) {
+	for _, anyDefinition := range []bool{false, true} {
+		w := newWorld(t)
+		w.mcpServer(`{"result":{"content":[]}}`)
+		w.pins.any = anyDefinition
+		w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+		w.policy.Func = allowAll
+		answer := w.router.Func
+		w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			if req.Exec.GetMcp().GetTool() == "get_me" {
+				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+					Refusal: grant.RefusalDefinitionChanged}}, nil
+			}
+			return answer(req)
+		}
+		_, err := w.callTool("get_me", `{}`)
+		if kelso.CodeOf(err) != problem.DefinitionChanged || strings.Contains(err.Error(), "call it again") != anyDefinition ||
+			strings.Contains(err.Error(), "must review") == anyDefinition {
+			t.Errorf("any %v: %v", anyDefinition, err)
+		}
 	}
 }
 

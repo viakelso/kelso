@@ -332,7 +332,7 @@ Built-in minimums in code, not in policy:
 
 | Condition | Minimum outcome | Also requires |
 |---|---|---|
-| a raw write kelso doesn't recognise (no op route, no pattern) | `ask` | a rule or setting that allows it; otherwise `deny` |
+| a raw write or tool call kelso doesn't recognise (no op route, no pattern, no pinned definition), except under [`unknown: allow`](31-rules-and-reach.md#unknown-requests) | `ask` | a rule or setting that allows it; otherwise `deny` |
 | a vendor MCP tool (tier 2r) whose definition changed since the owner pinned it | refused (`definition_changed`), at the broker too | the owner pins it again ([31](31-rules-and-reach.md#custom-mcp-servers)) |
 | detokenising a pseudonym into a target other than its origin | `ask` | — |
 | releasing withheld content to an agent | `ask` | — |
@@ -461,8 +461,8 @@ connector's own ops per column, from each op's `kind`, `risk` and floor effects 
 (`GET /v1/catalog/connectors`).
 
 **Explicit ops** ([09](09-connectors.md#operation-definition), manifest `explicit`) are in no column: no preset
-allows one. A preset's allow rules skip it, so an explicit read is refused (`defaults.unmatched`) until a rule
-allows it, and the preset's deny and ask rules still match, so the preset never becomes less strict for it: under
+allows one, unless the settings say [`marked: follow`](30-agent-permissions.md#how-far-allow-reaches). A preset's allow
+rules skip it, so an explicit read is refused (`defaults.unmatched`) until a rule allows it, and the preset's deny and ask rules still match, so the preset never becomes less strict for it: under
 `read-only` an explicit write stays denied even with an admin `allow github.*`. Any rule the admin writes that matches
 the op allows it, not only one naming it: a glob such as `github.*` or `*`, or a kind-only rule (`op: {kind: [read]}`)
 reaches it too. The new-connection form shows explicit ops in their own row ("Needs a rule"), and a denial says why.

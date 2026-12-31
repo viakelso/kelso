@@ -97,6 +97,13 @@ func (e *graceEntry) wait(ctx context.Context) (*core.TokenResult, string) {
 	return e.res, e.successor
 }
 
+// otherClient reports whether a renewal names another client than the family is bound to. An agent's login from the web admin is
+// bound to none: its key alone says who it is.
+func otherClient(f store.GetTokenFamilyChainRow, id string) bool {
+	bound := deref(f.ClientID)
+	return bound != "" && id != bound
+}
+
 // graceRetry answers a retry of the refresh token id, used at usedAt and rotated in this instance (e), with the
 // rotation's answer, if: it is within the grace window, the family is still live and DPoP-bound, the request comes
 // from the family's client (authenticated, for an app's own family) with a fresh proof by the family's key, and
@@ -127,7 +134,7 @@ func (s *Service) graceRetry(ctx context.Context, wsp ids.WorkspaceID, req core.
 			return nil
 		}
 		leaf := l.leaf()
-		if leaf.DpopJkt == nil || pr.jkt != *leaf.DpopJkt || req.ClientID != deref(leaf.ClientID) || appClient(ctx, l) != nil {
+		if leaf.DpopJkt == nil || pr.jkt != *leaf.DpopJkt || otherClient(leaf, req.ClientID) || appClient(ctx, l) != nil {
 			return nil
 		}
 		// Where no app runs the workspace, a disabled user's client gets its answer too: with only the old refresh token it

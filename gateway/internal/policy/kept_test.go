@@ -107,7 +107,8 @@ func settingsYAML(rt *rapid.T, name string) string {
 	fmt.Fprintf(&b, "version: 1\nconnections: { mine: { %s }, team: {} }\npermissions:\n  read: %s\n  write: %s\n  outward: %s\n  high_risk: %s\n",
 		direct, perm("read"), perm("write"), perm("outward"), perm("high_risk"))
 	fmt.Fprintf(&b, "  send_as_you: %s\n  steering: %s\n  unknown: %s\n  confirm_by: { write: %s, outward: %s }\n", perm("as you"),
-		pick("steering", "off", "ask"), pick("unknown", "deny", "reads", "reads_ask"), reviewer("write"), reviewer("outward"))
+		pick("steering", "off", "ask"), pick("unknown", "deny", "reads", "reads_ask", "allow"), reviewer("write"), reviewer("outward"))
+	fmt.Fprintf(&b, "  marked: %s\n", pick("marked", "own_choice", "follow"))
 	var svc []string
 	if rapid.Bool().Draw(rt, name+" own write") {
 		svc = append(svc, "write: "+perm("write of mine"))
@@ -135,6 +136,12 @@ func settingsYAML(rt *rapid.T, name string) string {
 			rules = append(rules, fmt.Sprintf("{ id: r-%s, match: { op: { id: [%s] } }, outcome: %s }", strings.ReplaceAll(id, ".", "-"), id, o))
 		}
 	}
+	if o := pick("exception", "", "", "op: { known: false }", "op: { known: false }, http: { methods: [GET] }", "op: { known: false }, http: { methods: [POST] }"); o != "" {
+		rules = append(rules, "{ id: exception, match: { "+o+" }, outcome: allow }")
+	}
+	if rapid.Bool().Draw(rt, name+" rule on typed calls") {
+		rules = append(rules, "{ id: typed, match: { tier: [op], op: { id: [github.repo.delete] } }, outcome: deny }")
+	}
 	b.WriteString("rules: [" + strings.Join(rules, ", ") + "]\n")
 	return b.String()
 }
@@ -152,7 +159,7 @@ func byName(docs []string, id string) bool {
 // token do without an ask it still may, and nobody else. An ask that only the person could answer stays theirs.
 func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
-		ops := map[string]OpCategories{core.OpsExplicit: {}}
+		ops := map[string]OpCategories{core.OpsExplicit: {Own: []string{"github.odd.read"}}}
 		for id, o := range keptCalls {
 			d := personalDesc("mine", mineID, "personal", o)
 			ops[id] = OpCategories{Own: d.Op.Categories()}
@@ -184,6 +191,7 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 		on := func(d *core.Descriptor) {
 			call(d)
 			d.Connection.AsPerson, d.Session.Taint, d.Principal.Level = person, taint, level
+			d.Op.Explicit = id == "github.odd.read"
 			if id == "github.repo.edit" {
 				d.Args = editArgs[input]
 			}
@@ -226,13 +234,29 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 				}
 			}
 			now, got := decideMine(rt, next, plain, on), decideMine(rt, next, con, on)
+			// A marked action that nothing reaches is refused although nobody chose that. An ask does reach it, whether of a
+			// setting or of a kept rule: then its owner is asked, and only they. A refusal that somebody chose still holds.
+			if id == "github.odd.read" {
+				undecided := func(d core.Decision) bool { return d.Rules[0] == unmatchedRuleID }
+				if undecided(want) && !undecided(now) && now.Outcome == core.OutcomeDeny {
+					want = now
+				}
+				if persons(got) && undecided(want) {
+					want, personOnly = got, true
+				}
+				if persons(got) && undecided(now) {
+					now = got
+				}
+			}
 			if now.Outcome.Restrictiveness() > want.Outcome.Restrictiveness() {
 				want, personOnly = now, persons(now)
 			}
 			personOnly = personOnly || now.Outcome == want.Outcome && persons(now)
 			// A kept category also holds for an op that covers one of it, where the op's own setting by name had set it aside.
 			covering := id == "github.message.reply" || id == "github.repo.archive" || id == "github.repo.edit" && (input != "none" || raw == "known")
-			if got.Outcome.Restrictiveness() < want.Outcome.Restrictiveness() || got.Outcome != want.Outcome && (!covering || !byName(trail, id)) {
+			// A wider exception in place of an older one waits for the owner too, so what the older one let run can ask.
+			excepted := raw == "POST" && strings.Contains(strings.Join(trail, ""), "id: exception") && got.Outcome == core.OutcomeAsk
+			if got.Outcome.Restrictiveness() < want.Outcome.Restrictiveness() || got.Outcome != want.Outcome && (!covering || !byName(trail, id)) && !excepted {
 				rt.Fatalf("mine: %s, want %s\n%s", got.Outcome, want.Outcome, strings.Join(trail, "\n"))
 			}
 			if personOnly && got.Approvers.Reviewers {

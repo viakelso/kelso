@@ -348,7 +348,6 @@ func TestAKeyIsAPoolsOrABrokers(t *testing.T) {
 // otherwise its certificate would open an ordinary tunnel, which goes on when the pool is revoked.
 func TestAKeyThatJoinsInTwoRolesAtOnceIsAPool(t *testing.T) {
 	p := newPoolWorld(t, quick)
-	p.sql(`UPDATE broker_groups SET auto_approve = true WHERE workspace_id = $1`, string(p.wsp))
 	b, token := newBroker(t), p.token(t, true)
 	tok, _ := tunnelhub.ParseJoinToken(token)
 

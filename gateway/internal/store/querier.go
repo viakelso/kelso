@@ -581,6 +581,7 @@ type Querier interface {
 	// Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
 	// client address, the open ones and those started since @since: the start limits.
 	CountDeviceAuthorizations(ctx context.Context, arg CountDeviceAuthorizationsParams) (CountDeviceAuthorizationsRow, error)
+	CountLivingAccesses(ctx context.Context, workspaceID string) (int64, error)
 	CountUnsequencedAuditEntries(ctx context.Context, workspaceID string) (int64, error)
 	// The workspace side of human authentication (05 Human authentication; 29 The identity schema): enrol codes, the
 	// account a membership belongs to, and the owners whose passkeys brokers pin. Passkeys, web sessions and ceremonies are
@@ -910,6 +911,9 @@ type Querier interface {
 	// The undecided requests, oldest first.
 	ListPendingDeviceAuthorizations(ctx context.Context, workspaceID string, now time.Time) ([]ListPendingDeviceAuthorizationsRow, error)
 	ListRoles(ctx context.Context, workspaceID string) ([]Role, error)
+	// The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
+	// renewed any more.
+	ListStoppedFamilies(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]string, error)
 	// Families rooted at a user, by id (keyset pagination: ids are random, so the order is stable, not chronological).
 	ListTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string, after string, lim int32) ([]ListTokenFamiliesByRootRow, error)
 	// A family and its descendants, by id.
@@ -926,6 +930,8 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, workspaceID string, userID string) ([]ListUserRolesRow, error)
 	ListUsers(ctx context.Context, workspaceID string) ([]User, error)
 	ListWorkspaceKeys(ctx context.Context, workspaceID string, purpose string) ([]WorkspaceKey, error)
+	// The limits of a workspace's accesses and those last asked for, locked against another change; and whether it has had an access.
+	LockAccessLimits(ctx context.Context, workspaceID string) (LockAccessLimitsRow, error)
 	// An active device, locked; no row when it is signed out already or another transaction holds it (a sign-out, a
 	// touch, another gateway's sweep), so the sweep never waits on a device row while it holds its families.
 	LockActiveDevice(ctx context.Context, workspaceID string, iD string) (Device, error)
@@ -933,7 +939,7 @@ type Querier interface {
 	LockActiveWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)
-	// One of them, locked and judged again, since a use may have come first; and whether a chosen end was the cause.
+	// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
 	LockEndedAccess(ctx context.Context, workspaceID string, iD string) (bool, error)
 	// Workspace keys wrapped by the root key (ADR-0046; keywrap/envelope). Every query filters by workspace_id explicitly;
 	// row-level security is the second line of defence.
@@ -1217,6 +1223,7 @@ type Querier interface {
 	SessionEventSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	// A work session and its ancestors (parent_session_id), nearest first, at most @depth of them.
 	SessionLineage(ctx context.Context, workspaceID string, iD string, depth int32) ([]SessionLineageRow, error)
+	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.
 	SetUserAccount(ctx context.Context, accountID string, workspaceID string, iD string) (int64, error)

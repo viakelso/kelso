@@ -53,6 +53,9 @@ WITH_PG = if [ -z "$${KELSO_TEST_PG:-}" ]; then \
 
 # The go.mod toolchain lines select Go 1.27.5 (auto-downloaded by any go >= 1.21). -race needs cgo.
 export CGO_ENABLED ?= 1
+# Without -trimpath the directory of a package is part of its key in the Go build cache, so each worktree compiles
+# everything again. It comes first, so that the caller's own flags are kept and win. scripts/vet.sh: what it does to vet.
+export GOFLAGS := $(strip -trimpath $(filter-out -trimpath,$(shell go env GOFLAGS)))
 # Put the selected toolchain first on PATH, so tools that run `go` themselves (govulncheck, golangci-lint) see the
 # same version as the build, not an older system go.
 GOROOT_SELECTED := $(shell go env GOROOT)
@@ -236,7 +239,7 @@ nobinaries:
 # the workflow runs every shard and step and waits for every job.
 ci-guard:
 	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs \
-		scripts/check-changed.test.mjs
+		scripts/check-changed.test.mjs scripts/vet.test.mjs
 	@node scripts/ci-guard.mjs
 
 # The copy of Docker's default seccomp profile is the pinned one.
@@ -257,10 +260,10 @@ check-secrets: $(BIN)/gitleaks
 	@scripts/check-secrets.sh
 
 vet:
-	@for m in $(MODULES); do echo "vet $$m"; (cd $$m && go vet ./...); done
-	@echo "vet conformance (kelso_e2e)"; cd conformance && go vet -tags kelso_e2e ./...
-	@echo "vet broker (kelso_e2e)"; cd broker && go vet -tags kelso_e2e ./cmd/kelso-broker/
-	@echo "vet gateway (kelso_e2e)"; cd gateway && go vet -tags kelso_e2e ./cmd/kelso-gateway/
+	@for m in $(MODULES); do echo "vet $$m"; (cd $$m && $(ROOT)/scripts/vet.sh ./...); done
+	@echo "vet conformance (kelso_e2e)"; cd conformance && $(ROOT)/scripts/vet.sh -tags kelso_e2e ./...
+	@echo "vet broker (kelso_e2e)"; cd broker && $(ROOT)/scripts/vet.sh -tags kelso_e2e ./cmd/kelso-broker/
+	@echo "vet gateway (kelso_e2e)"; cd gateway && $(ROOT)/scripts/vet.sh -tags kelso_e2e ./cmd/kelso-gateway/
 
 # --allow-parallel-runners: golangci-lint otherwise takes a machine-wide lock, so make check in parallel worktrees fails.
 lint: tools
@@ -300,7 +303,7 @@ browser-image:
 # Not part of check: real containers with a real browser (Docker 28 or later, about 4 GB of memory).
 browser-container:
 	scripts/docker-seccomp.sh fetch
-	cd browser && go vet -tags kelso_container ./internal/containers && go test -tags kelso_container -count=1 -timeout 20m -v ./internal/containers
+	cd browser && $(ROOT)/scripts/vet.sh -tags kelso_container ./internal/containers && go test -tags kelso_container -count=1 -timeout 20m -v ./internal/containers
 
 # The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
 test-hooks:

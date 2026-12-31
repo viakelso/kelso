@@ -200,7 +200,8 @@ type Querier interface {
 	// The number grows with the stop, in one statement. No row: the app is stopped already.
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)
-	SweepCredentialLocators(ctx context.Context, before time.Time) (int64, error)
+	// By the database's clock, which dates the chosen end of an access.
+	SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error)
 	TouchAccountSession(ctx context.Context, now time.Time, idleExpiresAt time.Time, iD string) error
 	TouchAccountSignIn(ctx context.Context, now time.Time, iD string) error
 	// An address is the person's and stays. What only the workspace's provider vouched for counts as unverified.

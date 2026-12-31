@@ -15,7 +15,8 @@ import (
 const useWait = 2 * time.Second
 
 // Used records that p did something that counts as use of its access (05 Whose use it is; accessuse says what does). Every
-// use is recorded here. It writes at most once a day for each access, and otherwise asks nothing of the database.
+// use is recorded here. It writes at most once a day for each access, or thirty times in an idle limit of less than 30 days,
+// and otherwise asks nothing of the database.
 //
 // It fails no request: a use that can't be recorded now is kept for RecordUses. It may have been the access's last for long.
 func (s *Service) Used(ctx context.Context, p core.Principal) {

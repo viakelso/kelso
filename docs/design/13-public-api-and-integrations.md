@@ -393,7 +393,7 @@ contract:
 | Answer | Means | What the app does |
 |---|---|---|
 | a request: 401 `unauthenticated`, for example with detail `session ended` | the access token is no longer accepted: expired, its session ended, or the access is gone. The answer doesn't say whether it can be renewed | renew once with the refresh token, then repeat the request with the new access token. If the token endpoint refuses, its answer decides. If the repeated request gets 401 again, stop and report it; don't renew in a loop |
-| a request: 401 `authorization_inactive` or `authorization_expired`, with `can_pass: false` | the access is over: nobody used it for 30 days, or it reached its chosen end | delete its tokens and ask the person to connect the app again. A renewal doesn't help |
+| a request: 401 `authorization_inactive` or `authorization_expired`, with `can_pass: false` | the access is over: nobody used it for 30 days or the time this kelso sets, or it reached its chosen end or the greatest age | delete its tokens and ask the person to connect the app again. A renewal doesn't help |
 | the token endpoint, for a renewal: 400 `invalid_grant` | this refresh token is over for good: revoked, its access is over (`code: authorization_inactive` or `authorization_expired`), its session was closed (`code: session_ended`), or it was exchanged and not renewed for 30 days | delete this refresh token and its access token. If the app has none left that it can renew, ask the person to connect it again. Trying again never helps |
 | the token endpoint: 400 `unauthorized_client` with `code: user_disabled` and `can_pass: true` | an admin disabled the person | keep the refresh token and try again later |
 | the token endpoint, for an exchange: 400 `invalid_grant` | the access token presented is no longer accepted | renew once, then exchange the new access token. If the renewal is refused, its answer decides. If the second exchange is refused too, stop and report it; don't renew in a loop |
@@ -406,8 +406,9 @@ contract:
 
 - `GET /v1/me` and the token answer say in `authorization_expires_at` when the access ends if nothing more happens. Each
   use moves it, at most about once a day; asking for it is no use.
-- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* whoever runs kelso can set
-  another time than 30 days, or that an access never ends without use, and a maximum. The person can keep an access until
+- Whoever runs kelso can set another time than 30 days, or that an access never ends without use, a maximum, and a greatest
+  age ([05](05-identity-and-tokens.md#the-clock)). So don't count the days yourself: read `authorization_expires_at`.
+- *Proposed, not built ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)):* the person can keep an access until
   they end it, and gets a notice before the end. Approvals will survive a change of session if the policy still allows
   them.
 - Renew from one place. A refresh token is good for one renewal, and using an old one ends the access.

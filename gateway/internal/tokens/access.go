@@ -257,6 +257,10 @@ func (l *lineage) familyIDs() []string {
 	return out
 }
 
+// wayBack is what helps when an access is over; the last part is for an agent with a login from the web admin.
+const wayBack = "sign in or connect the app again, or give the agent a new login (Connect a CLI or agent in the web admin, then " +
+	"kelso agent import)"
+
 var (
 	errRevoked = kelso.New(problem.Unauthenticated, "revoked")
 	// errUserDisabled is always a lateRefusal: enabling the user brings the lineage back.
@@ -264,9 +268,11 @@ var (
 	errExpired      = kelso.New(problem.Unauthenticated, "expired")
 	// errInactive and errAccessExpired are always lateRefusals: only a new authorization by the person helps.
 	errInactive = kelso.New(problem.AuthorizationInactive,
-		"nobody used this access for 30 days, this gateway's limit; sign in or connect the app again")
+		"nobody used this access for as long as this kelso allows; "+wayBack+". Who runs kelso sets that "+
+			"time with KELSO_ACCESS_IDLE_DEFAULT and KELSO_ACCESS_IDLE_MAX, and sees it with kelso-gateway admin access-limits show")
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
-		"this access has reached the end chosen for it; sign in or connect the app again")
+		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
+			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )
@@ -735,15 +741,8 @@ func (s *Service) RevokeFamily(ctx context.Context, wsp core.WorkspaceID, family
 	return asKelso(err)
 }
 
-// revokeTree revokes a family subtree, closes the sessions those families created, and writes the audit entry.
 func (s *Service) revokeTree(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, family, reason string) ([]string, error) {
-	reason = safeReason(reason)
-	now := s.now()
-	revoked, err := q.RevokeTokenFamilyTree(ctx, &now, &reason, string(wsp), family)
-	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
-	return revoked, s.afterRevoke(ctx, q, wsp, revoked, reason)
+	return revokeTreeAt(ctx, q, s.audit, wsp, family, reason, s.now())
 }
 
 func (s *Service) afterRevoke(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, revoked []string, reason string) error {

@@ -211,7 +211,7 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 	pins := map[string]string{}
 	for _, t := range list.Tools {
 		switch {
-		case all, changed && t.Pin == api.Changed, slices.Contains(names, t.Name):
+		case all, changed && t.Pin == api.MCPToolPinChanged, slices.Contains(names, t.Name):
 			pins[t.Name] = t.DefinitionHash
 		}
 	}

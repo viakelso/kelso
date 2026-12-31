@@ -370,7 +370,7 @@ func TestJoinTokenLocatorEndsWithTheToken(t *testing.T) {
 		return r.Msg.GetStatus()
 	}
 	register()
-	if _, err := w.idn.SweepLocators(w.ctx, time.Now().Add(48*time.Hour)); err != nil {
+	if _, err := w.idn.SweepLocators(w.ctx, -48*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	has := func(want ...string) {

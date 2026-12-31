@@ -28,6 +28,7 @@ const (
 	EventSettingsIdPChanged           = "settings.idp_changed"           // an identity provider added, changed or removed
 	EventSettingsConfirmationsChanged = "settings.confirmations_changed" // method, floor_passkey, allow_password_only
 	EventSettingsTeamChanged          = "settings.team_changed"          // two_person
+	EventSettingsAccessLimitsChanged  = "settings.access_limits_changed" // from, to, ended (how many accesses), via
 	// Confirmations.
 	EventConfirmFailed    = "confirm.failed"     // a refused confirmation, with reason (ConfirmFailed*)
 	EventPasskeyEnrolHeld = "passkey.enrol_held" //nolint:gosec // G101: an event name, not a credential. A first passkey held under floor_passkey (kelso.passkey.enrol@1)
