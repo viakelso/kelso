@@ -3506,6 +3506,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/settings/access-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The longest times that this workspace sets for the access of agents, apps and devices. */
+        get: operations["getAccessLimits"];
+        /**
+         * Replace the workspace's limits; a longer time, or none, needs step-up.
+         * @description If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+         *     runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+         *     goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+         */
+        put: operations["putAccessLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/settings/access-limits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whom these limits would reach, without storing them. */
+        post: operations["previewAccessLimits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/settings/team": {
         parameters: {
             query?: never;
@@ -4789,7 +4829,7 @@ export interface components {
             name: string;
             ended_at: components["schemas"]["Time"];
             /**
-             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
              * @enum {string}
              */
             reason: "authorization_inactive" | "authorization_expired";
@@ -4806,6 +4846,58 @@ export interface components {
             until_ended: boolean;
             /** @description The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false. */
             chosen?: boolean;
+            /**
+             * @description Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+             * @enum {string}
+             */
+            limited_by?: "person" | "operator" | "workspace";
+            /**
+             * Format: int64
+             * @description The time without use after which it ends, in seconds. Only with unless_used.
+             */
+            idle_limit_s?: number;
+        };
+        /** @description Both are sent, and answered, each time. */
+        AccessLimits: {
+            /**
+             * Format: int32
+             * @description The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+             */
+            idle_max_s?: number;
+            /**
+             * Format: int32
+             * @description The longest time in all in seconds, used or not. At least a day; 0 for none.
+             */
+            age_max_s?: number;
+        };
+        AccessLimitsView: {
+            workspace: components["schemas"]["AccessLimits"];
+            /** @description The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds. */
+            operator: {
+                /**
+                 * Format: int32
+                 * @description The time without use that holds unless the user keeps the access.
+                 */
+                idle_default_s: number;
+                /** Format: int32 */
+                idle_max_s: number;
+                /** Format: int32 */
+                age_max_s: number;
+            };
+        };
+        /** @description The accesses that would end within 7 days under the limits if nobody used them or gave them again. */
+        AccessLimitsPreview: {
+            /** @description A time gets longer or goes away, so PUT needs step-up. */
+            loosens: boolean;
+            /** @description The caller's own, the nearest end first. */
+            own: components["schemas"]["EndingAccess"][];
+            /** @description Other members, with how many each. Which ones is only for them to see. */
+            others: components["schemas"]["ReachedMember"][];
+        };
+        ReachedMember: {
+            user: string;
+            /** @description How many of the member's agents, apps and devices. */
+            count: number;
         };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
@@ -13200,6 +13292,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Approval"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits, beside those of whoever runs this kelso. The ETag is the limits' own. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["parameters"]["IfMatch"];
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessLimits"];
+            };
+        };
+        responses: {
+            /** @description The limits that hold now. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessLimits"];
+            };
+        };
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsPreview"];
                 };
             };
             default: components["responses"]["Problem"];

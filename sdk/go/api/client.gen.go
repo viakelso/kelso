@@ -1340,6 +1340,47 @@ type ClientInterface interface {
 	// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
 	SetRecoveryKey(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	//
+	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+	GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithBody(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimits(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAccessLimitsWithBody Whom these limits would reach, without storing them.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimits(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	//
 	// Corresponds with GET /v1/admin/settings/confirmations (the `GetConfirmationSettings` operationId).
@@ -5519,6 +5560,97 @@ func (c *Client) SetRecoveryKeyWithBody(ctx context.Context, params *SetRecovery
 // Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
 func (c *Client) SetRecoveryKey(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetRecoveryKeyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+//
+// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+func (c *Client) GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessLimitsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *Client) PutAccessLimitsWithBody(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAccessLimitsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *Client) PutAccessLimits(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAccessLimitsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimitsWithBody Whom these limits would reach, without storing them.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimitsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimits Whom these limits would reach, without storing them.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimits(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13415,6 +13547,139 @@ func NewSetRecoveryKeyRequestWithBody(server string, params *SetRecoveryKeyParam
 	return req, nil
 }
 
+// NewGetAccessLimitsRequest constructs an http.Request for the GetAccessLimits method
+func NewGetAccessLimitsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutAccessLimitsRequest calls the generic PutAccessLimits builder with application/json body
+func NewPutAccessLimitsRequest(server string, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutAccessLimitsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPutAccessLimitsRequestWithBody constructs an http.Request for the PutAccessLimits method, with any body, and a specified content type
+func NewPutAccessLimitsRequestWithBody(server string, params *PutAccessLimitsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", *params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+		if params.KelsoStepUp != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewPreviewAccessLimitsRequest calls the generic PreviewAccessLimits builder with application/json body
+func NewPreviewAccessLimitsRequest(server string, body PreviewAccessLimitsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewAccessLimitsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPreviewAccessLimitsRequestWithBody constructs an http.Request for the PreviewAccessLimits method, with any body, and a specified content type
+func NewPreviewAccessLimitsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits/preview"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetConfirmationSettingsRequest constructs an http.Request for the GetConfirmationSettings method
 func NewGetConfirmationSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -21083,6 +21348,49 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
 	SetRecoveryKeyWithResponse(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetRecoveryKeyResponse, error)
 
+	// GetAccessLimitsWithResponse The longest times that this workspace sets for the access of agents, apps and devices.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+	GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error)
+
+	// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error)
+
+	// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithResponse(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error)
+
+	// PreviewAccessLimitsWithBodyWithResponse Whom these limits would reach, without storing them.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error)
+
+	// PreviewAccessLimitsWithResponse Whom these limits would reach, without storing them.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithResponse(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error)
+
 	// GetConfirmationSettingsWithResponse How the workspace confirms step-ups and approvals.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -26975,6 +27283,164 @@ func (r SetRecoveryKeyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetRecoveryKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetAccessLimitsResponse200Headers the declared response headers of an HTTP 200 response for GetAccessLimits
+type GetAccessLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type GetAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetAccessLimitsResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAccessLimitsResponse) GetJSON200() *AccessLimitsView {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAccessLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PutAccessLimitsResponse200Headers the declared response headers of an HTTP 200 response for PutAccessLimits
+type PutAccessLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type PutAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *PutAccessLimitsResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutAccessLimitsResponse) GetJSON200() *AccessLimitsView {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PutAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutAccessLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PreviewAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsPreview
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewAccessLimitsResponse) GetJSON200() *AccessLimitsPreview {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PreviewAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewAccessLimitsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -35537,6 +36003,79 @@ func (c *ClientWithResponses) SetRecoveryKeyWithResponse(ctx context.Context, pa
 	return ParseSetRecoveryKeyResponse(rsp)
 }
 
+// GetAccessLimitsWithResponse The longest times that this workspace sets for the access of agents, apps and devices.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+func (c *ClientWithResponses) GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error) {
+	rsp, err := c.GetAccessLimits(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccessLimitsResponse(rsp)
+}
+
+// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *ClientWithResponses) PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
+	rsp, err := c.PutAccessLimitsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAccessLimitsResponse(rsp)
+}
+
+// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *ClientWithResponses) PutAccessLimitsWithResponse(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
+	rsp, err := c.PutAccessLimits(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAccessLimitsResponse(rsp)
+}
+
+// PreviewAccessLimitsWithBodyWithResponse Whom these limits would reach, without storing them.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *ClientWithResponses) PreviewAccessLimitsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
+	rsp, err := c.PreviewAccessLimitsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAccessLimitsResponse(rsp)
+}
+
+// PreviewAccessLimitsWithResponse Whom these limits would reach, without storing them.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *ClientWithResponses) PreviewAccessLimitsWithResponse(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
+	rsp, err := c.PreviewAccessLimits(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAccessLimitsResponse(rsp)
+}
+
 // GetConfirmationSettingsWithResponse How the workspace confirms step-ups and approvals.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -41360,6 +41899,131 @@ func ParseSetRecoveryKeyResponse(rsp *http.Response) (*SetRecoveryKeyResponse, e
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest RecoveryKey
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAccessLimitsResponse parses an HTTP response from a GetAccessLimitsWithResponse call
+func ParseGetAccessLimitsResponse(rsp *http.Response) (*GetAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetAccessLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePutAccessLimitsResponse parses an HTTP response from a PutAccessLimitsWithResponse call
+func ParsePutAccessLimitsResponse(rsp *http.Response) (*PutAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers PutAccessLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewAccessLimitsResponse parses an HTTP response from a PreviewAccessLimitsWithResponse call
+func ParsePreviewAccessLimitsResponse(rsp *http.Response) (*PreviewAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsPreview
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

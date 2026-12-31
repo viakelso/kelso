@@ -78,7 +78,7 @@ func TestAgentTokenFlagsOfAnOwnLogin(t *testing.T) {
 		t.Error("the chosen end isn't printed")
 	}
 	if r := h.run("agent", "token", "b", "--connections", "all", "--until-ended", "--out", dir()); r.code != 0 || !*h.g.Policy.Logins[1].Body.UntilEnded ||
-		!strings.Contains(r.err, "until you end it.") {
+		!strings.Contains(r.err, "until you end it, or a longest time") {
 		t.Fatalf("%d %s", r.code, r.err)
 	}
 	asked, agents := len(h.g.StepUpRequests), len(h.g.Policy.Agents)

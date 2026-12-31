@@ -82,6 +82,14 @@ func accessEnd(e core.AccessEnd) gen.AccessEnd {
 	if e.Chosen {
 		g.Chosen = &e.Chosen
 	}
+	if e.LimitedBy != "" {
+		by := gen.AccessEndLimitedBy(e.LimitedBy)
+		g.LimitedBy = &by
+	}
+	if e.IdleLimit > 0 {
+		s := int64(e.IdleLimit / time.Second)
+		g.IdleLimitS = &s
+	}
 	return g
 }
 

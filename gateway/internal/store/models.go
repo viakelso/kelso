@@ -1430,6 +1430,9 @@ type TokenFamily struct {
 	WithAccess         bool
 	ToldEnd            *time.Time
 	EndSeenAt          *time.Time
+	HeldSince          *time.Time
+	ToldIdleS          *int32
+	ToldCount          int32
 }
 
 type UnreachableAccount struct {
@@ -1622,6 +1625,8 @@ type Workspace struct {
 	AccessAgeMaxS                *int32
 	AccessLimitsAsked            json.RawMessage
 	AliveAt                      time.Time
+	AccessOwnIdleMaxS            *int32
+	AccessOwnAgeMaxS             *int32
 }
 
 type WorkspaceDirectory struct {
