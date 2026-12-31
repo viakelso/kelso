@@ -20,6 +20,7 @@ type Querier interface {
 	CountAccountPasskeys(ctx context.Context, accountID string) (int64, error)
 	// The account's live web sessions (unrevoked, inside both expiries), across every workspace: what a recovery ends.
 	CountAccountSessions(ctx context.Context, accountID string, now time.Time) (int64, error)
+	CountAllUnreachable(ctx context.Context) (int64, error)
 	// How many entries wait, for a listing that shows a page of them.
 	CountAuditOutbox(ctx context.Context) (int64, error)
 	// The account's active passkeys kept from the workspace because their passkey.registered for it is pending.
@@ -27,6 +28,8 @@ type Querier interface {
 	// The workspace's stuck entries (readiness: audit_outbox): delivery failed at least once, and the entry is older
 	// than @before.
 	CountStuckAuditOutbox(ctx context.Context, workspaceID string, before time.Time) (int64, error)
+	// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count.
+	CountUnreachable(ctx context.Context, maxGapSecs float64) error
 	// Account sign-in (29 Account, Passkey provenance, Web sessions): an account's passkeys,
 	// the sign-in and registration ceremonies, web sessions and their workspace grants. Run only through
 	// Identity.WithIdentity, as the install's identity role. Times come from the caller's clock (@now), so expiry is
@@ -39,6 +42,13 @@ type Querier interface {
 	// The registration of a new account by invite: the invite it was begun with, and the id and display name of the
 	// account it creates.
 	CreateInviteCeremony(ctx context.Context, arg CreateInviteCeremonyParams) (WebauthnCeremony, error)
+	DeleteAccount(ctx context.Context, id string) (int64, error)
+	DeleteAccountCeremonies(ctx context.Context, accountID string) error
+	DeleteAccountEmails(ctx context.Context, accountID string) error
+	DeleteAccountGrants(ctx context.Context, accountID string) error
+	DeleteAccountMemberships(ctx context.Context, accountID string) error
+	DeleteAccountPasskeys(ctx context.Context, accountID string) error
+	DeleteAccountSessions(ctx context.Context, accountID string) error
 	// The entry is in its workspace's log.
 	DeleteAuditOutbox(ctx context.Context, id int64) error
 	DeleteCredentialLocator(ctx context.Context, kind string, publicID string) (int64, error)
@@ -48,6 +58,7 @@ type Querier interface {
 	DropDeadGatewayLeases(ctx context.Context) error
 	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
 	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
+	DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error)
 	EndGatewayLease(ctx context.Context, instance string) error
 	EndMembership(ctx context.Context, now time.Time, accountID string, workspaceID string, userID string) (int64, error)
 	// Ends a session's grant for one workspace (the upstream provider no longer vouches for it); the session's other
@@ -63,6 +74,12 @@ type Querier interface {
 	// passkey_id names the passkey a passkey.registered entry introduces.
 	EnqueueAuditEntry(ctx context.Context, workspaceID string, entry json.RawMessage, passkeyID *string, now time.Time) (int64, error)
 	ExpireCredentialLocator(ctx context.Context, expiresAt time.Time, kind string, publicID string) error
+	FindUnreachable(ctx context.Context) (int64, error)
+	// Accounts that belong to no workspace and that nobody can sign in to (29 Accounts nobody can reach). Run only through
+	// Identity.WithIdentity. All times are the database's, so that gateways whose clocks differ count one time.
+	// Also when what kept the account came and went between two rounds: then the time starts again.
+	ForgetReachable(ctx context.Context) (int64, error)
+	ForgetUnreachable(ctx context.Context, accountID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.
@@ -131,6 +148,7 @@ type Querier interface {
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
+	ListUnreachable(ctx context.Context, most int32) ([]ListUnreachableRow, error)
 	// The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
 	// The deletions, and the restores, that aren't finished, oldest first, and the time by which their times count.
 	ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error)
@@ -215,6 +233,8 @@ type Querier interface {
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
 	StartManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
+	// Asked with the account locked (LockAccount), which nothing can be added to then.
+	StillUnreachable(ctx context.Context, accountID string, waitSecs float64) (bool, error)
 	// The number grows with the stop, in one statement. No row: the app is stopped already.
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)

@@ -161,3 +161,8 @@ SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = @workspace_id AND accoun
 SELECT id, account_id::text AS account_id, display_name, status FROM users
 WHERE workspace_id = @workspace_id AND account_id IS NOT NULL
 ORDER BY id;
+
+-- name: TeamAccountsHere :many
+-- Those of the accounts that belong to the workspace, a disabled member too.
+SELECT DISTINCT account_id::text FROM users
+WHERE workspace_id = @workspace_id AND account_id = ANY(@account_ids::text[]) AND status <> 'left';

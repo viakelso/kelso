@@ -30,6 +30,7 @@ const (
 	keptJob     = "kept items"
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
+	accountsJob = "unreachable accounts"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -187,6 +188,12 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				return 0, nil
 			}
 			return g.removal.Round(ctx)
+		}}, jobs.Job{Name: accountsJob, Delay: sweep, Limit: 1, Timeout: slow,
+		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if wsp != g.cfg.Workspace { // an account is of no workspace, so the home workspace's round serves all
+				return 0, nil
+			}
+			return g.accounts.Round(ctx)
 		}})
 }
 

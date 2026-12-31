@@ -1411,6 +1411,8 @@ type Querier interface {
 	TeamAccountHeld(ctx context.Context, workspaceID string, accountID string) (bool, error)
 	// Every membership of an account (users rows with an account), for reconciling the index with the workspace side.
 	TeamAccountMembers(ctx context.Context, workspaceID string) ([]TeamAccountMembersRow, error)
+	// Those of the accounts that belong to the workspace, a disabled member too.
+	TeamAccountsHere(ctx context.Context, workspaceID string, accountIds []string) ([]string, error)
 	// Active users holding owner workspace-wide, other than @except_user ('' counts everyone).
 	TeamCountActiveOwners(ctx context.Context, workspaceID string, exceptUser string) (int64, error)
 	// Users that count towards users_per_workspace: every membership that hasn't left.

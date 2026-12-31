@@ -7,6 +7,8 @@ package store
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Account struct {
@@ -23,6 +25,11 @@ type AccountEmail struct {
 	VerifiedAt *time.Time
 	VerifiedBy *string
 	CreatedAt  time.Time
+}
+
+type AccountKeeper struct {
+	AccountID string
+	EndsAt    time.Time
 }
 
 type AccountPasskey struct {
@@ -1327,6 +1334,13 @@ type TokenFamily struct {
 	RenewedAt          time.Time
 	IdleLifted         bool
 	WithAccess         bool
+}
+
+type UnreachableAccount struct {
+	AccountID string
+	Since     time.Time
+	Waited    pgtype.Interval
+	SeenAt    time.Time
 }
 
 type UpstreamConsumedToken struct {
