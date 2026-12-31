@@ -66,13 +66,13 @@ func TestWorkspaceIsClean(t *testing.T) {
 	bad := t.TempDir()
 	writeFile(t, filepath.Join(bad, "go.mod"), "module example.test/bad\n\ngo 1.27.0\n")
 	writeFile(t, filepath.Join(bad, "bad.go"), "package bad\n\nimport _ \"database/sql\"\n")
-	out, err := vet(t.Context(), bad, tool, "GOWORK=off")
+	out, err := vet(t.Context(), root, bad, tool, "GOWORK=off")
 	if err == nil || !strings.Contains(string(out), "import of database/sql outside gateway/internal/store") {
 		t.Fatalf("the vet tool didn't flag database/sql: %v\n%s", err, out)
 	}
 
 	for _, m := range []string{"api", "pkg", "broker", "gateway", "screen", "connectors", "cli", "sdk/go", "conformance"} {
-		if out, err := vet(t.Context(), filepath.Join(root, m), tool); err != nil {
+		if out, err := vet(t.Context(), root, filepath.Join(root, m), tool); err != nil {
 			t.Errorf("sqlguard in %s: %v\n%s", m, err, out)
 		}
 	}
@@ -90,8 +90,9 @@ func buildTool(t *testing.T, root string) string {
 	return bin
 }
 
-func vet(ctx context.Context, dir, tool string, env ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "go", "vet", "-vettool="+tool, "./...") //nolint:gosec // G204: fixed go command; tool is the binary this test built
+// vet runs the tool through scripts/vet.sh, so that a finding names this checkout's file.
+func vet(ctx context.Context, root, dir, tool string, env ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, filepath.Join(root, "scripts", "vet.sh"), "-vettool="+tool, "./...") //nolint:gosec // G204: a fixed script of this repository; tool is the binary this test built
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	return cmd.CombinedOutput()

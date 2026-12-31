@@ -97,6 +97,8 @@ cp -R "$root/web/apps/admin/dist/." "$static/"
 # The binaries: every main package under <module>/cmd, per platform.
 ldflags="-s -w -buildid= -X main.version=$version -X main.commit=$commit -X viakelso.com/kelso/cli/internal/app.Version=$version"
 for mod in cli gateway broker; do
+	# -trimpath stays spelled out: the Makefile's GOFLAGS, which has it too, doesn't reach this build (build-goenv.sh), and
+	# without it the binaries contain the build directory and are not reproducible.
 	mapfile -t cmds < <(cd "$root/$mod" && go list -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./cmd/...)
 	for dir in "${cmds[@]}"; do
 		[[ -n $dir ]] || continue
