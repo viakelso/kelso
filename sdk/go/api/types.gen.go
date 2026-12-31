@@ -7720,7 +7720,7 @@ type ManagedOutcomeState string
 // was sent.
 type ManagedOutcomeStatus string
 
-// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them.
+// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 type ManagedPolicy struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk *Permission `json:"high_risk,omitempty"`
@@ -10723,6 +10723,20 @@ type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// ListManagedWorkspacesParams defines parameters for ListManagedWorkspaces.
+type ListManagedWorkspacesParams struct {
+	ExternalId *ManagedExternalId     `form:"external_id,omitempty" json:"external_id,omitempty"`
+	State      *ManagedWorkspaceState `form:"state,omitempty" json:"state,omitempty"`
+	Limit      *Limit                 `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONBody struct {
+	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
+	Policy ManagedPolicy `json:"policy"`
+}
+
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
 type RemoveChosenEndParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11113,6 +11127,12 @@ type InviteRegisterJSONRequestBody = InviteRegister
 
 // InviteRegisterOptionsJSONRequestBody defines body for InviteRegisterOptions for application/json ContentType.
 type InviteRegisterOptionsJSONRequestBody = InviteRegisterStart
+
+// CreateManagedWorkspaceJSONRequestBody defines body for CreateManagedWorkspace for application/json ContentType.
+type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
+
+// UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
 type PutNotificationSettingsJSONRequestBody = NotificationSettingsUpdate

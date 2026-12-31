@@ -32,6 +32,8 @@ const (
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
+	// managedJob finishes the managed workspaces whose creation or change of policy broke off.
+	managedJob = "managed workspaces"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -210,6 +212,18 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				return 0, nil
 			}
 			return g.accounts.Round(ctx)
+		}}, jobs.Job{Name: managedJob, Delay: sweep, Limit: 1, Timeout: slow, FindEvery: searchEvery,
+		Find: func(ctx context.Context, _ []core.WorkspaceID) ([]core.WorkspaceID, error) {
+			if waiting, err := g.managed.Waiting(ctx); err != nil || !waiting {
+				return nil, err
+			}
+			return []core.WorkspaceID{g.cfg.Workspace}, nil
+		},
+		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if wsp != g.cfg.Workspace { // one that isn't made yet has no rounds of its own
+				return 0, nil
+			}
+			return 0, g.managed.Round(ctx)
 		}})
 }
 

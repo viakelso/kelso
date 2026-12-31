@@ -288,7 +288,7 @@ workspaces for customers who have no kelso account.
 | Attacker | Can | Can't |
 |---|---|---|
 | The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |
-| Whoever holds its **manage** key | suspend its workspaces; delete them and destroy credentials, up to the operator's hourly limit; run connect sessions; retire the product's keys | call operations or approve; read a credential; raise the ceiling |
+| Whoever holds its **manage** key | create workspaces; change their policy within the ceiling; suspend its workspaces; delete them and destroy credentials, up to the operator's hourly limit; run connect sessions; retire the product's keys | call operations or approve; read a credential; raise the ceiling |
 | Someone who sends their own connect link to a victim | get the victim to sign in at the service | use the account, if the product completes the session only for the user signed in to it: until then the broker keeps the credential unusable, then deletes it |
 | A product that skips that check | put one person's account into another person's workspace | do it in another product's workspaces |
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
@@ -308,7 +308,10 @@ and no command opens a pool's store yet.
 
 Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
 is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
-**manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them.
+**manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them, and making the
+app's workspaces, reading them and setting their policy, never looser than the ceiling. A thief of the key can therefore
+loosen a workspace as far as the ceiling allows, and make workspaces without a limit. Each is in the operator's log, with
+the app and the key.
 
 ### Compromised broker
 

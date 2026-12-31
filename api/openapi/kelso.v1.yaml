@@ -5668,9 +5668,8 @@ paths:
   # -------------------------------------------------------------------------------------------------------------
   /v1/managed-workspaces:
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: createManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5702,9 +5701,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: listManagedWorkspaces
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5752,9 +5750,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: getManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5768,9 +5765,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     patch:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: updateManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -11130,8 +11126,7 @@ components:
       additionalProperties: false
       description: >-
         The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left
-        out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token,
-        an agent's included, never gets more than ask for them.
+        out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
       properties:
         shortcut: { $ref: "#/components/schemas/Shortcut" }
         read: { $ref: "#/components/schemas/Permission" }

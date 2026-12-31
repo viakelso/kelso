@@ -99,6 +99,10 @@ SELECT kelso_history()::text AS history,
 -- name: InsertWorkspaceManager :exec
 INSERT INTO workspace_manager (workspace_id, app_id) VALUES (@workspace_id, @app_id);
 
+-- name: FollowManagedPolicy :execrows
+-- The workspace's policy follows the app's choice @policy_seq from this transaction on. None when it follows a later one.
+UPDATE workspace_manager SET policy_seq = @policy_seq WHERE workspace_id = @workspace_id AND policy_seq <= @policy_seq;
+
 -- name: ListInviteAndEnrolCodeIDs :many
 -- By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 SELECT i.id FROM invites i WHERE i.workspace_id = @workspace_id

@@ -680,6 +680,8 @@ of keys, the index of memberships, and the removal of whatever has ended.
   one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **Accounts nobody can reach** are removed by a job of the home workspace after 30 days in which a gateway ran
   ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each.
+- **A managed workspace whose creation or change of policy broke off** is finished by a job of the home workspace, 30 s after
+  the request at the earliest ([37](37-managed-workspaces.md#policy-within-the-ceiling)).
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

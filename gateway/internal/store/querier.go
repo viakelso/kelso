@@ -773,6 +773,8 @@ type Querier interface {
 	FileHandleMarkTainted(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Deletes handles past their expiry (the sweeper; a used or expired handle answers file_handle_gone until then).
 	FileHandleSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
+	// The workspace's policy follows the app's choice @policy_seq from this transaction on. None when it follows a later one.
+	FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error)
 	// The lowest file protocol among the instances seen since @since, how many there are, and whether @instance is one.
 	GatewayInstanceFileProtocol(ctx context.Context, instance string, workspaceID string, since time.Time) (GatewayInstanceFileProtocolRow, error)
 	// Forgets instances not seen since @before (a stopped instance stops counting once its row is gone or stale).

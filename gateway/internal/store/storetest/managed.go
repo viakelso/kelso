@@ -40,8 +40,8 @@ func OutboxEvents(t testing.TB, db *testkit.DB) []string {
 func Manage(t testing.TB, db *testkit.DB, wsp, app string) {
 	t.Helper()
 	execAdmin(t, db, `INSERT INTO workspace_manager (workspace_id, app_id) VALUES ($1, $2)`, wsp, app)
-	execAdmin(t, db, `INSERT INTO `+identityTable(db, "managed_workspaces")+` (workspace_id, app_id, external_id, state, created_at, changed_at)
-		VALUES ($1, $2, 'customer-' || $1, 'active', now(), now())`, wsp, app)
+	execAdmin(t, db, `INSERT INTO `+identityTable(db, "managed_workspaces")+` (workspace_id, app_id, external_id, state, created_at, changed_at,
+		policy_read, policy_write, policy_outward, policy_high_risk) VALUES ($1, $2, 'customer-' || $1, 'active', now(), now(), 'allow', 'allow', 'ask', 'ask')`, wsp, app)
 }
 
 // SetManaged changes the identity side's row of a managed workspace; set is what stands after SET.

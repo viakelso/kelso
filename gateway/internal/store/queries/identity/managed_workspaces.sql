@@ -48,3 +48,47 @@ WHERE w.state <> 'deleted';
 -- An app's workspaces that still have rows, by id, after a cursor.
 SELECT workspace_id FROM managed_workspaces
 WHERE app_id = @app_id AND state <> 'deleted' AND workspace_id > @after ORDER BY workspace_id LIMIT @lim;
+
+-- name: InsertManagedWorkspace :execrows
+-- None when the app has a workspace with this external_id that isn't deleted.
+INSERT INTO managed_workspaces (workspace_id, app_id, external_id, state, created_at, changed_at, unsettled_since,
+  policy_read, policy_write, policy_outward, policy_high_risk)
+VALUES (@workspace_id, @app_id, @external_id::text, 'creating', @now, @now, @now, @read, @write, @outward, @high_risk)
+ON CONFLICT (app_id, external_id) WHERE state <> 'deleted' DO NOTHING;
+
+-- name: GetManagedWorkspace :one
+SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND app_id = @app_id;
+
+-- name: GetManagedWorkspaceForUpdate :one
+SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND app_id = @app_id FOR UPDATE;
+
+-- name: GetManagedWorkspaceByExternalID :one
+SELECT * FROM managed_workspaces WHERE app_id = @app_id AND external_id = @external_id::text AND state <> 'deleted';
+
+-- name: ListManagedWorkspaces :many
+-- Oldest first, after the workspace @after, which is empty for the first page. A deleted one has no external_id to be found by.
+SELECT * FROM managed_workspaces w
+WHERE w.app_id = @app_id
+  AND (@external_id::text = '' OR w.external_id = @external_id::text)
+  AND (@state::text = '' OR @state::text =
+       CASE WHEN w.state = 'active' AND (w.suspended_by_app OR w.suspended_by_operator) THEN 'suspended' ELSE w.state END)
+  AND (@after::text = '' OR (w.created_at, w.workspace_id) >
+       (SELECT a.created_at, a.workspace_id FROM managed_workspaces a WHERE a.workspace_id = @after::text AND a.app_id = @app_id))
+ORDER BY w.created_at, w.workspace_id LIMIT @lim;
+
+-- name: SetManagedPolicy :one
+UPDATE managed_workspaces SET policy_read = @read, policy_write = @write, policy_outward = @outward, policy_high_risk = @high_risk,
+  policy_seq = policy_seq + 1, changed_at = @now, unsettled_since = @now
+WHERE workspace_id = @workspace_id RETURNING *;
+
+-- name: ListUnsettledWorkspaces :many
+-- Longest first. One in deletion is left alone: settling would write what is being removed.
+SELECT workspace_id FROM managed_workspaces
+WHERE unsettled_since < @before AND state IN ('creating', 'active') ORDER BY unsettled_since LIMIT @lim;
+
+-- name: GetUnsettledWorkspace :one
+SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND unsettled_since IS NOT NULL AND state IN ('creating', 'active');
+
+-- name: SettleManagedWorkspace :execrows
+-- None when the app chose again meanwhile.
+UPDATE managed_workspaces SET unsettled_since = NULL WHERE workspace_id = @workspace_id AND policy_seq = @policy_seq;
