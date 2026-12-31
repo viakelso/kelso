@@ -488,6 +488,32 @@ func TestFetchRedecides(t *testing.T) {
 	}
 }
 
+// The link the op runtime makes belongs to the caller's access, and what policy a fetch meets is the one in the database,
+// not one that this gateway still remembers.
+func TestFetchChecksAccessAndPolicyNow(t *testing.T) {
+	e := newFetchEnv(t)
+	e.p.Access = "fam_a"
+	id := e.handle(t, "")
+	other := e.p
+	other.Access = "fam_b"
+	if _, err := e.fetch(other, id); kelso.CodeOf(err) != problem.NotFound {
+		t.Fatalf("another access of the same agent: %v", err)
+	}
+	e.policy.Func = func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
+		if dc.Latest {
+			return core.Decision{Outcome: core.OutcomeDeny}
+		}
+		return core.Decision{Outcome: core.OutcomeAllow}
+	}
+	if w, err := e.fetch(e.p, id); kelso.CodeOf(err) != problem.FilePolicyChanged || w.Body.Len() != 0 {
+		t.Fatalf("denied since: %v, %d bytes", err, w.Body.Len())
+	}
+	e.policy.Func = nil
+	if _, err := e.fetch(e.p, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A file step that returns one byte more or fewer than the metadata's exact size is cut after the headers: the
 // response ends without a Repr-Digest trailer and the handler must abort it.
 func TestFetchSizeAgainstBytesCuts(t *testing.T) {

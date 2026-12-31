@@ -61,14 +61,22 @@ var (
 	chainB = core.Chain{IDs: []core.PrincipalID{"usr_alice", "agt_b"}}
 )
 
+// by is a caller of chain c with no access of its own, as a web session is.
+func (e *env) by(c core.Chain) core.Principal { return core.Principal{Workspace: e.wsp, Chain: c} }
+
 func (e *env) create(t *testing.T, jkt string, ttl time.Duration) core.FileHandle {
+	t.Helper()
+	return e.createFor(t, "", jkt, ttl)
+}
+
+func (e *env) createFor(t *testing.T, access core.FamilyID, jkt string, ttl time.Duration) core.FileHandle {
 	t.Helper()
 	ctx := context.Background()
 	sealed, err := e.h.Seal(ctx, e.wsp, "call_1", []byte(`{"con":"c","op":"o","v":1,"input":{"id":"CANARY-INPUT"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	fh, err := e.h.Create(ctx, nil, e.wsp, core.FileHandleSpec{Call: "call_1", Chain: chainA, DPoPJKT: jkt,
+	fh, err := e.h.Create(ctx, nil, e.wsp, core.FileHandleSpec{Call: "call_1", Access: access, Chain: chainA, DPoPJKT: jkt,
 		InputSealed: sealed, Targets: map[string][]string{"project": {"P1"}},
 		Fingerprint: core.FileFingerprint{Size: 10, Type: "text/plain", Version: "v1"},
 		ExpiresAt:   e.clock.Now().Add(ttl)})
@@ -87,17 +95,17 @@ func TestHandlesBinding(t *testing.T) {
 
 	// Another chain, another key and an unknown id are all not_found, and none counts an attempt.
 	for name, try := range map[string]func() error{
-		"other chain": func() error { _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainB, "jkt-1"); return err },
-		"other key":   func() error { _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, "jkt-2"); return err },
-		"no key":      func() error { _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); return err },
-		"unknown":     func() error { _, err := e.h.Claim(ctx, e.wsp, "fh_unknown", chainA, "jkt-1"); return err },
-		"malformed":   func() error { _, err := e.h.Claim(ctx, e.wsp, "x", chainA, "jkt-1"); return err },
+		"other chain": func() error { _, err := e.h.Claim(ctx, e.by(chainB), fh.ID, "jkt-1"); return err },
+		"other key":   func() error { _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, "jkt-2"); return err },
+		"no key":      func() error { _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); return err },
+		"unknown":     func() error { _, err := e.h.Claim(ctx, e.by(chainA), "fh_unknown", "jkt-1"); return err },
+		"malformed":   func() error { _, err := e.h.Claim(ctx, e.by(chainA), "x", "jkt-1"); return err },
 	} {
 		if c := code(try()); c != problem.NotFound {
 			t.Errorf("%s: %s", name, c)
 		}
 	}
-	c, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, "jkt-1")
+	c, err := e.h.Claim(ctx, e.by(chainA), fh.ID, "jkt-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,19 +122,18 @@ func TestHandlesBinding(t *testing.T) {
 	}
 }
 
-// A handle is bound to the principal chain and the DPoP key, never to a token family or audience (25 Handles): the
-// login /v1 token and an /mcp token exchanged for the same principal and key fetch the same handle; another key or
-// another chain is refused like an unknown handle.
+// A handle needs its access, chain and key (25 Handles). The /v1 and /mcp tokens of one access are two families and fetch
+// the same handle; the same agent under another access doesn't, nor does another agent that the same sign-in lent.
 func TestHandlesAcrossTokenFamilies(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	family := func(jkt, resource string) core.FamilyID {
+	family := func(parent *string, jkt, resource string) core.FamilyID {
 		id := ids.New(ids.PrefixFamily)
 		root := string(e.owner)
 		err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
 			_, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{WorkspaceID: string(e.wsp), ID: id,
-				PrincipalID: string(e.owner), RootPrincipalID: &root, Level: "standard", Scopes: []string{"ops:read"},
-				Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, Resource: &resource,
+				PrincipalID: string(e.owner), ParentFamilyID: parent, RootPrincipalID: &root, Level: "standard",
+				Scopes: []string{"ops:read"}, Constraints: json.RawMessage(`{}`), DpopJkt: &jkt, Resource: &resource,
 				ExpiresAt: e.clock.Now().Add(time.Hour)})
 			return err
 		})
@@ -135,34 +142,54 @@ func TestHandlesAcrossTokenFamilies(t *testing.T) {
 		}
 		return core.FamilyID(id)
 	}
-	pr := func(f core.FamilyID, chain core.Chain) core.Principal {
-		return core.Principal{Workspace: e.wsp, ID: chain.IDs[len(chain.IDs)-1], DPoP: true, Family: f, Chain: chain}
+	pr := func(f, access core.FamilyID, chain core.Chain) core.Principal {
+		return core.Principal{Workspace: e.wsp, ID: chain.IDs[len(chain.IDs)-1], DPoP: true, Family: f, Access: access, Chain: chain}
 	}
-	login := pr(family("jkt-k", "https://gw.test/v1"), chainA)
-	mcp := pr(family("jkt-k", "https://gw.test/mcp"), chainA)
-	otherKey := pr(family("jkt-other", "https://gw.test/mcp"), chainA)
-	otherChain := pr(family("jkt-k", "https://gw.test/mcp"), chainB)
+	const v1, mcp = "https://gw.test/v1", "https://gw.test/mcp"
+	access := family(nil, "jkt-k", v1)
+	parent, other := string(access), family(nil, "jkt-k", v1)
+	login := pr(access, access, chainA)
 
 	jkt, err := e.h.JKT(ctx, login)
 	if err != nil || jkt != "jkt-k" {
 		t.Fatalf("JKT = %q %v", jkt, err)
 	}
-	fh := e.create(t, jkt, core.FileHandleTTL)
-	for name, p := range map[string]core.Principal{"other key": otherKey, "other chain": otherChain} {
+	fh := e.createFor(t, login.Access, jkt, core.FileHandleTTL)
+	for name, p := range map[string]core.Principal{
+		"other key":                          pr(family(&parent, "jkt-other", mcp), access, chainA),
+		"other agent lent by the same login": pr(family(&parent, "jkt-k", v1), access, chainB),
+		"other access of the same agent":     pr(other, other, chainA),
+	} {
 		k, err := e.h.JKT(ctx, p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.h.Claim(ctx, e.wsp, fh.ID, p.Chain, k); code(err) != problem.NotFound {
+		if _, err := e.h.Claim(ctx, p, fh.ID, k); code(err) != problem.NotFound {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	k, err := e.h.JKT(ctx, mcp)
+	// A web session of the same person has no access.
+	if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, jkt); code(err) != problem.NotFound {
+		t.Errorf("no access: %v", err)
+	}
+	exchanged := pr(family(&parent, "jkt-k", mcp), access, chainA)
+	k, err := e.h.JKT(ctx, exchanged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, err := e.h.Claim(ctx, e.wsp, fh.ID, mcp.Chain, k); err != nil || c.Attempt != 1 {
-		t.Fatalf("the /mcp token of the same principal and key: %+v %v", c, err)
+	if c, err := e.h.Claim(ctx, exchanged, fh.ID, k); err != nil || c.Attempt != 1 {
+		t.Fatalf("the /mcp token of the same access: %+v %v", c, err)
+	}
+}
+
+// A handle without an access, as an older gateway writes it, is still fetched by a token of its chain and key.
+func TestHandleWithoutAnAccess(t *testing.T) {
+	e := setup(t)
+	fh := e.create(t, "jkt-1", core.FileHandleTTL)
+	p := e.by(chainA)
+	p.Access = "fam_any"
+	if _, err := e.h.Claim(context.Background(), p, fh.ID, "jkt-1"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -171,7 +198,7 @@ func TestHandlesAttemptsAndSuccess(t *testing.T) {
 	ctx := context.Background()
 	fh := e.create(t, "", core.FileHandleTTL)
 	for i := 1; i <= core.FileHandleMaxAttempts; i++ {
-		c, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, "")
+		c, err := e.h.Claim(ctx, e.by(chainA), fh.ID, "")
 		if err != nil || c.Attempt != i {
 			t.Fatalf("attempt %d: %+v %v", i, c, err)
 		}
@@ -180,7 +207,7 @@ func TestHandlesAttemptsAndSuccess(t *testing.T) {
 		if i == core.FileHandleMaxAttempts {
 			want = problem.FileHandleGone // the last attempt is open: none is left
 		}
-		if _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); code(err) != want {
+		if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); code(err) != want {
 			t.Fatalf("claim during attempt %d: %v", i, err)
 		}
 		if err := e.h.Finish(ctx, e.wsp, fh.ID, i+1, core.FileFailed); code(err) != problem.Conflict {
@@ -190,12 +217,12 @@ func TestHandlesAttemptsAndSuccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); code(err) != problem.FileHandleGone {
+	if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); code(err) != problem.FileHandleGone {
 		t.Fatalf("fourth attempt: %v", err)
 	}
 
 	used := e.create(t, "", core.FileHandleTTL)
-	if _, err := e.h.Claim(ctx, e.wsp, used.ID, chainA, ""); err != nil {
+	if _, err := e.h.Claim(ctx, e.by(chainA), used.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.h.MarkTainted(ctx, e.wsp, used.ID); err != nil {
@@ -207,7 +234,7 @@ func TestHandlesAttemptsAndSuccess(t *testing.T) {
 	if err := e.h.Finish(ctx, e.wsp, used.ID, 1, core.FileDelivered); code(err) != problem.Conflict {
 		t.Fatalf("second finish: %v", err)
 	}
-	if _, err := e.h.Claim(ctx, e.wsp, used.ID, chainA, ""); code(err) != problem.FileHandleGone {
+	if _, err := e.h.Claim(ctx, e.by(chainA), used.ID, ""); code(err) != problem.FileHandleGone {
 		t.Fatalf("used handle: %v", err)
 	}
 }
@@ -217,13 +244,13 @@ func TestHandlesExpiry(t *testing.T) {
 	ctx := context.Background()
 	fh := e.create(t, "", time.Minute)
 	e.clock.Advance(time.Minute)
-	if _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); code(err) != problem.FileHandleGone {
+	if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); code(err) != problem.FileHandleGone {
 		t.Fatalf("expired: %v", err)
 	}
 	if n, err := e.h.Sweep(ctx, e.wsp); err != nil || n != 1 {
 		t.Fatalf("sweep %d %v", n, err)
 	}
-	if _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); code(err) != problem.NotFound {
+	if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); code(err) != problem.NotFound {
 		t.Fatalf("swept: %v", err)
 	}
 	// Never longer than the TTL, never in the past.
@@ -245,7 +272,7 @@ func TestHandlesConcurrentClaims(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := e.h.Claim(ctx, e.wsp, fh.ID, chainA, ""); err == nil {
+			if _, err := e.h.Claim(ctx, e.by(chainA), fh.ID, ""); err == nil {
 				mu.Lock()
 				ok++
 				mu.Unlock()

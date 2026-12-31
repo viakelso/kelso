@@ -566,8 +566,8 @@ The family itself has no absolute end. If one is wanted, it caps the family's en
 
 ## Accesses
 
-*Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built. Until then the rules above and
-the [lifetimes](#lifetimes-and-revocation) below hold.*
+*Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built, except a first part of [the live
+check](#the-live-check). Until then the rules above and the [lifetimes](#lifetimes-and-revocation) below hold.*
 
 Four things with four lives:
 
@@ -832,6 +832,12 @@ but not reset them: whoever redeems the code acts for that person, also on their
 - Audit: `agent.credentials_reset` and `agent.key_bound`, with the thumbprints.
 
 ### The live check
+
+**Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll and for an
+approval when it runs; watches, file links, approvals and streams know the access they came from; streams, long polls
+and file links read [the policy's version](#the-policys-version) from the database at each check; a file link needs its
+access. **Not built yet:** the check before each signed order, live rights for watches and sources, and the reset's
+number. A running call goes on under the rights with which it began.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights

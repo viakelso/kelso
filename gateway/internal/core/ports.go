@@ -347,6 +347,9 @@ type DecisionContext struct {
 	DryRun bool
 	// PolicyVersion pins a policy version hash; zero means the active version.
 	PolicyVersion [32]byte
+	// Latest reads the active version from the database, the owners' entries and the way of confirming included, where a
+	// decision may otherwise come from a version some seconds old. For what goes on after its request was admitted.
+	Latest bool
 	// Draft, when set, is a policy document evaluated instead of the stored versions (kelso policy test).
 	Draft json.RawMessage
 }

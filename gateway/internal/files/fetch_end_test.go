@@ -67,7 +67,7 @@ func TestFetchWithoutAFileCanBeRepeated(t *testing.T) {
 			if err == nil || errors.Is(err, files.ErrCut) != broken {
 				t.Fatalf("fetch: %v", err)
 			}
-			if _, err := e.h.Claim(context.Background(), e.p.Workspace, id, e.p.Chain, ""); err != nil {
+			if _, err := e.h.Claim(context.Background(), e.p, id, ""); err != nil {
 				t.Errorf("another fetch: %v", err)
 			}
 		})
@@ -126,7 +126,7 @@ func TestFetchEndsWithItsEntry(t *testing.T) {
 			if broken {
 				want = problem.Conflict // the attempt is still open
 			}
-			if _, err := e.h.Claim(context.Background(), e.p.Workspace, id, e.p.Chain, ""); kelso.CodeOf(err) != want {
+			if _, err := e.h.Claim(context.Background(), e.p, id, ""); kelso.CodeOf(err) != want {
 				t.Errorf("another fetch: %v, want %s", err, want)
 			}
 		})

@@ -563,7 +563,7 @@ func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
 		{"token family", call(http.MethodPost, "/v1/tokens/@/revoke"), family, twin("token_families", family, ids.New(ids.PrefixFamily))},
 		{"agent", call(http.MethodDelete, "/v1/agents/@"), agent, twin("agents", agent, ids.New(ids.PrefixAgent))},
 		{"file", func(id string) string {
-			_, err := home.files.Handles.Claim(ctx, other.cfg.Workspace, core.FileHandleID(id), chain, "")
+			_, err := home.files.Handles.Claim(ctx, core.Principal{Workspace: other.cfg.Workspace, Chain: chain}, core.FileHandleID(id), "")
 			return code(err)
 		}, string(handle(other)), string(handle(home))},
 		{"stage", func(id string) string {

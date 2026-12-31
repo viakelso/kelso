@@ -706,23 +706,24 @@ type EventQueue struct {
 }
 
 type FileHandle struct {
-	WorkspaceID   string
-	ID            string
-	CallID        string
-	ChainHash     []byte
-	DpopJkt       *string
-	InputSealed   []byte
-	Targets       json.RawMessage
-	Fingerprint   json.RawMessage
-	PolicyVersion int32
-	ApprovalID    *string
-	ExpiresAt     time.Time
-	Attempts      int16
-	OpenAttempt   *int16
-	FinishedAt    *time.Time
-	Outcome       *string
-	TaintRaised   bool
-	CreatedAt     time.Time
+	WorkspaceID    string
+	ID             string
+	CallID         string
+	ChainHash      []byte
+	DpopJkt        *string
+	InputSealed    []byte
+	Targets        json.RawMessage
+	Fingerprint    json.RawMessage
+	PolicyVersion  int32
+	ApprovalID     *string
+	ExpiresAt      time.Time
+	Attempts       int16
+	OpenAttempt    *int16
+	FinishedAt     *time.Time
+	Outcome        *string
+	TaintRaised    bool
+	CreatedAt      time.Time
+	AccessFamilyID *string
 }
 
 type FileStage struct {

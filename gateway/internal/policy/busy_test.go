@@ -16,6 +16,9 @@ type failingSource struct{ err error }
 func (s failingSource) ActivePolicy(context.Context, core.WorkspaceID) (*Policy, error) {
 	return nil, s.err
 }
+func (s failingSource) LatestPolicy(context.Context, core.WorkspaceID) (*Policy, error) {
+	return nil, s.err
+}
 func (s failingSource) PolicyByHash(context.Context, core.WorkspaceID, [32]byte) (*Policy, error) {
 	return nil, s.err
 }

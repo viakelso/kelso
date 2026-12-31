@@ -36,17 +36,29 @@ func TestFileHandles(t *testing.T) {
 	}
 	other := core.Chain{IDs: []core.PrincipalID{"usr_1", "agt_2"}, Hash: [32]byte{2}}
 	for name, call := range map[string]func() error{
-		"other chain":     func() error { _, err := f.Claim(ctx, "wsp_a", h.ID, other, "jkt"); return err },
-		"other key":       func() error { _, err := f.Claim(ctx, "wsp_a", h.ID, chain, "jkt2"); return err },
-		"other workspace": func() error { _, err := f.Claim(ctx, "wsp_b", h.ID, chain, "jkt"); return err },
-		"unknown":         func() error { _, err := f.Claim(ctx, "wsp_a", "fh_x", chain, "jkt"); return err },
+		"other chain": func() error {
+			_, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: other}, h.ID, "jkt")
+			return err
+		},
+		"other key": func() error {
+			_, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h.ID, "jkt2")
+			return err
+		},
+		"other workspace": func() error {
+			_, err := f.Claim(ctx, core.Principal{Workspace: "wsp_b", Chain: chain}, h.ID, "jkt")
+			return err
+		},
+		"unknown": func() error {
+			_, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, "fh_x", "jkt")
+			return err
+		},
 	} {
 		if kelso.CodeOf(call()) != problem.NotFound {
 			t.Errorf("%s: not not_found", name)
 		}
 	}
 	for i := 1; i <= core.FileHandleMaxAttempts; i++ {
-		c, err := f.Claim(ctx, "wsp_a", h.ID, chain, "jkt")
+		c, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h.ID, "jkt")
 		if err != nil || c.Attempt != i || string(c.InputSealed) != "sealed" {
 			t.Fatalf("attempt %d: %+v %v", i, c, err)
 		}
@@ -54,7 +66,7 @@ func TestFileHandles(t *testing.T) {
 		if i == core.FileHandleMaxAttempts {
 			want = problem.FileHandleGone // and none is left
 		}
-		if _, err := f.Claim(ctx, "wsp_a", h.ID, chain, "jkt"); kelso.CodeOf(err) != want {
+		if _, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h.ID, "jkt"); kelso.CodeOf(err) != want {
 			t.Fatalf("a concurrent claim of attempt %d: %v", i, err)
 		}
 		if err := f.Finish(ctx, "wsp_a", h.ID, i+1, core.FileDelivered); kelso.CodeOf(err) != problem.Conflict {
@@ -67,19 +79,19 @@ func TestFileHandles(t *testing.T) {
 			t.Fatalf("finishing an attempt twice: %v", err)
 		}
 	}
-	if _, err := f.Claim(ctx, "wsp_a", h.ID, chain, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
+	if _, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h.ID, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
 		t.Fatalf("a fourth attempt: %v", err)
 	}
 
 	h2, _ := f.Create(ctx, nil, "wsp_a", spec)
-	c2, err := f.Claim(ctx, "wsp_a", h2.ID, chain, "jkt")
+	c2, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h2.ID, "jkt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Finish(ctx, "wsp_a", h2.ID, c2.Attempt, core.FileDelivered); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Claim(ctx, "wsp_a", h2.ID, chain, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
+	if _, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h2.ID, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
 		t.Fatalf("a used handle: %v", err)
 	}
 	if got := f.Outcomes(h2.ID); !slices.Equal(got, []core.FileOutcome{core.FileDelivered}) {
@@ -88,7 +100,7 @@ func TestFileHandles(t *testing.T) {
 
 	h3, _ := f.Create(ctx, nil, "wsp_a", spec)
 	clk.t = clk.t.Add(core.FileHandleTTL)
-	if _, err := f.Claim(ctx, "wsp_a", h3.ID, chain, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
+	if _, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h3.ID, "jkt"); kelso.CodeOf(err) != problem.FileHandleGone {
 		t.Fatalf("an expired handle: %v", err)
 	}
 }
@@ -110,7 +122,7 @@ func TestFileHandlesOneSuccessUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c, err := f.Claim(ctx, "wsp_a", h.ID, chain, "")
+			c, err := f.Claim(ctx, core.Principal{Workspace: "wsp_a", Chain: chain}, h.ID, "")
 			if err != nil {
 				if kelso.CodeOf(err) == problem.Conflict {
 					conflicts.Add(1)

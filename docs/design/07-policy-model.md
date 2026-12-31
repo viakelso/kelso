@@ -421,7 +421,9 @@ reaches it too. The new-connection form shows explicit ops in their own row ("Ne
 
 A decision is in-memory: compiled matchers indexed by connection and op prefix, and pre-compiled CEL programs. The
 target is p99 < 1 ms for 1 000 rules per workspace. Policies are cached per process: an activation drops the cache
-in its own process at once, and any process asks the database again after at most 5 seconds.
+in its own process at once, and any process asks the database again after at most 5 seconds. What has no later request that
+would notice a change reads the version from the database each time: a stream or long poll that hands out an event of a
+watch, and the fetch of a file link.
 
 ## Why not Rego or Cedar at the core
 

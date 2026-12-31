@@ -2,9 +2,9 @@
 -- binds, and the gateway fleet's file protocol. No file bytes are ever stored.
 
 -- name: FileHandleInsert :exec
-INSERT INTO file_handles (workspace_id, id, call_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint,
+INSERT INTO file_handles (workspace_id, id, call_id, access_family_id, chain_hash, dpop_jkt, input_sealed, targets, fingerprint,
                           policy_version, approval_id, expires_at, created_at)
-VALUES (@workspace_id, @id, @call_id, @chain_hash, sqlc.narg(dpop_jkt), @input_sealed, @targets, @fingerprint,
+VALUES (@workspace_id, @id, @call_id, sqlc.narg(access_family_id), @chain_hash, sqlc.narg(dpop_jkt), @input_sealed, @targets, @fingerprint,
         @policy_version, sqlc.narg(approval_id), @expires_at, @created_at);
 
 -- name: FileHandleLock :many

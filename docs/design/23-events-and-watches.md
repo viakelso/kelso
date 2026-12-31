@@ -1278,7 +1278,8 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
     again with its current token and `Last-Event-ID`, and misses nothing. The SDKs do that by themselves; a refusal of
     that request is final. A stream of a web session follows the session.
   - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
-    event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery.
+    event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no second delivery. The
+    policy is read from the database for it, with the owners' entries and the way of confirming.
   - The 15 s are the interval with a healthy database. A check without an answer after 5 s ends the stream with
     `transient`, and the client opens it again. Bytes already written can't be called back.
   - The wait for an approval ([08](08-approvals.md)) and the MCP `subscriptions/listen` stream

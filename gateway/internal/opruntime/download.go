@@ -322,8 +322,8 @@ func (c *runCtx) createHandle(meta kit.FileMeta, bind map[string]string, fallbac
 		exp = stExp
 	}
 	fp := meta.Fingerprint()
-	h, err := f.Handles.Create(c, nil, wsp, core.FileHandleSpec{Call: c.call.Call, Chain: d.Principal.Chain,
-		DPoPJKT: jkt, InputSealed: sealed, Targets: maps.Clone(d.Targets),
+	h, err := f.Handles.Create(c, nil, wsp, core.FileHandleSpec{Call: c.call.Call, Access: d.Principal.Access,
+		Chain: d.Principal.Chain, DPoPJKT: jkt, InputSealed: sealed, Targets: maps.Clone(d.Targets),
 		Fingerprint: core.FileFingerprint{Size: fp.Size, Type: fp.Type, Version: fp.Version},
 		Approval:    c.call.Approval, ExpiresAt: exp})
 	if err != nil {
