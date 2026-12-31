@@ -1313,7 +1313,7 @@ type Querier interface {
 	// row-level security is the second line of defence.
 	// The team's settings; NULL keeps the gateway's default (team.Settings).
 	TeamSettings(ctx context.Context, workspaceID string) (TeamSettingsRow, error)
-	// The two-person rule's stored value ('' when unset: on once the workspace has two admins), the active users holding
+	// The two-person rule's stored value ('' when nobody has chosen: off), the active users holding
 	// owner or admin, and the invite lifetime in seconds (NULL when unset: team.DefaultInviteTTL).
 	TeamSettingsGet(ctx context.Context, workspaceID string) (TeamSettingsGetRow, error)
 	// TeamSettingsGet with the workspace's row locked until the transaction ends: a change is decided against the

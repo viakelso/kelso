@@ -39,24 +39,33 @@ func TestTeamSettingsRoutes(t *testing.T) {
 	}
 	tp = *svc
 	owner := tw.user(tw.owner, core.ScopeAdminUsers)
+	undecided := false
 	get := func() string {
 		t.Helper()
 		r := tw.send(owner, http.MethodGet, "/v1/admin/settings/team", nil)
 		var b struct {
 			TwoPerson string `json:"two_person"`
+			Undecided bool   `json:"two_person_undecided"`
 		}
 		r.json(&b)
+		undecided = b.Undecided
 		if r.code != http.StatusOK {
 			t.Fatalf("get: %d %s", r.code, r.body)
 		}
 		return b.TwoPerson
 	}
-	if got := get(); got != twoperson.Off {
-		t.Fatalf("sole owner: %q", got)
+	if got := get(); got != twoperson.Off || undecided {
+		t.Fatalf("sole owner: %q, undecided %v", got, undecided)
 	}
 	tw.fix.Member(string(tw.dbWsp), tw.fix.Account("Ben"), "ben", "admin")
-	if got := get(); got != twoperson.On {
-		t.Fatalf("two admins: %q", got)
+	if got := get(); got != twoperson.Off || !undecided {
+		t.Fatalf("two admins, nobody chose: %q, undecided %v", got, undecided)
+	}
+	if r := tw.send(owner, http.MethodPut, "/v1/admin/settings/team", map[string]any{"two_person": "on"}); r.code != http.StatusOK {
+		t.Fatalf("on: %d %s", r.code, r.body)
+	}
+	if got := get(); got != twoperson.On || undecided {
+		t.Fatalf("turned on: %q, undecided %v", got, undecided)
 	}
 	off := map[string]any{"two_person": "off"}
 	if r := tw.send(owner, http.MethodPut, "/v1/admin/settings/team", off); r.problem()["code"] != "step_up_required" {

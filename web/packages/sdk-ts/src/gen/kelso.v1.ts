@@ -7109,10 +7109,12 @@ export interface components {
         /** @description The team settings. GET gives every member; a PUT sets one of two_person and invite_ttl. */
         TeamSettings: {
             /**
-             * @description Widening changes need a second owner or admin; on by default once the workspace has two admins.
+             * @description Widening changes need a second owner or admin. Off until somebody turns it on.
              * @enum {string}
              */
             two_person?: "on" | "off";
+            /** @description True while the workspace has two owners or admins and nobody has chosen whether two_person holds: it is off, and the admin asks. Setting two_person, to either value, answers it. */
+            readonly two_person_undecided?: boolean;
             /**
              * Format: int32
              * @description How long a new invite may stay open, in seconds (29 Invitations): the longest ttl an invite may ask for, and the lifetime of one that asks for none. In effect on GET (the workspace's setting, or invite_ttl_default when unset).

@@ -432,7 +432,7 @@ Watches make the broker poll on standing authority, and events carry service con
 |---|---|
 | member uses a shared connection beyond their role | policy rules on `principal.roles`; per-connection member lists ([14](14-team-mode.md)) |
 | admin uses another user's **personal** connection | personal connections are usable only by act chains rooted at their owner; the rule is in code, not policy, and the grant carries the root principal, which the broker checks. This holds against admins who use the API. It does **not** hold against an admin who controls the gateway host, who can sign any chain and read content in transit. Owners who need that keep the connection on their own broker with a narrow ceiling; owner evidence at the broker comes with the later broker-verified approvals ([14](14-team-mode.md#shared-and-personal-connections)) |
-| admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (on by default with two admins) |
+| admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (a choice, offered once there are two admins; [14](14-team-mode.md#approvals-in-a-team)) |
 | admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens its policy entry; the workspace-wide policy can only narrow it ([14](14-team-mode.md#personal-connection-privacy)) |
 | admin tampers with history | witnessed checkpoints; members can run their own witness |
 | approver rubber-stamps | approval fatigue metrics, preview-open tracking, no self-approval |

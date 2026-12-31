@@ -35,7 +35,8 @@ func teamSettingsView(t twoperson.Settings) gen.TeamSettings {
 	rule := gen.TeamSettingsTwoPerson(t.TwoPerson)
 	ttl := int32(t.InviteTTL / time.Second) //nolint:gosec // G115: read from an integer column, so it fits
 	def := int(team.DefaultInviteTTL / time.Second)
-	return gen.TeamSettings{TwoPerson: &rule, InviteTtl: &ttl, InviteTtlDefault: &def}
+	undecided := t.Undecided()
+	return gen.TeamSettings{TwoPerson: &rule, TwoPersonUndecided: &undecided, InviteTtl: &ttl, InviteTtlDefault: &def}
 }
 
 // teamSettingsWidens checks that b changes exactly one setting, validly, and reports whether turning the rule off

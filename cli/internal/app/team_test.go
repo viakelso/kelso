@@ -349,9 +349,18 @@ func TestSettingsConfirmationsAndTeam(t *testing.T) {
 	if m := h.run("settings", "team", "show", "--json").json(t); m["two_person"] != "off" {
 		t.Fatalf("team show: %v", m)
 	}
+	// With a second admin and no choice it says so, beside the output; a choice ends that.
+	undecided := true
+	h.g.Team.Team.TwoPersonUndecided = &undecided
+	if r := h.run("settings", "team", "show"); r.code != 0 || !strings.Contains(r.err, "--two-person on, or off") {
+		t.Fatalf("undecided: %d %s", r.code, r.err)
+	}
 	// Turning the rule on narrows: no step-up.
 	if r := h.run("settings", "team", "set", "--two-person", "on", "--json"); r.code != 0 || h.g.Team.SteppedUp["/v1/admin/settings/team"] != 0 {
 		t.Fatalf("on: %d %s", r.code, r.err)
+	}
+	if r := h.run("settings", "team", "show"); strings.Contains(r.err, "nobody has chosen") {
+		t.Fatalf("decided: %s", r.err)
 	}
 	// Turning it off widens: a step-up, and held while the rule holds.
 	heldExit(t, h.run("settings", "team", "set", "--two-person", "off"), "two-person off")

@@ -52,10 +52,15 @@ func TestTeamFlow(t *testing.T) {
 	member, memberID := w.joinByInvite(owner, "member", "Mo")
 	var team struct {
 		TwoPerson string `json:"two_person"`
+		Undecided bool   `json:"two_person_undecided"`
 	}
 	owner.must(http.StatusOK, request{method: "GET", route: "/v1/admin/settings/team"}).decode(t, &team)
-	if team.TwoPerson != "on" {
-		t.Fatalf("two_person %q with two admins, want on", team.TwoPerson)
+	if team.TwoPerson != "off" || !team.Undecided {
+		t.Fatalf("with two admins and no choice: %+v, want off and undecided", team)
+	}
+	owner.must(http.StatusOK, request{method: "PUT", route: "/v1/admin/settings/team", body: map[string]any{"two_person": "on"}}).decode(t, &team)
+	if team.TwoPerson != "on" || team.Undecided {
+		t.Fatalf("the owner chose the rule: %+v", team)
 	}
 
 	step("a write on the shared connection needs two of the owner and the admin")

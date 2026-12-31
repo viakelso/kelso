@@ -1269,7 +1269,7 @@ type TeamSettingsGetRow struct {
 	Admins     int32
 }
 
-// The two-person rule's stored value (” when unset: on once the workspace has two admins), the active users holding
+// The two-person rule's stored value (” when nobody has chosen: off), the active users holding
 // owner or admin, and the invite lifetime in seconds (NULL when unset: team.DefaultInviteTTL).
 func (q *Queries) TeamSettingsGet(ctx context.Context, workspaceID string) (TeamSettingsGetRow, error) {
 	row := q.db.QueryRow(ctx, teamSettingsGet, workspaceID)

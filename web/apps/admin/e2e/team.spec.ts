@@ -177,6 +177,28 @@ test("turning the two-person rule off is held while it holds", async ({ signedIn
   await expect(card).toContainText("On");
 });
 
+test("with a second admin and no choice, the team page asks whether the two-person rule holds", async ({ signedIn: page }) => {
+  await team(page, { twoPerson: "undecided" });
+  await go(page, "/team");
+  const card = page.getByTestId("two-person");
+  const question = card.getByTestId("two-person-question");
+  await expect(card).toContainText("Not decided");
+  await expect(card.getByRole("button", { name: /^Turn / })).toHaveCount(0);
+  await axe(page, "the two-person question");
+  // Yes takes effect without a passkey.
+  await question.getByRole("button", { name: "Yes, ask another one" }).click();
+  await expect(card.getByRole("button", { name: "Turn off…" })).toBeVisible();
+  await expect(question).toHaveCount(0);
+  // No is confirmed, isn't held, and is an answer too.
+  await team(page, { twoPerson: "undecided" });
+  await page.reload();
+  await question.getByRole("button", { name: "No, each decides alone…" }).click();
+  await confirmStepUp(page, "Change the team settings");
+  await expect(card.getByRole("button", { name: "Turn on" })).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await expect(card.getByTestId("held")).toHaveCount(0);
+});
+
 test("a member's session renders no admin action", async ({ signedIn: page }) => {
   await team(page, { viewer: "member", personal: true });
   await page.reload();

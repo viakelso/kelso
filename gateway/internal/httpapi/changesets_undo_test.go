@@ -40,7 +40,8 @@ func TestChangeSetUndoWithHeldRollbackUndoesNothing(t *testing.T) {
 		t.Fatalf("confirm: %d %s", r.code, r.body)
 	}
 	fx := teamfix.New(t, c.db)
-	fx.Member(string(c.wsp), fx.Account("Ben"), "ben", "admin") // the rule holds from now
+	fx.Member(string(c.wsp), fx.Account("Ben"), "ben", "admin")
+	fx.Exec(`UPDATE workspaces SET settings = '{"team": {"two_person": "on"}}' WHERE workspace_id = $1`, string(c.wsp)) // the rule holds from now
 	active := c.activeVersion()
 	c.vias.held = heldApprovalFor(c)
 	r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+v.Id+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())

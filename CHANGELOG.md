@@ -128,6 +128,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
+- The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
+  somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
+  held before keeps it.
 - Registered apps that act for a person after consent. A person can let an app use the connections they add later, add
   a connection from a link in the app, and let the app sign approvals for them.
 - An app starts no work session of its own, and its token stays in the session of its sign-in. An agent it starts gets a
