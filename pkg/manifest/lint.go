@@ -729,6 +729,7 @@ func (l *linter) ops() {
 			// Data rules follow covers alone, so what a read shows must not depend on its input.
 			l.add(p+".covers_when", "op_covers_when_read", "only a write has covers_when; a read names what it shows in covers")
 		}
+		l.lintBackground(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}

@@ -99,6 +99,17 @@ func TestLintRules(t *testing.T) {
 			o.Content = &ContentMap{FreeText: []string{"issue.labels[*].name"}}
 			o.AnswersWith = &AnswersWith{Op: "github.issue.get", Keep: []string{"issue.labels"}}
 		}},
+		{"op_background_write", func(m *Manifest) { op(m, "github.issue.comment.create").Background = true }},
+		{"op_background_no_rate", func(m *Manifest) {
+			o := op(m, "github.issue.get")
+			o.Background, o.RateGroup = true, ""
+			m.RateGroups = nil
+		}},
+		{"op_background_burst", func(m *Manifest) {
+			o := op(m, "github.issue.get")
+			o.Background, o.RateGroup = true, "small"
+			m.RateGroups = map[string]RateGroup{"small": {RPS: 0.1}}
+		}},
 		{"op_raw_answers_with_unknown", func(m *Manifest) {
 			op(m, "github.issue.get").RawAnswersWith = "github.issue.comment.create"
 		}},

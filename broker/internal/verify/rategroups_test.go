@@ -194,3 +194,31 @@ func TestMailGroupRunsAtTheCeilingRate(t *testing.T) {
 		t.Fatalf("the fourth call past a burst of 3: %v", err)
 	}
 }
+
+// An op marked background takes at most half of its group and is never held for a token: calls keep the rest.
+func TestBackgroundOpTakesItsShare(t *testing.T) {
+	h, _ := groupsHarness(t, func(m *manifest.Manifest) {
+		m.RateGroups = map[string]manifest.RateGroup{"core": {RPS: 0.2, Burst: 4}}
+		for i := range m.Ops {
+			m.Ops[i].RateGroup = "core"
+			m.Ops[i].Background = m.Ops[i].ID == "github.issue.get"
+		}
+	})
+	r := issueGet()
+	read := func(op string) verify.Result { return h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, op, r)), r) }
+	for range 2 {
+		expectStatus(t, read("github.issue.get@1"), brokerv1.ExecResult_OK, "")
+	}
+	res := read("github.issue.get@1")
+	expectStatus(t, res, brokerv1.ExecResult_REFUSED, grant.RefusalRateLimited)
+	if ms := res.Frame.GetRetryAfterMs(); ms != 10_000 { // one request at half of 0.2 a second
+		t.Fatalf("retry_after_ms %d, want 10000", ms)
+	}
+	if n := h.out.count(); n != 2 {
+		t.Fatalf("%d requests sent, want 2", n)
+	}
+	// A raw request on the same route is a call of its own.
+	for range 2 {
+		expectStatus(t, read(ceiling.OpRawHTTP), brokerv1.ExecResult_OK, "")
+	}
+}

@@ -31,6 +31,9 @@ import (
 //     (CallWithin) is due after it: the requests it takes ahead of time don't delay the claim's poll. So sustained
 //     calls can delay a poll past its cap by at most requests ÷ rate, and calls wait at most that long behind a
 //     poll at its cap; polls at their caps keep the share admission gave them (23 Admission).
+//   - A background call (Background: a long read, 39 Budget) is admitted only while the bucket keeps half of its burst, the
+//     calls' reserve and what a refused poll waits for. All background calls of the bucket together also have a budget of
+//     their own, at half the rate. It never takes a request ahead of its time.
 //
 // Connections can share one budget (Share): the connections of one Slack app share the app's limits.
 
@@ -95,7 +98,10 @@ type groupBucket struct {
 	share      float64
 	claim      float64   // requests an urgent poll waits for; calls keep them
 	claimUntil time.Time // the claim lapses then
-	behind     float64   // requests held calls took while the claim held: due after it, so the claim's poll ignores them
+	want       float64   // requests a refused poll waits for; background calls leave them
+	wantUntil  time.Time
+	back       float64 // what background calls may still take, refilled at BackgroundShare of the rate
+	behind     float64 // requests held calls took while the claim held: due after it, so the claim's poll ignores them
 }
 
 // floor is what calls must leave in the bucket now: an urgent poll's claim, while it holds.
@@ -106,6 +112,28 @@ func (b *groupBucket) floor(now time.Time) float64 {
 	b.claim, b.behind = 0, 0
 	return 0
 }
+
+// spare is what background calls must leave in the bucket now.
+func (b *groupBucket) spare(now time.Time) float64 {
+	if !now.Before(b.wantUntil) {
+		b.want = 0
+	}
+	return math.Max(math.Max((1-manifest.BackgroundShare)*b.burst, (1-b.share)*b.burst+b.want), b.floor(now))
+}
+
+// waiting notes a refused poll of n requests that is due again after wait.
+func (b *groupBucket) waiting(n float64, wait time.Duration, now time.Time) {
+	if !now.Before(b.wantUntil) {
+		b.want = 0
+	}
+	b.want = math.Max(b.want, n)
+	if until := now.Add(wait + claimGrace); until.After(b.wantUntil) {
+		b.wantUntil = until
+	}
+}
+
+// backBurst is the most background calls may take at once.
+func (b *groupBucket) backBurst() float64 { return math.Max(manifest.BackgroundShare*b.burst, 1) }
 
 // waitFor is how long until the bucket holds n, at its rate.
 func (b *groupBucket) waitFor(n float64) time.Duration {
@@ -163,7 +191,7 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	t := buckets[k]
 	if t == nil {
 		c := *b
-		c.claim, c.claimUntil = 0, time.Time{}
+		c.claim, c.claimUntil, c.want, c.wantUntil = 0, time.Time{}, 0, time.Time{}
 		buckets[k] = &c
 		return
 	}
@@ -173,6 +201,8 @@ func carryGroup(buckets map[groupKey]*groupBucket, k groupKey, b *groupBucket) {
 	}
 	short := b.burst - math.Min(b.tokens+at.Sub(b.last).Seconds()*b.rate, b.burst)
 	t.tokens = math.Min(t.tokens+at.Sub(t.last).Seconds()*t.rate, t.burst) - math.Max(short, 0)
+	backShort := b.backBurst() - math.Min(b.back+at.Sub(b.last).Seconds()*b.rate*manifest.BackgroundShare, b.backBurst())
+	t.back = math.Min(t.back+at.Sub(t.last).Seconds()*t.rate*manifest.BackgroundShare, t.backBurst()) - math.Max(backShort, 0)
 	t.last = at
 }
 
@@ -188,15 +218,16 @@ func (g *Groups) bucket(con, group string, rg manifest.RateGroup, now time.Time)
 		if len(g.buckets) >= maxGroupKeys {
 			g.evict(now)
 		}
-		b = &groupBucket{tokens: burst, last: now}
+		b = &groupBucket{tokens: burst, back: math.Inf(1), last: now} // capped below
 		g.buckets[k] = b
 	}
 	if dt := now.Sub(b.last).Seconds(); dt > 0 {
 		b.tokens += dt * b.rate
+		b.back += dt * b.rate * manifest.BackgroundShare
 		b.last = now
 	}
 	b.rate, b.burst, b.share = rg.RPS, burst, rg.ShareOf()
-	b.tokens = math.Min(b.tokens, burst)
+	b.tokens, b.back = math.Min(b.tokens, burst), math.Min(b.back, b.backBurst())
 	return b
 }
 
@@ -209,7 +240,8 @@ func (g *Groups) evict(now time.Time) {
 	}
 	all := make([]kf, 0, len(g.buckets))
 	for k, b := range g.buckets {
-		all = append(all, kf{k, (b.tokens + now.Sub(b.last).Seconds()*b.rate) / b.burst})
+		dt := now.Sub(b.last).Seconds() * b.rate
+		all = append(all, kf{k, math.Min((b.tokens+dt)/b.burst, (b.back+dt*manifest.BackgroundShare)/b.backBurst())})
 	}
 	slices.SortFunc(all, func(a, b kf) int { return -cmpFloat(a.fill, b.fill) })
 	for _, x := range all {
@@ -278,6 +310,28 @@ func (g *Groups) CallWithin(con string, m *manifest.Manifest, group string, now 
 	return h, nil
 }
 
+// Background charges one request of a background call as Call does, but only from what is to spare (see Groups).
+func (g *Groups) Background(con string, m *manifest.Manifest, group string, now time.Time) error {
+	rg, ok := m.RateGroups[group]
+	if !ok || !(rg.RPS > 0) {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b := g.bucket(con, group, rg, now)
+	wait := b.waitFor(b.spare(now) + 1)
+	if b.back < 1 {
+		own := time.Duration(math.Ceil((1-b.back)/(b.rate*manifest.BackgroundShare)*1e3)) * time.Millisecond
+		wait = max(wait, own)
+	}
+	if wait > 0 {
+		return &WaitError{Wait: wait, err: limited(ReasonRateGroup)}
+	}
+	b.tokens--
+	b.back--
+	return nil
+}
+
 // Poll takes the n requests a poll on connection con expects from rate group group of m (at most the poll share
 // of the burst) when the calls' reserve is left afterwards. An urgent poll (its source would miss its cap waiting)
 // is admitted whenever the bucket holds them, and otherwise claims them (see Groups). A poll not admitted takes
@@ -295,6 +349,7 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	switch {
 	case b.tokens-n >= math.Max(reserve, b.floor(now)), urgent && b.tokens+b.behind >= n:
 		b.tokens -= n
+		b.want = 0
 		if urgent {
 			b.claim, b.behind = 0, 0 // served: calls may use the bucket again
 		}
@@ -305,7 +360,9 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 		b.claimUntil = now.Add(wait + claimGrace)
 		return false, wait
 	}
-	return false, b.waitFor(math.Max(reserve, b.floor(now)) + n)
+	wait := b.waitFor(math.Max(reserve, b.floor(now)) + n)
+	b.waiting(n, wait, now)
+	return false, wait
 }
 
 // Debit charges n requests a poll on connection con used beyond what Poll took, but only down to the calls'
