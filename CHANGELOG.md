@@ -33,6 +33,10 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- Raw requests for a GitHub repository's list of all issue comments or all review comments now also count as reads of
+  what they return. Before, they counted only as reads of a single issue or pull request. So a rule against reading issue
+  comments or pull requests refuses the first list too, and one against reading reviews the second. A token or a ceiling
+  limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server

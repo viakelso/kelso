@@ -487,10 +487,12 @@ ops:
     long_read: true
     covers: [github.issue.list, github.pull.list, github.issue.comment.list, github.pull.review.list]
     routes:
-      - { method: GET, path: "/repos/{owner}/{name}/issues" }
-      - { method: GET, path: "/repos/{owner}/{name}/issues/comments" }
-      - { method: GET, path: "/repos/{owner}/{name}/pulls/comments" }
-      - { method: GET, path: "/repos/{owner}/{name}/pulls/{number}/reviews" }
+      # github.issue.list covers the pull requests in it. The comments of a repository are also those on pull requests. A
+      # review comment belongs to a review.
+      - { method: GET, path: "/repos/{owner}/{name}/issues", raw_reads: [github.issue.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/issues/comments", raw_reads: [github.issue.comment.list, github.pull.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/comments", raw_reads: [github.pull.review.list] }
+      - { method: GET, path: "/repos/{owner}/{name}/pulls/{number}/reviews", raw_reads: [github.pull.review.list] }
     content:
       free_text: ["items[*].title", "items[*].text"]
       authors: { "items[*].title": "items[*].author", "items[*].text": "items[*].author" }

@@ -1550,6 +1550,13 @@
                   "minimum": 1,
                   "description": "how much a raw request on this route takes, where one can ask for more than the op does"
                 },
+                "raw_reads": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "on each route of a long read: the reads whose content a request there returns. The policy decides a raw request on it as those, not as the long read."
+                },
                 "verb": {
                   "type": "string",
                   "pattern": "^(imap|smtp)\\.[a-z_]+$",

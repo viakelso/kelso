@@ -1,0 +1,100 @@
+package policy
+
+import (
+	"slices"
+	"testing"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/reach"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// TestRawRequestOnALongReadsRoute: a raw request counts as the reads its own path returns (manifest.Route.RawReads). A deny
+// of one of those refuses it. One of another read, or of the long read, doesn't: the path returns less than the long read.
+func TestRawRequestOnALongReadsRoute(t *testing.T) {
+	const long = "github.repo.activity.list"
+	issues, pulls, comments, reviews := "github.issue.list", "github.pull.list", "github.issue.comment.list", "github.pull.review.list"
+	all := []string{issues, pulls, comments, reviews, long}
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "github" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string][]string{
+		"/repos/acme/api/issues":          {issues, pulls},   // github.issue.list covers the pull requests in it
+		"/repos/acme/api/issues/comments": {comments, pulls}, // and the comments on them beside those on issues
+		"/repos/acme/api/pulls/comments":  {reviews},
+		"/repos/acme/api/pulls/7/reviews": {reviews},
+	}
+	for path, returns := range paths {
+		call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := desc(op("", "read", 1))
+		d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+		for _, denied := range all {
+			p := coversPolicy(t, ix, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\nrules: [ { id: r, match: { op: { id: ["+denied+"] } }, outcome: deny } ]\n")
+			want := core.OutcomeAllow
+			if slices.Contains(returns, denied) {
+				want = core.OutcomeDeny
+			}
+			if got := decide(p, d); got.Outcome != want {
+				t.Errorf("GET %s with a deny of %s: %+v, want %s", path, denied, got, want)
+			}
+		}
+	}
+	var routes int
+	for _, op := range m.Ops {
+		if op.ID == long {
+			routes = len(op.Routes)
+		}
+	}
+	if routes != len(paths) {
+		t.Errorf("the long read has %d routes, tested are %d", routes, len(paths))
+	}
+}
+
+// Who allowed one of the lists by name, or gave a token only that one, keeps its raw form. A repository's comments are also
+// those on pull requests, so they need both. The paths of the two comment lists also fit the route of a single issue or pull
+// request ("comments" in the place of the number), and a request counts for every route it fits.
+func TestRawRequestOnALongReadsRouteByName(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "github" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = "version: 1\nconnections: { github-org: {} }\n"
+	named := func(op string) string {
+		return head + "permissions: { shortcut: full-access }\nrules: [ { id: n, match: { op: { id: [" + op + "] } }, outcome: allow }, " +
+			"{ id: rest, match: { op: { kind: read } }, outcome: allow } ]\n"
+	}
+	for _, c := range []struct {
+		path, src string
+		ops       []string // the token's
+		want      core.Outcome
+	}{
+		{"/repos/acme/api/issues", named("github.issue.list"), []string{"github.issue.list"}, core.OutcomeAllow},
+		{"/repos/acme/api/issues", named("github.issue.list"), []string{"github.repo.activity.list"}, core.OutcomeDeny},
+		{"/repos/acme/api/pulls/7/reviews", named("github.pull.review.list"), []string{"github.pull.review.list"}, core.OutcomeAllow},
+		{"/repos/acme/api/pulls/comments", named("github.pull.review.list"), []string{"github.pull.review.list", "github.pull.get", "github.pull.checks.get"}, core.OutcomeAllow},
+		{"/repos/acme/api/issues/comments", named("github.issue.comment.list"), []string{"github.issue.comment.list", "github.pull.list", "github.issue.get"}, core.OutcomeAllow},
+		{"/repos/acme/api/issues/comments", named("github.issue.comment.list"), []string{"github.pull.list"}, core.OutcomeDeny},
+		{"/repos/acme/api/issues/comments", named("github.issue.comment.list"), []string{"github.issue.comment.list", "github.issue.get"}, core.OutcomeDeny},
+	} {
+		call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := desc(op("", "read", 1))
+		d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+		d.Principal.Constraints.Ops = c.ops
+		if got := decide(coversPolicy(t, ix, c.src), d); got.Outcome != c.want {
+			t.Errorf("GET %s with a token for %v: %+v, want %s", c.path, c.ops, got, c.want)
+		}
+	}
+}

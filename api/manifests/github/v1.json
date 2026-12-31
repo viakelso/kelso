@@ -735,19 +735,32 @@
       "routes": [
         {
           "method": "GET",
-          "path": "/repos/{owner}/{name}/issues"
+          "path": "/repos/{owner}/{name}/issues",
+          "raw_reads": [
+            "github.issue.list"
+          ]
         },
         {
           "method": "GET",
-          "path": "/repos/{owner}/{name}/issues/comments"
+          "path": "/repos/{owner}/{name}/issues/comments",
+          "raw_reads": [
+            "github.issue.comment.list",
+            "github.pull.list"
+          ]
         },
         {
           "method": "GET",
-          "path": "/repos/{owner}/{name}/pulls/comments"
+          "path": "/repos/{owner}/{name}/pulls/comments",
+          "raw_reads": [
+            "github.pull.review.list"
+          ]
         },
         {
           "method": "GET",
-          "path": "/repos/{owner}/{name}/pulls/{number}/reviews"
+          "path": "/repos/{owner}/{name}/pulls/{number}/reviews",
+          "raw_reads": [
+            "github.pull.review.list"
+          ]
         }
       ],
       "version": 1

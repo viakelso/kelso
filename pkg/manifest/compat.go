@@ -343,11 +343,12 @@ func wireOf(op Op) string {
 }
 
 // sameRoute reports whether two routes are the same for compatibility: every field that decides what the route
-// reaches or lets through (its base, read_post, the account pin, a DELETE body, the pinned GraphQL documents).
+// reaches or lets through (its base, read_post, the account pin, a DELETE body, the pinned GraphQL documents) and which rules
+// hold for a raw request on it (raw_reads).
 func sameRoute(a, b Route) bool {
 	return a.Method == b.Method && a.Path == b.Path && slotOf(a) == slotOf(b) && a.Base == b.Base && a.ReadPost == b.ReadPost &&
 		a.Account == b.Account && a.DeleteBody == b.DeleteBody && sameSet(a.Documents, b.Documents) &&
-		a.File == b.File && a.Host == b.Host && a.Query == b.Query
+		a.File == b.File && a.Host == b.Host && a.Query == b.Query && sameSet(a.RawReads, b.RawReads)
 }
 
 // narrowsDocuments reports whether next is prev with fewer pinned GraphQL documents: next pins at least one, and

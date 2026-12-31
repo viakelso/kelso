@@ -169,6 +169,9 @@ type RouteMatch struct {
 	Route  Route             // the matched route
 	Slot   string            // the route's credential and fence slot ("default" when the route names none)
 	Params map[string]string // placeholder values, escaped
+	// Raw is what a raw request on the route counts as ("id@version"): the op, or the reads the route names (RawReads).
+	// Only the classification of raw requests fills it.
+	Raw []string
 }
 
 // Class is the classification of a request by the manifest, compared with the grant's cls (06 Verification order
@@ -186,6 +189,14 @@ type Class struct {
 	// Template is the path template that classified a raw request: the first matched route's path, or the path glob
 	// of an HTTP pattern; empty for the protocol default. It names the request without its values (a summary).
 	Template string
+}
+
+// RawAllowed reports whether a list of allowed ops lets a raw request run: it allows everything the request counts as on
+// one of the routes it matches.
+func (c Class) RawAllowed(allowed func(op string) bool) bool {
+	return slices.ContainsFunc(c.Matches, func(m RouteMatch) bool {
+		return len(m.Raw) > 0 && !slices.ContainsFunc(m.Raw, func(op string) bool { return !allowed(op) })
+	})
 }
 
 // OpClass returns the classification an op declares.
@@ -520,9 +531,12 @@ func (r *Router) matchRoutes(method, path string, base int) Class {
 			c.Template = cr.route.Path
 		}
 		c.Known = true
-		c.Matches = append(c.Matches, RouteMatch{Op: op, Route: cr.route, Slot: slotOf(cr.route), Params: params})
-		if ref := OpRef(op); !slices.Contains(c.Ops, ref) {
-			c.Ops = append(c.Ops, ref)
+		match := RouteMatch{Op: op, Route: cr.route, Slot: slotOf(cr.route), Params: params, Raw: r.rawRefs(op, cr.route)}
+		c.Matches = append(c.Matches, match)
+		for _, ref := range match.Raw {
+			if !slices.Contains(c.Ops, ref) {
+				c.Ops = append(c.Ops, ref)
+			}
 		}
 		c.addEffects(op.Effects)
 		c.Risk = max(c.Risk, op.Risk)
@@ -533,6 +547,21 @@ func (r *Router) matchRoutes(method, path string, base int) Class {
 	}
 	slices.Sort(c.Ops)
 	return c
+}
+
+// rawRefs lists the ops a raw request on route rt of op counts as: op, or in its place the reads that rt names, in every
+// version.
+func (r *Router) rawRefs(op Op, rt Route) []string {
+	if len(rt.RawReads) == 0 {
+		return []string{OpRef(op)}
+	}
+	var out []string
+	for _, o := range r.ops {
+		if slices.Contains(rt.RawReads, o.ID) {
+			out = append(out, OpRef(o))
+		}
+	}
+	return out
 }
 
 // underGraphQL reports whether path is the GraphQL path or below it, in any letter case or with a trailing "/".

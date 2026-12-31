@@ -741,6 +741,7 @@ func (l *linter) ops() {
 			// The approval of a whole read holds for one account (39), so without one every page would ask.
 			l.add(p+".long_read", "op_long_read_account", "a long read needs a connector that names its connections' accounts (account)")
 		}
+		l.lintRawReads(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}
@@ -948,6 +949,35 @@ func (l *linter) opRawAnswersWith(p string, op Op) {
 	}
 	if op.TypedOnly || l.m.Raw == nil {
 		l.add(p, "op_raw_answers_with_no_raw", "no raw request reaches the op")
+	}
+}
+
+// lintRawReads checks raw_reads: every route of a long read has it, it names only reads the op covers, and the routes
+// together name or cover all of them. A missing one would let a raw request past a rule on what it returns.
+func (l *linter) lintRawReads(p string, op Op) {
+	named := map[string]bool{}
+	for j, rt := range op.Routes {
+		rp := fmt.Sprintf("%s.routes[%d].raw_reads", p, j)
+		switch {
+		case !op.LongRead && len(rt.RawReads) > 0:
+			l.add(rp, "op_raw_reads", "only the routes of a long read have raw_reads")
+		case op.LongRead && len(rt.RawReads) == 0:
+			l.add(rp, "op_raw_reads", "each route of a long read names the reads whose content it returns")
+		}
+		for _, id := range rt.RawReads {
+			if !coversReach(l.m.Ops, op.ID, id) {
+				l.add(rp, "op_raw_reads", "%q isn't a read that this op covers", id)
+			}
+			named[id] = true
+		}
+	}
+	if !op.LongRead {
+		return
+	}
+	for _, c := range op.Covers {
+		if !named[c] && !slices.ContainsFunc(slices.Collect(maps.Keys(named)), func(id string) bool { return coversReach(l.m.Ops, id, c) }) {
+			l.add(p+".covers", "op_raw_reads", "no route names %q, or a read that covers it, in raw_reads", c)
+		}
 	}
 }
 
