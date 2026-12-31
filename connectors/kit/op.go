@@ -710,6 +710,13 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 		if id := mo.Identity; id != nil && id.Version != "" && !shownScalar(in.outputModel(), id.List, id.Version) {
 			out = append(out, key+": identity.version "+id.Version+" is not a string or number its items show in every fields preset")
 		}
+		if a := mo.AnswersWith; a != nil {
+			for _, path := range a.Keep {
+				if !hasField(in.outputModel(), path) {
+					out = append(out, key+": answers_with keeps "+path+", which is no output field")
+				}
+			}
+		}
 		if model := in.inputModel(); model != nil {
 			for _, b := range mo.Bind {
 				f := model.byName[b]
@@ -739,6 +746,17 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 		}
 	}
 	return append(out, checkTrust(c, m)...)
+}
+
+// hasField reports whether the object n has a field at path, its names joined by dots.
+func hasField(n *node, path string) bool {
+	for _, name := range strings.Split(path, ".") {
+		if n == nil || n.kind != kObject || n.byName[name] == nil {
+			return false
+		}
+		n = n.byName[name].t
+	}
+	return true
 }
 
 // checkTrust checks a connector's AuthorTrust against its manifest: its read op is a read op of the manifest, and

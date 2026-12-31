@@ -141,6 +141,11 @@ function Requester({ a, apps }: { a: Approval; apps: Map<string, string> }) {
   );
 }
 
+/** askedAs says which rule asks when it is one on an action that this one also does. */
+export function askedAs(a: Pick<Approval, "rules" | "decided_as">): string {
+  return `This also does what ${(a.decided_as ?? []).join(", ")} does. Asked by: ${(a.rules ?? []).join(", ")}`;
+}
+
 /** Facts is the request at a glance: who, where, which op and targets. */
 function Facts({ a, apps, titles }: { a: Approval; apps: Map<string, string>; titles?: Map<string, string> }) {
   const t = targets(a);
@@ -175,6 +180,7 @@ function Facts({ a, apps, titles }: { a: Approval; apps: Map<string, string>; ti
           </span>
         </>,
       )}
+      {a.decided_as?.length ? row("Asks because", <PlainText text={askedAs(a)} />) : null}
       {t.length
         ? row(
             "Targets",

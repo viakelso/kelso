@@ -885,15 +885,16 @@ func (inv *invocation) noteScreening(sc *api.Screening) {
 	if sc == nil || len(sc.Fields) == 0 {
 		return
 	}
+	fields := inv.noteLeftOut(sc.Fields)
 	var ids []string
-	for _, f := range sc.Fields {
+	for _, f := range fields {
 		if f.Release != nil && *f.Release != "" && !slices.Contains(ids, *f.Release) {
 			ids = append(ids, *f.Release)
 		}
 	}
 	if len(ids) == 0 {
 		changed, marked := 0, 0
-		for _, f := range sc.Fields {
+		for _, f := range fields {
 			switch {
 			case f.Actions != nil && len(*f.Actions) > 0, f.Action != nil && *f.Action != "":
 				changed++
@@ -917,6 +918,35 @@ func (inv *invocation) noteScreening(sc *api.Screening) {
 	}
 	inv.note("%d %s withheld by kelso (%s): don't guess them. To ask your user: kelso content release %s",
 		len(ids), noun, strings.Join(ids, ", "), ids[0])
+}
+
+// noteLeftOut names the fields a write's answer leaves out because reading the item isn't allowed, with the rule, and
+// returns the other fields.
+func (inv *invocation) noteLeftOut(fields []api.ScreeningField) []api.ScreeningField {
+	var names, rules []string
+	rest := make([]api.ScreeningField, 0, len(fields))
+	for _, f := range fields {
+		if f.Actions == nil || len(*f.Actions) != 1 || (*f.Actions)[0].Kind != "read_not_allowed" {
+			rest = append(rest, f)
+			continue
+		}
+		name := f.Path
+		if name == "" {
+			name = "the whole answer"
+		}
+		names = append(names, output.Clean(name))
+		if r := (*f.Actions)[0].Rule; r != nil && *r != "" && !slices.Contains(rules, *r) {
+			rules = append(rules, output.Clean(*r))
+		}
+	}
+	if len(names) > 0 {
+		why := ""
+		if len(rules) > 0 {
+			why = " (" + strings.Join(rules, ", ") + ")"
+		}
+		inv.note("left out of the answer, because reading it isn't allowed%s: %s", why, strings.Join(names, ", "))
+	}
+	return rest
 }
 
 // held handles a 202: print the approval and exit 5, or wait with --wait.

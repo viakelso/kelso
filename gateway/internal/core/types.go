@@ -398,6 +398,9 @@ type RawRequest struct {
 	// Content is the field map of the response for the content filter (manifest Raw.ContentFor): encoded fields and
 	// the item a response is. The pipeline screens every string of a raw response as free text in any case.
 	Content *manifest.ContentMap
+	// Answers are the reads whose items the service's answer can show, as the manifest says for the ops of the request's
+	// route (answers_with, raw_answers_with): what the policy says of them decides whether the caller sees it.
+	Answers []OpRef
 }
 
 // MCPCall is one call on a vendor's remote MCP server (tier 2r; 31 Custom MCP servers), exactly as it goes to the
@@ -549,11 +552,15 @@ type OpDef struct {
 	// recorded ones for the call to end it (the op's bind fields the renew op's keep records: Slack's channel), so an
 	// id named in another conversation ends nothing. Not part of the op's API form.
 	// Ends is set on an end op (a Keep's End): the renew op whose items it ends for the gateway.
-	Keep        *manifest.Keep `json:"-"`
-	Ends        string         `json:"-"`
-	Unkeep      string         `json:"-"`
-	UnkeepField string         `json:"-"`
-	UnkeepMatch []string       `json:"-"`
+	Keep *manifest.Keep `json:"-"`
+	// AnswersWith is the read op whose item a write's answer shows (manifest answers_with), as the policy decides it,
+	// and KeepAnswer the fields that stay when it isn't allowed. Nil for every other op.
+	AnswersWith *OpRef   `json:"-"`
+	KeepAnswer  []string `json:"-"`
+	Ends        string   `json:"-"`
+	Unkeep      string   `json:"-"`
+	UnkeepField string   `json:"-"`
+	UnkeepMatch []string `json:"-"`
 	// Labels are the op's label and description for people per locale, from the connector's message catalogs
 	// (09 Labels for people); nil when the gateway has none. Label picks one.
 	Labels map[string]manifest.OpMessage `json:"-"`

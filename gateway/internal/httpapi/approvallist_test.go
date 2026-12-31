@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestListApprovalsFilters(t *testing.T) {
 	owner := w.user // the caller's own agent: its requests may be grouped
 	agent := core.PrincipalID(ids.New(ids.PrefixAgent))
 	app := ids.New(ids.PrefixApp)
-	hold := func(op string, version int, conn core.ConnectionID, oneTouch bool) core.Approval {
+	hold := func(op string, version int, conn core.ConnectionID, oneTouch bool, covered ...string) core.Approval {
 		t.Helper()
 		a, err := w.approvals.Hold(context.Background(), core.HoldRequest{
 			Descriptor: core.Descriptor{Workspace: w.wsp,
@@ -29,7 +30,7 @@ func TestListApprovalsFilters(t *testing.T) {
 				Connection: core.ConnectionRef{ID: conn},
 				Session:    core.SessionRef{ID: "ses_one", Taint: core.TaintNone}},
 			Decision: core.Decision{Outcome: core.OutcomeAsk, Approvers: core.ApproverSpec{OneTouch: oneTouch},
-				Categories: []string{"write", "outward"}},
+				Categories: []string{"write", "outward"}, Rules: []string{"ask-first"}, DecidedAs: covered},
 			DH: sha256.Sum256([]byte(op)),
 		})
 		if err != nil {
@@ -38,7 +39,7 @@ func TestListApprovalsFilters(t *testing.T) {
 		return a
 	}
 	comment := hold("github.issue.comment", 1, "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", false)
-	post := hold("slack.chat.post", 1, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", true)
+	post := hold("slack.chat.post", 1, "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", true, "slack.message.post")
 
 	type item struct {
 		ID           string   `json:"id"`
@@ -47,6 +48,8 @@ func TestListApprovalsFilters(t *testing.T) {
 		ByPasskey    *bool    `json:"can_decide_with_passkey"`
 		SingleReason *string  `json:"single_reason"`
 		Categories   []string `json:"categories"`
+		Rules        []string `json:"rules"`
+		DecidedAs    []string `json:"decided_as"`
 		Group        *struct {
 			Key, Connection, Action string
 		} `json:"group"`
@@ -82,6 +85,10 @@ func TestListApprovalsFilters(t *testing.T) {
 	}
 	if len(c.Categories) != 2 || c.Categories[0] != "write" {
 		t.Fatalf("categories: %v", c.Categories)
+	}
+	// The person who decides sees which rule asks, and on which action when it isn't the call's own.
+	if !slices.Equal(p.Rules, []string{"ask-first"}) || !slices.Equal(p.DecidedAs, []string{"slack.message.post"}) || c.DecidedAs != nil {
+		t.Fatalf("why it asks: %v %v, %v", p.Rules, p.DecidedAs, c.DecidedAs)
 	}
 	if c.Requester.App == nil || *c.Requester.App != app {
 		t.Fatalf("requester app: %+v", c.Requester)

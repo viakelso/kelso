@@ -330,6 +330,7 @@
         "type": "slack.channel"
       },
       "kind": "read",
+      "raw_answers_with": "slack.message.list",
       "risk": 1,
       "routes": [
         {
@@ -607,6 +608,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -650,6 +654,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -743,6 +750,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -816,6 +826,7 @@
       "id": "slack.dm.open",
       "idempotency": "natural",
       "kind": "write",
+      "raw_answers_with": "slack.message.list",
       "risk": 2,
       "routes": [
         {
@@ -879,6 +890,9 @@
           "channel": "channel"
         }
       },
+      "covers": [
+        "slack.message.list"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -1150,6 +1164,9 @@
           "channel": "items[*].channel"
         }
       },
+      "covers": [
+        "slack.draft.get"
+      ],
       "effects": [],
       "flow": [
         "untrusted_content",
@@ -2208,7 +2225,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

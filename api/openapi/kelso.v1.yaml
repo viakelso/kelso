@@ -8232,6 +8232,11 @@ components:
             conf_max: { $ref: "#/components/schemas/ConfLabel" }
             escapes: { type: array, items: { type: string }, description: Notes on escaped characters. }
         rules: { type: array, items: { type: string } }
+        decided_as:
+          type: array
+          description: >-
+            The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+          items: { type: string }
         quorum: { type: integer }
         status: { $ref: "#/components/schemas/ApprovalStatus" }
         decisions:
