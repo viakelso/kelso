@@ -364,6 +364,40 @@ func TestAReportWhoseLabelIsTakenIsStoredAgain(t *testing.T) {
 	})
 }
 
+// The second try loses its next label the same way: one more try is not enough for a report with several new connections.
+func TestAReportIsStoredAfterTwoCollisions(t *testing.T) {
+	w := newRecordWorld(t)
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	locks, other := storetest.Open(t, w.db.AppDSN), string(w.broker())
+	var tries atomic.Int32
+	st := routing.NewState(func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		if tries.Add(1) != 2 {
+			return w.world.st.WithWorkspace(ctx, wsp, fn)
+		}
+		second := make(chan error, 1)
+		if err := w.world.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			if err := w.takes(ctx, q, other, "second"); err != nil {
+				return err
+			}
+			go func() { second <- w.world.st.WithWorkspace(ctx, wsp, fn) }()
+			if !locks.WaitBlocked(ctx) {
+				t.Error("the second try didn't wait")
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		return <-second
+	}, nil)
+	r, cons := addition(t, "first", "second", "third")
+	w.whileTaken(ctx, "first", st, r)
+	if n := tries.Load(); n != 3 {
+		t.Errorf("%d transactions, want 3", n)
+	}
+	w.wantAll(cons)
+}
+
 // Another gateway stores a newer report between the two tries of an older one: the second try leaves its record alone.
 func TestASecondTryDoesNotUndoANewerReport(t *testing.T) {
 	w := newRecordWorld(t)
