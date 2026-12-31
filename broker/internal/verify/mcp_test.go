@@ -280,6 +280,7 @@ func TestRemoteMCPLimit(t *testing.T) {
 		"the call":           {manifest.KindRead, fakes.MCPToolRead, "7", 5, 429, brokerv1.ExecResult_FAILED, 7000},
 		"the first request":  {manifest.KindRead, fakes.MCPToolRead, "", 1, 429, brokerv1.ExecResult_FAILED, 60000},
 		"a time long past":   {manifest.KindRead, fakes.MCPToolRead, "Thu, 01 Jan 2015 00:00:00 GMT", 5, 429, brokerv1.ExecResult_FAILED, 1000},
+		"a very long number": {manifest.KindRead, fakes.MCPToolRead, "99999999999999999999999", 5, 429, brokerv1.ExecResult_FAILED, 86400000},
 		"no limit, just bad": {manifest.KindRead, fakes.MCPToolRead, "7", 5, 503, brokerv1.ExecResult_FAILED, 0},
 		"a write":            {manifest.KindWrite, fakes.MCPToolWrite, "7", 5, 429, brokerv1.ExecResult_UNKNOWN_OUTCOME, 0},
 	} {
