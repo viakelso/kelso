@@ -743,6 +743,61 @@ func TestAFailedHandOutDeliversNothing(t *testing.T) {
 	}
 }
 
+// If the count has to wait until what was prepared is too old, a waiting request and a stream prepare it again, and the event comes
+// once: neither ends with an error that a client would have to repeat the request for.
+func TestACountThatTookTooLongIsTriedAgain(t *testing.T) {
+	const recheck = time.Second
+	for name, next := range map[string]func(w *world, sub core.SubscriptionID) (string, error){
+		"long poll": func(w *world, sub core.SubscriptionID) (string, error) {
+			page, err := w.q.Read(w.ctx, w.appX, sub, "", 10, 30*time.Second)
+			return strings.Join(rawStrings(page.Events), ""), err
+		},
+		"long poll whose wait is over": func(w *world, sub core.SubscriptionID) (string, error) {
+			page, err := w.q.Read(w.ctx, w.appX, sub, "", 10, time.Millisecond)
+			return strings.Join(rawStrings(page.Events), ""), err
+		},
+		"stream": func(w *world, sub core.SubscriptionID) (string, error) {
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = s.Close() }()
+			ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+			defer cancel()
+			d, err := s.Next(ctx)
+			return string(d.Event), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var w *world
+			prepared, stalled := false, false
+			w = newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, time.Minute, 1
+				raise := cfg.Taints
+				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
+					if prepared && !stalled { // the last check before the count
+						stalled = true
+						time.AfterFunc(recheck+recheck/4, storetest.StallTable(t, w.db, "event_queue"))
+					}
+					return p, nil
+				}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "1", "v1", "a", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			got, err := next(w, sub.ID)
+			if err != nil || !strings.Contains(got, fmtIDs(ev)[0]) {
+				t.Fatalf("%q, %v", got, err)
+			}
+			if !stalled {
+				t.Fatal("the count didn't have to wait")
+			}
+		})
+	}
+}
+
 // The last check of the access comes before the count, which may wait for its rows. A token that expires meanwhile gets
 // nothing and uses up nothing, also if the rows are free again soon after.
 func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
