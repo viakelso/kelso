@@ -144,7 +144,7 @@ func (l *poolLink) serve(stream *poolStream) error {
 				l.end(connect.NewError(connect.CodeInternal, errors.New("internal error")))
 			}
 		}()
-		l.handle(in)
+		l.handle(in, l.look, l.receive)
 	}()
 	l.end(l.write(stream))
 	<-handled
@@ -213,26 +213,44 @@ func (l *poolLink) refuse(ref *brokerv1.StoreRef, code brokerv1.StoreRefusal_Cod
 }
 
 // handle does what the frames say, what changed at the gateway, and what has to be tried again.
-func (l *poolLink) handle(in <-chan *brokerv1.PoolFrame) {
+// Each can take poolStepTime, so between any two of them it looks if a look is due.
+func (l *poolLink) handle(in <-chan *brokerv1.PoolFrame, look func() error, receive func(*brokerv1.PoolFrame)) {
 	confirmed := time.Now()
-	next := confirmed
+	next, retried := confirmed, false
 	for l.ctx.Err() == nil {
 		if now := time.Now(); !now.Before(next) {
-			switch err := l.look(); {
+			switch err := look(); {
 			case err == nil:
-				confirmed, next = now, now.Add(l.h.cfg.Recheck)
+				confirmed, next = now, time.Now().Add(l.h.cfg.Recheck)
 			case !errors.Is(err, errStore) || now.Sub(confirmed) >= l.h.cfg.RecheckLimit:
 				l.end(err)
 				return
 			default:
-				next = now.Add(min(l.h.cfg.Recheck, l.h.cfg.RecheckLimit/4))
+				next = time.Now().Add(min(l.h.cfg.Recheck, l.h.cfg.RecheckLimit/4))
 			}
 		}
+		if retried { // what the pool says has its turn, however many slow steps are due
+			retried = false
+			select {
+			case f := <-in:
+				receive(f)
+			default:
+			}
+			continue
+		}
 		l.retry()
+		select {
+		case <-l.kick:
+			next = time.Now()
+		default:
+		}
+		if retried = !time.Now().Before(next); retried {
+			continue
+		}
 		wait := time.NewTimer(time.Until(l.soonest(next)))
 		select {
 		case f := <-in:
-			l.receive(f)
+			receive(f)
 		case <-l.kick:
 			next = time.Now()
 		case <-wait.C:

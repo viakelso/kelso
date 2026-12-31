@@ -864,11 +864,6 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	if m.GetPool() {
 		return h.registerPool(ctx, m, poolRegistration{tok: tok, id: brk, sas: code, home: wsp, from: from, bundle: bundle, bundleHash: bundleHash, ca: ca})
 	}
-	if isPool, err := h.isPool(ctx, brk); err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, errors.New("registration failed"))
-	} else if isPool { // as in registerPool
-		return nil, denied
-	}
 	now := h.cfg.Clock.Now()
 	var row store.Broker
 	var group string
@@ -931,6 +926,11 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			return h.note(ctx, wsp, EventBrokerRejoined, map[string]any{"broker": string(brk), "join_token": tok.ID})(q)
 		}
 		if t.UsedByBrokerID != nil {
+			return denied
+		}
+		if isPool, err := h.isPool(ctx, q, wsp, brk); err != nil {
+			return err
+		} else if isPool { // as in registerPool
 			return denied
 		}
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), t.GroupID)

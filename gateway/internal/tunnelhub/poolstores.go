@@ -371,6 +371,11 @@ func (l *poolLink) storeBroker(ctx context.Context, o *brokerv1.StoreOffer) (gro
 			}
 			return nil
 		}
+		if isPool, err := h.isPool(ctx, q, core.WorkspaceID(wsp), core.BrokerID(ref.GetBrokerId())); err != nil {
+			return err
+		} else if isPool {
+			return errStoreTaken
+		}
 		if group, err = storeGroup(ctx, q, wsp, now); err != nil {
 			return err
 		}

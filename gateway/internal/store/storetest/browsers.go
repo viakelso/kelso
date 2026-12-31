@@ -63,11 +63,13 @@ func ParentFamily(t testing.TB, db *testkit.DB, family string) (parent string) {
 }
 
 // WaitsForLock reports whether something waits for a lock in the test's database.
-func WaitsForLock(t testing.TB, db *testkit.DB) bool {
+func WaitsForLock(t testing.TB, db *testkit.DB) bool { t.Helper(); return LockWaiters(t, db) > 0 }
+
+// LockWaiters is how many wait for a lock in the test's database.
+func LockWaiters(t testing.TB, db *testkit.DB) (n int) {
 	t.Helper()
-	var n int
 	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	return n > 0
+	return n
 }

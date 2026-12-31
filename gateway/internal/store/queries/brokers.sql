@@ -80,6 +80,11 @@ RETURNING *;
 -- name: BrokerRevoke :exec
 UPDATE brokers SET status = 'revoked' WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: BrokerKeyLock :exec
+-- Whether a key is a broker's or a pool's is kept on two sides that share no transaction. Whoever gives a key a role in a workspace
+-- takes this lock, looks at the other side, and writes before letting go.
+SELECT pg_advisory_xact_lock(hashtextextended('kelso.broker_key:' || @workspace_id::text || '/' || @id::text, 0));
+
 -- name: BrokerCertificateIssued :exec
 UPDATE brokers SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
 

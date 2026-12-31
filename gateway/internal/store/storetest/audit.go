@@ -98,6 +98,27 @@ func StallTable(t testing.TB, db *testkit.DB, table string) (resume func()) {
 	return resume
 }
 
+// HoldRow makes whoever wants to lock the rows of a table with this value wait until the returned function is called. An identity table
+// is named with identity set.
+func HoldRow(t testing.TB, db *testkit.DB, identity bool, table, column, value string) (release func()) {
+	t.Helper()
+	ctx, schema := context.Background(), db.Schema
+	if identity {
+		schema = db.IdentitySchema
+	}
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { _ = tx.Rollback(ctx) })
+	t.Cleanup(release)
+	tag, err := tx.Exec(ctx, "SELECT 1 FROM "+pgx.Identifier{schema, table}.Sanitize()+" WHERE "+pgx.Identifier{column}.Sanitize()+" = $1 FOR UPDATE", value)
+	if err != nil || tag.RowsAffected() == 0 {
+		t.Fatalf("%d rows of %s held: %v", tag.RowsAffected(), table, err)
+	}
+	return release
+}
+
 // LoseCheckpoints removes every stored checkpoint, as if none had been stored after it was signed.
 func LoseCheckpoints(t testing.TB, db *testkit.DB) {
 	t.Helper()
