@@ -120,6 +120,11 @@ export function Permissions() {
   // which every connection added later starts from.
   const noPolicy = view.version === 0;
   const canEdit = mayEdit;
+  const addConnection = me?.scopes.some((s) => s === "admin:connections" || s === "admin:personal_connections") ? (
+    <Link to="/connections/new" className="font-medium text-foreground underline underline-offset-4">
+      {t.addConnection}
+    </Link>
+  ) : null;
 
   const prev = after.data ?? before.data;
   const names: Record<string, string> = Object.fromEntries((prev?.categories ?? []).map((c) => [c.category, c.name]));
@@ -166,12 +171,7 @@ export function Permissions() {
     <Page title={t.title} description={t.intro} actions={<PermissionTabs current="settings" labels={[t.title, t.rulesTab]} />}>
       {noPolicy ? (
         <Alert data-testid="permissions-no-policy">
-          {t.noPolicy}{" "}
-          {me?.scopes.some((s) => s === "admin:connections" || s === "admin:personal_connections") ? (
-            <Link to="/connections/new" className="font-medium text-foreground underline underline-offset-4">
-              {t.addConnection}
-            </Link>
-          ) : null}
+          {t.noPolicy} {addConnection}
         </Alert>
       ) : null}
       {!canEdit ? <Alert>{t.readOnly}</Alert> : null}
@@ -275,44 +275,44 @@ export function Permissions() {
         <p className="mt-1 text-sm text-muted-foreground">{t.alwaysYoursText}</p>
       </section>
 
-      {saved !== undefined && !dirty ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t.saved(saved)}
-        </p>
-      ) : null}
-
       {/* While nobody has chosen, the defaults can be saved as they are: from then on they are the workspace's choice. */}
-      {canEdit && (dirty || noPolicy) ? (
+      {canEdit && (dirty || noPolicy || saved !== undefined) ? (
         <div className="sticky bottom-0 z-30 -mx-3 border-t bg-background/95 px-3 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6" data-testid="save-bar">
           {/* Here and not below: at the end of a long page somebody who chose at the top wouldn't see why nothing was saved. */}
           {saveError ? (
             <div className="mb-2">
-              <ErrorAlert error={(saveError as ApiError).code === "conflict" ? new Error(t.conflict) : saveError} />
+              <ErrorAlert error={saveError} />
             </div>
           ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm">
-              <span className="font-medium">{dirty ? t.unsaved : t.notChosen}</span>
-              {changes.length ? (
-                <>
-                  {" · "}
-                  <a href="#perm-changes" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
-                    {t.actionsChange(changes.length)}
-                  </a>
-                </>
-              ) : null}
-            </span>
-            <div className="flex grow justify-end gap-2 sm:grow-0">
-              {dirty ? (
-                <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
-                  {t.discard}
+          {saved !== undefined && !dirty ? (
+            <p role="status" className="text-sm">
+              {t.saved(saved)} {view.services.length === 0 ? addConnection : null}
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm">
+                <span className="font-medium">{dirty ? t.unsaved : t.notChosen}</span>
+                {changes.length ? (
+                  <>
+                    {" · "}
+                    <a href="#perm-changes" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
+                      {t.actionsChange(changes.length)}
+                    </a>
+                  </>
+                ) : null}
+              </span>
+              <div className="flex grow justify-end gap-2 sm:grow-0">
+                {dirty ? (
+                  <Button variant="outline" onClick={() => edit(() => base)} disabled={saving}>
+                    {t.discard}
+                  </Button>
+                ) : null}
+                <Button onClick={() => void save()} disabled={saving || after.pending || before.pending || !after.data} className="grow sm:grow-0">
+                  {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : dirty ? t.save : t.keepDefaults}
                 </Button>
-              ) : null}
-              <Button onClick={() => void save()} disabled={saving || after.pending || before.pending || !after.data} className="grow sm:grow-0">
-                {saving ? t.saving : after.data?.widening ? t.saveWithPasskey : dirty ? t.save : t.keepDefaults}
-              </Button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       ) : null}
       {after.error && !after.pending ? <ErrorAlert error={after.error} /> : null}

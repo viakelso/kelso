@@ -414,7 +414,6 @@ export const text = {
     noPolicy: "Nobody has chosen yet, so the defaults apply. What you choose here holds for every connection you add, unless you give one settings of its own.",
     notChosen: "Nobody has chosen yet",
     keepDefaults: "Keep these",
-    conflict: "Someone changed this in the meantime. Reload and try again.",
     addConnection: "Add a connection",
     stepUpTitle: "Change what agents may do",
     summaryLabel: "After the change",
