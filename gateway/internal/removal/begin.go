@@ -14,7 +14,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
-	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
 // Audit events, of kind admin. EventBegun and EventRestored are also in the home workspace's log, EventTakenOver only there.
@@ -228,29 +227,13 @@ func (r *Remover) closeAndStop(ctx context.Context, wsp core.WorkspaceID, d stor
 	}); err != nil {
 		return err
 	}
-	if err := r.endSignIns(ctx, wsp, d); err != nil {
+	if err := r.cfg.Identity.EndSignIns(ctx, wsp, d.Generation); err != nil {
 		return err
 	}
 	if err := r.cfg.Withdraw(ctx, wsp, pending); err != nil {
 		return fmt.Errorf("withdrawing approvals: %w", err)
 	}
 	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepStopped)
-}
-
-// endSignIns ends every sign-in to the workspace, only while that is closed for this deletion, as closed does on the other side.
-func (r *Remover) endSignIns(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
-	return r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
-		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
-			return err
-		}
-		if is, err := q.RemovalClosedAt(ctx, string(wsp), d.Generation); err != nil {
-			return err
-		} else if !is {
-			return errNotClosed
-		}
-		_, err := q.EndWorkspaceGrants(ctx, time.Now(), string(wsp))
-		return err
-	})
 }
 
 // settle waits until the calls that ran when the deletion began have ended, and then stops the connections. A call that makes
@@ -319,13 +302,7 @@ func (r *Remover) reopen(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 	if d.State != "open" { // deleted again meanwhile: opened at that deletion's number, this side could never be closed for it
 		return errors.New("the workspace is being deleted again")
 	}
-	if err := r.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
-		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
-			return err
-		}
-		_, err := q.ManagedRestored(ctx, string(wsp), d.Generation)
-		return err
-	}); err != nil {
+	if err := r.cfg.Identity.MarkRestored(ctx, wsp, d.Generation); err != nil {
 		return err
 	}
 	if err := r.cfg.Store.ReopenWorkspace(ctx, wsp, d.Generation); err != nil {

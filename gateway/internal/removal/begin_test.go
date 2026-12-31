@@ -14,7 +14,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
-	"viakelso.com/kelso/gateway/internal/store/identitydb"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
@@ -441,10 +440,7 @@ func TestARestoreThatWaitsTooLong(t *testing.T) {
 	w.order(removal.Order{Workspace: a, By: "app_one"})
 	var restored error
 	done := make(chan struct{})
-	w.must(w.idn.WithIdentityFor(t.Context(), a, func(q *identitydb.Queries) error {
-		if err := q.RemovalHold(t.Context(), string(a)); err != nil {
-			return err
-		}
+	w.must(storetest.HoldRemoval(t.Context(), w.idn, a, func() error {
 		go func() { defer close(done); restored = w.remover().Restore(t.Context(), a, "app_one") }()
 		for w.fix.Count(`SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`) == 0 {
 			select {

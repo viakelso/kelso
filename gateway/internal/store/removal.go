@@ -234,6 +234,35 @@ func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen in
 	})
 }
 
+// EndSignIns ends every sign-in to the workspace, only while that is closed for the deletion gen: a restored one keeps its own.
+func (i *Identity) EndSignIns(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		if is, err := q.RemovalClosedAt(ctx, string(wsp), gen); err != nil {
+			return err
+		} else if !is {
+			return errors.New("the workspace isn't closed for this deletion")
+		}
+		_, err := q.EndWorkspaceGrants(ctx, time.Now(), string(wsp))
+		return err
+	})
+}
+
+// MarkRestored gives a managed workspace the state back that it had before its deletion, only while it is restored under gen.
+func (i *Identity) MarkRestored(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		q := identitydb.New(tx)
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		_, err := q.ManagedRestored(ctx, string(wsp), gen)
+		return err
+	})
+}
+
 // ErrOperatorsDeletion is that an app may neither restore what the operator deleted nor end its grace period.
 var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
 

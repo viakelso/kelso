@@ -1,11 +1,15 @@
 package storetest
 
 import (
+	"context"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
 // Manage makes the managing app app run the workspace, on both sides, as an active one.
@@ -81,4 +85,14 @@ func execAdmin(t testing.TB, db *testkit.DB, sql string, args ...any) {
 	if _, err := db.Admin.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// HoldRemoval runs fn while the record of the workspace's deletion is locked, as a change of it does.
+func HoldRemoval(ctx context.Context, idn *store.Identity, wsp core.WorkspaceID, fn func() error) error {
+	return idn.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		if err := q.RemovalHold(ctx, string(wsp)); err != nil {
+			return err
+		}
+		return fn()
+	})
 }
