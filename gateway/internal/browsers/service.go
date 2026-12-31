@@ -4,8 +4,7 @@
 // Everything about one profile happens under the lock of its browser_profiles row, and what a change does is in the
 // database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
 //
-// Not here yet: no provider has an adapter, and nothing calls Round, ends a browser at a provider,
-// looks for one that turns up after its profile was freed, or hands out an address.
+// Not here yet: no provider has an adapter, and nothing calls Round, Address, SayEnded or Restored.
 // Hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
 // always refused; and revoking access ends a session at its next renewal, not at once.
 package browsers
@@ -56,8 +55,21 @@ const (
 	EventAgentDisconnected = "browser.agent_disconnected"
 	EventFileMoved         = "browser.file_moved"
 	EventViewerGone        = "browser.viewer_gone"
-	// EventProfileFreed: the browser of a start without an answer may still turn up, and the profile was given back.
+	// EventProfileFreed: the profile was given back without the provider's word that no browser has it. With an actor a person
+	// did so, and an older browser may still run.
 	EventProfileFreed = "browser.profile_freed"
+	// EventLateBrowser: a browser turned up that nobody waited for, late or forgotten. If somebody else has the profile, sign-ins
+	// in it may be older than expected.
+	EventLateBrowser = "browser.late_browser"
+	// EventUnknownBrowser: a provider lists browsers under this workspace's name that kelso can't tell to be its own, or can't
+	// end. They are left alone.
+	EventUnknownBrowser = "browser.unknown_browser"
+	// EventUncertain: for a while nobody could tell whether a browser runs, or whether its profile is saved. The profile waits.
+	EventUncertain = "browser.uncertain"
+	// EventSaidEnded: a person says that a browser has ended.
+	EventSaidEnded = "browser.said_ended"
+	// EventAddressGiven: the opener has fetched the browser's address.
+	EventAddressGiven = "browser.address_given"
 	EventUnknown      = "browser.unknown_event"
 )
 
@@ -101,7 +113,8 @@ type Service struct {
 	mu    sync.Mutex
 	lines map[string]*line // by host
 
-	starts sync.WaitGroup // the browsers that this process is starting
+	starts   sync.WaitGroup       // the browsers that this process is starting
+	searched map[string]time.Time // by provider: when this process last had a complete list of its browsers
 }
 
 var _ core.InternalOp = (*Service)(nil)
@@ -121,7 +134,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}}, nil
+	return &Service{cfg: cfg, lines: map[string]*line{}, searched: map[string]time.Time{}}, nil
 }
 
 // Ops are the internal operations of the package.

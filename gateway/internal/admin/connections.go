@@ -1700,6 +1700,7 @@ func (a *Admin) draftsWaiting(ctx context.Context, con string) (*gen.ConnectionD
 // (keeper.Config.TellBroker). One that has confirmed the last stop, or has no such connection, is left alone.
 func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 	var c store.Connection
+	var held bool
 	if err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.ConnectionGet(ctx, string(wsp), string(con))
 		if err == nil && len(rows) != 1 {
@@ -1707,6 +1708,7 @@ func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.C
 		}
 		if err == nil {
 			c = rows[0]
+			held, err = q.BrowsersHoldStop(ctx, string(wsp), string(con))
 		}
 		return err
 	}); err != nil {
@@ -1715,6 +1717,9 @@ func (a *Admin) TellBroker(ctx context.Context, wsp core.WorkspaceID, con core.C
 	}
 	if c.BrokerID == nil || c.Status == brokerlocal.StatusActive || !routing.StopOwed(c) {
 		return true // nothing to tell
+	}
+	if held { // only this credential can end the browsers that it started
+		return false
 	}
 	told, first := a.disableAtBroker(ctx, c, c.Stops)
 	if !first {

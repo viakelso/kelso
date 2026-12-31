@@ -30,14 +30,14 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
 | | `store_standings` | broker_id, ordinary, highest (the newest number of a sign-in that is known), permit and the epoch it was made for: only for a store in a [broker pool](37-managed-workspaces.md#pool-and-gateway) | — |
 | | `credential_orders` | connection_id, slot, up_to: every sign-in of the slot up to this number is destroyed; an order stays, also when it was carried out | — |
-| Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, browser_host_id or browser_provider_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status | — |
+| Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, browser_host_id or browser_provider_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status, for a browser provider how many browsers there kelso can't tell to be its own ([38](38-browser-sessions.md#finding-forgotten-browsers)) | — |
 | | `connection_members` | connection_id, principal or role, access | — |
 | | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
 | | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
 | | `inbound_hooks` | connection_id, hook_id, scheme, status | `signing_secret` |
 | Browsers | `browser_hosts` | name, status (active/paused/removed), events_stored (the last of the host's events that is in the audit log), connection (the number of its newest one) | — |
 | | `browser_profiles` | connection_id, allowed hosts, max_file_bytes; at a provider also its project or account and the profile's id there, whether every public site is allowed, what an unclear start does to it, and when it was given up (no provider has an adapter yet); the wanted state with its number, the session whose turn it is, and until when its lease can run ([38, annex](38-browser-host.md#wanted-state)) | — |
-| | `browser_runs` | one browser that runs at a provider, or may: provider connection, profile, session, the provider's id for it, state, whether it holds the profile, when its start was sent, its time limit, the next look. Committed before the start is sent. Nothing calls the code that writes it yet ([38](38-browser-sessions.md)) | — |
+| | `browser_runs` | one browser that runs at a provider, or may: provider connection, profile, session, the provider's id for it, state, whether it holds the profile, when its start was sent, its time limit, from when on it is certainly over, since when nobody can tell what it does, who freed its profile, the next look. Committed before the start is sent. Nothing calls the code that writes it yet ([38](38-browser-sessions.md)) | — |
 | | `browser_sessions` | connection_id, family_id, work_session_id, approval_id, purpose, start_url (never logged), length, state, end_reason, when it was queued, had its turn and was first used, how long people had control | — |
 | Catalog | `op_candidates`, `data_ops` | connection_id, definition (jsonb), definition_hash, classification, status | — |
 | | `mcp_servers`, `mcp_tools` | connection_id, image digest, tool, definition_hash, class, status | — |
@@ -314,7 +314,8 @@ can't, so a pool's store doesn't open with it.
     row-level security, so its triggers check each row and refuse to move one to another workspace.
   - Only functions of the schema's owner set a mark, end the keys after the seal (`keys.Manager.Shred`, then `Destroy`) and
     remove rows. They check for themselves what has to come first: the grace period, the confirmation of brokers and browser
-    hosts, the end of every recorded call ([12](12-audit-log.md#before-a-call)), a log that is signed to its end. They take
+    hosts, the end of every recorded call ([12](12-audit-log.md#before-a-call)) and of every browser at a provider
+    ([38](38-browser-sessions.md#ending)), a log that is signed to its end. They take
     only a workspace's tables, a limited number of rows at a time, and the install's own workspace never. The audit log
     stays 7 days at least after the deletion began, whoever asks, because it holds the traces of who did it.
   - **A new table** needs no change of `kelso_remove_rows`. It takes every table with the trigger that checks the mark, which

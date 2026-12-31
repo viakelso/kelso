@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -22,17 +23,24 @@ import (
 type pretend struct {
 	mu      sync.Mutex
 	longest time.Duration
+	within  time.Duration
+	secret  string // in every address
 	now     func() time.Time
 	// start decides about each start: whether the browser runs, and what the answer is.
-	start  func(Run) (runs bool, err error)
-	list   error  // of Find
-	beside bool   // the browser comes with the error of its start
-	asks   func() // before Account answers
-	begun  []Start
-	asked  []Run
-	runs   []Browser
-	hangs  chan struct{} // while it is open, every start waits
-	inside chan struct{} // gets one for each start that waits
+	start    func(Run) (runs bool, err error)
+	list     error  // of Find
+	unmarked bool   // it keeps no marks, and lists nothing
+	beside   bool   // the browser comes with the error of its start
+	asks     func() // before Account answers
+	begun    []Start
+	asked    []Run
+	runs     []Browser
+	ended    []string      // what it was asked to end
+	stuck    error         // of End, and nothing ends
+	unsaid   error         // of Status
+	saving   bool          // what has ended isn't saved yet
+	hangs    chan struct{} // while it is open, every start waits
+	inside   chan struct{} // gets one for each start that waits
 }
 
 func (f *pretend) Account(_ context.Context, _ core.WorkspaceID, _ core.ConnectionID, profile string) (string, error) {
@@ -77,12 +85,63 @@ func (f *pretend) Find(_ context.Context, r Run) (out []Browser, err error) {
 	return slices.Clone(f.runs), f.list
 }
 
+func (f *pretend) End(_ context.Context, r Run) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, r.External)
+	if f.stuck == nil {
+		f.runs = slices.DeleteFunc(f.runs, func(b Browser) bool { return b.ID == r.External })
+	}
+	return f.stuck
+}
+
+func (f *pretend) Status(_ context.Context, r Run) (Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.unsaid != nil:
+		return StatusSaved, f.unsaid // an answer beside an error counts for nothing
+	case slices.ContainsFunc(f.runs, func(b Browser) bool { return b.ID == r.External }):
+		return StatusRuns, nil
+	case f.saving:
+		return StatusEnded, nil
+	}
+	return StatusSaved, nil
+}
+
+func (f *pretend) Address(_ context.Context, r Run) (string, error) {
+	return "wss://browser.example/" + r.External + "?key=" + f.secret, nil
+}
+
 func (f *pretend) Longest() time.Duration { return f.longest }
+
+func (f *pretend) StartsWithin() time.Duration { return f.within }
+
+func (f *pretend) KeepsMark() bool { return !f.unmarked }
 
 func (f *pretend) sent() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.asked)
+}
+
+// over is how long after it was sent a start with this limit is certainly over.
+func (f *pretend) over(limit time.Duration) time.Duration {
+	return callTime + f.within + limit + limitGrace
+}
+
+// askedLimit is the limit that the sessions of these tests ask for.
+const askedLimit = time.Hour + MaxUnused
+
+// shown is the browser that a page about the profile names: the one that has it, or else the last one.
+func (w *world) shown(profile string) string {
+	w.Helper()
+	got := storetest.Column(w.T, w.db, `SELECT r.id FROM browser_runs r JOIN connections c ON c.id = r.connection_id WHERE $1 IN (c.id, c.label)
+	  ORDER BY r.holds DESC, r.sent_at DESC LIMIT 1`, profile)
+	if len(got) == 0 {
+		return ""
+	}
+	return got[0]
 }
 
 // errLost is a start whose answer never came.
@@ -92,7 +151,7 @@ var errLost = errors.New("no answer")
 func provided(t *testing.T) (w *world, f *pretend, con string) {
 	t.Helper()
 	w = testWorld(t)
-	f = &pretend{longest: 6 * time.Hour, now: w.clock.Now}
+	f = &pretend{longest: 6 * time.Hour, within: 10 * time.Minute, now: w.clock.Now, secret: canary.New("address")}
 	w.cfg.Providers = map[string]Provider{"acme": f}
 	w.restart()
 	w.rules(allowed, "shop")
@@ -137,7 +196,10 @@ func (w *world) open(p core.Principal) string {
 func (w *world) round(after time.Duration) {
 	w.Helper()
 	w.clock.Advance(after)
-	if err := errors.Join(w.s().Sweep(w.ctx), w.s().Round(w.ctx)); err != nil {
+	if err := w.s().Sweep(w.ctx); err != nil {
+		w.Fatal(err)
+	}
+	if err := w.s().Round(w.ctx); err != nil && !errors.Is(err, errLost) {
 		w.Fatal(err)
 	}
 	w.s().starts.Wait()
@@ -179,6 +241,7 @@ func TestProviderStarts(t *testing.T) {
 	w.isOver(next, stateWaiting, "")
 
 	// Its time is over, and its browser may still run: nobody else gets the profile.
+	f.stuck = errLost
 	w.round(2 * time.Hour)
 	w.isOver(id, stateEnding, "time_up")
 	w.has(con, "ending held")
@@ -240,7 +303,6 @@ func TestStartWithoutAnAnswer(t *testing.T) {
 	for name, change := range map[string]func(*Browser){
 		"another kelso's":                  func(b *Browser) { b.Namespace = "kelso-other" },
 		"another start's":                  func(b *Browser) { b.Run = ids.New(ids.PrefixBrowserRun) },
-		"another profile's":                func(b *Browser) { b.Profile = "other" },
 		"one without an id":                func(b *Browser) { b.ID = "" },
 		"one whose id changes the address": func(b *Browser) { b.ID = "a/../b" },
 	} {
@@ -296,7 +358,9 @@ func TestGatewayStopsWhileItStarts(t *testing.T) {
 				f.runs = []Browser{{ID: "b", Namespace: namespaceOf(w.wsp), Run: w.one("SELECT id FROM browser_runs"), Profile: "external"}}
 			}
 			w.round(claimTime / 2)
-			w.has(con, "sending held") // the other one may still be at it
+			if !arrived { // else the search has found it already
+				w.has(con, "sending held") // the other one may still be at it
+			}
 			w.round(claimTime / 2)
 			if arrived {
 				w.has(con, "running held")
@@ -348,25 +412,26 @@ func TestStartThatWasRefused(t *testing.T) {
 	w.isOver(w.open(w.agent(w.owner.ID)), stateReady, "")
 }
 
-// An unclear start frees its profile only after the time limit it asked for and an hour, and only by a complete search from
-// after that. Where somebody chose to wait, or where the provider has no limit, only a person does.
+// An unclear start frees its profile once the provider itself guarantees that no browser of it runs, whether it answers or not.
+// Without that guarantee no time does, or where somebody chose to wait. Then only a person does.
 func TestUnclearStartFreesTheProfile(t *testing.T) {
-	const limit = time.Hour + MaxUnused
 	for name, c := range map[string]struct {
 		workspace, profile string // the choices, "" for none
-		longest            time.Duration
+		change             func(f *pretend)
 		frees              bool
 	}{
-		"by itself":                    {longest: 6 * time.Hour, frees: true},
-		"the workspace waits":          {workspace: "wait", longest: 6 * time.Hour},
-		"the profile waits":            {profile: "wait", longest: 6 * time.Hour},
-		"only the workspace waits":     {workspace: "wait", profile: "free", longest: 6 * time.Hour, frees: true},
-		"the provider has no limit":    {},
-		"no limit, and freed is asked": {workspace: "free", profile: "free"},
+		"by itself":                 {frees: true},
+		"the workspace waits":       {workspace: "wait"},
+		"the profile waits":         {profile: "wait"},
+		"only the workspace waits":  {workspace: "wait", profile: "free", frees: true},
+		"the provider has no limit": {change: func(f *pretend) { f.longest = 0 }},
+		"it may start at any time":  {change: func(f *pretend) { f.within = 0 }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, f, con := provided(t)
-			f.longest = c.longest
+			if c.change != nil {
+				c.change(f)
+			}
 			if c.workspace != "" {
 				w.exec("UPDATE workspaces SET browser_unclear_start = '%s'", c.workspace)
 			}
@@ -375,21 +440,22 @@ func TestUnclearStartFreesTheProfile(t *testing.T) {
 			}
 			f.start = func(Run) (bool, error) { return false, errLost }
 			id := w.open(w.agent(w.owner.ID))
-			w.round(limit + lateStart - time.Second)
+			w.round(f.over(askedLimit) - time.Second)
 			w.has(con, "unclear held")
 			w.isOver(id, stateEnding, "waited_too_long")
+
+			// A list that isn't complete, or no answer at all, keeps nobody waiting for longer. But nothing is started without one.
+			f.list, f.start = fmt.Errorf("a page of the list is missing: %w", errLost), nil
+			w.round(longestPause)
+			w.round(searchEvery)
+			w.has(con, map[bool]string{true: "freed", false: "unclear held"}[c.frees])
+			f.list = nil
 			next := w.open(w.agent(w.owner.ID))
-
-			f.list = errors.New("a page of the list is missing")
-			w.round(2 * longestPause)
-			w.has(con, "unclear held")
-
-			f.list, f.start = nil, nil
 			w.round(longestPause)
 			if !c.frees {
 				w.has(con, "unclear held")
 				w.isOver(next, stateWaiting, "")
-				if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+				if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 					t.Fatal(err)
 				}
 				w.s().starts.Wait()
@@ -415,25 +481,25 @@ func TestFree(t *testing.T) {
 	bob := w.owner
 	bob.ID = w.member("bob")
 	bob.Roles, bob.Chain = []string{store.RoleMember}, core.Chain{IDs: []core.PrincipalID{bob.ID}}
-	w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict)
+	w.refused(w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")), problem.NotFound) // there is no browser
 
 	f.start = func(Run) (bool, error) { return false, errLost }
 	agent := w.agent(w.owner.ID)
 	id := w.open(agent)
-	w.refused(w.s().Free(w.ctx, bob, "shop"), problem.PolicyDenied)
-	w.refused(w.s().Free(w.ctx, agent, "shop"), problem.PolicyDenied)
-	w.refused(w.s().Free(w.ctx, w.owner, "none"), problem.NotFound)
+	w.refused(w.s().Free(w.ctx, bob, "shop", w.shown("shop")), problem.PolicyDenied)
+	w.refused(w.s().Free(w.ctx, agent, "shop", w.shown("shop")), problem.PolicyDenied)
+	w.refused(w.s().Free(w.ctx, w.owner, "none", w.shown("none")), problem.NotFound)
 	w.has(con, "unclear held")
 
 	// The session that waits gets another start.
 	f.start = nil
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	w.round(notSentPause)
 	w.has(con, "freed", "running held")
 	w.isOver(id, stateReady, "")
-	w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict) // that one certainly runs
+	w.refused(w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")), problem.Conflict) // that one certainly runs
 }
 
 // A provider that doesn't answer holds up neither the database nor another profile.
@@ -527,7 +593,7 @@ func TestAProfileWithABrowserIsNotGivenUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	release("0")
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
 	release("1")
@@ -562,6 +628,29 @@ func TestSuspendedMachineSendsNothing(t *testing.T) {
 	w.has(con, "refused")
 	w.round(notSentPause) // and then it gets one that is sent in time
 	w.isOver(id, stateReady, "")
+}
+
+// The time for the request can be over although the clock says nothing: storing the start took too long, or its caller is gone.
+func TestStoredTooLateSendsNothing(t *testing.T) {
+	w, f, con := provided(t)
+	f.start = func(Run) (bool, error) { return false, ErrNotSent }
+	w.open(w.agent(w.owner.ID))
+	f.start = nil
+	ctx, hangUp := context.WithCancel(w.ctx)
+	tx := w.cfg.Tx
+	w.cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+		err := tx(ctx, wsp, fn)
+		if len(w.runs(con)) == 2 {
+			hangUp()
+		}
+		return err
+	}
+	w.restart()
+	_ = w.s().start(ctx, con) // that it couldn't store the answer either is no matter here
+	w.has(con, "refused", "sending held")
+	if f.sent() != 1 {
+		t.Error("sent after its time")
+	}
 }
 
 // policies runs then after a profile's policy is made.
@@ -686,9 +775,10 @@ func TestFreeForSomebodyWhoLeft(t *testing.T) {
 		change string
 		ok     bool
 	}{
-		"nothing happened":   {"SELECT 1", false},
-		"the owner has left": {"UPDATE users SET status = 'left' WHERE id = '%[1]s'", true},
-		"it was removed":     {"UPDATE connections SET status = 'removed' WHERE id = '%[2]s'", true},
+		"nothing happened":    {"SELECT 1", false},
+		"the owner has left":  {"UPDATE users SET status = 'left' WHERE id = '%[1]s'", true},
+		"its account is gone": {"UPDATE users SET status = 'deleted' WHERE id = '%[1]s'", true},
+		"it was removed":      {"UPDATE connections SET status = 'removed' WHERE id = '%[2]s'", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := provided(t)
@@ -711,11 +801,11 @@ func TestFreeForSomebodyWhoLeft(t *testing.T) {
 			eve.ID, eve.Roles = w.member("eve"), []string{store.RoleMember}
 			eve.Chain = core.Chain{IDs: []core.PrincipalID{eve.ID}}
 			for who, p := range map[string]core.Principal{"a member": eve, "an admin's agent": w.agent(w.owner.ID)} {
-				if err := w.s().Free(w.ctx, p, string(con)); err == nil {
+				if err := w.s().Free(w.ctx, p, string(con), w.shown(string(con))); err == nil {
 					t.Errorf("%s freed it", who)
 				}
 			}
-			err = w.s().Free(w.ctx, w.owner, string(con))
+			err = w.s().Free(w.ctx, w.owner, string(con), w.shown(string(con)))
 			if !c.ok {
 				w.refused(err, problem.NotFound)
 				w.has(string(con), "unclear held")
@@ -747,42 +837,35 @@ func TestAnswerAfterTheProfileWasFreed(t *testing.T) {
 	w.has(con, "unclear held")
 	hangs := f.hangs
 	f.hangs = nil
-	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
+	w.s().starts.Wait() // the session gets another one at once
 	close(hangs)
 	slow.starts.Wait()
-	w.has(con, "ending")
-	if got := w.one("SELECT external_id FROM browser_runs"); got != "browser-"+f.asked[0].ID {
+	w.has(con, "ending", "running held")
+	if got := w.one("SELECT external_id FROM browser_runs WHERE NOT holds"); got == "" || got == w.one("SELECT external_id FROM browser_runs WHERE holds") {
 		t.Errorf("stored as %q", got)
 	}
-	w.isOver(o.Session, stateWaiting, "") // not with that one
-	w.round(notSentPause)
-	w.has(con, "ending", "running held")
+	w.isOver(o.Session, stateReady, "")
+	w.round(time.Second)
+	w.has(con, "saved", "running held")
 	w.isOver(o.Session, stateReady, "")
 }
 
-// A search that shows a browser of this very start isn't empty, even if it can't be used as it is listed.
-func TestSearchThatCannotBeTrusted(t *testing.T) {
-	for name, change := range map[string]func(*Browser){
-		"no profile":      func(b *Browser) { b.Profile = "" },
-		"another profile": func(b *Browser) { b.Profile = "other" },
-		"no id":           func(b *Browser) { b.ID = "" },
-		"an odd id":       func(b *Browser) { b.ID = "a/../b" },
-	} {
-		t.Run(name, func(t *testing.T) {
+// The browser of an unclear start is there, but can't be ended from here. It is noted, and
+// its profile waits for as long as the provider lists it, whatever the provider's limit says.
+func TestStartWhoseBrowserHasNoUsableID(t *testing.T) {
+	for _, id := range []string{"", "a/../b"} {
+		t.Run(id, func(t *testing.T) {
 			w, f, con := provided(t)
 			f.start = func(Run) (bool, error) { return false, errLost }
 			w.open(w.agent(w.owner.ID))
-			r := f.asked[0]
-			b := Browser{ID: "late", Namespace: r.Namespace, Run: r.ID, Profile: "external"}
-			change(&b)
-			f.runs = []Browser{b}
-			w.round(time.Hour + MaxUnused + lateStart + time.Second)
-			w.round(longestPause)
+			f.runs = []Browser{w.mine(id, f.asked[0].ID, "external")}
+			w.round(f.over(askedLimit))
 			w.has(con, "unclear held")
-			if !strings.Contains(w.logs.String(), r.ID) {
-				t.Error("nothing in the log says why it stays held")
+			if n := w.said(EventUnknownBrowser); len(n) != 1 {
+				t.Errorf("the log has %v", n)
 			}
 			f.runs = nil
 			w.round(longestPause)
