@@ -399,6 +399,11 @@ func (h *Hub) Keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) 
 	return h.trust.keyset(ctx, wsp)
 }
 
+// StoreKeyset is Keyset for a process without a hub: a command on the gateway's host that changed the grant key.
+func StoreKeyset(ctx context.Context, tx Tx, grant GrantKeys, now func() time.Time, wsp core.WorkspaceID) ([]byte, error) {
+	return (&trust{tx: tx, grant: grant, now: now}).keyset(ctx, wsp)
+}
+
 // Connected lists the workspace's brokers with a live session.
 func (h *Hub) Connected(wsp core.WorkspaceID) []core.BrokerID {
 	h.mu.Lock()

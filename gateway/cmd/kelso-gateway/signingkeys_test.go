@@ -58,7 +58,7 @@ func TestKeysRotateSigning(t *testing.T) {
 		}
 	}
 	out = cli(t, "keys", "rotate-signing", "--purpose", "all", "--revoke-previous")
-	for _, want := range []string{"token-sign: revoked", "grant-sign: revoked", "log-sign: new key", "staged", "kelso-broker trust revoke-key"} {
+	for _, want := range []string{"token-sign: revoked", "grant-sign: revoked", "log-sign: new key", "staged", "kelso-broker trust revoke-key", "stop the broker"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -235,6 +235,87 @@ func TestGrantsAfterAClockThatWasAhead(t *testing.T) {
 	if got := signs(); got != r.New.ID {
 		t.Errorf("%s signs once the new key has begun", got)
 	}
+}
+
+// The gateway is stopped while its host rotates the grant key, and starts again after the overlap: the key before can't sign
+// any more then. So the command itself stores the keyset of each change, and a broker follows them one after the other.
+func TestRotationOnTheHostStoresTheKeyset(t *testing.T) {
+	h := rotationHost(t)
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	doc, err := tunnelhub.StoreKeyset(ctx, h.db.WithWorkspace, h.km, time.Now, wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, err := grant.DecodeKeyset(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := has.Seq
+	for range 2 {
+		cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
+	}
+	var docs [][]byte
+	if err := h.db.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		docs, err = q.KeysetsAfter(ctx, string(wsp), int64(first))
+		return err
+	}); err != nil || len(docs) != 2 {
+		t.Fatalf("%d keysets stored by two changes, %v", len(docs), err)
+	}
+	for _, d := range docs {
+		if has, err = grant.VerifyKeyset(d, has, time.Now()); err != nil {
+			t.Fatalf("a broker can't follow the change: %v", err)
+		}
+	}
+	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || has.Keys[0].Kid != k.ID {
+		t.Errorf("the broker's newest key is %s, %v; want the one that signs now", has.Keys[0].Kid, err)
+	}
+}
+
+// A grant key made while the clock was ahead begins later. Retiring it now would end it before it begins, and brokers that
+// took it have a keyset with a later date than any new one. So the change is refused, and nothing changes; taking the
+// keys back still works, since every broker joins again after it.
+func TestNoRotationOfAGrantKeyThatBeginsLater(t *testing.T) {
+	h := rotationHost(t)
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	ahead := keys.New(h.db, keys.Envelope(h.kr, h.db), keys.WithClock(func() time.Time { return time.Now().Add(40 * 24 * time.Hour) }))
+	r, err := ahead.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{IfDue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	err = run(ctx, []string{"keys", "rotate-signing", "--purpose", "grant-sign"}, &out, &stderr)
+	if err == nil || !strings.Contains(err.Error(), r.New.NotBefore.UTC().Format(time.RFC3339)) || !strings.Contains(err.Error(), "--revoke-previous") {
+		t.Fatalf("the change of a key that begins in 40 days: %v; want a refusal with the date and the way out", err)
+	}
+	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || k.ID != r.New.ID {
+		t.Errorf("after the refusal %s is active, %v; want %s still", k.ID, err, r.New.ID)
+	}
+	if _, err := tunnelhub.StoreKeyset(ctx, h.db.WithWorkspace, h.km, time.Now, wsp); err != nil {
+		t.Errorf("the keyset after the refusal: %v", err)
+	}
+
+	cli(t, "keys", "rotate-signing", "--purpose", "grant-sign", "--revoke-previous")
+	k, err := h.km.Signer(ctx, wsp, keywrap.PurposeGrantSign)
+	if err != nil || k.ID == r.New.ID || k.NotBefore.After(time.Now()) {
+		t.Errorf("after --revoke-previous %+v signs, %v", k, err)
+	}
+}
+
+// rotationHost is an initialized gateway's host, for the commands that cli runs.
+func rotationHost(t *testing.T) *host {
+	t.Helper()
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	initJSON(t, "--origin", "https://gw.test")
+	h, err := openHost(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.close)
+	return h
 }
 
 // unsequencedAudit counts the workspace's audit entries no sequencer has run over yet: in these tests, every entry

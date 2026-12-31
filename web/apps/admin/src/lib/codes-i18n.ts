@@ -37,7 +37,7 @@ const en: { errors: Record<string, string>; refusals: Record<string, string> } =
     grant_invalid: "the gateway's grant was invalid",
     grant_expired: "the gateway's grant expired",
     grant_replayed: "the gateway's grant was used twice",
-    unknown_kid: "the broker doesn't know the gateway's key",
+    unknown_kid: "the broker doesn't know the gateway's key; if this lasts, stop the broker and join it again with --rejoin",
     wrong_audience: "the grant was for another broker",
     connection_unknown: "the broker doesn't know the connection",
     store_unavailable: "the broker couldn't read its store",

@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -289,7 +290,7 @@ func (t *trust) createCA(ctx context.Context, wsp core.WorkspaceID) error {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
 	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "kelso broker CA " + string(wsp)},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(caLife), IsCA: true, BasicConstraintsValid: true,
+		NotBefore: now.Add(-gatewayid.ClockSkew), NotAfter: now.Add(caLife), IsCA: true, BasicConstraintsValid: true,
 		MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	if err != nil {
@@ -355,7 +356,7 @@ func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicK
 		notAfter = c.cert.NotAfter
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: serial,
-		Subject: pkix.Name{CommonName: string(brk)}, NotBefore: now.Add(-time.Minute), NotAfter: notAfter,
+		Subject: pkix.Name{CommonName: string(brk)}, NotBefore: now.Add(-gatewayid.ClockSkew), NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
 		c.cert, identityPub, c.key)
 	if err != nil {

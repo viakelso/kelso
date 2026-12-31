@@ -437,6 +437,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that was away alone for more than five weeks goes on by itself too, though the gateway's grant key changed
   meanwhile. Update the gateway and the broker; changes made before the update aren't covered. So does one that was started
   with a clock that was ahead, once the clock is right.
+- `kelso-gateway keys rotate-signing` works for the grant key also while the gateway is stopped, for however long: brokers
+  follow by themselves. It refuses to replace a grant key that was made with a clock that was ahead and hasn't begun, unless
+  you add `--revoke-previous`. A broker whose clock is up to 5 minutes behind can
+  connect; its calls still need a clock within 30 seconds.
 - `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
   Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
   it refused the broker for good.

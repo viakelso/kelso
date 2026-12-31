@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
@@ -84,6 +85,9 @@ func cmdKeysRotateSigning(ctx context.Context, args []string, now func() time.Ti
 			return fmt.Errorf("%s: --overlap %s is shorter than %s, the life of what the key signs plus skew; "+
 				"use --revoke-previous to cut it after a compromise", p, overlap, keys.MinOverlap[p])
 		}
+		if errors.Is(err, keys.ErrNotBegun) {
+			return notBegun(ctx, h, p)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
@@ -91,15 +95,33 @@ func cmdKeysRotateSigning(ctx context.Context, args []string, now func() time.Ti
 			return fmt.Errorf("%s: rotated, but the audit entry failed: %w", p, err)
 		}
 		printRotation(stdout, p, r, *revoke)
+		if p == keywrap.PurposeGrantSign {
+			// Only the key before can introduce the new one to the brokers, and the gateway may be stopped until it has ended.
+			if _, err := tunnelhub.StoreKeyset(ctx, h.db.WithWorkspace, h.km, now, wsp); err != nil {
+				return fmt.Errorf("%s: rotated, but the keyset for the brokers wasn't stored; start the gateway, which stores it, "+
+					"before the previous key ends: %w", p, err)
+			}
+		}
 	}
 	if *revoke && slices.Contains(purposes, keywrap.PurposeGrantSign) {
 		fmt.Fprintln(stdout, "brokers: the new grant key signs the next keyset and no broker pins it yet, so every broker refuses")
 		fmt.Fprintln(stdout, "  grants until it is re-pinned. On each broker host, first kelso-broker trust revoke-key <revoked kid>")
 		fmt.Fprintln(stdout, "  for each revoked grant kid, so no keyset can bring one back; then re-pin: kelso-gateway admin join-token")
-		fmt.Fprintln(stdout, "  prints a join command, which you run on the broker host with --rejoin added (it keeps the broker's")
-		fmt.Fprintln(stdout, "  identity and state and pins the new keyset); see docs/security/host-compromise.md")
+		fmt.Fprintln(stdout, "  prints a join command; stop the broker and run it on the broker host with --rejoin added (it keeps the")
+		fmt.Fprintln(stdout, "  broker's identity and state and pins the new keyset); see docs/security/host-compromise.md")
 	}
 	return nil
+}
+
+// notBegun says when the active key begins, and what the person can do now.
+func notBegun(ctx context.Context, h *host, p keywrap.Purpose) error {
+	k, err := h.km.Current(ctx, h.cfg.Workspace, p)
+	if err != nil {
+		return fmt.Errorf("%s: %w", p, err)
+	}
+	return fmt.Errorf("%s: the active key was made while the clock was ahead and begins at %s; it can't be replaced with an overlap "+
+		"before that. Until then the gateway signs with the key before, while it has one. To replace it now, use --revoke-previous; "+
+		"every broker then joins again", p, k.NotBefore.UTC().Format(time.RFC3339))
 }
 
 func signingPurposes(s string) ([]keywrap.Purpose, error) {
