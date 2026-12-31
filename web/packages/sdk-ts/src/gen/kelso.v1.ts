@@ -6199,6 +6199,7 @@ export interface components {
             items: components["schemas"]["ChangeSetItemInput"][];
         };
         ChangeSetItem: {
+            /** @description From 0. The page, the command line and the messages count from 1. */
             index: number;
             method: string;
             path: string;

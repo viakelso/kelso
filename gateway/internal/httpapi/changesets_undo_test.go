@@ -425,11 +425,12 @@ func undoStopsAtAGap(t *testing.T, first string) {
 			t.Fatal(err)
 		}
 	}
-	way := "the default settings applied: choose Balanced on the Permissions page or with kelso permissions set --shortcut trusted-writes"
+	way := "the default settings applied: choose Balanced on the Permissions page or with kelso permissions set --shortcut trusted-writes, " +
+		"and remove the rules and connection settings that setup mode added"
 	if first != "" {
 		choose(first)
 		n := strconv.Itoa(now().Version)
-		way = "policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n
+		way = "policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n + ", which also takes back what was changed in the policy since"
 	}
 	m := c.openMode()
 	ps.meanwhile = func() {
@@ -448,7 +449,7 @@ func undoStopsAtAGap(t *testing.T, first string) {
 		wantProblem(t, r, http.StatusConflict, problem.ChangeSetStale)
 		if !strings.Contains(string(r.body), "the record of the policy changes has a gap") ||
 			!strings.Contains(string(r.body), way) ||
-			!strings.Contains(string(r.body), "kelso admin change-sets undo "+m.ChangeSet+" --item N") || now().Version != left.Version {
+			!strings.Contains(string(r.body), "kelso admin change-sets undo "+m.ChangeSet+" --item N, as numbered on the page") || now().Version != left.Version {
 			t.Fatalf("undo %v: %s; version %d, was %d", body, r.body, now().Version, left.Version)
 		}
 	}
@@ -512,6 +513,90 @@ func TestSetupModeUndoWithoutAPolicyChangeKeepsTheSettings(t *testing.T) {
 				t.Fatalf("the set after the undo: %+v", v)
 			}
 		})
+	}
+}
+
+// heldStore holds each activation for a second person, as the two-person rule does, until approved is set.
+type heldStore struct {
+	*policy.Store
+	approved bool
+}
+
+func (s *heldStore) PutPermissions(ctx context.Context, wsp core.WorkspaceID, by core.PrincipalID, settings json.RawMessage,
+	cons []core.PermissionConnection, ifMatch string, stepUp bool, lang string) (core.PermissionsView, error) {
+	if !s.approved {
+		return core.PermissionsView{}, &core.HeldError{Approval: core.Approval{ID: "apr_held", Workspace: wsp, Op: core.OpPolicyActivate, Status: core.ApprovalPending}}
+	}
+	return s.Store.PutPermissions(ctx, wsp, by, settings, cons, ifMatch, stepUp, lang)
+}
+
+// A policy change of the mode that the two-person rule holds isn't made by the mode, and its log says so, with the approval.
+// Shown as applied, Undo all would call it undone while it holds, once somebody approved it.
+func TestSetupModeHeldChangeIsNotApplied(t *testing.T) {
+	for _, during := range []bool{true, false} {
+		for _, other := range []bool{true, false} { // the mode made another change too
+			t.Run("approved during the mode "+strconv.FormatBool(during)+", another change "+strconv.FormatBool(other), func(t *testing.T) {
+				ps := &heldStore{approved: true}
+				c := newCSWorld(t, func(c *csWorld, cfg *httpapi.Config) {
+					ps.Store = policy.NewStore(policy.StoreConfig{WithWorkspace: c.st.WithWorkspace, Clock: c.clock, Log: slog.New(slog.DiscardHandler)})
+					cfg.PolicyStore, cfg.ChangeSetPolicy, cfg.Permissions = ps, ps.Store, ps
+				})
+				now := func() core.PermissionsView {
+					v, err := ps.Permissions(context.Background(), c.wsp, nil, "en")
+					if err != nil {
+						t.Fatal(err)
+					}
+					return v
+				}
+				choose := func(shortcut string) {
+					if _, err := ps.Store.PutPermissions(context.Background(), c.wsp, c.owner, json.RawMessage(`{"shortcut":"`+shortcut+`"}`), nil, now().ETag, true, "en"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				choose("read-only")
+				m := c.openMode()
+				ps.approved = false
+				if r := c.send(c.agentP(c.agent), http.MethodPut, "/v1/admin/permissions", map[string]any{"shortcut": "full-access"}, "If-Match", now().ETag); r.code != http.StatusAccepted {
+					t.Fatalf("in the mode: %d %s", r.code, r.body)
+				}
+				if other {
+					if r := storesAVersion(c, ""); r.code != http.StatusCreated {
+						t.Fatalf("another change: %d %s", r.code, r.body)
+					}
+				}
+				if during {
+					choose("full-access") // what the approval runs, as the opener and outside the mode
+				}
+				if r := c.send(c.web(), http.MethodPost, "/v1/admin/setup-mode/end", nil); r.code != http.StatusOK {
+					t.Fatalf("end: %d %s", r.code, r.body)
+				}
+				if !during {
+					choose("full-access")
+				}
+				left := now().Version
+				held := func() {
+					t.Helper()
+					it := c.set(m.ChangeSet).Items[0]
+					if it.Status != "failed" || it.ProblemDetail == nil || !strings.Contains(*it.ProblemDetail, "held for approval apr_held") {
+						t.Fatalf("the held change is shown as %+v", it)
+					}
+				}
+				held()
+				r := c.send(c.web(), http.MethodPost, "/v1/admin/change-sets/"+m.ChangeSet+"/undo", map[string]any{}, "Kelso-Step-Up", stepUpHeader())
+				if other && r.code != http.StatusOK {
+					t.Fatalf("undo: %d %s", r.code, r.body)
+				} else if !other {
+					wantProblem(t, r, http.StatusConflict, problem.Conflict)
+					if s := c.set(m.ChangeSet).Status; s != "ended" {
+						t.Fatalf("with nothing undone the set is %s", s)
+					}
+				}
+				held()
+				if now().Shortcut != "full-access" || now().Version != left {
+					t.Fatalf("settings %s, version %d, was %d", now().Shortcut, now().Version, left)
+				}
+			})
+		}
 	}
 }
 

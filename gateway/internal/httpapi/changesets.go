@@ -331,14 +331,14 @@ func afterPolicyItem(i int, item changeset.Item, prev string, wrote int) error {
 	if wrote >= 0 {
 		return kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): item %d writes the policy itself "+
 			"(a connection's entry or label), and this item is shown against the policy before that write, so it "+
-			"can't be applied after it; put this item before item %d", i, item.Method, item.Path, wrote, wrote))
+			"can't be applied after it; put this item before item %d", i+1, item.Method, item.Path, wrote+1, wrote+1))
 	}
 	if prev == "" || (item.Kind == changeset.KindPermissions && prev != changeset.KindPermissions) {
 		return nil
 	}
 	return kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): it replaces what an earlier item of the set "+
 		"sets, from the policy as it is now, so it would undo that change without showing it; give both changes in one "+
-		"item (one permissions document, or one policy version with the permission settings in it)", i, item.Method, item.Path))
+		"item (one permissions document, or one policy version with the permission settings in it)", i+1, item.Method, item.Path))
 }
 
 // settingsKept refuses permissions item i after the set's version or activation (prev) when that one makes other
@@ -386,7 +386,7 @@ func (s *Server) settingsKept(ctx context.Context, i int, item, prev changeset.I
 	return kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): the policy version of an earlier item "+
 		"makes other permission settings active, and this item, shown against the active settings, would replace them "+
 		"unseen; put the permission settings in that version, or leave them out of it as they are now",
-		i, item.Method, item.Path))
+		i+1, item.Method, item.Path))
 }
 
 // stillAsShown checks, before an item that sets the policy is written, that what it changes over the policy the set's
@@ -518,7 +518,7 @@ func (s *Server) routeOf(method, path string) (string, map[string]string, bool) 
 // proposedItem checks one item against the allowlist and gives it the gateway's diff.
 func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, method, path string, body json.RawMessage) (changeset.Item, error) {
 	refuse := func(why string) (changeset.Item, error) {
-		return changeset.Item{}, kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): %s", i, method, path, why))
+		return changeset.Item{}, kelso.New(problem.ChangeSetNotAllowed, fmt.Sprintf("item %d (%s %s): %s", i+1, method, path, why))
 	}
 	route, params, ok := s.routeOf(method, path)
 	if !ok {
@@ -530,7 +530,7 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 	}
 	canon, err := changeset.Canonical(body)
 	if err != nil {
-		return changeset.Item{}, kelso.New(problem.InvalidInput, fmt.Sprintf("item %d: the body is a JSON object", i))
+		return changeset.Item{}, kelso.New(problem.InvalidInput, fmt.Sprintf("item %d: the body is a JSON object", i+1))
 	}
 	var fields map[string]json.RawMessage
 	if len(canon) > 0 {
@@ -547,7 +547,7 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 	if err := authn.ExactBody(method, tmpl, canon); err != nil {
 		var ke *kelso.Error
 		if errors.As(err, &ke) {
-			return changeset.Item{}, kelso.New(ke.Code, fmt.Sprintf("item %d: %s", i, ke.Detail))
+			return changeset.Item{}, kelso.New(ke.Code, fmt.Sprintf("item %d: %s", i+1, ke.Detail))
 		}
 		return changeset.Item{}, err
 	}
@@ -565,12 +565,12 @@ func (s *Server) proposedItem(ctx context.Context, p core.Principal, i int, meth
 	cancel()
 	if over {
 		return changeset.Item{}, &kelso.Error{Code: problem.Transient, RetryAfter: tmo,
-			Detail: fmt.Sprintf("item %d (%s %s): working out its diff took longer than %s; send the proposal again", i, method, path, tmo)}
+			Detail: fmt.Sprintf("item %d (%s %s): working out its diff took longer than %s; send the proposal again", i+1, method, path, tmo)}
 	}
 	if err != nil {
 		var ke *kelso.Error
 		if errors.As(err, &ke) && ke.Code != problem.Internal {
-			return changeset.Item{}, kelso.New(ke.Code, fmt.Sprintf("item %d: %s", i, ke.Detail))
+			return changeset.Item{}, kelso.New(ke.Code, fmt.Sprintf("item %d: %s", i+1, ke.Detail))
 		}
 		return changeset.Item{}, err
 	}
@@ -1175,6 +1175,15 @@ func heldItem(body []byte, ref string) changeset.ItemResult {
 			"approved; the set stops here"}
 }
 
+// heldApprovalID is the approval that body, a 2xx answer of an allowlisted route, asks for: the two-person rule held the change.
+// "" for a change that was made: none of them makes an approval.
+func heldApprovalID(body []byte) string {
+	if id := heldID(body); strings.HasPrefix(id, string(ids.PrefixApproval)) {
+		return id
+	}
+	return ""
+}
+
 // heldID is the approval id of a 202 answer's body (an Approval).
 func heldID(body []byte) string {
 	var a struct {
@@ -1411,11 +1420,13 @@ func wayBack(v changeset.View) string {
 	if v.Kind == changeset.KindSetupMode {
 		set = "setup mode"
 	}
-	policy := "Before " + set + " the default settings applied: choose Balanced on the Permissions page or with kelso permissions set --shortcut trusted-writes"
+	policy := "Before " + set + " the default settings applied: choose Balanced on the Permissions page or with " +
+		"kelso permissions set --shortcut trusted-writes, and remove the rules and connection settings that " + set + " added"
 	if n := v.PolicyBefore; n != "" {
-		policy = "Before " + set + " policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n
+		policy = "Before " + set + " policy version " + n + " was active: activate it on the Policy page or with kelso policy activate " + n +
+			", which also takes back what was changed in the policy since"
 	}
-	return policy + ". The other changes, except renames, can be undone one by one: kelso admin change-sets undo " + v.ID + " --item N"
+	return policy + ". The other changes, except renames, can be undone one by one: kelso admin change-sets undo " + v.ID + " --item N, as numbered on the page"
 }
 
 // UndoChangeSet undoes the applied items of a set, or of an ended setup mode, with a touch.
@@ -1448,6 +1459,9 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 	if err != nil {
 		return nil, err
 	}
+	if len(items) == 0 {
+		return nil, kelso.New(problem.Conflict, "nothing to undo: none of these changes is applied")
+	}
 	policy := v.MovedPolicy() && slices.ContainsFunc(items, changeset.Item.MovesPolicy)
 	var before policyBefore
 	var expected *core.PolicyExpected
@@ -1474,7 +1488,7 @@ func (s *Server) UndoChangeSet(ctx context.Context, req gen.UndoChangeSetRequest
 	}
 	for _, it := range items {
 		if it.Undo == changeset.UndoRenameBack && it.Prior == "" {
-			return nil, kelso.New(problem.Conflict, "item "+strconv.Itoa(it.Index)+": its label before the rename is not known; rename it back by hand")
+			return nil, kelso.New(problem.Conflict, "item "+strconv.Itoa(it.Index+1)+": its label before the rename is not known; rename it back by hand")
 		}
 	}
 	if before != (policyBefore{}) {

@@ -456,8 +456,9 @@ Neither a change set nor setup mode covers:
 These need the owner's own touch on their own page. Everything else on the
 [kelso-change list](#what-never-relaxes-changes-to-kelso) (items 1 to 5), policies and permission settings included,
 may be proposed and confirmed with one touch, or applied in setup mode: the owner's touch over the diff, or over the
-mode, is the person deciding. **Setup mode can't be opened in a workspace with the two-person rule**: each change
-there needs a second admin, which a mode opened by one person can't give; change sets are the way there.
+mode, is the person deciding. **The two-person rule holds in setup mode too**: a change that needs a second owner or admin
+is held for them, and the rest goes on. The mode's log shows it as not applied, with the approval. Once approved it is made
+outside the mode, so Undo all doesn't cover it.
 
 ## Approving in bulk
 

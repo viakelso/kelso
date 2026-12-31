@@ -75,7 +75,7 @@ const en = {
   undo: "Undo all",
   undoSome: "Undo",
   undoTitle: "Undo these changes?",
-  undoBody: "Connections they renamed get their names back, the policy goes back to the version before them (to the default settings, if there was none), connections they created are disabled and join tokens they made stop working. Changes marked \"undo by hand\" stay as they are.",
+  undoBody: "Connections they renamed get their names back, connections they created are disabled and join tokens they made stop working. If they changed the policy, it goes back to the version before them (to the default settings, if there was none). Changes marked \"undo by hand\" stay as they are.",
   undoWithPasskey: "Undo with passkey",
   othersTitle: "The policy was also changed outside setup mode",
   othersBody: "Undo all goes back to the policy from before setup mode, so it would undo these changes too:",

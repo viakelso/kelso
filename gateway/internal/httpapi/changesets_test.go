@@ -1226,7 +1226,7 @@ func TestChangeSetProposeDiffTimeout(t *testing.T) {
 	c.activate("rules: []")
 	r := c.propose(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "rules: []\nmore: true"}))
 	wantProblem(t, r, http.StatusServiceUnavailable, problem.Transient)
-	if !strings.Contains(string(r.body), "item 0 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
+	if !strings.Contains(string(r.body), "item 1 (POST /v1/admin/policies): working out its diff took longer than 1ns") ||
 		r.h.Get("Retry-After") == "" {
 		t.Fatalf("refusal: %v %s", r.h, r.body)
 	}

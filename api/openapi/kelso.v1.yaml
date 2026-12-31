@@ -9107,7 +9107,7 @@ components:
       type: object
       required: [index, method, path, route, kind, diff, status, undo]
       properties:
-        index: { type: integer }
+        index: { type: integer, description: "From 0. The page, the command line and the messages count from 1." }
         method: { type: string }
         path: { type: string }
         route: { type: string, description: The route template the path matched. }

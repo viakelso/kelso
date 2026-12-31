@@ -5526,8 +5526,10 @@ type ChangeSetItem struct {
 	Body *map[string]any `json:"body,omitempty"`
 
 	// Diff The gateway's own rendering of what the item changes, never the proposer's text.
-	Diff  ChangeSetDiff `json:"diff"`
-	Index int           `json:"index"`
+	Diff ChangeSetDiff `json:"diff"`
+
+	// Index From 0. The page, the command line and the messages count from 1.
+	Index int `json:"index"`
 
 	// Kind What the item changes, for the diff.
 	Kind   ChangeSetItemKind `json:"kind"`
