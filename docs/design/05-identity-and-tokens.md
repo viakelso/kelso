@@ -857,8 +857,8 @@ workspace also against [what holds there](37-managed-workspaces.md).
 
 **One place asks:** the one from which every path gets its signer, and which managed workspaces use for their check.
 This widens it to the install's own workspace and to the access. The signer knows who asks but not the request. So the
-call judges, and names what its judgement rested on: the policy's version, and the roles, the consent and the limits of
-the chain. The signer compares that with what holds now.
+call judges, and names what its judgement rested on: the policy's version, the roles, the consent, the limits of the
+chain, and the taint and the confidentiality mark of the session. The signer compares that with what holds now.
 
 **If something changed between the judgement and the signature, the call is judged once more,** with its approval, and
 against the person, the limits, the taint and the confidentiality mark of now. It stops only if that judgement refuses
