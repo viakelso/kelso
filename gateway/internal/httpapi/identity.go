@@ -82,7 +82,7 @@ func meOf(p core.Principal) gen.Me {
 		scopes = []string{}
 	}
 	me := gen.Me{Principal: string(p.ID), Workspace: string(p.Workspace), Kind: gen.MeKind(p.Kind), Level: gen.Level(p.Level),
-		Roles: roles, Scopes: scopes, Chain: &chain}
+		Roles: roles, Scopes: scopes, Chain: &chain, Use: gen.Use(p.Use())}
 	me.Session = nonEmpty(string(p.Session))
 	me.AuthorizationExpiresAt = timeOrNil(p.AccessEnds)
 	if !p.WebSessionExpiresAt.IsZero() {

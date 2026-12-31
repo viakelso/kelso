@@ -23,6 +23,37 @@ OIDC provider. Everything after sign-in is kelso tokens.
 Every principal has an opaque id (`usr_…`, `dev_…`, `agt_…`, `app_…`, `svc_…`, `brk_…`; 128-bit random, base32)
 and a `workspace_id`.
 
+### The use of a caller
+
+Some services let AI agents in by another way than other programs. So kelso has to know what a call is **for**, which isn't
+the same as who calls. It can't see whether a model stands behind a program that holds a token, so it goes by what is
+certain or what somebody stated, and **what it doesn't know counts as an agent's**.
+
+| Caller | Use |
+|---|---|
+| an agent, or any token with an agent in its chain | an agent's, always |
+| any token for `/mcp` | an agent's, always |
+| the CLI and other programs of a person, signed in as a device | an agent's, until its person states otherwise |
+| a registered app | an agent's, until an admin states otherwise |
+| a person in kelso's own pages (web session) | without an agent |
+
+- **The statement** is "no AI agent or model is behind it". An admin makes it for an app (`without_agent`), and a person for
+  a device of their own, for example one that only runs a nightly script. Each takes a step-up. A device or an app can't
+  state it of itself, and nobody can state it of an agent.
+- **It holds for what the app or device does itself.** Agents that an app mints, or that work under a device, stay agents.
+- **It is shown with the time and who made it,** on the app's page and on Devices, and the audit log records it
+  (`app.registered`, `app.changed`, `device.use_stated`). Taking it back needs no step-up and holds from the next request.
+- **It doesn't stand beside `automation: automated`,** which says that a model may read under the app's token
+  ([23](23-events-and-watches.md#taint-who-read-what)). `interactive` alone isn't the statement: such an app may still pass
+  what it reads to a model of its own.
+- **An approval doesn't change the use.** What an agent wrote stays an agent's after a person's yes.
+- **kelso can't check it.** If an app says "no agent" and gives what it reads to a model, or if an agent runs commands with a
+  device that its person stated to be without one, kelso doesn't notice. The pages say so where the statement is made.
+
+`GET /v1/me` says the use of the caller. **Not built yet:** nothing is decided by the use so far. What a service demands for
+which use, and the refusal of a call without a permitted way, come next, and so does the use in the log entry of each call. An app
+that manages workspaces ([37](37-managed-workspaces.md)) can't carry the statement yet, so its calls count as an agent's.
+
 ## Human authentication
 
 - **Passkeys are the default and the only built-in factor.** Confirmations can instead use a fresh upstream sign-in,

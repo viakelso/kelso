@@ -594,6 +594,9 @@ type AppClient struct {
 	SignedApprovalDecisions bool
 	// ApprovalMaxAge is how old a signed decision and the step-up it reports may be (0: DefaultApprovalMaxAge).
 	ApprovalMaxAge time.Duration
+	// WithoutAgent: an admin stated that no AI agent or model is behind the app (05 The use of a caller). Off by default;
+	// turning it on is a widening, and it needs Automation interactive.
+	WithoutAgent bool
 }
 
 // AppKeySetLifetime is how long kelso uses a key set it fetched from an app's JWKS URL before fetching it again
@@ -626,6 +629,7 @@ type AppRegistration struct {
 	// SignedApprovalDecisions and ApprovalMaxAge as on AppClient (0: the default age).
 	SignedApprovalDecisions bool
 	ApprovalMaxAge          time.Duration
+	WithoutAgent            bool // as on AppClient
 }
 
 // AppPatch changes an app; nil fields stay.
@@ -643,6 +647,7 @@ type AppPatch struct {
 	// SignedApprovalDecisions and ApprovalMaxAge as on AppClient; an ApprovalMaxAge of 0 puts the default back.
 	SignedApprovalDecisions *bool
 	ApprovalMaxAge          *time.Duration
+	WithoutAgent            *bool
 }
 
 // App is a registered app.
@@ -652,7 +657,10 @@ type App struct {
 	Status    string
 	CreatedAt time.Time
 	ChangedBy PrincipalID // who set automation and mint_taint_floor last
-	ETag      string
+	// WithoutAgentAt and WithoutAgentBy are when WithoutAgent was stated and by whom; nil and empty while it isn't.
+	WithoutAgentAt *time.Time
+	WithoutAgentBy PrincipalID
+	ETag           string
 }
 
 // AppPage is a page of apps.

@@ -17,7 +17,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `roles` | name, built-in flag, permissions (fixed set in the open build) | — |
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
-| | `devices`, `agents`, `apps`, `services` | principal records; parent ids; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
+| | `devices`, `agents`, `apps`, `services` | principal records; parent ids; devices: when `without_agent` was stated; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
 | Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
@@ -56,7 +56,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `event_queue` | subscription, position, event id, taint, expires_at, deliveries | `body_enc` (subscription key; deleted at ack or expiry, 3–7 days) |
 | | `read_taints` | chain, reference (event id, item reference or file handle), taint, expires_at (7 days after delivery or read; for `kelso_taint_from` only) | — |
 | | `webhook_endpoints` (R2b) | url, event types, status | `signing_secret` |
-| Apps | `oauth_clients` | name, redirect URIs, JWKS or JWKS URL, grants, scope and level ceilings, automation, `mint_taint_floor`, status | — |
+| Apps | `oauth_clients` | name, redirect URIs, JWKS or JWKS URL, grants, scope and level ceilings, automation, `mint_taint_floor`, status, who stated `without_agent` and when | — |
 | | `app_consents` | user, app, scopes, connections, rules (connector ids whose connections the user adds later join `connections`) | — |
 | Audit | `audit_entries` | seq, leaf_hash, prev_hash, entry (jsonb, redacted), salt, created_at; **not partitioned** (see below) | — |
 | | `audit_checkpoints` | tree_size, root_hash, signed_note, created_at | — |

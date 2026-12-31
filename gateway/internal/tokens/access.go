@@ -479,7 +479,7 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 		AccessEnds:  l.accessEnd(),
 
 		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
-		Derived: st.App != "" && len(l.fams) > 1,
+		Derived: st.App != "" && len(l.fams) > 1, WithoutAgent: s.withoutAgent(l),
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime

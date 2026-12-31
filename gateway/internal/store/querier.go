@@ -1233,6 +1233,8 @@ type Querier interface {
 	// A work session and its ancestors (parent_session_id), nearest first, at most @depth of them.
 	SessionLineage(ctx context.Context, workspaceID string, iD string, depth int32) ([]SessionLineageRow, error)
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
+	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
+	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.
 	SetUserAccount(ctx context.Context, accountID string, workspaceID string, iD string) (int64, error)

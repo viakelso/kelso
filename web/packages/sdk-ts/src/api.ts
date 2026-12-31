@@ -38,6 +38,8 @@ export const routes = {
   testNotification: ["POST", "/v1/me/notifications/test"],
   stageNotificationDestination: ["POST", "/v1/me/notifications/destinations"],
   revokeSignedInDevice: ["POST", "/v1/me/devices/{principal}/revoke"],
+  stateDeviceWithoutAgent: ["PUT", "/v1/me/devices/{principal}/without_agent"],
+  withdrawDeviceWithoutAgent: ["DELETE", "/v1/me/devices/{principal}/without_agent"],
   keepAccess: ["POST", "/v1/me/accesses/{holder}/keep"],
   keepAccessUntilEnded: ["PUT", "/v1/me/accesses/{holder}/until_ended"],
   keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
@@ -313,6 +315,10 @@ export class Api {
   /** testNotification sends a test notification now (at most one per 10 seconds). */
   testNotification = () => this.data<undefined>("testNotification");
   revokeSignedInDevice = (principal: string) => this.data<undefined>("revokeSignedInDevice", { params: { principal } });
+  /** stateDeviceWithoutAgent states that no AI agent or model is behind a signed-in device of the caller's (step-up). */
+  stateDeviceWithoutAgent = (principal: string, stepUp: StepUpSigner) => this.data<void>("stateDeviceWithoutAgent", { params: { principal }, stepUp });
+  /** withdrawDeviceWithoutAgent takes that back. */
+  withdrawDeviceWithoutAgent = (principal: string) => this.data<void>("withdrawDeviceWithoutAgent", { params: { principal } });
   /** keepAccess counts the access of a device, agent or app as used now, so that lack of use ends it later. */
   keepAccess = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccess", { params: { holder } });
   /** keepAccessUntilEnded keeps it, used or not, until the caller ends it (step-up); a chosen end and a maximum stay. */

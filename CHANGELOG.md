@@ -116,6 +116,11 @@ This will be the first public release. **There is no upgrade path from an instal
   client. Before, the login could be lost.
 - A 401 for a refused access token says `error="invalid_token"` in `WWW-Authenticate`, so that a client whose clock is
   behind gets a new token too. A 401 for another reason doesn't say it.
+- You can state that no AI agent or model is behind an app (`without_agent`; the app's page, `kelso admin apps change
+  --without-agent on`) or behind a CLI sign-in of your own, for example of a nightly script (Devices, `kelso devices
+  without-agent`). It takes a confirmation, and kelso can't check it. Everything else counts as an agent's, except what you
+  do in kelso's own pages. `GET /v1/me` says which in `use`. So far nothing is decided by it: it is there for services
+  that let agents in by another way than other programs.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those

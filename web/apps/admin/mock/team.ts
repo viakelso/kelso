@@ -359,7 +359,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
   };
   const meOf = (id: string, sid: string): S["Me"] => {
     const u = tw.users.get(id)!;
-    return { workspace: mockWorkspace, principal: id, kind: "user", display_name: u.display_name, level: "top", scopes: tw.scopes(id), roles: u.roles, session: "wss_" + sid.slice(0, 26), session_expires_at: iso(Date.now() + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3) };
+    return { workspace: mockWorkspace, principal: id, kind: "user", display_name: u.display_name, level: "top", scopes: tw.scopes(id), roles: u.roles, use: "without_agent", session: "wss_" + sid.slice(0, 26), session_expires_at: iso(Date.now() + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3) };
   };
   const signedIn = (id: string, sid: string) =>
     new Response(JSON.stringify(meOf(id, sid)), { status: 200, headers: { "Content-Type": "application/json", "Set-Cookie": `__Host-kelso_session=${sid}; Path=/; Secure; HttpOnly; SameSite=Strict` } });

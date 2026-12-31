@@ -66,6 +66,9 @@ func init() {
 			"default; turning it on widens the app"},
 		{Name: "approval-max-age", Kind: argv.Int, Help: "seconds a signed decision and its step-up may be old " +
 			"(0: the default, 300); raising it widens the app"},
+		{Name: "without-agent", Kind: argv.String, Values: []string{"on", "off"}, Help: "on: you state that no AI agent or " +
+			"model is behind the app, so a service that lets agents in by another way treats it as an ordinary program; needs " +
+			"--automation interactive. Off by default; turning it on widens the app"},
 		{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
 	}
 	register(&command{
@@ -100,7 +103,7 @@ func init() {
 	register(&command{
 		name: "admin apps change",
 		summary: "Change an app's registration; a widening asks for a passkey step-up (interactive from automated, a " +
-			"lower floor, more scopes, grants or redirect URIs, new keys, client approvals on or a longer max age), a " +
+			"lower floor, more scopes, grants or redirect URIs, new keys, client approvals or without-agent on, or a longer max age), a " +
 			"narrowing doesn't",
 		examples: []string{
 			"kelso admin apps change app_… --mint-taint-floor high",
@@ -137,16 +140,22 @@ var connectedAppColumns = []output.Column{
 // clientApprovalFlags reads --signed-approval-decisions and --approval-max-age (35 Client approvals); nil when not
 // given.
 func (inv *invocation) clientApprovalFlags() (*bool, *int) {
-	var signed *bool
-	if v := inv.str("signed_approval_decisions"); v != "" {
-		on := v == "on"
-		signed = &on
-	}
+	signed := inv.onOff("signed_approval_decisions")
 	var age *int
 	if v, ok := inv.intFlag("approval_max_age"); ok {
 		age = &v
 	}
 	return signed, age
+}
+
+// onOff reads a flag with the values on and off; nil when not given.
+func (inv *invocation) onOff(name string) *bool {
+	v := inv.str(name)
+	if v == "" {
+		return nil
+	}
+	on := v == "on"
+	return &on
 }
 
 func (inv *invocation) appArg() (string, error) {
@@ -289,6 +298,7 @@ func runAppAdd(ctx context.Context, inv *invocation) error {
 		body.Level = &lv
 	}
 	body.SignedApprovalDecisions, body.ApprovalMaxAge = inv.clientApprovalFlags()
+	body.WithoutAgent = inv.onOff("without_agent")
 	s, err := inv.open()
 	if err != nil {
 		return err
@@ -378,7 +388,8 @@ func runAppChange(ctx context.Context, inv *invocation) error {
 		body.Status, changed = &st, true
 	}
 	body.SignedApprovalDecisions, body.ApprovalMaxAge = inv.clientApprovalFlags()
-	changed = changed || body.SignedApprovalDecisions != nil || body.ApprovalMaxAge != nil
+	body.WithoutAgent = inv.onOff("without_agent")
+	changed = changed || body.WithoutAgent != nil || body.SignedApprovalDecisions != nil || body.ApprovalMaxAge != nil
 	if !changed {
 		return clierr.Usage("nothing to change: give at least one flag")
 	}

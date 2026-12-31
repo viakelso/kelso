@@ -46,6 +46,7 @@ func genApp(a core.App) gen.App {
 	}
 	signed, age := a.SignedApprovalDecisions, int(a.MaxAge()/time.Second)
 	out.SignedApprovalDecisions, out.ApprovalMaxAge = &signed, &age
+	out.WithoutAgent, out.WithoutAgentAt, out.WithoutAgentBy = &a.WithoutAgent, a.WithoutAgentAt, nonEmpty(string(a.WithoutAgentBy))
 	return out
 }
 
@@ -154,6 +155,9 @@ func (s *Server) RegisterApp(ctx context.Context, req gen.RegisterAppRequestObje
 	if b.SignedApprovalDecisions != nil {
 		r.SignedApprovalDecisions = *b.SignedApprovalDecisions
 	}
+	if b.WithoutAgent != nil {
+		r.WithoutAgent = *b.WithoutAgent
+	}
 	if d := maxAgeOf(b.ApprovalMaxAge); d != nil {
 		r.ApprovalMaxAge = *d
 	}
@@ -259,6 +263,7 @@ func appPatch(b *gen.AppPatch) (core.AppPatch, error) {
 		patch.Status = &st
 	}
 	patch.SignedApprovalDecisions, patch.ApprovalMaxAge = b.SignedApprovalDecisions, maxAgeOf(b.ApprovalMaxAge)
+	patch.WithoutAgent = b.WithoutAgent
 	return patch, nil
 }
 

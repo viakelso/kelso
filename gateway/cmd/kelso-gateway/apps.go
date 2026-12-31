@@ -198,6 +198,8 @@ func appsAdd(ctx context.Context, reg core.AppRegistry, p core.Principal, fs *fl
 	signed := fs.Bool("signed-approval-decisions", false, "the app may approve and reject held calls of the person it acts for "+
 		"with a decision signed by its registered key (docs/design/35-client-approvals.md); with it, --scope approvals:decide")
 	maxAge := fs.Duration("approval-max-age", 0, "how old a signed decision and its step-up may be (default 5m)")
+	withoutAgent := fs.Bool("without-agent", false, "you state that no AI agent or model is behind the app, so a service that lets "+
+		"agents in by another way treats it as an ordinary program; needs --automation interactive")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: kelso-gateway admin apps add [flags]")
 		fs.PrintDefaults()
@@ -212,7 +214,7 @@ func appsAdd(ctx context.Context, reg core.AppRegistry, p core.Principal, fs *fl
 	}
 	r := core.AppRegistration{Name: *name, RedirectURIs: redirects, JWKSURL: *jwksURL, Scopes: scopes,
 		Automation: core.AppAutomation(*automation), MintTaintFloor: core.Taint(*floor), Level: core.Level(*level),
-		SignedApprovalDecisions: *signed, ApprovalMaxAge: *maxAge}
+		SignedApprovalDecisions: *signed, ApprovalMaxAge: *maxAge, WithoutAgent: *withoutAgent}
 	for _, g := range grants {
 		switch g {
 		case "token-exchange":
@@ -280,6 +282,7 @@ func printApp(w io.Writer, a core.App) {
 	fmt.Fprintf(tw, "mint_taint_floor\t%s\n", a.MintTaintFloor)
 	fmt.Fprintf(tw, "signed_approval_decisions\t%t\n", a.SignedApprovalDecisions)
 	fmt.Fprintf(tw, "approval_max_age\t%s\n", a.MaxAge())
+	fmt.Fprintf(tw, "without_agent\t%t\n", a.WithoutAgent)
 	fmt.Fprintf(tw, "scopes\t%s\n", strings.Join(a.Scopes, " "))
 	fmt.Fprintf(tw, "grants\t%s\n", strings.Join(a.Grants, " "))
 	fmt.Fprintf(tw, "redirect_uris\t%s\n", strings.Join(a.RedirectURIs, " "))
