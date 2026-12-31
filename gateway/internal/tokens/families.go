@@ -30,7 +30,7 @@ type familySpec struct {
 	clientID    string
 	app         core.AppID // the registered app the family is issued to (code redemption only)
 	aud         string
-	notAfter    *time.Time
+	notAfter    *time.Time // by the database's clock
 	authTime    *time.Time
 	refreshable bool
 	grant       string
@@ -40,11 +40,11 @@ type familySpec struct {
 type minted struct {
 	issue   issue
 	refresh string
+	ends    time.Time // the access's end, zero for never
 }
 
 // createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
 func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refreshIDs, f familySpec) (minted, error) {
-	now := s.now()
 	depth := int32(0)
 	chain := []core.PrincipalID{core.PrincipalID(f.root)}
 	var parentID *string
@@ -63,17 +63,8 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if len(chain) > MaxChainLen || depth >= MaxChainLen { // a root family has depth 0, and a lineage at most MaxChainLen families
 		return minted{}, kelso.New(problem.InvalidInput, "delegation too deep")
 	}
-	var expires time.Time
-	switch {
-	case f.refreshable:
-		expires = minTime(now.Add(s.refreshIdle(f.jkt != "")), f.notAfter)
-	case f.notAfter != nil:
-		expires = *f.notAfter
-	default:
+	if f.notAfter == nil && !f.refreshable {
 		return minted{}, kelso.New(problem.Internal, "non-refreshable family without ceiling")
-	}
-	if !expires.After(now) {
-		return minted{}, kelso.New(problem.InvalidInput, "ttl")
 	}
 	cons, err := json.Marshal(f.cons)
 	if err != nil {
@@ -83,18 +74,26 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	if scopes == nil {
 		scopes = []string{}
 	}
-	if _, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{
+	made, err := q.InsertTokenFamily(ctx, store.InsertTokenFamilyParams{
 		WorkspaceID: string(f.wsp), ID: f.id, PrincipalID: string(f.principal), ParentFamilyID: parentID,
 		RootPrincipalID: strPtr(string(f.root)), Level: string(f.level), Scopes: scopes, Constraints: cons,
-		Wsid: strPtr(f.wsid), DpopJkt: strPtr(f.jkt), ClientID: strPtr(f.clientID), Depth: depth, ExpiresAt: expires,
+		Wsid: strPtr(f.wsid), DpopJkt: strPtr(f.jkt), ClientID: strPtr(f.clientID), Depth: depth,
 		NotAfter: f.notAfter, AuthTime: f.authTime, Refreshable: f.refreshable, Resource: strPtr(f.aud),
 		AppID: strPtr(string(f.app)),
-	}); err != nil {
+	})
+	if err != nil {
 		return minted{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	if f.notAfter != nil && !f.notAfter.After(made.Now) {
+		return minted{}, kelso.New(problem.InvalidInput, "ttl")
+	}
+	ends := endOf(made.AccessEnd, f.notAfter)
+	if f.parent != nil {
+		ends = endOf(f.parent.fams[len(f.parent.fams)-1].AccessEnd, minPtr(f.notAfter, f.parent))
 	}
 	var refresh string
 	if f.refreshable {
-		if refresh, err = s.insertRefresh(ctx, q, r, f.wsp, f.id, nil, expires); err != nil {
+		if refresh, err = s.insertRefresh(ctx, q, r, f.wsp, f.id, nil, s.locatorEnd(f.jkt != "", f.notAfter)); err != nil {
 			return minted{}, err
 		}
 	}
@@ -121,9 +120,10 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	return minted{
 		issue: issue{
 			wsp: f.wsp, family: f.id, chain: chain, aud: f.aud, scopes: scopes, level: f.level, wsid: f.wsid, cv: 1,
-			jkt: f.jkt, clientID: f.clientID, notAfter: minPtr(f.notAfter, f.parent), ttl: ttl,
+			jkt: f.jkt, clientID: f.clientID, ttl: within(ttl, made.Now, minPtr(f.notAfter, f.parent)),
 		},
 		refresh: refresh,
+		ends:    ends,
 	}, nil
 }
 
@@ -151,13 +151,30 @@ func minPtr(a *time.Time, parent *lineage) *time.Time {
 type refreshIDs struct {
 	located []string
 	next    int
-	expires time.Time // of the token that has no id yet
+	expires *time.Time // of the locator of the token that has no id yet, nil for none
+	spent   string     // the token that the grant used up
+}
+
+// spentLocatorTTL is how long a used refresh token is found: its use ends what was stolen.
+const spentLocatorTTL = 30 * 24 * time.Hour
+
+// bearerRefreshTTL is the lifetime of a refresh token that no key binds, whatever the access allows (kelso_family_end).
+const bearerRefreshTTL = 24 * time.Hour
+
+// locatorEnd is when the locator of a refresh token issued now is of no more use: never, if a key binds the token and no
+// ceiling ends it, because it then lives as long as the access.
+func (s *Service) locatorEnd(bound bool, ceiling *time.Time) *time.Time {
+	if bound {
+		return ceiling
+	}
+	end := minTime(s.now().Add(bearerRefreshTTL), ceiling)
+	return &end
 }
 
 // errNoRefreshID ends a round of withRefreshIDs: the grant is allowed, and needs one more id.
 var errNoRefreshID = errors.New("tokens: a refresh token needs its locator first")
 
-func (r *refreshIDs) take(expires time.Time) (string, error) {
+func (r *refreshIDs) take(expires *time.Time) (string, error) {
 	if r.next == len(r.located) {
 		r.expires = expires
 		return "", errNoRefreshID
@@ -171,7 +188,7 @@ func (r *refreshIDs) take(expires time.Time) (string, error) {
 // an id, which means that it checked everything, and is rolled back; the locator is written; and the grant runs again from
 // its start, since a revocation or another use of the credential may have come between. The locator comes before the
 // commit: after it, a failure would leave the old token spent and the new one unusable, and the client's retry would end
-// the family as a reuse. One whose grant then fails names a token that doesn't exist, and is swept when it expires.
+// the family as a reuse. One whose grant then fails names a token that nobody got, and is dropped.
 //
 // fn runs more than once: what it does outside the transaction must stand a repetition, and what can refuse the grant
 // comes before the id.
@@ -195,11 +212,12 @@ func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before
 		before()
 		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return fn(q, r) })
 		if !errors.Is(err, errNoRefreshID) {
+			s.settleLocators(ctx, wsp, r, err == nil)
 			return err
 		}
 		id := ids.New(ids.PrefixRefreshToken)
 		if s.locators != nil {
-			if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, &r.expires); err != nil {
+			if err := s.locators.AddLocator(ctx, store.LocatorRefreshToken, id, wsp, r.expires); err != nil {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
 		}
@@ -207,7 +225,33 @@ func (s *Service) refreshRounds(ctx context.Context, wsp ids.WorkspaceID, before
 	}
 }
 
-func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, r *refreshIDs, wsp ids.WorkspaceID, fam string, from *string, expires time.Time) (string, error) {
+// settleLocators ends the locators that a grant leaves behind. A failure leaves a row that names a token which is refused.
+func (s *Service) settleLocators(ctx context.Context, wsp ids.WorkspaceID, r *refreshIDs, granted bool) {
+	if s.locators == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	unused := r.located
+	if granted {
+		unused = r.located[r.next:]
+	}
+	var err error
+	for _, id := range unused {
+		err = errors.Join(err, s.locators.DropLocator(ctx, store.LocatorRefreshToken, id, wsp))
+	}
+	if granted && r.spent != "" {
+		err = errors.Join(err, s.locators.ExpireLocator(ctx, store.LocatorRefreshToken, r.spent, wsp, s.now().Add(spentLocatorTTL)))
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "locator of a refresh token not cleared", "workspace", string(wsp), "err", err)
+	}
+}
+
+// settleTimeout bounds settleLocators, which a client waits for.
+const settleTimeout = 2 * time.Second
+
+func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, r *refreshIDs, wsp ids.WorkspaceID, fam string, from *string, expires *time.Time) (string, error) {
 	id, err := r.take(expires)
 	if err != nil {
 		return "", err
@@ -215,7 +259,6 @@ func (s *Service) insertRefresh(ctx context.Context, q *store.Queries, r *refres
 	secret := NewSecret()
 	if _, err := q.InsertRefreshToken(ctx, store.InsertRefreshTokenParams{
 		WorkspaceID: string(wsp), ID: id, FamilyID: fam, SecretHash: HashSecret(secret), RotatedFrom: from,
-		ExpiresAt: expires,
 	}); err != nil {
 		return "", kelso.Wrap(problem.Internal, err, "")
 	}
@@ -231,6 +274,7 @@ func (s *Service) finish(ctx context.Context, m minted, issuedType string) (core
 	r := core.TokenResult{
 		AccessToken: tok, TokenType: "Bearer", ExpiresIn: exp, RefreshToken: m.refresh,
 		Scope: strings.Join(m.issue.scopes, " "), IssuedTokenType: issuedType, Session: core.SessionID(m.issue.wsid),
+		AccessEnds: m.ends,
 	}
 	if m.issue.jkt != "" {
 		r.TokenType = "DPoP"
@@ -578,9 +622,6 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 			}
 			return s.appendAudit(ctx, q, wsp, "token.refresh_reused", map[string]any{"family": rt.FamilyID, "refresh_token": id, "revoked": revoked})
 		}
-		if !now.Before(rt.ExpiresAt) {
-			return oauthErr("invalid_grant", "expired")
-		}
 		l, err := s.loadLineage(ctx, q, wsp, rt.FamilyID, st)
 		refused := late(err) // answered below, once the client has proven who it is
 		if err != nil && refused == nil {
@@ -653,27 +694,28 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		if refused != nil { // the transaction rolls back: the refresh token stays unused, for when the access is back
 			return asOAuth(refused)
 		}
-		expires := minTime(now.Add(s.refreshIdle(leaf.DpopJkt != nil)), l.notAfter)
-		if err := q.SlideTokenFamily(ctx, expires, string(wsp), leaf.ID); err != nil {
+		if err := q.FamilyRenewed(ctx, string(wsp), leaf.ID); err != nil {
 			return oauthInternal(err)
 		}
 		if err := s.renewSession(ctx, q, l, stored, s.accessTTL(core.Level(leaf.Level))); err != nil {
 			return asOAuth(err)
 		}
-		refresh, err := s.insertRefresh(ctx, q, fresh, wsp, leaf.ID, &id, expires)
+		refresh, err := s.insertRefresh(ctx, q, fresh, wsp, leaf.ID, &id, s.locatorEnd(leaf.DpopJkt != nil, l.notAfter))
 		if err != nil {
 			return oauthInternal(err)
 		}
 		if err := s.touch(ctx, q, wsp, leaf.PrincipalID, req.ClientAddr); err != nil {
 			return err
 		}
+		fresh.spent = id
 		m = minted{
 			issue: issue{
 				wsp: wsp, family: leaf.ID, chain: l.chain, aud: aud, scopes: scopes, level: core.Level(leaf.Level),
 				wsid: deref(l.leaf().Wsid), cv: leaf.ConstraintsVersion, jkt: deref(leaf.DpopJkt), clientID: deref(leaf.ClientID),
-				notAfter: l.notAfter, ttl: s.accessTTL(core.Level(leaf.Level)),
+				ttl: within(s.accessTTL(core.Level(leaf.Level)), l.now, l.notAfter),
 			},
 			refresh: refresh,
+			ends:    l.accessEnd(),
 		}
 		return nil
 	})

@@ -184,7 +184,8 @@ its own value follows the workspace's. The settings page shows **Per service** w
 from the workspace's. When it is off for a call's connection the gate raises nothing, its opaque-write refusal
 included: what the permission settings, the floor and rules say decides, and the explanation says the gate was off.
 A highly tainted session's asks still can't be approved in a group. When it is ask, a high-risk call the gate makes
-ask is still decided by a person ([Permission settings](#permission-settings)).
+ask is still decided by a person ([Permission settings](#permission-settings)). A person confirms every ask of the
+protection, also where a setting or a rule asks as well and lets a reviewer agent confirm.
 
 The page describes it honestly, next to the control: "Partial protection. kelso asks before an agent that read other
 people's text through kelso sends or publishes something. It can't see what agents read elsewhere (a web page, a
@@ -228,11 +229,11 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
 | `full-access` | allow | allow | allow | allow | like a plain MCP server: agents act with the connected accounts' full rights |
 
 - **One default.** `trusted-writes` is the default everywhere: it is *Balanced* on the permission settings page
-  ([22](22-user-interfaces.md)), what a new workspace starts at (`policy.DefaultShortcut`), and the shortcut the
-  admin's new-connection and adopt forms preselect. A connection created or adopted through the API without a
-  shortcut follows the workspace's four. The settings page and the connection forms name the same shortcut values
-  and mean the same four permissions; tests pin both (`policy.TestDefaultShortcutIsBalanced`, the admin's
-  `lib/presets.test.ts`).
+  ([22](22-user-interfaces.md)) and what a new workspace starts at (`policy.DefaultShortcut`). A connection
+  created or adopted without a shortcut follows the workspace's four, now and after they change: on the page, where
+  the forms start at *As the workspace*, as in the CLI and the API. The settings page and the connection forms name
+  the same shortcut values and mean the same four permissions; tests pin both
+  (`policy.TestDefaultShortcutIsBalanced`, the admin's `lib/presets.test.ts`).
 - `full-access` reaches what every category's `allow` reaches: explicit ops, unmatched raw requests and tier-2 tools
   still need their own choice, and it leaves the protection against steering as it is. The one exception is opening a
   [browser profile](38-browser-sessions.md#settings): it doesn't ask where all four and "Send as you" are allowed.

@@ -224,7 +224,7 @@ spec, whatever the router returned.
 
 | Client | What the agent sees on `ask` |
 |---|---|
-| REST / SDK | `202 Accepted` + `{approval: {id, summary, expires_at, wait_url}}`; `GET /v1/approvals/{id}/wait?timeout=30` long-polls and returns the result once executed, to the principal that made the call and to the user it acts for (that user itself or one of their own devices, never another agent or a web session), as often as they ask while the gateway keeps it (15 minutes); an internal op's released value goes once, to the session the release raised |
+| REST / SDK | `202 Accepted` + `{approval: {id, summary, expires_at, wait_url}}`; `GET /v1/approvals/{id}/wait?timeout=30` long-polls and returns the result once executed, to the principal that made the call and to the user it acts for (that user itself or one of their own devices, never another agent or a web session), as often as they ask while the gateway keeps it (15 minutes) and they [may still have it](05-identity-and-tokens.md#the-live-check); an internal op's released value goes once, to the session the release raised |
 | MCP (any client) | a tool result with `isError: false`, `structuredContent: {status: "approval_required", approval_id, summary}` and text: "Waiting for approval apr_… (‘Merge PR acme/api#412’). Call `kelso_approval_wait` with this id." |
 | MCP client supporting the tasks extension (`io.modelcontextprotocol/tasks`) | the call returns a task; `tasks/get` polls; the task completes with the op result after execution |
 | CLI | exit code 5, the id and the summary on stderr; `kelso approvals wait <id>`; `kelso approvals cancel <id>` withdraws the requester's own pending request |

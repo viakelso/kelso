@@ -403,8 +403,12 @@ func (t *Tracker) ReaderSession(ctx context.Context, wsp core.WorkspaceID, famil
 		}
 		now := t.cfg.Clock.Now()
 		exp := now.Add(t.cfg.ReaderSessionTTL)
-		if fam.NotAfter != nil && fam.NotAfter.Before(exp) {
-			exp = *fam.NotAfter
+		if fam.NotAfter != nil { // by the database's clock (05 The clock), and the session's end by this one
+			at, err := q.DatabaseClock(ctx, string(wsp))
+			if err != nil {
+				return kelso.Wrap(problem.Internal, err, "reader session")
+			}
+			exp = now.Add(min(t.cfg.ReaderSessionTTL, fam.NotAfter.Sub(at)))
 		}
 		root := fam.PrincipalID // a root family's principal is the root
 		if fam.RootPrincipalID != nil && *fam.RootPrincipalID != "" {

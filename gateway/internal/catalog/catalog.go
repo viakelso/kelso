@@ -130,25 +130,24 @@ func (c *Catalog) UseMembership(m core.Membership) { c.members = m }
 func (c *Catalog) UseRawOff(connectors []string) { c.rawOff = connectors }
 
 // visible reports whether p may see connection conn at all (status aside). The membership port can only narrow it; its
-// error hides the connection (fail closed).
-func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) bool {
+// error is no answer: a list leaves the connection out, and a call for it fails with the error and not as if it were gone.
+func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection) (bool, error) {
 	if conn.Ref.ID != "" && core.IsEnding(ctx) {
-		return true // the gateway ends what it keeps there, whoever may still see the connection
+		return true, nil // the gateway ends what it keeps there, whoever may still see the connection
 	}
 	if conn.Ref.ID == "" || conn.Status == StatusRemoved {
-		return false
+		return false, nil
 	}
 	if conn.Ref.Scope == "personal" && (conn.Ref.Owner == "" || core.PrincipalID(conn.Ref.Owner) != p.Root()) {
-		return false
+		return false, nil
 	}
 	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID, conn.Ref.Label) {
-		return false
+		return false, nil
 	}
 	if c.members != nil {
-		ok, err := c.members.Visible(ctx, p, conn.Ref.ID)
-		return err == nil && ok
+		return c.members.Visible(ctx, p, conn.Ref.ID)
 	}
-	return true
+	return true, nil
 }
 
 // Connection implements core.Catalog: a visible connection by id or label (any status but removed).
@@ -202,7 +201,10 @@ func (c *Catalog) connection(ctx context.Context, p core.Principal, con string) 
 		}
 		return Connection{}, err
 	}
-	if !c.visible(ctx, p, conn) {
+	switch ok, err := c.visible(ctx, p, conn); {
+	case err != nil:
+		return Connection{}, err
+	case !ok:
 		return Connection{}, kelso.New(problem.NotFound, "connection")
 	}
 	return c.withKind(conn), nil
@@ -273,7 +275,10 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 	}
 	var out []core.OpDef
 	for _, conn := range all {
-		if conn.Status != StatusActive || !c.visible(ctx, p, conn) {
+		if conn.Status != StatusActive {
+			continue
+		}
+		if ok, err := c.visible(ctx, p, conn); err != nil || !ok {
 			continue
 		}
 		entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)

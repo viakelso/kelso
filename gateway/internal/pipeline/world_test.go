@@ -105,6 +105,8 @@ func (a approvalsLikeAP) Claim(ctx context.Context, wsp core.WorkspaceID, id cor
 	c, err := a.ApprovalService.Claim(ctx, wsp, id)
 	if err == nil {
 		c.Decision = core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"fake-writes-ask"}}
+		by := c.Descriptor.Principal
+		c.Again = func(context.Context, core.ConnectionNow) (core.Principal, error) { return by, nil }
 		if editClaim != nil {
 			editClaim(&c)
 		}

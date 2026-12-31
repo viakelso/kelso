@@ -1814,6 +1814,24 @@ func (e ConnectionStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectorListDefaultScope.
+const (
+	ConnectorListDefaultScopePersonal ConnectorListDefaultScope = "personal"
+	ConnectorListDefaultScopeShared   ConnectorListDefaultScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the ConnectorListDefaultScope enum.
+func (e ConnectorListDefaultScope) Valid() bool {
+	switch e {
+	case ConnectorListDefaultScopePersonal:
+		return true
+	case ConnectorListDefaultScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectorOpCategories.
 const (
 	ConnectorOpCategoriesHighRisk ConnectorOpCategories = "high_risk"
@@ -2061,6 +2079,8 @@ const (
 	ErrorCodeApprovalClosed             ErrorCode = "approval_closed"
 	ErrorCodeApprovalExpired            ErrorCode = "approval_expired"
 	ErrorCodeAssertionInvalid           ErrorCode = "assertion_invalid"
+	ErrorCodeAuthorizationExpired       ErrorCode = "authorization_expired"
+	ErrorCodeAuthorizationInactive      ErrorCode = "authorization_inactive"
 	ErrorCodeBrokerRefused              ErrorCode = "broker_refused"
 	ErrorCodeBrokerStoreUnavailable     ErrorCode = "broker_store_unavailable"
 	ErrorCodeBrokerUnavailable          ErrorCode = "broker_unavailable"
@@ -2175,6 +2195,10 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeApprovalExpired:
 		return true
 	case ErrorCodeAssertionInvalid:
+		return true
+	case ErrorCodeAuthorizationExpired:
+		return true
+	case ErrorCodeAuthorizationInactive:
 		return true
 	case ErrorCodeBrokerRefused:
 		return true
@@ -6022,7 +6046,7 @@ type ConnectionAdopt struct {
 	Record string               `json:"record"`
 	Scope  ConnectionAdoptScope `json:"scope"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts); without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
@@ -6099,13 +6123,15 @@ type ConnectionCreate struct {
 	Label        string                       `json:"label"`
 	Major        *int                         `json:"major,omitempty"`
 	Owner        *string                      `json:"owner,omitempty"`
-	Scope        *ConnectionCreateScope       `json:"scope,omitempty"`
 
-	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced); the admin's form preselects trusted-writes.
+	// Scope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
+	Scope *ConnectionCreateScope `json:"scope,omitempty"`
+
+	// Shortcut A permission shortcut for this connection (design 30 Shortcuts), written out as its entry in the policy's permission settings. Without it the connection follows the workspace's permission settings, which start at trusted-writes (Balanced).
 	Shortcut *Shortcut `json:"shortcut,omitempty"`
 }
 
-// ConnectionCreateScope defines model for ConnectionCreate.Scope.
+// ConnectionCreateScope Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
 type ConnectionCreateScope string
 
 // ConnectionDrafts Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time.
@@ -6401,7 +6427,10 @@ type ConnectorList struct {
 		Id                   string `json:"id"`
 		Name                 string `json:"name"`
 	} `json:"broker_groups"`
-	Items []struct {
+
+	// DefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+	DefaultScope ConnectorListDefaultScope `json:"default_scope"`
+	Items        []struct {
 		BrokerGroup string `json:"broker_group"`
 
 		// Config The config fields a new connection asks for (the newest known major), e.g. the host of a self-hosted service or a sizing setting (max_items). Absent for connectors that declare none. A field no fence template uses is a setting: it never needs an owner confirmation.
@@ -6419,7 +6448,13 @@ type ConnectorList struct {
 		// Versions Versions the group's active brokers have.
 		Versions []string `json:"versions"`
 	} `json:"items"`
+
+	// WorkspacePermissions What agents may do on a new connection that names no shortcut. Only for a caller who may create connections, a member of the workspace included, who can't read the permission settings themselves.
+	WorkspacePermissions *WorkspacePermissions `json:"workspace_permissions,omitempty"`
 }
+
+// ConnectorListDefaultScope The scope a new connection gets when its create names none: personal while the caller is the workspace's only active member, else shared. A client sends the one it showed, so that somebody joining meanwhile changes nothing.
+type ConnectorListDefaultScope string
 
 // ConnectorOp defines model for ConnectorOp.
 type ConnectorOp struct {
@@ -7608,8 +7643,11 @@ type ManagingAppKeySet string
 // Me defines model for Me.
 type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
-	Account *Account  `json:"account,omitempty"`
-	Chain   *[]string `json:"chain,omitempty"`
+	Account *Account `json:"account,omitempty"`
+
+	// AuthorizationExpiresAt When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session.
+	AuthorizationExpiresAt *Time     `json:"authorization_expires_at,omitempty"`
+	Chain                  *[]string `json:"chain,omitempty"`
 
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
@@ -7747,7 +7785,7 @@ type OAuthError struct {
 	// CanPass With code: whether the same request may succeed later as it is. Keep the refresh token while it is true.
 	CanPass *bool `json:"can_pass,omitempty"`
 
-	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
+	// Code The cause, when it has a stable code of its own beside the standard error (user_disabled; session_ended with invalid_grant, when the work session is over and doesn't go on; authorization_inactive and authorization_expired with invalid_grant, when the access ended without use or at the end chosen for it, and a person has to give it again; and for a managing app every cause of 37 Refusals). Only a client that has proven who it is gets it.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Detail With code, as in Problem.detail: for assertion_invalid the claim, for ceiling_denied the scope.
@@ -9014,14 +9052,16 @@ type TokenFamily struct {
 	Constraints *JSONObject `json:"constraints,omitempty"`
 	CreatedAt   Time        `json:"created_at"`
 	Dpop        *bool       `json:"dpop,omitempty"`
-	ExpiresAt   Time        `json:"expires_at"`
-	Id          string      `json:"id"`
-	Level       Level       `json:"level"`
-	Parent      *string     `json:"parent,omitempty"`
-	Principal   string      `json:"principal"`
-	RevokedAt   *Time       `json:"revoked_at,omitempty"`
-	Scopes      []string    `json:"scopes"`
-	Session     *string     `json:"session,omitempty"`
+
+	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
+	ExpiresAt *Time    `json:"expires_at,omitempty"`
+	Id        string   `json:"id"`
+	Level     Level    `json:"level"`
+	Parent    *string  `json:"parent,omitempty"`
+	Principal string   `json:"principal"`
+	RevokedAt *Time    `json:"revoked_at,omitempty"`
+	Scopes    []string `json:"scopes"`
+	Session   *string  `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.
@@ -9068,7 +9108,10 @@ type TokenForm struct {
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
+
+	// AuthorizationExpiresAt When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
+	AuthorizationExpiresAt *Time `json:"authorization_expires_at,omitempty"`
+	ExpiresIn              int   `json:"expires_in"`
 
 	// History Only to a managing app: the history the answer was read from.
 	History         *HistoryId             `json:"history,omitempty"`
@@ -9358,6 +9401,27 @@ type WorkspaceLimitsUpdate struct {
 	SubscriptionsPerWorkspace    *int `json:"subscriptions_per_workspace,omitempty"`
 	WatchesPerPrincipal          *int `json:"watches_per_principal,omitempty"`
 	WatchesPerWorkspace          *int `json:"watches_per_workspace,omitempty"`
+}
+
+// WorkspacePermissions The workspace's own permissions, resolved, without its connections and rules (design 30). A rule of the policy may still ask for more or refuse.
+type WorkspacePermissions struct {
+	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.
+	ConfirmBy *ConfirmBy `json:"confirm_by,omitempty"`
+
+	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
+	HighRisk Permission `json:"high_risk"`
+
+	// Outward allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Outward Permission `json:"outward"`
+
+	// Read allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Read Permission `json:"read"`
+
+	// Shortcut The shortcut they match, or "custom".
+	Shortcut string `json:"shortcut"`
+
+	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
+	Write Permission `json:"write"`
 }
 
 // WorkspaceSettings defines model for WorkspaceSettings.

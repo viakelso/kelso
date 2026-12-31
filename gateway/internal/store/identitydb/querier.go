@@ -62,6 +62,7 @@ type Querier interface {
 	// An audit entry for workspace_id's log, written in the transaction of the change it records;
 	// passkey_id names the passkey a passkey.registered entry introduces.
 	EnqueueAuditEntry(ctx context.Context, workspaceID string, entry json.RawMessage, passkeyID *string, now time.Time) (int64, error)
+	ExpireCredentialLocator(ctx context.Context, expiresAt time.Time, kind string, publicID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.

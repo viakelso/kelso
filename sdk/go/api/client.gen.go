@@ -1689,6 +1689,10 @@ type ClientInterface interface {
 	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 	// with unauthenticated, get a new token and ask again.
 	//
+	// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+	// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+	// the service's HTTP status beside it.
+	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 	WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -6196,6 +6200,10 @@ func (c *Client) CheckApprovalReturn(ctx context.Context, approval ApprovalPath,
 //
 // A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 // with unauthenticated, get a new token and ask again.
+//
+// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+// the service's HTTP status beside it.
 //
 // Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
 func (c *Client) WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20729,6 +20737,10 @@ type ClientWithResponsesInterface interface {
 	// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 	// with unauthenticated, get a new token and ask again.
 	//
+	// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+	// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+	// the service's HTTP status beside it.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
@@ -34886,6 +34898,10 @@ func (c *ClientWithResponses) CheckApprovalReturnWithResponse(ctx context.Contex
 //
 // A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
 // with unauthenticated, get a new token and ask again.
+//
+// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+// the service's HTTP status beside it.
 //
 // Returns a wrapper object for the known response body format(s).
 //

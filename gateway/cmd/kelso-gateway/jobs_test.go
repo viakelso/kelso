@@ -84,8 +84,8 @@ var allWork = []work{
 			VALUES ('@w', 'fh_a', 'call_a', '\x00', '\x00', '{}', 1, '@end')`,
 		left: `SELECT count(*) FROM file_handles WHERE workspace_id = $1`, due: "file_handles.expires_at"},
 	{job: "signed-out devices", seed: `INSERT INTO devices (workspace_id, id, user_id) VALUES ('@w', 'dev_a', '@u');
-			INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, expires_at) VALUES ('@w', 'fam_a', 'dev_a', '@u', 'standard', '@end')`,
-		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.expires_at"},
+			INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, not_after) VALUES ('@w', 'fam_a', 'dev_a', '@u', 'standard', '@end')`,
+		left: `SELECT count(*) FROM devices WHERE workspace_id = $1 AND id = 'dev_a' AND status = 'active'`, due: "token_families.end"},
 	{job: "kept items", seed: `INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, created_at)
 			VALUES ('@w', 'con_gone', 'o', 'gone', '{}', now(), now(), 'call_a', '{@u}', now())`,
 		left: `SELECT count(*) FROM kept_items WHERE workspace_id = $1 AND item = 'gone' AND left_code IS NULL`}, // no broker can end it: it is given up
@@ -177,6 +177,9 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 						t.Errorf("%s: next round in %s, want %s", w.job, next, most)
 					}
 					table, column, _ := strings.Cut(w.due, ".")
+					if column == "end" { // worked out (kelso_family_end); the seed has a chosen one
+						column = "not_after"
+					}
 					fix.Exec(fmt.Sprintf(`UPDATE %s SET %s = now() - interval '30 days' WHERE %[2]s = $1`, table, column), end)
 				}
 				run(other, all[i])

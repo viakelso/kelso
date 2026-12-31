@@ -23,6 +23,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -67,6 +68,14 @@ func (b betweenRounds) AddLocator(context.Context, store.LocatorKind, string, id
 		b.e.between = nil
 		f()
 	}
+	return nil
+}
+
+func (betweenRounds) ExpireLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID, time.Time) error {
+	return nil
+}
+
+func (betweenRounds) DropLocator(context.Context, store.LocatorKind, string, ids.WorkspaceID) error {
 	return nil
 }
 
@@ -455,4 +464,17 @@ func clearAutomation(e *env, q *store.Queries, app core.AppID) error {
 	return q.AppUpdateClient(e.ctx, store.AppUpdateClientParams{WorkspaceID: c.WorkspaceID, AppID: c.AppID, Jwks: c.Jwks,
 		JwksUrl: c.JwksUrl, Grants: c.Grants, Scopes: c.Scopes, MaxLevel: c.MaxLevel, Automation: nil,
 		MintTaintFloor: c.MintTaintFloor, ChangedBy: c.ChangedBy, UpdatedAt: e.clock.Now()})
+}
+
+// pass lets d go by, for the gateway's clock and for the database's, which says when a family ends.
+func (e *env) pass(d time.Duration) {
+	e.t.Helper()
+	e.clock.Advance(d)
+	storetest.PassTime(e.t, e.db, d)
+}
+
+// used is a use of the access now.
+func (e *env) used(access core.FamilyID) {
+	e.t.Helper()
+	storetest.SetLastUse(e.t, e.db, string(access), 0, 86400)
 }

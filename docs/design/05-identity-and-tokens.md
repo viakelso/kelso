@@ -311,7 +311,7 @@ revocation is immediate at the gateway.
 
 | Secret | Format | Storage | Lifetime |
 |---|---|---|---|
-| Refresh token | `kelso_rt_<id>_<secret>` | SHA-256 of secret; family record | 30 days sliding, rotated on each use, DPoP-bound for public clients |
+| Refresh token | `kelso_rt_<id>_<secret>` | SHA-256 of secret; family record | as long as its [access](#the-refresh-tokens-end), without a key binding 24 h; rotated on each use, DPoP-bound for public clients |
 | Personal access token (opt-in, for scripts and MCP clients without OAuth) | `kelso_pat_<id>_<secret>` | SHA-256 | ≤ 90 days; level `standard` max; optional source-IP allow-list |
 | Broker join token | `kelso_join_<id>_<secret>` | SHA-256 | ≤ 1 h, single-use |
 | Enrol code | 8 × base32 characters | SHA-256 | 10 min, single-use |
@@ -441,8 +441,7 @@ shows it and its name is free again; while another of its families is live (a se
 agent's access token, which proves only possession of one, ends that family alone and keeps the agent; the agents it
 registered keep their registrations either way. A device that holds no live family of its own can never mint again,
 so it reads as signed out: the gateway's background work marks every such active device signed out as this endpoint
-does, its agents with it, and audits `device.signed_out` by `system`. That covers a sign-in that lapsed (idle expiry
-or ceiling) and devices whose sign-in was revoked in any other way. The sweep checks each device again on its locked
+does, its agents with it, and audits `device.signed_out` by `system`. That covers a sign-in that [ended by the clock](#the-clock) and devices whose sign-in was revoked in any other way. The sweep checks each device again on its locked
 families, then its locked row (the order a refresh takes them), so a refresh that renewed the sign-in as the sweep
 read it keeps the device signed in.
 
@@ -456,14 +455,14 @@ revokes it), bound to the same key, with scopes narrowed to those the resource s
 is `invalid_scope`). The CLI caches that family's refresh token beside the login and refreshes it for `/mcp`; when
 it is gone it exchanges again.
 
-The exchanged family stands for the use of the login: while it is renewed, it works also when the login's own 30 days
-without a renewal are over, so who uses only one resource stays signed in. Everything else about the login still counts
-at each use: revocation, its ceiling, its scopes and limits, its user and its app. An agent's family doesn't stand for the
-login that started it. Nothing is written to the login, and its own refresh token still runs out 30 days after its last
-use. What only that one could reach is lost then, because an exchange never gives more than its subject has. So a client
-renews the login's own token too ([13](13-public-api-and-integrations.md#when-an-apps-access-ends)). `kelso mcp`,
-and a long-lived client of the Go SDK that asks for it (`Client.KeepLogin`), do so once a week, in the background, beside a
-renewal of the exchanged token. The start is noted in the token store first. After a lost answer that token is given up for
+Work done with the exchanged family is [use of the login](#whose-use-it-is), so who uses only one resource stays signed
+in, and the login's own refresh token lives as long. Everything else about the login still counts at each use:
+revocation, its end, its scopes and limits, its user and its app. The exchanged family itself ends when nothing renews it
+for 30 days; then its holder exchanges again. An agent's family doesn't stand for the login that started it.
+
+`kelso mcp`, and a long-lived client of the Go SDK that asks for it (`Client.KeepLogin`), still renew the login's own token
+once a week, in the background, beside a renewal of the exchanged token. No access needs that any more, and it will be
+removed. The start is noted in the token store first. After a lost answer that token is given up for
 good: it is never sent again, whatever the clock says later, the exchanged token and the login's agents go on, and the
 person signs in again for the rest. This is stricter than what 13 allows an app, because the SDK doesn't know which agents
 are still needed.
@@ -567,7 +566,8 @@ The family itself has no absolute end. If one is wanted, it caps the family's en
 ## Accesses
 
 *Proposed in [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md), not built, except a first part of [the live
-check](#the-live-check) and [the record of the last use](#whose-use-it-is), which ends nothing yet. Until then the rules
+check](#the-live-check), [the record of the last use](#whose-use-it-is) and [the end after 30 days without
+it](#the-clock). Until then the rules
 above and the [lifetimes](#lifetimes-and-revocation) below hold.*
 
 Four things with four lives:
@@ -689,9 +689,10 @@ no kind of call can be left out. An internal operation that a person has to appr
 counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
 person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
 there are limits the lag is one day. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
-background work. If the gateway ends before that, the use is lost, and the access may end too
-early: if its next recorded use comes later than the one before it allows, which is its lag and the limit without use
-after that. With a limit of 30 days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. **Not built yet:** the end itself, the limits and the notice.
+background work. If the gateway ends before that, the use is lost, and the access may end too early: if its next recorded
+use comes later than the one before it allows, which is its lag and the limit without use after that. With a limit of 30
+days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. The end is built too, with the default of
+30 days and no other. **Not built yet:** the limits and the notice.
 
 ### The clock
 
@@ -727,8 +728,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 | **end** | 0 + 24 + 24 = **48** | 23 + 24 + 24 = **71** |
 | wrong without | the stored lag: 24.8, ended at once | the smaller of the two in the threshold: 24.8, ended at once |
 
-- **One clock, the database's,** for recording a use, for the end and for a change of limits. It is read once the locks
-  are held. So a gateway whose clock is fast can't end an access for the others.
+- **One clock, the database's,** for recording a use, for the end, also a chosen one, and for a change of limits. It is read
+  once the locks are held. So a gateway whose clock is fast can't end an access, neither for the others nor for itself. The
+  life of a single token and of a proof is judged by the gateway's own.
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.
@@ -768,8 +770,7 @@ shortens them.
 
 ### The refresh token's end
 
-Today each refresh token has an end of its own, 30 days after it was issued. An access that says "never" would then
-still die with its token.
+If a refresh token had an end of its own, an access that says "never" would still die with its token.
 
 - **The refresh token of an access lives as long as the access.** So do the other families that an agent was given with
   it, such as the one for `/mcp`: an agent can't exchange for a new one.
@@ -781,6 +782,10 @@ still die with its token.
   whatever the access says.
 - Rotation at each use, the binding to key and client, and reuse detection stay. No process has to run to keep an unused
   access that never ends.
+
+**Built:** all of this, for the default of 30 days. One function in the database, `kelso_family_end`, says when a family
+ends; the check of a request, the background work and all that is shown read it, and no table stores a date that it works
+out. So a request that comes before the background work is refused with the same reason as one after it.
 
 ### Going on with a session
 
@@ -849,8 +854,8 @@ but not reset them: whoever redeems the code acts for that person, also on their
 **Built:** one calculation of an access's rights for each request, for each check of a stream or a long poll of events and
 for an approval when it runs; watches, file links, approvals and streams know the access they came from; streams and long
 polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
-each time; a file link needs its access; the check before each signed order. **Not built yet:** live rights for watches
-and sources, the check of an approved call's stored result, and the reset's number.
+each time; a file link needs its access; the check before each signed order, and of an approved call's kept result.
+**Not built yet:** live rights for watches and sources, and the reset's number.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
@@ -919,7 +924,7 @@ answer says that the rest wasn't sent, and why. A rule that now asks stops the c
 | an order that is already signed | can't be called back. It may start for 60 seconds, and the broker accepts a clock difference of 30 more. Waiting for its turn at the broker counts into that |
 | a request that already runs | it finishes, within 30 seconds by default and 2 minutes at most |
 | a waiting approval | when it runs, by the [policy's version](#the-policys-version) in the database and not in a cache |
-| the result of an approved call | before each answer that has it. Until that is built, a living access that made the call still gets it for 15 minutes after the call, also with fewer rights. An ended access gets nothing |
+| the result of an approved call | each answer that has it: the reader still sees the connection, the access that reads covers the call by its own roles, scopes and limits of now, and the policy allows it with the approval it had, on the connection as it is now. That holds as well for a person who reads on their own device what their agent's call brought: it is their content, so the agent's access isn't asked, and its end hides nothing from them. The separate reads that filled a write's answer have to be allowed outright, as when it ran: nobody approved them. Else a read is refused, and a write says how it ended, and for a raw request how the service answered (its HTTP status, or that it reported errors), without the content. What the session has read since doesn't count. A check without an answer hands nothing out, and the error says to wait again. An ended access gets nothing |
 | an event stream, a long poll of events | 15 seconds, counted for prepared events from before they were read from the queue: what is older by the time it would go out is prepared again. An event whose sending has begun is finished. The policy's version comes from the database and not from a cache. When the access ends or the person is disabled: at once with the message about it, after at most 15 seconds if that is lost |
 | an MCP stream | the same for the access. It says only that the list of tools changed, and every call is decided anew. The list follows narrowed rights after at most 15 seconds, and another change whose message was lost after at most 30, plus the time to build it |
 | a watch | its next round, about every 15 seconds; later under load. Until rights are live for watches, that holds for an access that was revoked or is past its fixed end, for a lost `events:watch` and for a changed policy document. What it still finds isn't delivered, because delivery has its own check |
@@ -1035,7 +1040,8 @@ stay a short list that consent screens can explain.
 | Artefact | Default lifetime | Revocation reaches the gateway | Reaches other verifiers |
 |---|---|---|---|
 | Access token | 10 min (`top` ≤ 15 min) | immediately (the family chain is read on every call) | ≤ token TTL |
-| Refresh family | 30 days without a renewal; a family [exchanged](#act-chains) from it for the same principal has its own 30 days and goes on without it | immediately | n/a |
+| Access (a sign-in, a connected app, an agent's own login), with its refresh tokens | [30 days without use](#the-clock), or its chosen end | immediately | n/a |
+| A family [exchanged](#act-chains) from it for the same principal, or lent to an agent | with the access; alone after 30 days without a renewal | immediately | n/a |
 | Web session | 2 h idle / 12 h (configurable) | immediately | n/a |
 | PAT | ≤ 90 days | immediately | n/a |
 | Work session | 24 h idle, 7 days max; an app's [goes on](#an-apps-session-goes-on) in another one | immediately | n/a |
