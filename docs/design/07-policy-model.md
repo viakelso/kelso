@@ -371,6 +371,9 @@ without agent cooperation ([10](10-content-pipeline.md#taint)):
 | `taint: high` (a detector or rule hit, hidden text, marker forgery) | at least `ask`, one approval per call (no batching) | at least `ask` | as policy says |
 | any taint, tier `http`/`mcp` write | `deny` (an opaque write after untrusted input is not approvable in a meaningful way) | `deny` | as policy says |
 
+An ask of the gate is a person's to confirm. Whoever confirms a call has to be accepted by everything that asked about it,
+so a rule or a setting that asks as well and lets a reviewer agent confirm doesn't change that.
+
 An admin can mark sources or authors as trusted, which keeps reads from them from tainting
 ([10](10-content-pipeline.md#source-trust)). Classifier scores can raise taint, never lower it.
 
