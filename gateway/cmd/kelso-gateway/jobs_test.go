@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/notify"
 	"viakelso.com/kelso/gateway/internal/notify/notifytest"
+	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -153,8 +154,8 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 			all := home.backgroundJobs(home.audit)
 			for _, j := range all {
-				if j.Name != logJob && j.Name != notifyJob && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
-					t.Errorf("nothing is tried of the job %q", j.Name) // the two have tests of their own
+				if !slices.Contains([]string{logJob, notifyJob, deletionJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+					t.Errorf("nothing is tried of the job %q", j.Name) // those have tests of their own
 				}
 			}
 			for _, w := range todo {
@@ -612,5 +613,53 @@ func TestObjectsOfAnotherWorkspaceAreNotFound(t *testing.T) {
 		if out, err := home.idem.Begin(ctx, s.cfg.Workspace, bob, "the-same-key", [32]byte{byte(i)}); err != nil || out == nil || out.Status != 200+i {
 			t.Fatalf("%s's retry: %+v %v", s.owner, out, err)
 		}
+	}
+}
+
+// A gateway learns only within a minute that a workspace is sealed for its deletion. Until then its jobs go on there, and the
+// database refuses what they write; were that a failure, each deletion would make the gateway unready.
+func TestJobsInASealedWorkspace(t *testing.T) {
+	home, other, _ := newSides(t)
+	ctx, fix, wsp := t.Context(), team.New(t, home.db), other.cfg.Workspace
+	for _, stmt := range strings.Split(strings.NewReplacer("@w", string(wsp), "@u", string(other.ownerID)).Replace(workSeed), ";\n") {
+		if strings.TrimSpace(stmt) != "" {
+			fix.Exec(stmt)
+		}
+	}
+	served := func() bool {
+		t.Helper()
+		listed, err := home.idn.Workspaces(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(listed, wsp)
+	}
+	if !served() {
+		t.Fatal("the runner doesn't serve the workspace")
+	}
+	for _, step := range []func() error{
+		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
+		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test") },
+		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, removal.Confirmed) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	for _, j := range home.backgroundJobs(home.audit) {
+		if j.Name == deletionJob {
+			continue
+		}
+		if _, err := j.Run(ctx, wsp); err != nil {
+			t.Errorf("%s: %v", j.Name, err)
+		}
+	}
+	if served() {
+		t.Error("the runner still serves the workspace")
+	}
+	if next, err := home.removal.Round(ctx); err == nil {
+		t.Errorf("a deletion went past its grace period with nobody to remove what is outside: %v", next)
 	}
 }

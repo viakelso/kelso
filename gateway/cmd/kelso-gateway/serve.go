@@ -70,6 +70,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/policyreplay"
 	"viakelso.com/kelso/gateway/internal/proxyproto"
+	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
@@ -317,11 +318,12 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
-	keepDays int            // how long the log keeps the content of its entries, 0 for ever
-	jobs     *jobs.Runner   // the background work of every workspace
-	inUse    core.InUse     // whether background work may use a workspace, and the number of its stops
-	keys     *keys.Manager  // ExpireRetired in the sweep
-	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
+	keepDays int              // how long the log keeps the content of its entries, 0 for ever
+	jobs     *jobs.Runner     // the background work of every workspace
+	removal  *removal.Remover // the deletions of workspaces
+	inUse    core.InUse       // whether background work may use a workspace, and the number of its stops
+	keys     *keys.Manager    // ExpireRetired in the sweep
+	rewrap   *rewrap.Runner   // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
 	clock    core.Clock
 	approve  *approvals.Service
 	notify   *notify.Service // approval notifications (ADR-0054)
@@ -506,6 +508,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.audit = alog
+	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
+		Log: log}); err != nil {
+		return err
+	}
 	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
 		g.backgroundJobs(alog)...); err != nil {
 		return err

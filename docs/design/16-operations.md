@@ -620,6 +620,12 @@ of keys, the index of memberships, and the removal of whatever has ended.
   round. Each has 5 s, a round spends about 20 s on calls, and the next one goes on where it ended.
 - **Without a database that can be written, no call with such a record reaches a service,** a read neither: for example
   while its disk is full.
+- **A workspace that is being deleted** gets no more work once it is sealed
+  ([11](11-data-model-and-keys.md#deletion-and-crypto-shredding)). What a job still tries there until this gateway has seen it is
+  refused by the database, and isn't a failure. The deletions themselves are one job, in the home workspace. One that can't go
+  on is logged as `background work failed` with the workspace, and doesn't hold up the others. If a recorded call holds it
+  back, the message names the oldest one and the gateway that runs it. A call whose gateway is gone is ended by another one;
+  one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

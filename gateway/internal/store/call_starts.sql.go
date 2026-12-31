@@ -177,6 +177,49 @@ func (q *Queries) CallStartLockWait(ctx context.Context, wait string, workspaceI
 	return err
 }
 
+const callStartOldest = `-- name: CallStartOldest :many
+SELECT call_id, op, connection_id, executor, started_at, count(*) OVER () AS open FROM call_starts
+WHERE workspace_id = $1
+ORDER BY started_at, id LIMIT 1
+`
+
+type CallStartOldestRow struct {
+	CallID       string
+	Op           string
+	ConnectionID string
+	Executor     string
+	StartedAt    time.Time
+	Open         int64
+}
+
+// The recorded call that has run longest, and how many there are.
+func (q *Queries) CallStartOldest(ctx context.Context, workspaceID string) ([]CallStartOldestRow, error) {
+	rows, err := q.db.Query(ctx, callStartOldest, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CallStartOldestRow{}
+	for rows.Next() {
+		var i CallStartOldestRow
+		if err := rows.Scan(
+			&i.CallID,
+			&i.Op,
+			&i.ConnectionID,
+			&i.Executor,
+			&i.StartedAt,
+			&i.Open,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const callStartTake = `-- name: CallStartTake :many
 DELETE FROM call_starts s
 WHERE s.workspace_id = $1 AND NOT kelso_lease_live(s.executor) AND s.id IN (

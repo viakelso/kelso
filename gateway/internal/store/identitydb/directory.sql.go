@@ -35,9 +35,12 @@ func (q *Queries) DropDirectoryWorkspace(ctx context.Context, workspaceID string
 }
 
 const listDirectoryWorkspaces = `-- name: ListDirectoryWorkspaces :many
-SELECT workspace_id FROM workspace_directory ORDER BY workspace_id
+SELECT d.workspace_id FROM workspace_directory d
+WHERE NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = d.workspace_id AND r.state = 'sealed')
+ORDER BY d.workspace_id
 `
 
+// Without those that are sealed for their deletion: every write there is refused, and only the deletion still works on them.
 func (q *Queries) ListDirectoryWorkspaces(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, listDirectoryWorkspaces)
 	if err != nil {

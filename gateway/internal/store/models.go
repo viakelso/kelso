@@ -1506,6 +1506,10 @@ type WorkspaceRemoval struct {
 	KeysDestroyedAt        *time.Time
 	RowsRemovedAt          *time.Time
 	LogRemovedAt           *time.Time
+	FinalAt                *time.Time
+	LogCheckpoint          *string
+	LogKeys                json.RawMessage
+	LogKeptAt              *time.Time
 }
 
 type WriteMark struct {

@@ -124,3 +124,23 @@ type WebauthnCeremony struct {
 	NewAccountID   *string
 	NewAccountName *string
 }
+
+type WorkspaceRemoval struct {
+	WorkspaceID            string
+	Generation             int64
+	State                  string
+	AskedBy                string
+	ClosedAt               time.Time
+	RowsAfter              time.Time
+	LogAfter               time.Time
+	CredentialsDestroyedAt *time.Time
+	OutsideAt              *time.Time
+	SealedAt               *time.Time
+	KeysDestroyedAt        *time.Time
+	RowsRemovedAt          *time.Time
+	LogRemovedAt           *time.Time
+	FinalAt                *time.Time
+	LogCheckpoint          *string
+	LogKeys                json.RawMessage
+	LogKeptAt              *time.Time
+}

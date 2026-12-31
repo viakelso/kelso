@@ -1,19 +1,23 @@
 package audit_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/tlog"
 )
@@ -240,5 +244,88 @@ func TestFilePins(t *testing.T) {
 	}
 	if _, err := audit.NewFilePins("", e.km); !errors.Is(err, audit.ErrNoPins) {
 		t.Fatal(err)
+	}
+}
+
+// The end of a deleted workspace's log is signed also when a gateway ended after it had moved its pin and before it stored the
+// checkpoint: no later entry brings a new one, and without it the deletion would never go on.
+func TestFinishStoresWhatOnlyThePinHas(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.appendN(t, 3)
+	if err := e.log.Finish(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	want := e.checkpoints(t)
+	if len(want) != 1 || want[0].TreeSize != 3 {
+		t.Fatalf("checkpoints: %+v", want)
+	}
+	storetest.LoseCheckpoints(t, e.db)
+	if _, err := e.log.CheckpointNow(ctx, e.wsp); err != nil || len(e.checkpoints(t)) != 0 {
+		t.Fatalf("the usual round stores it by itself now (%v): Finish needn't", err)
+	}
+	for range 2 {
+		if err := e.log.Finish(ctx, e.wsp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.checkpoints(t)
+	if len(got) != 1 || got[0].SignedNote != want[0].SignedNote || !bytes.Equal(got[0].RootHash, want[0].RootHash) {
+		t.Errorf("checkpoints: %+v, want %+v", got, want)
+	}
+	end, err := e.log.End(ctx, e.wsp)
+	if err != nil || end.Size != 3 || end.Checkpoint != want[0].SignedNote || len(end.Keys) != 1 {
+		t.Errorf("the end: %+v, %v", end, err)
+	}
+	e.appendN(t, 1)
+	if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if end, err := e.log.End(ctx, e.wsp); err == nil {
+		t.Errorf("a checkpoint that doesn't cover the log is taken for its end: %+v", end)
+	}
+}
+
+// The pins of deleted workspaces go, and the files of a write that a gateway didn't finish. Every other file stays: without its
+// pin a log can't be signed any more.
+func TestPinSweep(t *testing.T) {
+	e := setup(t)
+	ctx, dir := context.Background(), t.TempDir()
+	pins, err := audit.NewFilePins(dir, e.km)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const gone, stays = "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa", "wsp_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, name := range []string{gone + ".pin", stays + ".pin", ".pin-torn", ".pin-fresh", "other"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, ".pin-torn"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("the database is away")
+	if err := pins.Sweep(ctx, func(context.Context, []core.WorkspaceID) ([]core.WorkspaceID, error) { return nil, refused }); !errors.Is(err, refused) {
+		t.Errorf("not said: %v", err)
+	}
+	if err := pins.Sweep(ctx, func(_ context.Context, asked []core.WorkspaceID) ([]core.WorkspaceID, error) {
+		if !slices.Equal(asked, []core.WorkspaceID{gone, stays}) {
+			t.Errorf("asked about %v", asked)
+		}
+		return []core.WorkspaceID{gone}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, f := range files {
+		left = append(left, f.Name())
+	}
+	if want := []string{".pin-fresh", "other", stays + ".pin"}; !slices.Equal(left, slices.Sorted(slices.Values(want))) {
+		t.Errorf("left: %v, want %v", left, want)
 	}
 }

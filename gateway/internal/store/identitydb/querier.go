@@ -55,6 +55,8 @@ type Querier interface {
 	EndSessionGrant(ctx context.Context, now time.Time, reason string, sessionID string, workspaceID string) (int64, error)
 	// Ends every open grant of the account's sessions for the workspace (a leave or a removal).
 	EndSessionGrants(ctx context.Context, now time.Time, reason string, accountID string, workspaceID string) (int64, error)
+	// The sign-ins with a passkey that RemoveWorkspacePasskeys removes: what they rested on is gone.
+	EndSessionsOfWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
 	// An audit entry for workspace_id's log, written in the transaction of the change it records;
 	// passkey_id names the passkey a passkey.registered entry introduces.
 	EnqueueAuditEntry(ctx context.Context, workspaceID string, entry json.RawMessage, passkeyID *string, now time.Time) (int64, error)
@@ -87,6 +89,7 @@ type Querier interface {
 	// the grant not ended and unexpired, with the account's status, how the grant was given and the provenance of the
 	// passkey that admitted the session (NULL without one).
 	GetSessionForWorkspace(ctx context.Context, workspaceID string, iDHash []byte, now time.Time) (GetSessionForWorkspaceRow, error)
+	GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error)
 	// The gateway processes that run on this database (16 Background work, gateway_leases), by the database's clock.
 	HoldGatewayLease(ctx context.Context, instance string, secs float64) error
 	InsertAccount(ctx context.Context, iD string, displayName string) (Account, error)
@@ -113,12 +116,18 @@ type Querier interface {
 	// The entries not yet delivered, oldest first, as `kelso-gateway admin audit-outbox` shows them.
 	ListAuditOutboxStatus(ctx context.Context, pageSize int32) ([]ListAuditOutboxStatusRow, error)
 	ListCredentialLocatorIDs(ctx context.Context, kind string) ([]string, error)
+	// Without those that are sealed for their deletion: every write there is refused, and only the deletion still works on them.
 	ListDirectoryWorkspaces(ctx context.Context) ([]string, error)
+	// Those of the workspaces whose keys a deletion destroyed.
+	ListKeylessWorkspaces(ctx context.Context, workspaces []string) ([]string, error)
 	ListManagingAppKeys(ctx context.Context, appID string) ([]ManagingAppKey, error)
 	ListManagingApps(ctx context.Context) ([]ManagingApp, error)
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
+	// The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
+	// The deletions that aren't finished, oldest first, and the time by which their times count.
+	ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error)
 	LiveGatewayLeases(ctx context.Context) ([]string, error)
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
@@ -140,9 +149,18 @@ type Querier interface {
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)
 	// A delivery that failed; it is tried again later.
 	RecordAuditOutboxFailure(ctx context.Context, lastError *string, iD int64) error
+	// Whether the workspace is sealed at the generation, which it then stays.
+	RemovalSealed(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	RemoveAccountPasskey(ctx context.Context, now time.Time, iD string, accountID string) (int64, error)
 	// Recovery: every passkey of the account stops working.
 	RemoveAccountPasskeys(ctx context.Context, now time.Time, accountID string) (int64, error)
+	// The passkey ceremonies for the invites and enrolment codes, which can name a person.
+	RemoveCeremonies(ctx context.Context, codes []string) (int64, error)
+	RemoveCredentialLocators(ctx context.Context, workspaceID string) (int64, error)
+	RemoveMemberships(ctx context.Context, workspaceID string) (int64, error)
+	RemoveSessionGrants(ctx context.Context, workspaceID string) (int64, error)
+	// The passkeys the workspace's own provider vouched for: they admit to no other workspace.
+	RemoveWorkspacePasskeys(ctx context.Context, workspaceID string) (int64, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)
@@ -158,6 +176,8 @@ type Querier interface {
 	SweepCredentialLocators(ctx context.Context, before time.Time) (int64, error)
 	TouchAccountSession(ctx context.Context, now time.Time, idleExpiresAt time.Time, iD string) error
 	TouchAccountSignIn(ctx context.Context, now time.Time, iD string) error
+	// An address is the person's and stays. What only the workspace's provider vouched for counts as unverified.
+	UnverifyWorkspaceEmails(ctx context.Context, workspaceID string) (int64, error)
 	UpdateManagingAppCeiling(ctx context.Context, arg UpdateManagingAppCeilingParams) error
 }
 
