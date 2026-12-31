@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1381,4 +1382,30 @@ func TestALostConnectionIsAskedFor(t *testing.T) {
 	}
 	w.answer(obj)
 	w.wantStatus("after an answer", "removed")
+}
+
+// The owner of a lost connection can be a user this workspace never had, when the broker's store came from another
+// installation. Asking for the record again can't help, so the refusal says so instead of failing on the owner's row.
+func TestALostConnectionOfAnUnknownOwnerIsRefused(t *testing.T) {
+	w := newRecordWorld(t)
+	first := w.con
+	w.con = ids.New(ids.PrefixConnection)
+	obj := w.edited(func(r *brokerlocal.ConnectionRecord) {
+		r.ID, r.Scope, r.Owner = w.con, "personal", ids.New(ids.PrefixUser)
+	})
+	if todo := w.report(holds(w.con, obj)); len(todo.Unknown) != 1 {
+		t.Fatalf("follow-up %+v", todo)
+	}
+	_, err := w.st.BrokerRecord(w.ctx, w.wsp, w.brk, w.con, obj, core.PlaceOf(1, w.last))
+	if !errors.Is(err, core.ErrRecordRefused) || !strings.Contains(err.Error(), w.con) {
+		t.Errorf("answer: %v", err)
+	}
+	if todo := w.report(holds(w.con, obj)); len(todo.Unknown) != 1 {
+		t.Error("a refused connection was added")
+	}
+	if n := len(w.log.Entries()); n != 0 {
+		t.Errorf("%d entries", n)
+	}
+	w.con = first
+	w.wantStatus("of the other connection", "active")
 }

@@ -547,7 +547,7 @@ export function ConnectionDetail({ id }: { id: string }) {
     <Page title={c.label} description={
         // The account is the service's text: shown through PlainText (22 Untrusted text), as everywhere else.
         <span data-testid="page-account">
-          {serviceName(c.connector)} · {c.account_label ? <AccountWho c={c} viewer={me?.principal} max={80} lang={lang} /> : t.noAccountYet}
+          {serviceName(c.connector)} · {c.account_label ? <AccountWho c={c} viewer={me?.principal} max={80} lang={lang} /> : accountUnknown(c) ? t.accountUnknown : t.noAccountYet}
         </span>
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
@@ -576,7 +576,7 @@ export function ConnectionDetail({ id }: { id: string }) {
               </span>
             </dd>
             <dt className="text-muted-foreground">{d.account}</dt>
-            <dd data-testid="account-who">{c.account_label ? <AccountWho c={c} viewer={me?.principal} lang={lang} /> : <span className="text-muted-foreground">{d.noCredential}</span>}</dd>
+            <dd data-testid="account-who">{c.account_label ? <AccountWho c={c} viewer={me?.principal} lang={lang} /> : <span className="text-muted-foreground">{accountUnknown(c) ? t.accountUnknown : d.noCredential}</span>}</dd>
             <dt className="text-muted-foreground">{d.health}</dt>
             <dd>
               <HealthLine c={c} onChecked={conn.reload} />
@@ -1125,6 +1125,7 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
           <CardDescription>{t.adopt.description}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <AccountUnknownWarning c={c} lang={lang} />
           <Field label={t.fields.label} htmlFor="ad-label">
             <Input id="ad-label" value={label} onChange={(e) => setLabel(e.target.value)} pattern="[a-z0-9][a-z0-9\-]{0,62}" required />
           </Field>
@@ -2298,6 +2299,24 @@ export function PersonSharedWarning({ c, lang = "en", onChanged }: { c: Pick<Con
       </Alert>
       {onChanged ? <SharedPersonSetting onChanged={onChanged} /> : null}
     </div>
+  );
+}
+
+type AccountFacts = Pick<Connection, "account_id" | "account_label" | "account_kind" | "account_admin">;
+
+/** accountUnknown: the connection has an account, but the report that described it never arrived. */
+export function accountUnknown(c: AccountFacts): boolean {
+  return !!c.account_id && !c.account_label && !c.account_kind && !c.account_admin;
+}
+
+/** AccountUnknownWarning says at adoption that the account's details are missing, so that no warning about an
+ * administrator isn't read as "no administrator". */
+export function AccountUnknownWarning({ c, lang = "en" }: { c: AccountFacts; lang?: Lang }) {
+  if (!accountUnknown(c)) return null;
+  return (
+    <Alert variant="warning" data-testid="account-unknown">
+      {connPageText[lang].adopt.accountUnknown}
+    </Alert>
   );
 }
 

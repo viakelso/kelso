@@ -125,7 +125,17 @@ func (a *Admin) adoptStepUpDetails(ctx context.Context, p core.Principal, req co
 	}
 	lines := append([]string{"Connector " + rec.Connector + " (major " + strconv.Itoa(int(rec.Major)) +
 		"), as its broker host created it: where each credential is sent"}, recordLines(rec)...)
+	if accountUnknown(c) {
+		lines = append(lines, "The details of the account are not known, nor whether it administers the service: "+
+			"check the connection after adopting it")
+	}
 	return append(lines, ConnectionScopeStepUpDetails(p, req)...), nil
+}
+
+// accountUnknown reports whether c has an account that no probe's answer has described here: the report that did was lost
+// (06 Lost outcomes). Its missing administrator mark says nothing then.
+func accountUnknown(c store.Connection) bool {
+	return c.AccountID != nil && c.AccountLabel == nil && c.AccountKind == nil && !c.AccountAdmin
 }
 
 // recordLines names, slot by slot, every URL a record's fence lets each credential be sent to, and each slot whose

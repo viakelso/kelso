@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -448,7 +449,7 @@ func (s *State) auditStatus(ctx context.Context, q *store.Queries, wsp core.Work
 // enable it.
 //
 // A connection the gateway doesn't have becomes pending, as one a report adds: that report was lost, and the broker names the
-// connection's label only there, so its id stands for it.
+// connection's label only there, so its id stands for it. What the report said of the account is missing too (06 Lost outcomes).
 func (s *State) BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error) {
 	rec, err := brokerlocal.DecodeRecord(object)
 	if err != nil || rec.ID != con {
@@ -516,11 +517,16 @@ func (s *State) lostAddition(ctx context.Context, q *store.Queries, wsp core.Wor
 	if _, err := q.BrokerGroupHold(ctx, string(wsp), bs[0].GroupID); err != nil {
 		return false, err
 	}
-	if _, err := q.UserHoldAll(ctx, string(wsp), only(ids.PrefixUser, []string{rec.Owner})); err != nil {
+	owner := only(ids.PrefixUser, []string{rec.Owner})
+	held, err := q.UserHoldAll(ctx, string(wsp), owner)
+	if err != nil {
 		return false, err
 	}
 	if rows, err := q.ConnectionGetForUpdate(ctx, string(wsp), rec.ID); err != nil || len(rows) != 0 {
 		return false, err
+	}
+	if rec.Scope == "personal" && len(held) != len(owner) {
+		return false, fmt.Errorf("%w: connection %s belongs to a user this workspace doesn't have", core.ErrRecordRefused, rec.ID)
 	}
 	now := s.now()
 	if err := s.adoptable(ctx, q, wsp, bs[0], rec, &brokerv1.ChangeOutcome{Object: object}, source{at: &at}, now); err != nil {

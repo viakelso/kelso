@@ -84,6 +84,7 @@ type Locators interface {
 type StateSink interface {
 	BrokerState(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.StateReport) (core.RecordFollowUp, error)
 	// BrokerRecord records the encoded record a broker answered with when it was asked for connection con's, and its place.
+	// core.ErrRecordRefused: asking for the same record again is no use.
 	BrokerRecord(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con string, object []byte, at core.RecordPlace) (core.RecordFollowUp, error)
 	// Disabling returns the proposal that disables con at the broker, one of RecordFollowUp.Disable, or nil when nothing is
 	// to be sent any more. stop names the disabling it is for. later: the broker's record isn't known at the moment.
