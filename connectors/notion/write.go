@@ -300,7 +300,7 @@ type AppendResult struct {
 	// Database is the database the page is a row of ("" outside any database), the blocks' scope partition.
 	Database  string        `json:"database,omitempty"`
 	Blocks    []Block       `json:"blocks"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // blockType returns the input's block type, paragraph by default.

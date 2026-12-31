@@ -52,7 +52,7 @@ type FlagsUpdateIn struct {
 type Flagged struct {
 	ID        string        `json:"id"`
 	Labels    []string      `json:"labels" doc:"The folder, then the flags after the change."`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // settable are the system flags an agent may change. \Deleted is not one: a message flagged \Deleted is gone at

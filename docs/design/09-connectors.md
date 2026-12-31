@@ -588,7 +588,8 @@ inside one answer) says so, in one of two ways, whichever connector and whicheve
   say. `{"to": 240, "body": 523811}` on a message: 100 of 240 recipients are listed, and the body is the start of a
   523,811-character text. A whole field is not named, and an object with nothing cut has no `truncated` at all, so a
   client checks one name on any object. The count costs nothing where kelso holds the whole list and cuts it
-  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`.
+  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`. It is `null` too where
+  the service cuts at the length the field has and gives no sign: such a field may be whole.
   `kit.CheckOp` refuses an output field named `truncated` of any other type or description, and a `kit.Truncated`
   under any other name or outside an object, so no op can use the name for something else; a call whose
   `truncated` names a field its object doesn't have fails as a connector bug. A view that hides a field (`fields`)
@@ -607,6 +608,7 @@ may wait behind them), and lists a service cuts inside the one answer kelso read
 | a Notion page's properties (`notion.page.get`, `.page.search`, `.database.query`, the page watch) | a relation's references past 25, with `has_more` | `{"relations": null}` on the property |
 | the same | a people property's users past 25; Notion gives no sign of more | `{"people": null}` on a property holding 25: it may have more |
 | the same | a title or rich text's page and person mentions past 25; no sign of more either | `{"text": null}` on a property whose text holds 25 such mentions |
+| an event's title, description and location (every Google Calendar read, the event watch) | the text past what Calendar saves (1024, 8192 and 1024); no sign of it | `{"description": null}` on an event whose text is that long: it may be whole |
 
 These stay `truncated` rather than pages: the object read is one item, and the rest sits behind a different
 endpoint per field (Confluence's page labels, Notion's page-property item) that no op reads yet; an op that does
@@ -689,7 +691,7 @@ the event description read were lower, and rise to its 200000:
 | Setting | Default | What it bounds |
 |---|---|---|
 | `max_items` | 100 | the messages one list, search, draft list or thread page or history record returns, and the message ids a message summary's `references` lists (1.11.0; the root and the nearest, as the mail connector's, [32](32-mail.md#ops)). A list page also stays within the request cap of one op run (below); a page asks for 20 unless it says, a thread page for `max_items`. A history record's messages and references past it are named in `truncated` (1.13.0) |
-| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts; its own limit on a description is reported near 8192 characters, so a longer one is refused by Google (its answer, not `invalid_input`), never cut |
+| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
 
