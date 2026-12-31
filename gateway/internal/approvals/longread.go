@@ -37,11 +37,11 @@ func (s *Service) CoversPage(ctx context.Context, id core.ApprovalID, d core.Des
 	return dec, dec.Outcome == core.OutcomeAllow, nil
 }
 
-// sameRequester reports whether d asks for what rec's requester asked: the same op on the same connection, by the same
-// chain in the same session, with nothing stopped since.
+// sameRequester reports whether d asks for what rec's requester asked: the same op on the same connection and
+// account, by the same chain in the same session, with nothing stopped since.
 func (r record) sameRequester(d core.Descriptor) bool {
 	p := d.Principal
-	return d.Connection.ID == r.connection() && opName(d) == r.row.Op && r.row.SessionID != nil == (d.Session.ID != "") &&
+	return d.Connection.ID == r.connection() && d.Connection.AccountKey == r.ctx.ReadAccount && opName(d) == r.row.Op && r.row.SessionID != nil == (d.Session.ID != "") &&
 		deref(r.row.SessionID) == string(d.Session.ID) && string(p.Family) == r.row.FamilyID && sameChain(p.Chain, r.chain()) &&
 		core.AppID(p.App) == r.ctx.App && p.WebSession == r.ctx.WebSession && p.ManagedEpoch == r.row.ManagedEpoch
 }

@@ -3,6 +3,7 @@ package opruntime
 import (
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"strings"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -14,12 +15,14 @@ import (
 // version, which is never 0, then the id's length and the id. The seal covers it, so nobody can move it to another
 // cursor. It is readable without the key, because the call is decided before op code opens the cursor.
 
-// readHead is what the cursor of a read covered by approval id begins with; nil for none.
+// readHead is what the cursor of a read covered by approval id begins with; nil for none, or an id too long for its
+// length byte, whose next page then asks for itself.
 func readHead(id core.ApprovalID) []byte {
-	if id == "" {
+	n := len(id)
+	if n == 0 || n > math.MaxUint8 {
 		return nil
 	}
-	return append([]byte{0, 0, 0, 0, byte(len(id))}, id...)
+	return append([]byte{0, 0, 0, 0, byte(n)}, id...)
 }
 
 // cutReadHead splits what readHead gives off a sealed cursor.

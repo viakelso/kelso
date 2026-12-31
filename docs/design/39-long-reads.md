@@ -266,8 +266,11 @@ as the approved call.
 - **A page that asks goes ahead without a person** if its cursor names an approval that holds for it: the first page was
   executed, the read hasn't given its last page, fewer than 24 hours have passed since the decision, and the page is
   asked for by the same chain, login, session and app. A stop of the workspace or its app in between ends it.
+- **It is for one account.** The connection must still be signed in to the account, and lead to the server, that it had when
+  the person was asked. If not, the page asks again. A renewed token or a new sign-in of the same account changes nothing.
 - **The rules are those of now.** One that forbids the read refuses the page. One that names other approvers than those
-  who decided makes it ask again. The same is checked before each request of the page.
+  who decided makes it ask again. The rules and the account are checked again before each request, also of the
+  first page.
 - **Otherwise the page asks,** as a call of its own, and its approval then holds for the pages that follow it. So a read
   of more than 24 hours asks once a day, and goes on where it was.
 - **The entry of a covered page** names the approval as `read_approval` ([12](12-audit-log.md#entry-shape)). `approval`

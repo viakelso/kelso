@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -19,6 +20,7 @@ func TestCoversPage(t *testing.T) {
 		c := w.comment("x")
 		c.spec = approvers
 		h := w.holdRequest(c)
+		h.Descriptor.Connection.AccountKey = "ann"
 		h.Descriptor.Op.Kind, h.Descriptor.Op.Wire, h.RH, h.LongRead = "read", "multi", nil, read
 		return h
 	}
@@ -60,6 +62,9 @@ func TestCoversPage(t *testing.T) {
 		{name: "after a stop", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) { d.Principal.ManagedEpoch++ }},
 		{name: "another connection", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			d.Connection.ID = core.ConnectionID(ids.New(ids.PrefixConnection))
+		}},
+		{name: "another account or server behind the connection", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
+			d.Connection.AccountKey = "bob"
 		}},
 		{name: "another op", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			o := *d.Op
@@ -119,4 +124,38 @@ func TestCoversPage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The first page, too, reads only the account that the approver was asked about.
+func TestAReadsFirstPageKeepsItsAccount(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	c := w.comment("x")
+	c.spec = core.ApproverSpec{Roles: []string{"approver"}}
+	h := w.holdRequest(c)
+	h.Descriptor.Connection.AccountKey = "ann"
+	h.Descriptor.Op.Kind, h.Descriptor.Op.Wire, h.RH, h.LongRead = "read", "multi", nil, true
+	w.policy.Func = asks(c.spec, false)
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.approve(w.alice, w.aliceKey, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, err := w.svc.Claim(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := func(account string) error {
+		_, err := run.Again(w.ctx, func(_ context.Context, d core.Descriptor) (core.ConnectionRef, error) {
+			d.Connection.AccountKey = account
+			return d.Connection, nil
+		})
+		return err
+	}
+	if err := on("ann"); err != nil {
+		t.Fatalf("the same account: %v", err)
+	}
+	wantCode(t, on("bob"), problem.Conflict)
 }

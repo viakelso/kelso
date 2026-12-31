@@ -31,3 +31,32 @@ func TestStoredCeilingFiles(t *testing.T) {
 		t.Fatalf("a ceiling stored before the files field is known: %+v", got.Ref.Ceiling)
 	}
 }
+
+// AccountKey is another one for another account or another server, and the same for everything a new sign-in changes.
+func TestAccountKeyFollowsAccountAndServer(t *testing.T) {
+	text := func(s string) *string { return &s }
+	key := func(change func(*store.Connection)) string {
+		c := store.Connection{ID: "con_1", Connector: "github", AccountID: text("1100"),
+			Config: []byte(`{"base_url":"https://git.example.com","a":"b"}`)}
+		change(&c)
+		return routing.ConnectionOf(c, nil).Ref.AccountKey
+	}
+	first := key(func(*store.Connection) {})
+	for name, c := range map[string]struct {
+		change func(*store.Connection)
+		same   bool
+	}{
+		"another account":     {change: func(c *store.Connection) { c.AccountID = text("2200") }},
+		"no account":          {change: func(c *store.Connection) { c.AccountID = nil }},
+		"another server":      {change: func(c *store.Connection) { c.Config = []byte(`{"base_url":"https://git.example.org","a":"b"}`) }},
+		"the config reworded": {same: true, change: func(c *store.Connection) { c.Config = []byte(`{"a":"b", "base_url":"https://git.example.com"}`) }},
+		"a new sign-in": {same: true, change: func(c *store.Connection) {
+			c.CredentialScopes, c.AccountLabel, c.AccountActsAs = []string{"repo"}, text("Ann"), text("ann@example.com")
+			c.RecordDigest, c.Health, c.Label = []byte{1}, "ok", "renamed"
+		}},
+	} {
+		if got := key(c.change); (got == first) != c.same {
+			t.Errorf("%s: same key: %v", name, got == first)
+		}
+	}
+}

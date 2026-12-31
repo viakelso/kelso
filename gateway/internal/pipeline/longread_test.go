@@ -212,3 +212,31 @@ func TestRulesHoldForEachPageOfARead(t *testing.T) {
 	r, err = w.call("github.issue.list", input(in, "cursor", second.Next))
 	pageOf(t, r, err)
 }
+
+// The approval is for the account that the connection had when the person was asked. When another one is behind it, the next
+// page asks, and a page under way sends nothing more.
+func TestApprovalOfAReadIsForItsAccount(t *testing.T) {
+	w, in := readWorld(t)
+	w.p = w.with(stands)
+	account := func(key string) { w.conns.list[0].Ref.AccountKey = key }
+	account("ann")
+	r, err := w.approveAndExecute(w.heldPage(in))
+	next := input(in, "cursor", pageOf(t, r, err).Next)
+
+	account("bob")
+	w.heldPage(next)
+	account("ann")
+
+	answer, sent := w.router.Func, len(w.router.Requests)
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		account("bob")
+		return answer(req)
+	}
+	if _, err := w.call("github.issue.list", next); kelso.CodeOf(err) != problem.PolicyDenied || len(w.router.Requests) != sent+1 {
+		t.Fatalf("another account during the page: %v, %d requests", err, len(w.router.Requests)-sent)
+	}
+	w.router.Func = answer
+	account("ann")
+	r, err = w.call("github.issue.list", next)
+	pageOf(t, r, err)
+}

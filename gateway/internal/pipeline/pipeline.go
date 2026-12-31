@@ -958,6 +958,9 @@ func (r *run) judge(ctx context.Context) error {
 	case ask:
 		ke := core.Denial(dec)
 		ke.Detail = "the policy changed while the call ran, and it needs an approval now; call again to ask for it"
+		if r.covered {
+			ke.Detail = "the approval of this read doesn't hold for the page any more; call again to ask for a new one"
+		}
 		return ke
 	}
 	return core.Denial(dec)

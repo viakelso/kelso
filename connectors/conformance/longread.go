@@ -29,6 +29,9 @@ type LongRead struct {
 	Op       kit.AnyOp
 	// Place is the op's input that names the fake's place, Other that of another place.
 	Place, Other map[string]any
+	// Option is the name of the op's option that a read from resume keeps (longread.Reader.OptionName), and Value one that
+	// may be chosen; "" for an op without one.
+	Option, Value string
 	// New returns the service with an empty place.
 	New func() LongReadService
 	// Excused reports whether a sign of the read says that it, a thing the read didn't give, may be missing.
@@ -85,7 +88,11 @@ var longReadChecks = []struct {
 func (lr LongRead) checkApproval() []string {
 	r := lr.start()
 	since := longReadEpoch.Add(-time.Hour)
-	raw, err := json.Marshal(with(lr.Place, "since", since.Format(time.RFC3339)))
+	in := with(lr.Place, "since", since.Format(time.RFC3339))
+	if lr.Option != "" {
+		in[lr.Option] = lr.Value
+	}
+	raw, err := json.Marshal(in)
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -101,6 +108,9 @@ func (lr LongRead) checkApproval() []string {
 	}
 	if at := since.Format(time.RFC3339); p.Names["place"] == "" || p.Names["since"] != at || !strings.Contains(p.Text, at) {
 		r.fail("the approver isn't told the place and since: %+v", p)
+	}
+	if lr.Option != "" && (p.Names[lr.Option] != lr.Value || !strings.Contains(p.Text, lr.Option+" "+lr.Value)) {
+		r.fail("the approver isn't told the option %s: %+v", lr.Option, p)
 	}
 	return r.problems
 }

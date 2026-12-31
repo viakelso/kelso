@@ -572,12 +572,14 @@ func (s *ApprovalService) UseGrant(_ context.Context, _ core.WorkspaceID, id cor
 	return nil
 }
 
-// CoversPage implements core.ApprovalService: the read goes on for the principal that asked, and any decision counts.
+// CoversPage implements core.ApprovalService: the read goes on for the principal that asked, on the
+// same account, and any decision counts.
 func (s *ApprovalService) CoversPage(_ context.Context, id core.ApprovalID, d core.Descriptor, asked core.Decision, _ bool) (core.Decision, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fa, err := s.get(id)
-	if err != nil || !fa.read || fa.a.Status != core.ApprovalExecuted || !slices.Equal(fa.a.Requester.IDs, d.Principal.Chain.IDs) {
+	if err != nil || !fa.read || fa.a.Status != core.ApprovalExecuted || !slices.Equal(fa.a.Requester.IDs, d.Principal.Chain.IDs) ||
+		fa.d.Connection.AccountKey != d.Connection.AccountKey {
 		return asked, false, nil //nolint:nilerr // an approval that doesn't exist
 	}
 	asked.Outcome = core.OutcomeAllow
