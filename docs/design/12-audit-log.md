@@ -597,8 +597,9 @@ be erased.
 
 **Both formats are built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): the gateway writes every entry
 in two parts, the broker signs [receipts without open hashes](#the-receipt), and `kelso audit`, the Go client and the
-packages behind them read these and the earlier ones. Nothing deletes a content alone yet; besides pruning,
-[Erasure](#erasure) is the only deletion there is, and both take the content with the entry.
+packages behind them read these and the earlier ones. In a living log nothing deletes a content alone yet; besides
+pruning, [Erasure](#erasure) is the only deletion there is, and both take the content with the entry. From the log of a
+[sealed workspace](#contents-of-a-sealed-log) single contents can be taken.
 
 When an authorization ends, [what came from the service goes and operational data may
 stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry of version 1 is one body under one commitment, so it can only
@@ -717,8 +718,8 @@ lost, its opening is lost; the outcome stays.
 - **Content that is there must match:** `content_commit`, the opening against `c`, a file's digest and hosts against the
   opening. If not: `content_mismatch`; for a file object that says something else than the opening, `file_mismatch` as
   today.
-- **Missing content without a record of its deletion** is `content_unrecorded`. No such record exists yet, so today that
-  is every missing content. The log doesn't verify then, and `reconcile` compares nothing.
+- **Missing content without a record of its deletion** is `content_unrecorded`. A living log has no such record yet, so
+  there that is every missing content. The log doesn't verify then, and `reconcile` compares nothing.
 - **Deleted content is named as that,** neither as fine nor as a mismatch. `verify` counts these entries, `verify-approval`
   answers `content_deleted`, and `reconcile` lists the file steps it couldn't compare. This comes with the deletion.
 - **What a gateway that lies can gain:** it can delete content to avoid the comparison of a file, and the log shows the
@@ -774,6 +775,28 @@ or were [recovered](#before-a-call).
 Never reached are earlier exports, which still prove all they contain, what a sink, a webhook, an app or an agent stored,
 and backups until they run out ([`backup_days`](37-managed-workspaces.md)). What stays is still about people: who used which
 operation, and when. The retention ends it.
+
+### Contents of a sealed log
+
+While a workspace is [deleted](11-data-model-and-keys.md#deletion-and-crypto-shredding), its sealed log stays for a time.
+Nothing can be written to it any more, so the record of a deletion lies outside, in the home workspace's log. **Built**,
+without a command so far (`removal.Remover.RemoveContents`):
+
+- **What goes:** the contents, with their salts, of all entries of one connection or of single entries by number. The first
+  part of each entry stays, and with it the commitments, the chain, the tree and the last checkpoint. Entries of other
+  connections and those of none aren't touched.
+- **The record comes first.** `audit.sealed_content_deleted` names the workspace, the numbers, the connection if it was all of
+  one, who asked and why. Only when it has its number in the home workspace's log do the contents go, at most 1000 for each
+  record. A gateway that dies in between leaves a record of contents that are still there; the same order again takes them.
+  The record can't be erased. Its reason stays, so it should name nobody.
+- **The check stays meaningful.** Whoever verifies the sealed log reads the records and gives them to the verifier. A
+  recorded entry without its content is counted as `content_deleted`, any other is `content_unrecorded`, and a content that is
+  there must match as always. Without the records the log doesn't verify. The home workspace's log is verified for itself.
+- **The database** lets a content go alone only from a sealed workspace, and only through the function made for it.
+- **Not reached:** copies in the workspace's other rows, which go by themselves after the seal; exports, sinks and backups;
+  and of a [batch of approvals](#what-the-deletion-has-to-fulfil), the copies in the entries of other connections, which have to
+  be named by number. The hashes in receipts of earlier versions stay with the entry.
+- **An export** of a sealed log would have to carry the records. There is none yet.
 
 ### Who decides
 

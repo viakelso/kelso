@@ -717,6 +717,7 @@ type Querier interface {
 	FenceHold(ctx context.Context, workspaceID string) error
 	// Until when this side keeps the audit log, and the time by which that counts.
 	FenceLogAfter(ctx context.Context, workspaceID string) (FenceLogAfterRow, error)
+	FenceSealedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What a handle's approval says now (25 Approvals): its status, descriptor hash and bind, and its newest consumed
 	// statement's broker, expiry and grant count.
 	FileApproval(ctx context.Context, workspaceID string, iD string) ([]FileApprovalRow, error)
@@ -935,11 +936,15 @@ type Querier interface {
 	// The sequenced approval entries of one approval.
 	ListApprovalAuditEntries(ctx context.Context, workspaceID string, approval string) ([]AuditEntry, error)
 	ListAuditCheckpoints(ctx context.Context, workspaceID string, fromSize int64, toSize int64, maxRows int32) ([]AuditCheckpoint, error)
+	// The numbers of the entries that still have a content, of one connection or, with none, those of seqs.
+	ListAuditContentSeqs(ctx context.Context, workspaceID string, connection string, seqs []int64, maxRows int32) ([]int64, error)
 	ListAuditCosignatures(ctx context.Context, workspaceID string, checkpointID string) ([]AuditCosignature, error)
 	// Sequenced entries after after_seq, optionally filtered by kind, connection and principal (root or leaf of the
 	// chain), and written in [since, until) (audit_entries_time). Pruned and erased entries match only the kind and
 	// time filters.
 	ListAuditEntries(ctx context.Context, arg ListAuditEntriesParams) ([]AuditEntry, error)
+	// The home workspace's sequenced admin entries of one event about another workspace.
+	ListAuditEntriesAbout(ctx context.Context, arg ListAuditEntriesAboutParams) ([]AuditEntry, error)
 	// Sequenced entries with from_seq <= seq <= to_seq, in sequence order.
 	ListAuditEntryRange(ctx context.Context, workspaceID string, fromSeq *int64, toSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Sequenced call and refusal entries whose body was erased or pruned, from a sequence number on (reconciliation

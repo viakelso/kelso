@@ -43,7 +43,7 @@ var stays = members{
 }
 
 // recordsRemoval names the events that say what was removed from the log: all of such an entry stays.
-var recordsRemoval = map[string]bool{EventErased: true, EventPruned: true}
+var recordsRemoval = map[string]bool{EventErased: true, EventPruned: true, EventSealedContentDeleted: true}
 
 // either is a member that is a value in some entries and an object in others.
 type either struct {

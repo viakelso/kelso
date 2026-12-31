@@ -24,6 +24,8 @@ type VerifyOptions struct {
 	// each: one inside the range is compared with the recomputed root, one before it through a consistency proof
 	// from the stored tree, and one beyond the head is checkpoint_beyond_log (a rollback).
 	Trusted []string
+	// ContentDeleted says which entries lost their content with a record: SealedContentDeleted for a sealed workspace's log.
+	ContentDeleted func(seq uint64) bool
 }
 
 // Verify implements core.AuditLog: commitments, the chain, every checkpoint's signature (pinned keys) and root,
@@ -71,7 +73,8 @@ func (l *Log) VerifyView(ctx context.Context, wsp core.WorkspaceID, view View, o
 }
 
 func (l *Log) verifyWith(ctx context.Context, wsp core.WorkspaceID, view View, opts VerifyOptions, ks *tlog.KeyPins, trusted []string) (tlog.Report, uint64, error) {
-	vopts := tlog.VerifierOptions{Origin: l.Origin(wsp), Keys: ks, Workspace: string(wsp), Start: max(opts.From, 1)}
+	vopts := tlog.VerifierOptions{Origin: l.Origin(wsp), Keys: ks, Workspace: string(wsp), Start: max(opts.From, 1),
+		ContentDeleted: opts.ContentDeleted}
 	head, hasHead, err := view.Head(ctx)
 	if err != nil {
 		return tlog.Report{}, 0, err

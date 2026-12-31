@@ -163,6 +163,35 @@ func TestVerifyContent(t *testing.T) {
 	}
 }
 
+// A content that was deleted with a record is counted. The record excuses nothing else: neither another entry's missing
+// content, nor half of one, nor one that was changed.
+func TestVerifyDeletedContent(t *testing.T) {
+	gone := func(r *tlog.Record) { r.Content, r.ContentSalt = nil, nil }
+	for name, c := range map[string]struct {
+		mod     func(r *tlog.Record)
+		at      int
+		want    []string
+		deleted []uint64
+	}{
+		"recorded":              {gone, 0, nil, []uint64{1}},
+		"another entry's":       {gone, 1, []string{tlog.ProblemContentUnrecorded}, nil},
+		"the salt is left":      {func(r *tlog.Record) { r.Content = nil }, 0, []string{tlog.ProblemContentMismatch}, nil},
+		"changed, not deleted":  {func(r *tlog.Record) { r.Content = json.RawMessage(`{"summary":"t"}`) }, 0, []string{tlog.ProblemContentMismatch}, nil},
+		"recorded, still there": {func(*tlog.Record) {}, 0, nil, nil},
+	} {
+		l := newMemLog(t)
+		for range 2 {
+			l.appendV2(map[string]any{"call": "call_1"}, map[string]any{"summary": "s"})
+		}
+		l.checkpoint()
+		c.mod(&l.recs[c.at])
+		rep := l.verifyWith(func(o *tlog.VerifierOptions) { o.ContentDeleted = func(seq uint64) bool { return seq == 1 } })
+		if !slices.Equal(codes(rep), c.want) || !slices.Equal(rep.ContentDeleted, c.deleted) || rep.NContentDeleted != uint64(len(c.deleted)) || rep.Covered != 2 {
+			t.Errorf("%s: %+v", name, rep)
+		}
+	}
+}
+
 // The two parts can't say different things of one member, though both hash to what was committed.
 func TestContentCannotContradictTheEntry(t *testing.T) {
 	for name, content := range map[string]map[string]any{

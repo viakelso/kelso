@@ -8,6 +8,9 @@ SELECT pg_advisory_xact_lock_shared(hashtextextended('kelso_fence:' || workspace
 -- name: FenceClosedAt :one
 SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = @workspace_id AND generation = @generation AND state = 'closed');
 
+-- name: FenceSealedAt :one
+SELECT EXISTS (SELECT 1 FROM workspace_fences WHERE workspace_id = @workspace_id AND generation = @generation AND state = 'sealed');
+
 -- name: FenceLogAfter :one
 -- Until when this side keeps the audit log, and the time by which that counts.
 SELECT log_after, clock_timestamp()::timestamptz AS now FROM workspace_fences WHERE workspace_id = @workspace_id;
