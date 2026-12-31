@@ -40,6 +40,8 @@ func TestPoolCases(t *testing.T) {
 type poolWorld struct {
 	*world
 	pool string // the newest one that joined
+
+	offerAgain func(*poolClient) // offers the newest store in use once more
 }
 
 func newPoolWorld(t *testing.T, opts ...func(*tunnelhub.Config)) *poolWorld {

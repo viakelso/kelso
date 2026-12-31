@@ -2,6 +2,7 @@ package tunnelhub_test
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
 
@@ -358,5 +360,57 @@ func TestAnActiveBrokerJoinsAgain(t *testing.T) {
 	var ce *connect.Error
 	if _, err := register(b.registerRequest(t, token("default").Token)); !errors.As(err, &ce) || ce.Message() != tunnelhub.RevokedMessage {
 		t.Errorf("a revoked broker with a new token: %v", err)
+	}
+}
+
+// A broker whose clock is behind takes the gateway's identity binding for as long as gatewayid.ClockSkew. The certificate it
+// gets has begun for it too, and so has the CA of a workspace that was just made: otherwise it trusts the gateway and
+// still can't connect.
+func TestACertificateHasBegunForABrokerThatIsBehind(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	ca, err := w.hub.CA(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	renewed, err := w.renew(b.tlsCert(), b.csr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, der := range map[string][]byte{"joining": b.cert, "renewing": renewed} {
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: time.Now().Add(-gatewayid.ClockSkew),
+			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+			t.Errorf("the certificate from %s, for a clock %s behind: %v", name, gatewayid.ClockSkew, err)
+		}
+	}
+}
+
+// A broker checks the chain at its certificate's own beginning when it loads it, so a certificate mustn't begin before the CA. Here
+// the CA begins a minute ago, as those did that a gateway made before certificates began 5 minutes early.
+func TestACertificateDoesNotBeginBeforeItsCA(t *testing.T) {
+	w, clock, _ := newPauseWorld(t)
+	ca, err := w.hub.CA(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute - gatewayid.ClockSkew)
+	b := newBroker(t)
+	w.join(b)
+	leaf, err := x509.ParseCertificate(b.cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: leaf.NotBefore.Add(time.Second),
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Errorf("a broker can't load its certificate from %s of a CA from %s: %v", leaf.NotBefore, ca.NotBefore, err)
 	}
 }

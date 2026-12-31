@@ -509,6 +509,10 @@ type RotateSigningOptions struct {
 // ErrOverlap is returned for an overlap shorter than MinOverlap without RevokePrevious.
 var ErrOverlap = errors.New("keys: overlap shorter than the longest-lived artefact the key signs; use --revoke-previous to cut it")
 
+// ErrNotBegun is returned for a rotation of a grant key that begins later (a clock was ahead when it was made) without
+// RevokePrevious.
+var ErrNotBegun = errors.New("keys: the active key begins later")
+
 // ErrNoOverlap is returned for an Overlap on log-sign: the previous log key retires at the checkpoint both keys sign,
 // so there is no overlap to set.
 var ErrNoOverlap = errors.New("keys: log-sign has no overlap: the previous key retires at the checkpoint both keys sign")
@@ -530,6 +534,14 @@ func (m *Manager) RotateSigning(ctx context.Context, wsp ids.WorkspaceID, p keyw
 	}
 	if p == keywrap.PurposeLogSign && o.Overlap != 0 {
 		return SigningRotation{}, ErrNoOverlap
+	}
+	if p == keywrap.PurposeGrantSign && !o.RevokePrevious && !o.IfDue {
+		// It would retire before it begins, and a broker that has its keyset takes none with an earlier date.
+		if cur, err := m.Current(ctx, wsp, p); err != nil {
+			return SigningRotation{}, err
+		} else if cur.NotBefore.After(m.now()) {
+			return SigningRotation{}, ErrNotBegun
+		}
 	}
 	return m.rotateWithOverlap(ctx, wsp, p, o)
 }

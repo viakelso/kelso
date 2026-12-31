@@ -538,7 +538,10 @@ A computer may start with a wrong clock after a long pause. Brokers find their w
 right, whether it was behind or ahead, and nothing has to be restarted: a certificate that begins later is renewed as an
 expired one is, the gateway signs with the grant key before until one that begins later has begun, and it signs its identity
 binding again. A workspace made while the clock was ahead has no
-key before; its brokers work from that date on.
+key before, and neither has one whose gateway ran like that for more than a week: its brokers work from that date on.
+`keys rotate-signing` says so too if it finds a grant key that begins later. Check first that this machine's clock isn't behind.
+If it is right, wait until the date. Only if that is too long, run
+`kelso-gateway keys rotate-signing --purpose grant-sign --revoke-previous`; then every broker joins again, stopped, with `--rejoin`.
 
 ### Fair parts of several workspaces
 

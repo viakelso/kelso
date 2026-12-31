@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,7 +60,7 @@ func TestKeysRotateSigning(t *testing.T) {
 		}
 	}
 	out = cli(t, "keys", "rotate-signing", "--purpose", "all", "--revoke-previous")
-	for _, want := range []string{"token-sign: revoked", "grant-sign: revoked", "log-sign: new key", "staged", "kelso-broker trust revoke-key"} {
+	for _, want := range []string{"token-sign: revoked", "grant-sign: revoked", "log-sign: new key", "staged", "kelso-broker trust revoke-key", "stop the broker"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -235,6 +237,213 @@ func TestGrantsAfterAClockThatWasAhead(t *testing.T) {
 	if got := signs(); got != r.New.ID {
 		t.Errorf("%s signs once the new key has begun", got)
 	}
+}
+
+// The gateway is stopped while its host rotates the grant key, and starts again after the overlap: the key before can't sign
+// any more then. So the command itself stores the keyset of each change, and a broker follows them one after the other.
+func TestRotationOnTheHostStoresTheKeyset(t *testing.T) {
+	h := rotationHost(t)
+	has := pinnedKeyset(t, h)
+	for range 2 {
+		cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
+	}
+	if n := follow(t, h, has); n != 2 {
+		t.Errorf("%d keysets stored by two changes", n)
+	}
+}
+
+// A gateway from before broke off between the change of the key and its keyset. The next change stores that one first: afterwards
+// no key is left that could bring the key between to the brokers.
+func TestAKeysetLeftOutIsStoredBeforeTheNextChange(t *testing.T) {
+	h := rotationHost(t)
+	has := pinnedKeyset(t, h)
+	if _, err := h.km.RotateSigning(context.Background(), h.cfg.Workspace, keywrap.PurposeGrantSign, keys.RotateSigningOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
+	follow(t, h, has)
+}
+
+// Whatever fails in a change of the grant key, the key is changed and brought to the brokers, or nothing happened.
+func TestAChangeThatBreaksOffChangesNothing(t *testing.T) {
+	h := rotationHost(t)
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	has := pinnedKeyset(t, h)
+	before, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("broken off")
+	change := tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: time.Now}
+	if err := change.Do(ctx, wsp, func(ctx context.Context) error {
+		if _, err := h.km.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return broken
+	}); !errors.Is(err, broken) {
+		t.Fatal(err)
+	}
+	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || k.ID != before.ID {
+		t.Errorf("%s is active after a change that broke off, %v; want %s", k.ID, err, before.ID)
+	}
+	cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
+	follow(t, h, has)
+}
+
+// The host command runs while the gateway changes keys and hands out keysets.
+func TestTheHostAndTheGatewayChangeTheGrantKeyAtOnce(t *testing.T) {
+	h := rotationHost(t)
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	has := pinnedKeyset(t, h)
+	idn, err := openIdentity(ctx, h.db, os.Getenv("KELSO_IDENTITY_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idn.Close()
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: h.db.WithWorkspace, Locators: idn, Data: h.km, Grant: h.km,
+		GID: make([]byte, 32), Clock: core.SystemClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const each = 4
+	done := make(chan error)
+	go func() {
+		done <- func() error {
+			for range each {
+				var out, stderr bytes.Buffer
+				if err := run(ctx, []string{"keys", "rotate-signing", "--purpose", "grant-sign"}, &out, &stderr); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+	}()
+	go func() {
+		done <- func() error {
+			for range each {
+				if err := (tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: time.Now}).Do(ctx, wsp, func(ctx context.Context) error {
+					_, err := h.km.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{})
+					return err
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+	}()
+	for range 2 {
+		go func() {
+			done <- func() error {
+				for range 10 * each {
+					if _, err := hub.Keyset(ctx, wsp); err != nil {
+						return err
+					}
+				}
+				return nil
+			}()
+		}()
+	}
+	var errs []error
+	for range 4 {
+		errs = append(errs, <-done)
+	}
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if n := follow(t, h, has); n != 2*each {
+		t.Errorf("%d keysets stored by %d changes", n, 2*each)
+	}
+}
+
+// pinnedKeyset is the keyset that a broker has which joined now.
+func pinnedKeyset(t *testing.T, h *host) grant.Keyset {
+	t.Helper()
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	if err := (tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: time.Now}).Do(ctx, wsp, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var stored []store.BrokerKeyset
+	if err := h.db.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		stored, err = q.KeysetLatest(ctx, string(wsp))
+		return err
+	}); err != nil || len(stored) != 1 {
+		t.Fatalf("%d keysets, %v", len(stored), err)
+	}
+	ks, err := grant.DecodeKeyset(stored[0].Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ks
+}
+
+// follow takes the stored keysets one after the other, as a broker that has one does, up to the key that signs now. It returns how
+// many there were.
+func follow(t *testing.T, h *host, has grant.Keyset) int {
+	t.Helper()
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	var docs [][]byte
+	if err := h.db.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
+		docs, err = q.KeysetsAfter(ctx, string(wsp), int64(has.Seq))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range docs {
+		var err error
+		if has, err = grant.VerifyKeyset(d, has, time.Now()); err != nil {
+			t.Fatalf("a broker can't follow the change: %v", err)
+		}
+	}
+	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || has.Keys[0].Kid != k.ID {
+		t.Errorf("the broker's newest key is %s, %v; want the one that signs now", has.Keys[0].Kid, err)
+	}
+	return len(docs)
+}
+
+// A grant key made while the clock was ahead begins later. Retiring it now would end it before it begins, and brokers that
+// took it have a keyset with a later date than any new one. So the change is refused, and nothing changes; taking the
+// keys back still works, since every broker joins again after it.
+func TestNoRotationOfAGrantKeyThatBeginsLater(t *testing.T) {
+	h := rotationHost(t)
+	ctx, wsp := context.Background(), h.cfg.Workspace
+	ahead := keys.New(h.db, keys.Envelope(h.kr, h.db), keys.WithClock(func() time.Time { return time.Now().Add(40 * 24 * time.Hour) }))
+	r, err := ahead.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{IfDue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	err = run(ctx, []string{"keys", "rotate-signing", "--purpose", "grant-sign"}, &out, &stderr)
+	if err == nil || !strings.Contains(err.Error(), r.New.NotBefore.UTC().Format(time.RFC3339)) || !strings.Contains(err.Error(), "clock first") ||
+		!strings.Contains(err.Error(), "--revoke-previous") {
+		t.Fatalf("the change of a key that begins in 40 days: %v; want a refusal with the date and the way out", err)
+	}
+	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || k.ID != r.New.ID {
+		t.Errorf("after the refusal %s is active, %v; want %s still", k.ID, err, r.New.ID)
+	}
+	pinnedKeyset(t, h) // it can still be made
+
+	cli(t, "keys", "rotate-signing", "--purpose", "grant-sign", "--revoke-previous")
+	k, err := h.km.Signer(ctx, wsp, keywrap.PurposeGrantSign)
+	if err != nil || k.ID == r.New.ID || k.NotBefore.After(time.Now()) {
+		t.Errorf("after --revoke-previous %+v signs, %v", k, err)
+	}
+}
+
+// rotationHost is an initialized gateway's host, for the commands that cli runs.
+func rotationHost(t *testing.T) *host {
+	t.Helper()
+	db := testkit.NewDB(t, migrations.FS)
+	dir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", dir)
+	initJSON(t, "--origin", "https://gw.test")
+	h, err := openHost(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.close)
+	return h
 }
 
 // unsequencedAudit counts the workspace's audit entries no sequencer has run over yet: in these tests, every entry

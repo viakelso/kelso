@@ -90,9 +90,9 @@ UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NUL
 WHERE workspace_id = @workspace_id;
 
 -- name: PoolStoreMissing :exec
--- Said again at the same epoch, it keeps its time.
+-- Said again at the same epoch, it keeps its time. A late word of an older connection changes nothing.
 UPDATE pool_stores SET missing_epoch = @epoch::bigint, missing_at = CASE WHEN missing_epoch = @epoch::bigint THEN missing_at ELSE @now::timestamptz END
-WHERE workspace_id = @workspace_id AND state = 'removing';
+WHERE workspace_id = @workspace_id AND state = 'removing' AND (missing_epoch IS NULL OR missing_epoch <= @epoch::bigint);
 
 -- name: PoolStoreRemoveAgain :exec
 -- A store that is there after all, or that the pool hasn't called gone at its present connection.
