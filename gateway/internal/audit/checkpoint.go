@@ -49,35 +49,81 @@ func (l *Log) Finish(ctx context.Context, wsp core.WorkspaceID) error {
 	if _, err := l.CheckpointNow(ctx, wsp); err != nil {
 		return err
 	}
-	// A gateway that ended between moving its pin and storing the checkpoint left one only the pin has. The next entry
-	// brings a new one, but here there is no next entry.
+	return l.settlePin(ctx, wsp)
+}
+
+// settlePin makes the pin and the last stored checkpoint the same when the log has no newer entry. The next checkpoint does
+// that by itself, but here none comes any more. A gateway that ended between moving its pin and storing the checkpoint left one
+// that only the pin has. One whose pins came back from an older backup has a pin behind the stored checkpoint: it moves to it
+// if a pinned key signed it and the log extends what was pinned.
+func (l *Log) settlePin(ctx context.Context, wsp core.WorkspaceID) error {
 	defer l.cfg.Pins.Lock(wsp)()
-	_, anchor, pin, _, err := l.keyPins(ctx, wsp)
-	if err != nil || anchor == nil {
+	ks, anchor, pin, pinned, err := l.keyPins(ctx, wsp)
+	if err != nil || !pinned {
 		return err
 	}
-	return l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	ahead := "" // the stored checkpoint, if it is ahead of the pin
+	err = l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		ahead = ""
 		last, err := q.GetLatestAuditCheckpoint(ctx, string(wsp))
 		if err != nil && !store.IsNotFound(err) {
 			return fmt.Errorf("audit: latest checkpoint: %w", err)
 		}
-		if err == nil && u64(last.TreeSize) >= anchor.Size {
+		stored, hr := u64(last.TreeSize), newHashReader(ctx, q, wsp) // 0 without a stored one
+		if anchor != nil {
+			root, err := tlog.TreeRoot(anchor.Size, hr)
+			if err != nil {
+				return fmt.Errorf("audit: tree root: %w", err)
+			}
+			if root != anchor.Root {
+				return ErrFork
+			}
+			if stored < anchor.Size {
+				_, err = q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{
+					WorkspaceID: string(wsp), ID: ids.New(ids.PrefixCheckpoint), TreeSize: int64(anchor.Size), // #nosec G115 -- bounded
+					RootHash: anchor.Root[:], SignedNote: pin.Checkpoint, CreatedAt: l.now(),
+				})
+				return err
+			}
+		}
+		if stored == 0 || anchor != nil && stored == anchor.Size {
 			return nil
 		}
-		root, err := tlog.TreeRoot(anchor.Size, newHashReader(ctx, q, wsp))
+		o, err := tlog.OpenPinned(last.SignedNote, ks)
+		if err != nil {
+			return fmt.Errorf("%w: the stored checkpoint: %w", ErrUnpinnedKey, err)
+		}
+		root, err := tlog.TreeRoot(o.Size, hr)
 		if err != nil {
 			return fmt.Errorf("audit: tree root: %w", err)
 		}
-		if root != anchor.Root {
-			l.alarm(ErrFork)
+		if o.Size != stored || root != o.Root {
 			return ErrFork
 		}
-		_, err = q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{
-			WorkspaceID: string(wsp), ID: ids.New(ids.PrefixCheckpoint), TreeSize: int64(anchor.Size), // #nosec G115 -- bounded
-			RootHash: anchor.Root[:], SignedNote: pin.Checkpoint, CreatedAt: l.now(),
-		})
-		return err
+		if anchor != nil {
+			proof, err := tlog.ProveConsistency(anchor.Size, o.Size, hr)
+			if err != nil {
+				return fmt.Errorf("audit: consistency proof: %w", err)
+			}
+			if err := tlog.VerifyConsistency(anchor.Size, o.Size, anchor.Root, o.Root, proof); err != nil {
+				return ErrFork
+			}
+		}
+		ahead = last.SignedNote
+		return nil
 	})
+	if err != nil {
+		l.alarm(err)
+		return err
+	}
+	if ahead == "" {
+		return nil
+	}
+	pin.Checkpoint = ahead
+	if err := l.cfg.Pins.Save(ctx, wsp, pin); err != nil {
+		return fmt.Errorf("audit: save pin: %w", err)
+	}
+	return nil
 }
 
 // End is the last checkpoint of a log that nothing is added to any more, and the keys it is checked with.

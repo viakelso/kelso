@@ -376,6 +376,42 @@ func TestDeletionGoesOnAfterACrash(t *testing.T) {
 	w.gone(a)
 }
 
+// The gateway's pins came back from an older backup, and the log has got no entry since. The deletion doesn't hang on it: the
+// stored checkpoint, which a pinned key signed, takes the pin's place.
+func TestDeletionWithAnOlderPin(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	older, _, err := w.cfg.Pins.Load(t.Context(), a)
+	w.must(err)
+	w.append(a, 9)
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	w.must(w.cfg.Pins.Save(t.Context(), a, older))
+	w.begin(a, 0)
+	w.due(a, "log")
+	w.round(0, 0)
+	w.gone(a)
+}
+
+// The gateway's pins are lost. Whether its log can be signed to the end is found out while the workspace can still be restored.
+func TestDeletionWithoutThePin(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	w.must(os.Remove(filepath.Join(w.pins, string(a)+".pin")))
+	w.begin(a, 0)
+	w.outside = func(core.WorkspaceID) (string, error) {
+		t.Error("the brokers were asked")
+		return "", nil
+	}
+	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), string(a)) {
+		t.Fatalf("the round said %v", err)
+	}
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2))
+	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
+	w.append(a, 9)
+}
+
 // Two gateways share a database and both do the deletions.
 func TestTwoGatewaysDeleteOneWorkspace(t *testing.T) {
 	w := newWorld(t)

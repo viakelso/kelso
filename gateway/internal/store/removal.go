@@ -57,7 +57,8 @@ func (s *Store) CloseWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int
 	return err
 }
 
-// ReopenWorkspace lifts CloseWorkspace, under a higher gen.
+// ReopenWorkspace lifts CloseWorkspace, under a higher gen. It comes after Identity.UndoRemoval and never before: this side
+// doesn't know of the final step, so it would open a workspace whose things at brokers and browser hosts are being removed.
 func (s *Store) ReopenWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
 	_, err := s.removal(ctx, wsp, `SELECT kelso_reopen($1, $2)`, gen)
 	return err

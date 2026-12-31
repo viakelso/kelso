@@ -152,8 +152,15 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 	if r.cfg.Outside == nil {
 		return errors.New("nothing here can remove what brokers and browser hosts have of the workspace")
 	}
-	if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
-		return err
+	if d.FinalAt == nil {
+		// A log that can't be signed to its end stops the deletion before the seal. It is found out here, where the workspace can
+		// still be restored.
+		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
+			return err
+		}
+		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
+			return err
+		}
 	}
 	by, err := r.cfg.Outside(ctx, wsp)
 	if err != nil {

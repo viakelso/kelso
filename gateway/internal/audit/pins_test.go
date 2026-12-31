@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -284,6 +285,77 @@ func TestFinishStoresWhatOnlyThePinHas(t *testing.T) {
 	if end, err := e.log.End(ctx, e.wsp); err == nil {
 		t.Errorf("a checkpoint that doesn't cover the log is taken for its end: %+v", end)
 	}
+}
+
+// A pin from an older backup moves to the stored checkpoint at the end of a log, but only to one that a pinned key signed and the
+// log agrees with. Otherwise whoever can write to the database could move it.
+func TestFinishMovesAnOlderPin(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	pinned := func() audit.Pin {
+		t.Helper()
+		p, ok, err := e.cfg.Pins.Load(ctx, e.wsp)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		return p
+	}
+	pin := func(p audit.Pin) {
+		t.Helper()
+		if err := e.cfg.Pins.Save(ctx, e.wsp, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.appendN(t, 3)
+	if err := e.log.Finish(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	older := pinned()
+	e.appendN(t, 1)
+	if err := e.log.Finish(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	newer := pinned()
+	refused := func(what string, p audit.Pin, want error) {
+		t.Helper()
+		pin(p)
+		if err := e.log.Finish(ctx, e.wsp); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", what, err, want)
+		}
+		if got := pinned(); got.Checkpoint != p.Checkpoint {
+			t.Errorf("%s: the pin moved", what)
+		}
+	}
+	for what, p := range map[string]audit.Pin{"older": older, "no checkpoint yet": {Keys: older.Keys}} {
+		pin(p)
+		if err := e.log.Finish(ctx, e.wsp); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if end, err := e.log.End(ctx, e.wsp); err != nil || end.Size != 4 || end.Checkpoint != newer.Checkpoint {
+			t.Errorf("%s: the end is %+v, %v", what, end, err)
+		}
+	}
+	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	vk, _ := tlog.VerifierKey(e.log.Origin(e.wsp), other)
+	refused("signed by a key that isn't pinned", audit.Pin{Keys: []tlog.KeyPin{{VKey: vk, From: 1}}}, audit.ErrUnpinnedKey)
+	refused("an older tree that isn't the log's", audit.Pin{Keys: older.Keys, Checkpoint: e.signAs(t, 3, tlog.Hash{7})}, audit.ErrFork)
+	refused("another tree of the same size", audit.Pin{Keys: older.Keys, Checkpoint: e.signAs(t, 4, tlog.Hash{7})}, audit.ErrFork)
+
+	// A stored checkpoint of another tree than the log's.
+	pin(newer)
+	e.appendN(t, 1)
+	if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.WithWorkspace(ctx, e.wsp, func(q *store.Queries) error {
+		_, err := q.InsertAuditCheckpoint(ctx, store.InsertAuditCheckpointParams{WorkspaceID: string(e.wsp), ID: ids.New(ids.PrefixCheckpoint),
+			TreeSize: 5, RootHash: make([]byte, 32), SignedNote: e.signAs(t, 5, tlog.Hash{7}), CreatedAt: time.Now()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused("a stored checkpoint of another tree", newer, audit.ErrFork)
+	refused("a stored checkpoint of another tree, and none pinned", audit.Pin{Keys: older.Keys}, audit.ErrFork)
 }
 
 // The pins of deleted workspaces go, and the files of a write that a gateway didn't finish. Every other file stays: without its
