@@ -1373,6 +1373,16 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   that didn't answer in time as `endpoint_unreachable`, after its connect; a probe is a credential action, which no
   approved run sends.)
 
+- **Which refusals sent nothing.** `reached_service: no` ([13](13-public-api-and-integrations.md)) needs more codes than a
+  returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
+  `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
+  `store_unavailable`, `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
+  `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
+  `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `oauth_refresh_rejected`,
+  `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its first request. Every other
+  refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
+  it after sending. None of this changes how many grants an approval has left.
+
 ## Outbound
 
 Inside the broker:

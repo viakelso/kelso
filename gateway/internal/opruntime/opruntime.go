@@ -685,17 +685,16 @@ func (c *runCtx) hold() time.Duration {
 	return 0
 }
 
-// unexecuted closes a grant no broker executed (openGrant) and gives an approved run's back to its statement
-// (ReturnGrant): the
-// router refused it before sending (notSent), or the broker refused it with a refusal that sends nothing
-// (ranNothing) and proved it (refusalProof). A grant that may have run (an answer, a failure, an unknown outcome),
-// or whose refusal isn't proved, stays counted. gid and rh are the grant's id and request hash, which the proof's
-// receipt must name. A failed return leaves the grant counted: the run's next grant then fails closed if the
-// statement is used up.
+// unexecuted closes a grant that sent the service nothing (openGrant): the router refused it before sending (notSent), or
+// the broker refused it with a refusal that sends nothing (sentNothing) and proved it (refusalProof). gid and rh are the
+// grant's id and request hash, which the proof's receipt must name. An approved run's grant also goes back to its statement
+// (ReturnGrant) if the router refused it or ranNothing says so; any other stays counted there. A failed return leaves the
+// grant counted: the run's next grant then fails closed if the statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
 	wsp := c.call.Descriptor.Workspace
+	back := c.call.Approval != "" && (notSent || ranNothing(r))
 	if !notSent {
-		if !ranNothing(r) {
+		if !sentNothing(r, c.call.Descriptor.MCP != nil) {
 			return
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
@@ -703,18 +702,45 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
 		if err := c.rt.refusalProof(ctx, wsp, c.broker, c.call.Call, r, gid, rh); err != nil {
-			if c.call.Approval != "" && c.rt.cfg.OnGrantKept != nil {
+			if back && c.rt.cfg.OnGrantKept != nil {
 				c.rt.cfg.OnGrantKept(wsp, c.broker, c.call.Call, r.GetRefusal(), err)
 			}
 			return
 		}
 	}
 	c.openGrant(-1)
-	if c.call.Approval != "" {
+	if back {
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
 		_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
 	}
+}
+
+// sentNothing reports whether a refusal says for certain that the broker sent the service nothing under the grant: the
+// broker gives these codes only before it connects. mcp is a call of a service's MCP server, which is a session of
+// several requests: there the codes about the credential and the server's address can come after the first of them.
+//
+// Every other code may come after a request, or isn't known here: response_too_large, account_mismatch and secret_in_file
+// are about an answer, definition_changed about the tool list the server sent, grant_replayed means that the grant was used
+// before, and route_mismatch is also what a mail server's expunge ends with after it read the mailbox.
+func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
+	if ranNothing(r) {
+		return true
+	}
+	if r.GetStatus() != brokerv1.ExecResult_REFUSED {
+		return false
+	}
+	switch r.GetRefusal() {
+	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
+		grant.RefusalConnectionUnknown, grant.RefusalStoreUnavailable, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
+		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
+		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
+		return true
+	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalCredentialMissing, grant.RefusalCredentialMoved,
+		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalConflict:
+		return !mcp
+	}
+	return false
 }
 
 // ranNothing reports whether the broker's answer says its grant ran nothing at the service: refused (the status
@@ -741,7 +767,7 @@ func ranNothing(r *brokerv1.ExecResult) bool {
 	return false
 }
 
-// refusalProof checks that a refusal ranNothing accepts is the broker's signed word (06 Held requests): the frame's
+// refusalProof checks that a refusal sentNothing accepts is the broker's signed word (06 Held requests): the frame's
 // receipt verifies under the broker's identity key and names this broker, the grant gid, the request rh and the
 // call, as verifyReceipt checks every receipt, and it says out "refused" with the frame's refusal code as its ref.
 // A frame with no receipt proves only a rate_limited refusal: the broker refuses busy requests (its tunnel's

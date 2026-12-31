@@ -63,3 +63,42 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		t.Fatal("another error changed")
 	}
 }
+
+// Which refusals say that nothing was sent, in a plain request and in a call of an MCP server. A code that isn't listed
+// says nothing, and neither does a listed one with another status than refused.
+func TestSentNothing(t *testing.T) {
+	const always, notMCP, never = "always", "not in an MCP session", "never"
+	for code, want := range map[string]string{
+		grant.RefusalGrantInvalid: always, grant.RefusalUnknownKid: always, grant.RefusalWrongAudience: always,
+		grant.RefusalGrantExpired: always, grant.RefusalConnectionUnknown: always, grant.RefusalStoreUnavailable: always,
+		grant.RefusalCeilingDenied: always, grant.RefusalLocalOnly: always, grant.RefusalRequestMismatch: always,
+		grant.RefusalXferMismatch: always, grant.RefusalChangeRequired: always, grant.RefusalStateMismatch: always,
+		grant.RefusalEvidenceUnsupported: always, "sender_not_allowed": always,
+		grant.RefusalRateLimited: always, grant.RefusalEndpointUnreachable: always,
+
+		grant.RefusalFenceViolation: notMCP, grant.RefusalSSRFBlocked: notMCP, grant.RefusalCredentialMissing: notMCP,
+		grant.RefusalCredentialMoved: notMCP, grant.RefusalOAuthRefreshRejected: notMCP,
+		grant.RefusalOAuthClientRejected: notMCP, grant.RefusalConflict: notMCP,
+
+		grant.RefusalGrantReplayed: never, grant.RefusalRouteMismatch: never, grant.RefusalUpstreamError: never,
+		grant.RefusalResponseTooLarge: never, grant.RefusalAccountMismatch: never, grant.RefusalDefinitionChanged: never,
+		grant.RefusalUploadMismatch: never, grant.RefusalSecretInFile: never, grant.RefusalRedirectRefused: never,
+		grant.RefusalRedirectLimit: never, grant.RefusalStalled: never, grant.RefusalCanceled: never,
+		"auth_failed": never, "tls_required": never, "a_new_code": never, "": never,
+	} {
+		for _, mcp := range []bool{false, true} {
+			r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: code}
+			if got := sentNothing(r, mcp); got != (want == always || want == notMCP && !mcp) {
+				t.Errorf("%q, mcp %v: %v, want %s", code, mcp, got, want)
+			}
+			for _, st := range []brokerv1.ExecResult_Status{brokerv1.ExecResult_FAILED, brokerv1.ExecResult_UNKNOWN_OUTCOME, brokerv1.ExecResult_OK} {
+				if r.Status = st; sentNothing(r, mcp) {
+					t.Errorf("%q with status %s", code, st)
+				}
+			}
+		}
+	}
+	if sentNothing(nil, false) {
+		t.Error("no answer")
+	}
+}
