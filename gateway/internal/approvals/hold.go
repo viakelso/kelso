@@ -168,9 +168,6 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	if h.LongRead {
 		rc.ReadAccount = d.Connection.AccountKey
 	}
-	if d.Tier == core.TierMCP && d.MCP != nil {
-		rc.Service = d.MCP.Server
-	}
 	if len(h.Locks) > MaxLocks || slices.ContainsFunc(h.Locks, func(k string) bool { return k == "" || len(k) > 2048 }) {
 		return core.Approval{}, invalid("locks")
 	}

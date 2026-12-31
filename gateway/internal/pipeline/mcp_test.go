@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
@@ -17,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 	"viakelso.com/kelso/screen/markers"
 )
@@ -512,5 +516,256 @@ func TestMCPQuestionIsRefusedAndMarked(t *testing.T) {
 	resp, err = w.callTool("frobnicate", `{"x":1}`, core.ScopeOpsWrite)
 	if err != nil || resp.Status != pipeline.StatusToolError || string(resp.Output) != `{"input_required":{"questions":"`+markers.ReadNotAllowed+`"}}` {
 		t.Fatalf("%v %s %s", err, resp.Status, resp.Output)
+	}
+}
+
+// twoServers gives the world's connector a second MCP server that lists the same tools as the first.
+func twoServers(m *manifest.Manifest) {
+	first := m.MCP[0]
+	first.ID = "code"
+	m.MCP = manifest.MCPServers{first, {ID: "files", URL: "https://files.example.com/mcp"}}
+	for i := range m.Patterns {
+		if mm := m.Patterns[i].Match.MCP; mm != nil {
+			c := *mm
+			c.Tools = nil
+			for _, g := range mm.Tools {
+				c.Tools = append(c.Tools, "code/"+g)
+			}
+			m.Patterns[i].Match.MCP = &c
+		}
+	}
+}
+
+// A connector with several servers: the listing names each tool with its server, and a pin counts for that server's tool
+// only. A server that can't be listed is named with the reason and hides nothing else; if none can, the listing fails.
+func TestMCPSeveralServers(t *testing.T) {
+	w := newWorldWith(t, nil, twoServers)
+	sent := w.mcpServer(`{"result":{"content":[{"type":"text","text":"octocat"}]}}`)
+	w.pins.pin("code/get_me", toolHash(t, vendorTools[0]))
+	w.policy.Func = allowAll
+	list := func() (pipeline.MCPToolList, error) {
+		return w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
+	}
+	l, err := list()
+	if err != nil || !l.Complete || len(l.Servers) != 2 || len(l.Tools) != 2*len(vendorTools) {
+		t.Fatalf("%v: %+v", err, l)
+	}
+	known := map[string]bool{}
+	for _, tl := range l.Tools {
+		known[tl.Name] = tl.Known
+	}
+	if other, listed := known["files/get_me"]; !known["code/get_me"] || other || !listed {
+		t.Errorf("known: %v", known)
+	}
+
+	*sent = nil
+	if resp, err := w.callTool("code/get_me", `{}`, core.ScopeOpsRead); err != nil || resp.Status != pipeline.StatusOK {
+		t.Fatalf("code/get_me: %v %+v", err, resp)
+	}
+	if c := (*sent)[0]; len(*sent) != 1 || c.GetServer() != "github/code" || c.GetTool() != "get_me" {
+		t.Fatalf("broker got %v", *sent)
+	}
+	// The same tool on the other server is unknown: ops:read isn't enough for it.
+	if _, err := w.callTool("files/get_me", `{}`, core.ScopeOpsRead); kelso.CodeOf(err) != problem.InsufficientScope {
+		t.Errorf("files/get_me: %v", err)
+	}
+	for tool, want := range map[string]problem.Code{"get_me": problem.InvalidInput, "mail/get_me": problem.NotFound} {
+		if _, err := w.callTool(tool, `{}`); kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v, want %s", tool, err, want)
+		}
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("a refused call reached the broker: %v", *sent)
+	}
+	// An unpinned tool is bound to what its own server lists now, and that server alone is asked.
+	*sent = nil
+	if _, err := w.callTool("files/frobnicate", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sent) != 2 || (*sent)[0].GetTool() != manifest.ToolsList || (*sent)[0].GetServer() != "github/files" || (*sent)[1].GetServer() != "github/files" {
+		t.Fatalf("broker got %v", *sent)
+	}
+
+	answer := w.router.Func
+	down := map[string]bool{"github/code": true}
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if down[req.Exec.GetMcp().GetServer()] {
+			return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_FAILED,
+				Refusal: grant.RefusalUpstreamError}}, nil
+		}
+		return answer(req)
+	}
+	l, err = list()
+	if err != nil || l.Complete || len(l.Tools) != len(vendorTools) || len(l.Servers) != 2 || l.Servers[0].Error != string(problem.Transient) || l.Servers[1].Error != "" ||
+		l.Connection == "" {
+		t.Fatalf("one server down: %v %+v", err, l)
+	}
+	down["github/files"] = true
+	if _, err = list(); kelso.CodeOf(err) != problem.Transient {
+		t.Fatalf("both down: %v", err)
+	}
+}
+
+// manyServers is twoServers with n servers, s0 and up.
+func manyServers(n int) func(*manifest.Manifest) {
+	return func(m *manifest.Manifest) {
+		twoServers(m)
+		m.Patterns, m.MCP = nil, nil
+		for i := range n {
+			m.MCP = append(m.MCP, manifest.MCP{ID: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://s%d.example.com/mcp", i)})
+		}
+	}
+}
+
+// slowTaints takes its time over a screened answer, and like a database gives up when the context ends.
+type slowTaints struct {
+	core.TaintTracker
+	takes time.Duration
+}
+
+func (s slowTaints) Observe(ctx context.Context, _ core.Principal, _ core.SessionID, _ *screen.Screening) (core.Taint, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(s.takes):
+		return core.TaintNone, nil
+	}
+}
+
+// The servers of a connector share one time and one size, and a server left out by either is named: a slow first server
+// doesn't keep the others from being asked, no more than four are asked at once, and the list says that it isn't complete.
+func TestMCPListingIsBounded(t *testing.T) {
+	const servers = 9
+	list := func(w *world) (pipeline.MCPToolList, error) {
+		return w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
+	}
+	bounded := func(w *world, timeout time.Duration, size int64) {
+		w.p = w.with(func(c *pipeline.Config) {
+			c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+			c.ListTimeout, c.MaxResponse = timeout, size
+		})
+		w.policy.Func = allowAll
+	}
+	t.Run("time", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(servers))
+		w.mcpServer(`{}`)
+		bounded(w, time.Second, 0)
+		answer := w.router.Func
+		var now, most atomic.Int32
+		w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			n := now.Add(1)
+			defer now.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			if req.Exec.GetMcp().GetServer() == "github/s0" {
+				time.Sleep(1200 * time.Millisecond)
+				return core.ExecResult{}, context.DeadlineExceeded
+			}
+			time.Sleep(20 * time.Millisecond)
+			return answer(req)
+		}
+		l, err := list(w)
+		if err != nil || l.Complete || len(l.Servers) != servers || len(l.Tools) != (servers-1)*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d servers, %d tools", err, l.Complete, len(l.Servers), len(l.Tools))
+		}
+		if s := l.Servers[0]; s.ID != "s0" || s.Reason != pipeline.ListingTimeout || s.Error != string(problem.Transient) {
+			t.Errorf("the slow server: %+v", s)
+		}
+		if most.Load() > 4 {
+			t.Errorf("%d servers were asked at once", most.Load())
+		}
+	})
+	// The time is the servers' to answer in. A list that arrived isn't lost because kelso's own work on it takes longer, as
+	// the screening of a large one does on a busy machine.
+	t.Run("slow screening", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(2))
+		w.mcpServer(`{}`)
+		w.policy.Func = allowAll
+		w.p = w.with(func(c *pipeline.Config) {
+			c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+			c.ListTimeout, c.Taints = 500*time.Millisecond, slowTaints{TaintTracker: c.Taints, takes: 700 * time.Millisecond}
+		})
+		l, err := list(w)
+		if err != nil || !l.Complete || len(l.Tools) != 2*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d tools, %+v", err, l.Complete, len(l.Tools), l.Servers)
+		}
+	})
+	t.Run("size", func(t *testing.T) {
+		w := newWorldWith(t, nil, manyServers(servers))
+		w.mcpServer(`{}`)
+		one := int64(len(`{"tools":[` + strings.Join(vendorTools, ",") + `]}`))
+		bounded(w, 0, 3*one)
+		l, err := list(w)
+		if err != nil || l.Complete || len(l.Servers) != servers || len(l.Tools) != 3*len(vendorTools) {
+			t.Fatalf("%v: complete %t, %d servers, %d tools", err, l.Complete, len(l.Servers), len(l.Tools))
+		}
+		left := 0
+		for _, s := range l.Servers {
+			if s.Reason == pipeline.ListingTooLarge && s.Error == string(problem.LimitExceeded) {
+				left++
+			}
+		}
+		if left != servers-3 {
+			t.Errorf("%d servers are named as left out, want %d: %+v", left, servers-3, l.Servers)
+		}
+	})
+	// Lists that arrive and are left out, or can't be read, use the size up too: otherwise a list one byte short of the
+	// size would let every other server send one of its own.
+	for name, tc := range map[string]struct {
+		answer string // "" for the usual list
+		kept   int
+	}{"left out": {kept: 2}, "not a list": {answer: `{"tools":"` + strings.Repeat("x", 300) + `"}`}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorldWith(t, nil, manyServers(manifest.MaxMCPServers))
+			w.mcpServer(`{}`)
+			one := int64(len(`{"tools":[` + strings.Join(vendorTools, ",") + `]}`))
+			answer := w.router.Func
+			if tc.answer != "" {
+				one = int64(len(tc.answer))
+			}
+			bounded(w, 0, 2*one+1)
+			var asked atomic.Int32
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				asked.Add(1)
+				res, err := answer(req)
+				if tc.answer != "" {
+					res.Result.Mcp.Result = []byte(tc.answer)
+				}
+				return res, err
+			}
+			l, err := list(w)
+			if (err == nil) != (tc.kept > 0) || l.Complete || len(l.Tools) != tc.kept*len(vendorTools) {
+				t.Errorf("%v: complete %t, %d tools, want those of %d servers", err, l.Complete, len(l.Tools), tc.kept)
+			}
+			if n := asked.Load(); n > 2+4 { // two lists fit, and four more may be under way by then
+				t.Errorf("%d servers were asked", n)
+			}
+		})
+	}
+}
+
+// An approved call runs on the server the approver saw.
+func TestMCPApprovedCallKeepsItsServer(t *testing.T) {
+	w := newWorldWith(t, nil, twoServers)
+	sent := w.mcpServer(`{"result":{"content":[]}}`)
+	resp, err := w.callTool("files/frobnicate", `{}`)
+	if err != nil || resp.Approval == nil {
+		t.Fatalf("held: %v %+v", err, resp)
+	}
+	held, err := w.approvals.Get(context.Background(), w.wsp, resp.Approval.ID)
+	if err != nil || !strings.Contains(held.Preview.Text, "frobnicate on github/files") {
+		t.Fatalf("preview %q %v", held.Preview.Text, err)
+	}
+	other := w.principal()
+	other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+	if _, err := w.approvals.Decide(context.Background(), other, core.DecisionInput{IDs: []core.ApprovalID{resp.Approval.ID},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.p.ExecuteApproved(context.Background(), w.wsp, resp.Approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if last := (*sent)[len(*sent)-1]; last.GetServer() != "github/files" || last.GetTool() != "frobnicate" {
+		t.Fatalf("broker got %v", last)
 	}
 }

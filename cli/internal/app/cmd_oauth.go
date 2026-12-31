@@ -582,9 +582,6 @@ func authorizeHosts(connector string, major int, slot string) (hosts []string, k
 			} `json:"variants"`
 		} `json:"auth"`
 		Fence map[string][]string `json:"fence"`
-		MCP   *struct {
-			URL string `json:"url"`
-		} `json:"mcp"`
 	}
 	if json.Unmarshal(m.JSON, &doc) != nil {
 		return nil, false, false
@@ -594,16 +591,15 @@ func authorizeHosts(connector string, major int, slot string) (hosts []string, k
 			hosts = append(hosts, strings.ToLower(u.Hostname()))
 		}
 	}
-	// The MCP server's sign-in slot, as the broker reads it (manifest.MCPSignInSlot): its own (mcp.slot), or the
-	// sign-in slot the fence gives a server on the default slot. "" when the server has none.
-	own := ""
-	if mf, err := manifest.Decode(m.JSON); err == nil {
-		own = mf.MCPSignInSlot()
+	// The MCP server with a sign-in of its own, as the broker reads it (manifest.MCPSignInServer), if slot is its.
+	var srv *manifest.MCP
+	if mf, err := manifest.Decode(m.JSON); err == nil && slot != "" && slot == mf.MCPSignInSlot() {
+		srv = mf.MCPSignInServer()
 	}
-	if slot != "" && slot == own && doc.MCP != nil {
+	if srv != nil {
 		// A vendor MCP server's own sign-in: the broker found its authorization server from the server's metadata,
 		// and its token endpoint had to lie in the slot's fence. The sign-in page is expected on one of those hosts.
-		add(doc.MCP.URL)
+		add(srv.URL)
 		for _, e := range append(doc.Fence[slot], doc.Fence["oauth"]...) {
 			add(e)
 		}

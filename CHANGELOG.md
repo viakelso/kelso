@@ -32,6 +32,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
+- A connector can name several MCP servers of its service. A tool of one of them is written with the server's name,
+  `mail/search`, in lists, calls, pins and patterns; no connector uses that yet. `GET /v1/connections/{connection}/mcp/tools`
+  returns `servers` in place of `server`, with an `error` for each one whose tools are missing, and `complete`.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

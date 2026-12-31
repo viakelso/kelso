@@ -367,7 +367,30 @@ declares a `mimeType`) are read as a raw response's binary body is: the files ru
 decodes to text; the rest is withheld under a `never_pass` lock, else passed and listed unscreened. A `data` value
 that can't be base64 at all is ordinary text, which the detectors read.
 
-**What the manifest says about a server (`mcp`).** `url` (inside the fence of its slot), `slot`, the auth `variants` it
+**Several servers.** A service can have one MCP server for each product, so `mcp` is one server or a list of them. Each of
+several has an `id`, a short name:
+
+- **A tool is written `<id>/<tool>`** (`mail/search`) wherever kelso names it: in the list, calls, pins and `match.mcp.tool` of
+  patterns. A tool name can't hold a `/`. The tools of a connector's only server have no such prefix if it has no `id`.
+- **Nothing carries over between servers.** A pin or a pattern is for the server it names, and `*` never stands for one:
+  otherwise the pattern for reads of one server would make a tool of another a read. Grants, approvals and the log name the
+  server `<connector>/<id>`; the broker finds the address and the credential's slot for it in its own manifest and refuses
+  a name that isn't there.
+- **A policy rule that names only `mcp.tool` holds for that tool on every server**, of this connector and of any other the rule
+  covers. Whoever means one server names `mcp.server` too: `mcp.server: ["github/files"]`, `mcp.tool: ["get_me"]`.
+- **The list is one read for each server**, each decided and logged by itself, four at a time. Together they have the time and
+  the size that one server's list has (30 seconds; the response limit), so a slow server doesn't hold up the others' start.
+  The time is the servers' to answer in; screening a list that arrived isn't cut off by it.
+  Every list that arrives counts towards the size, also one that is then left out, and once the size is used up no further
+  server is asked: the lists fetched are at most that size and what the up to four requests running then bring. What a
+  failed request brought isn't known and doesn't count; only the time limits it. A server that can't be listed, or not
+  within these limits (`reason`: `timeout`, `too_large`), is named with its error, the others are shown, and `complete` is
+  false; the admin page and the CLI say so before they offer to pin. A call lists only its own tool's server.
+- **A connector has at most 16 servers**, which the manifest check enforces.
+- **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
+  because the connection is chosen before the tool is known.
+
+**What the manifest says about a server (`mcp`).** `id`, `url` (inside the fence of its slot), `slot`, the auth `variants` it
 accepts, a `header` when the credential goes there in another form, and, for a server with a sign-in of its own:
 
 - `client`: by default the sign-in registers a client at the server's authorization server. `app` uses the client in the

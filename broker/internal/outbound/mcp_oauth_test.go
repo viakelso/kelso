@@ -241,7 +241,7 @@ func signInSlotWorld(t *testing.T) (*world, string) {
 			if b, err = json.Marshal(doc); err != nil {
 				t.Fatal(err)
 			}
-			if mm, err := manifest.Decode(b); err != nil || mm.MCPSlot() != brokerlocal.SlotDefault || mm.MCPSignInSlot() != "mcp" {
+			if mm, err := manifest.Decode(b); err != nil || mm.MCP[0].CredentialSlot() != brokerlocal.SlotDefault || mm.MCPSignInSlot() != "mcp" {
 				t.Fatalf("test manifest: %v", err)
 			}
 		}
@@ -349,7 +349,7 @@ func TestMCPSignInWithTheAppClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	mf, _ := ms.Get("slack", 1)
-	want := slices.Sorted(slices.Values(mf.Manifest.MCP.Scopes))
+	want := slices.Sorted(slices.Values(mf.Manifest.MCP[0].Scopes))
 	b, err := w.oauth.Begin(w.ctx, con, "mcp", nil, "", state.SourceLocal)
 	if err != nil {
 		t.Fatal(err)

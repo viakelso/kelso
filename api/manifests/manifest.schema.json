@@ -962,14 +962,14 @@
               },
               "mcp": {
                 "type": "object",
-                "description": "tier 2r: tool calls on the connector's remote MCP server, by tool name glob (* any run of characters)",
+                "description": "tier 2r: tool calls on the connector's remote MCP servers, by tool name glob (* any run of characters), after the server's id and a / if it has one",
                 "properties": {
                   "tool": {
                     "type": "array",
                     "minItems": 1,
                     "items": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9_.*-]{1,128}$"
+                      "pattern": "^([a-z][a-z0-9_]{0,31}/)?[A-Za-z0-9_.*-]{1,128}$"
                     }
                   }
                 },
@@ -1082,83 +1082,20 @@
       "additionalProperties": false
     },
     "mcp": {
-      "type": "object",
-      "description": "tier 2r (31 Custom MCP servers): the vendor's remote MCP server; the broker is its MCP client over Streamable HTTP and holds the credential",
-      "properties": {
-        "url": {
-          "type": "string",
-          "pattern": "^https://",
-          "description": "the Streamable HTTP endpoint, inside the fence of slot"
+      "description": "tier 2r (31 Custom MCP servers): the vendor's remote MCP servers, one as an object or several as a list; the broker is their MCP client over Streamable HTTP and holds the credential",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/mcp_server"
         },
-        "slot": {
-          "type": "string",
-          "description": "the credential slot the server takes; default"
-        },
-        "variants": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "auth variants whose credential the server accepts; empty: all"
-        },
-        "header": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "scheme": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "name"
-          ],
-          "additionalProperties": false,
-          "description": "how the credential goes to the server when not as its variant says"
-        },
-        "account": {
-          "type": "string",
-          "enum": [
-            "org"
-          ],
-          "description": "the slot's credential acts as the organisation: no identity probe runs with it"
-        },
-        "client": {
-          "type": "string",
-          "enum": [
-            "app"
-          ],
-          "description": "the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration)"
-        },
-        "scopes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "the scopes the server's sign-in asks for when the owner names none; empty: every scope the server lists"
-        },
-        "actor": {
-          "type": "string",
-          "enum": [
-            "person"
-          ],
-          "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
-        },
-        "identity": {
-          "description": "slack 1.23.0: who signed in to the server, by JSON pointers into its sign-in's token answer, one per account.id pointer and in its order; the broker refuses a sign-in that isn't the connection's pinned account.",
+        {
           "type": "array",
           "minItems": 1,
+          "maxItems": 16,
           "items": {
-            "type": "string",
-            "pattern": "^/"
+            "$ref": "#/$defs/mcp_server"
           }
         }
-      },
-      "required": [
-        "url"
-      ],
-      "additionalProperties": false
+      ]
     },
     "webhooks": {
       "type": "object",
@@ -2926,5 +2863,90 @@
     "fence",
     "ops"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "mcp_server": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "the server's short name; its tools are written <id>/<tool>. Needed when the connector has several servers"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "the Streamable HTTP endpoint, inside the fence of slot"
+        },
+        "slot": {
+          "type": "string",
+          "description": "the credential slot the server takes; default"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "auth variants whose credential the server accepts; empty: all"
+        },
+        "header": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "scheme": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "how the credential goes to the server when not as its variant says"
+        },
+        "account": {
+          "type": "string",
+          "enum": [
+            "org"
+          ],
+          "description": "the slot's credential acts as the organisation: no identity probe runs with it"
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "app"
+          ],
+          "description": "the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration)"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the scopes the server's sign-in asks for when the owner names none; empty: every scope the server lists"
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "description": "every tool call on the server speaks as a person, whatever the connection's account (Send as you applies)"
+        },
+        "identity": {
+          "description": "slack 1.23.0: who signed in to the server, by JSON pointers into its sign-in's token answer, one per account.id pointer and in its order; the broker refuses a sign-in that isn't the connection's pinned account.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

@@ -474,7 +474,7 @@ func TestToolPinsInPolicy(t *testing.T) {
 		"bad hash":      `tools: { get_issue: "sha256:00" }`,
 		"tool read":     `patterns: [{ id: gh.r, match: { mcp: { tool: [get_*] } }, as: read }]`,
 		"no tools":      `patterns: [{ id: gh.r, match: { mcp: { tool: [] } }, as: write }]`,
-		"bad tool glob": `patterns: [{ id: gh.r, match: { mcp: { tool: ["a/b"] } }, as: write }]`,
+		"bad tool glob": `patterns: [{ id: gh.r, match: { mcp: { tool: ["*/b"] } }, as: write }]`,
 	} {
 		src := "version: 1\nconnections: { gh: {} }\npermissions: { shortcut: trusted-writes, services: { gh: { " + src + " } } }\n"
 		if _, _, err := parse([]byte(src)); err == nil {

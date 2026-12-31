@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,6 +51,7 @@ func init() {
 			if inv.mode == output.JSON {
 				return inv.print(list, nil)
 			}
+			inv.noteUnlisted(list)
 			return inv.print(mcpToolRows(list.Tools), mcpToolColumns)
 		},
 	})
@@ -95,6 +97,27 @@ func mcpTools(ctx context.Context, s *session, conn string) (*api.MCPToolList, e
 		return nil, err
 	}
 	return r.JSON200, nil
+}
+
+// unlisted says in words why the limits of the whole list left a server out.
+var unlisted = map[api.MCPServerListedReason]string{
+	api.ServerTimeout:  "it didn't answer in the time the whole list has",
+	api.ServerTooLarge: "its tools don't fit in the list beside those of the other servers",
+}
+
+// noteUnlisted says which servers of a connector with several didn't answer, so that nobody takes the list for whole.
+func (inv *invocation) noteUnlisted(list *api.MCPToolList) {
+	for _, s := range list.Servers {
+		if s.Error != nil {
+			why := *s.Error
+			if s.Reason != nil {
+				if w, ok := unlisted[*s.Reason]; ok {
+					why = w
+				}
+			}
+			inv.note("The tools of %s (%s) are missing: %s.", output.Clean(cmp.Or(deref(s.Id), "the server")), output.Clean(s.Url), output.Clean(why))
+		}
+	}
 }
 
 // mcpToolRows is the tool list as a table: the server's annotations are shown as what it says, not as the class.
@@ -198,6 +221,9 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 		if list, err = mcpTools(ctx, s, conn); err != nil {
 			return err
 		}
+		if all || changed {
+			inv.noteUnlisted(list)
+		}
 	}
 	byName := map[string]api.MCPTool{}
 	for _, t := range list.Tools {
@@ -263,11 +289,18 @@ func (inv *invocation) offerMCPPins(ctx context.Context, s *session, conn string
 		return nil //nolint:nilerr // no MCP server, or the tools can't be listed yet: `kelso mcp pin` later
 	}
 	list := r.JSON200
+	inv.noteUnlisted(list)
 	if len(list.Tools) == 0 {
 		return nil
 	}
-	inv.note("The connector's MCP server (%s) lists %d tools. Unpinned tools are unknown writes that the "+
-		"unknown-requests setting decides; pinned ones get the class their pattern gives.", output.Clean(list.Server), len(list.Tools))
+	var urls []string
+	for _, s := range list.Servers {
+		if s.Error == nil {
+			urls = append(urls, output.Clean(s.Url))
+		}
+	}
+	inv.note("The service's own MCP (%s) lists %d tools. Unpinned tools are unknown writes that the "+
+		"unknown-requests setting decides; pinned ones get the class their pattern gives.", strings.Join(urls, ", "), len(list.Tools))
 	if err := inv.print(mcpToolRows(list.Tools), mcpToolColumns); err != nil {
 		return err
 	}

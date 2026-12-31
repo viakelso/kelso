@@ -2153,7 +2153,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/http (the `CallHTTP` operationId).
 	CallHTTP(ctx context.Context, connection ConnectionPath, params *CallHTTPParams, body CallHTTPJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CallMCPToolWithBody Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+	// CallMCPToolWithBody Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -2170,7 +2170,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
 	CallMCPToolWithBody(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CallMCPTool Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+	// CallMCPTool Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -2187,11 +2187,12 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
 	CallMCPTool(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, body CallMCPToolJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListMCPTools List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
+	// ListMCPTools List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-	// remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-	// settings and logged as a call (it is never held). Each definition is screened like any output: a
+	// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+	// remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+	// permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+	// with its error; the request fails only if none can. Each definition is screened like any output: a
 	// description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
 	// each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 	// calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
@@ -7213,7 +7214,7 @@ func (c *Client) CallHTTP(ctx context.Context, connection ConnectionPath, params
 	return c.Client.Do(req)
 }
 
-// CallMCPToolWithBody Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+// CallMCPToolWithBody Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -7240,7 +7241,7 @@ func (c *Client) CallMCPToolWithBody(ctx context.Context, connection ConnectionP
 	return c.Client.Do(req)
 }
 
-// CallMCPTool Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+// CallMCPTool Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -7267,11 +7268,12 @@ func (c *Client) CallMCPTool(ctx context.Context, connection ConnectionPath, par
 	return c.Client.Do(req)
 }
 
-// ListMCPTools List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
+// ListMCPTools List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-// remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-// settings and logged as a call (it is never held). Each definition is screened like any output: a
+// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+// remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+// permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+// with its error; the request fails only if none can. Each definition is screened like any output: a
 // description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
 // each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 // calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
@@ -21663,7 +21665,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/http (the `CallHTTP` operationId).
 	CallHTTPWithResponse(ctx context.Context, connection ConnectionPath, params *CallHTTPParams, body CallHTTPJSONRequestBody, reqEditors ...RequestEditorFn) (*CallHTTPResponse, error)
 
-	// CallMCPToolWithBodyWithResponse Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+	// CallMCPToolWithBodyWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -21680,7 +21682,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
 	CallMCPToolWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPToolResponse, error)
 
-	// CallMCPToolWithResponse Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+	// CallMCPToolWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -21697,11 +21699,12 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
 	CallMCPToolWithResponse(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, body CallMCPToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPToolResponse, error)
 
-	// ListMCPToolsWithResponse List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
+	// ListMCPToolsWithResponse List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
 	//
-	// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-	// remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-	// settings and logged as a call (it is never held). Each definition is screened like any output: a
+	// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+	// remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+	// permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+	// with its error; the request fails only if none can. Each definition is screened like any output: a
 	// description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
 	// each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 	// calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
@@ -36470,7 +36473,7 @@ func (c *ClientWithResponses) CallHTTPWithResponse(ctx context.Context, connecti
 	return ParseCallHTTPResponse(rsp)
 }
 
-// CallMCPToolWithBodyWithResponse Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+// CallMCPToolWithBodyWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -36493,7 +36496,7 @@ func (c *ClientWithResponses) CallMCPToolWithBodyWithResponse(ctx context.Contex
 	return ParseCallMCPToolResponse(rsp)
 }
 
-// CallMCPToolWithResponse Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+// CallMCPToolWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -36516,11 +36519,12 @@ func (c *ClientWithResponses) CallMCPToolWithResponse(ctx context.Context, conne
 	return ParseCallMCPToolResponse(rsp)
 }
 
-// ListMCPToolsWithResponse List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
+// ListMCPToolsWithResponse List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
 //
-// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-// remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-// settings and logged as a call (it is never held). Each definition is screened like any output: a
+// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+// remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+// permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+// with its error; the request fails only if none can. Each definition is screened like any output: a
 // description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
 // each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
 // calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint

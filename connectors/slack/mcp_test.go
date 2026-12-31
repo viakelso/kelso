@@ -14,7 +14,7 @@ import (
 // any other tool is an unknown write. Reads are named exactly: a glob would class a future tool that writes as a read.
 func TestMCPToolClasses(t *testing.T) {
 	m := loadManifest(t)
-	if m.MCPSlot() != "mcp" || m.MCPSignInSlot() != "mcp" || m.MCP.Client != manifest.MCPClientApp || !m.MCPAsPerson() {
+	if m.MCP[0].CredentialSlot() != "mcp" || m.MCPSignInSlot() != "mcp" || m.MCP[0].Client != manifest.MCPClientApp || !m.MCPAsPerson() {
 		t.Fatalf("mcp %+v", m.MCP)
 	}
 	cases := map[string][]string{

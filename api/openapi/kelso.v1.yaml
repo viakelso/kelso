@@ -1624,11 +1624,12 @@ paths:
       operationId: listMCPTools
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: List the tools of the connection's vendor MCP server, with their pin state (tier 2r, design 31).
+      summary: List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
       description: |
-        Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of the
-        remote MCP server the connector's manifest names; this is a read of its own, decided by the permission
-        settings and logged as a call (it is never held). Each definition is screened like any output: a
+        Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
+        remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
+        permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
+        with its error; the request fails only if none can. Each definition is screened like any output: a
         description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
         each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
         calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
@@ -1653,7 +1654,7 @@ paths:
       operationId: callMCPTool
       x-kelso-workspace: any
       x-kelso-scopes: []
-      summary: Call a tool of the connection's vendor MCP server (tier 2r, design 31).
+      summary: Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
       description: |
         Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
         an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
@@ -8398,22 +8399,42 @@ components:
       additionalProperties: false
       required: [tool]
       properties:
-        tool: { type: string, pattern: "^[A-Za-z0-9_.-]{1,128}$", description: The tool's name as the server lists it. }
+        tool:
+          type: string
+          pattern: "^([a-z][a-z0-9_]{0,31}/)?[A-Za-z0-9_.-]{1,128}$"
+          description: The tool's name as listMCPTools gives it, after the server's id and a / if the server has one ("mail/search").
         arguments: { type: object, additionalProperties: true, description: "The tool's arguments; left out, {}." }
     MCPToolList:
       type: object
-      required: [connection, server, tools]
+      required: [connection, servers, complete, tools]
       properties:
         connection: { type: string }
-        server: { type: string, description: The MCP server's URL. }
+        servers:
+          type: array
+          items: { $ref: "#/components/schemas/MCPServerListed" }
+        complete: { type: boolean, description: "False when the tools of a server are missing; servers says which and why." }
         tools:
           type: array
           items: { $ref: "#/components/schemas/MCPTool" }
+    MCPServerListed:
+      type: object
+      required: [url]
+      properties:
+        id: { type: string, description: The server's short name, if the connector has more than one. }
+        url: { type: string }
+        error: { type: string, description: The problem code of a server that couldn't be listed; its tools are missing. }
+        reason:
+          type: string
+          enum: [timeout, too_large]
+          x-enum-varnames: [ServerTimeout, ServerTooLarge]
+          description: >-
+            Set when the limits of the whole listing are why: it was over before the server had answered, or the server's
+            tools don't fit beside the others'.
     MCPTool:
       type: object
       required: [name, definition_hash, pin, class, known, definition]
       properties:
-        name: { type: string }
+        name: { type: string, description: "The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here." }
         definition_hash: { type: string, description: "The hash of the definition the server lists now (sha256:<hex>), as a pin is written." }
         pin:
           type: string
@@ -8928,7 +8949,8 @@ components:
           type: object
           maxProperties: 1000
           description: >-
-            The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the
+            The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name, as listMCPTools
+            gives it, to the
             definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition
             is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or
             pinning it again, is a loosening. Under tool_definitions any the pins decide nothing.
