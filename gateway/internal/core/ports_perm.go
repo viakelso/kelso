@@ -45,8 +45,9 @@ type PermissionsView struct {
 	// Steering is the workspace's protection against steering: off or ask.
 	Steering string `json:"steering"`
 	// SendAsYou is the workspace's "Send as you", resolved (30 Send as you).
-	SendAsYou Outcome             `json:"send_as_you"`
-	Services  []PermissionService `json:"services"`
+	SendAsYou Outcome `json:"send_as_you"`
+	PermissionReach
+	Services []PermissionService `json:"services"`
 	// Rules are the policy's own rules, which combine with the settings: the most restrictive outcome wins.
 	Rules []PermissionRule `json:"rules"`
 	// Changed, Widening and WideningReasons describe the change a PUT made (absent on GET).
@@ -57,16 +58,25 @@ type PermissionsView struct {
 	KeepsSettings []string `json:"keeps_settings,omitempty"`
 }
 
+// PermissionReach is how far the permissions reach, resolved: for marked actions (own_choice or follow), requests kelso
+// doesn't recognise (deny, reads, reads_ask or allow) and tool definitions (pinned or any).
+type PermissionReach struct {
+	Marked          string `json:"marked"`
+	Unknown         string `json:"unknown"`
+	ToolDefinitions string `json:"tool_definitions"`
+}
+
 // PermissionService is one connection's resolved settings.
 type PermissionService struct {
 	Connection   string `json:"connection"` // the label
 	ConnectionID string `json:"connection_id,omitempty"`
 	Connector    string `json:"connector,omitempty"`
 	// Own says the connection has its own entry in the settings; otherwise it follows the workspace's.
-	Own         bool                 `json:"own"`
-	Shortcut    string               `json:"shortcut"`
-	Steering    string               `json:"steering"`    // its own value or the workspace's
-	SendAsYou   Outcome              `json:"send_as_you"` // its own value, its own shortcut's or the workspace's
+	Own       bool    `json:"own"`
+	Shortcut  string  `json:"shortcut"`
+	Steering  string  `json:"steering"`    // its own value or the workspace's
+	SendAsYou Outcome `json:"send_as_you"` // its own value, its own shortcut's or the workspace's
+	PermissionReach
 	Permissions map[string]Outcome   `json:"permissions"`
 	ConfirmBy   map[string][]string  `json:"confirm_by"`
 	Overrides   []PermissionOverride `json:"overrides"`

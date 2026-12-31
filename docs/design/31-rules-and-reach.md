@@ -25,7 +25,8 @@ settings, each one quick choice, the same for every service, whatever kind it is
 
 1. **What agents may do**, per category, as today ([30](30-agent-permissions.md#permission-settings)): *Read*,
    *Write*, *Outward*, *Risky actions*, each *Forbidden*, *Ask me* or *Allowed*.
-2. **Requests kelso doesn't recognise**: *Forbidden* (default) · *Allow reads* · *Allow reads, ask for changes*.
+2. **Requests kelso doesn't recognise**: *Forbidden* (default) · *Allow reads* · *Allow reads, ask for changes* ·
+   *Follow the permissions above*.
    "kelso recognises the actions of the services it knows and the ones you described. For anything else, choose
    what agents may do."
 3. **Protection against steering** (as today, [30](30-agent-permissions.md#protection-against-steering)).
@@ -163,7 +164,7 @@ The setting of the [simple path](#the-simple-path), in the policy's `permissions
 
 ```yaml
 permissions:
-  unknown: deny                     # deny | reads | reads_ask
+  unknown: deny                     # deny | reads | reads_ask | allow
   services:
     billing-api:
       unknown: reads                # per service
@@ -171,11 +172,14 @@ permissions:
 
 - `deny`: unknown requests are refused (`permission_denied`, detail `unknown`). `reads`: unknown reads follow the
   `read` category, unknown writes are refused. `reads_ask`: as `reads`, and unknown writes ask.
+  `allow`: unknown reads and writes follow the categories.
 - An unknown write is in every write category, so it also takes the strictest of them: with *Write* forbidden it is
   refused whatever this setting says.
-- **An unknown write never runs without a person** (the floor's row for unmatched raw writes,
-  [07](07-policy-model.md#floor), kept). To let it run unattended, describe it with a pattern; then it is known, and
-  its category decides.
+- **An unknown write runs without a person only under `allow`**, which the owner sets with a touch; below it the floor's
+  row for unmatched raw writes ([07](07-policy-model.md#floor)) holds. To let a single one run unattended, describe it
+  with a pattern; then it is known, and its category decides. Under `allow` a tool that a pattern describes but whose
+  definition isn't pinned still asks: whether it may run is what
+  [`tool_definitions`](30-agent-permissions.md#how-far-allow-reaches) says.
 - **Exceptions use what exists.** To treat some unknown requests differently, describe them with a pattern (then
   they are actions, with their category and per-action overrides); to refuse some, write a rule matching
   `op.known: false` ([level 3](#the-simple-path)). There is no second list of unknown-request rules.
@@ -329,6 +333,10 @@ Tier 2 (sandboxed) and 2r (vendor remote) use the same definition and the same t
   kelso can't see what a vendor's server does.
 - **A changed definition hash** blocks the tool until reviewed, so an approved class always describes the tool that
   runs.
+- **Without a review.** `tool_definitions: any` ([30](30-agent-permissions.md#how-far-allow-reaches)) lifts the last two
+  points for tools a pattern describes: its class counts on whatever definition the server lists right before the call,
+  and pins decide nothing. The grant names that definition's hash and the broker refuses another one, so the log says
+  which definition ran. It doesn't say that anybody looked at it.
 - Tool results are shaped as any output; tool descriptions go through screening as today.
 
 **Vendor MCP servers as built.** Until API definitions exist at the broker the import is the live `tools/list` and

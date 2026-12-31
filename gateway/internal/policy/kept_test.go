@@ -107,7 +107,8 @@ func settingsYAML(rt *rapid.T, name string) string {
 	fmt.Fprintf(&b, "version: 1\nconnections: { mine: { %s }, team: {} }\npermissions:\n  read: %s\n  write: %s\n  outward: %s\n  high_risk: %s\n",
 		direct, perm("read"), perm("write"), perm("outward"), perm("high_risk"))
 	fmt.Fprintf(&b, "  send_as_you: %s\n  steering: %s\n  unknown: %s\n  confirm_by: { write: %s, outward: %s }\n", perm("as you"),
-		pick("steering", "off", "ask"), pick("unknown", "deny", "reads", "reads_ask"), reviewer("write"), reviewer("outward"))
+		pick("steering", "off", "ask"), pick("unknown", "deny", "reads", "reads_ask", "allow"), reviewer("write"), reviewer("outward"))
+	fmt.Fprintf(&b, "  marked: %s\n", pick("marked", "own_choice", "follow"))
 	var svc []string
 	if rapid.Bool().Draw(rt, name+" own write") {
 		svc = append(svc, "write: "+perm("write of mine"))
@@ -152,7 +153,7 @@ func byName(docs []string, id string) bool {
 // token do without an ask it still may, and nobody else. An ask that only the person could answer stays theirs.
 func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
-		ops := map[string]OpCategories{core.OpsExplicit: {}}
+		ops := map[string]OpCategories{core.OpsExplicit: {Own: []string{"github.odd.read"}}}
 		for id, o := range keptCalls {
 			d := personalDesc("mine", mineID, "personal", o)
 			ops[id] = OpCategories{Own: d.Op.Categories()}
@@ -184,6 +185,7 @@ func TestKeptSettingsAreTheStricterOfBothProperty(t *testing.T) {
 		on := func(d *core.Descriptor) {
 			call(d)
 			d.Connection.AsPerson, d.Session.Taint, d.Principal.Level = person, taint, level
+			d.Op.Explicit = id == "github.odd.read"
 			if id == "github.repo.edit" {
 				d.Args = editArgs[input]
 			}

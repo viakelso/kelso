@@ -120,7 +120,8 @@ chain: an agent of a member sees what the member sees, narrowed by its own const
   its owner's touch over the set or the mode nothing counts. The activation's audit entry names the connections
   (`owner_widened`).
 - **By somebody else.** A personal connection **keeps** its permission settings (the categories, "Send as you", who
-  confirms, single actions, requests kelso doesn't recognise, the protection against steering) and the rules that name
+  confirms, single actions, requests kelso doesn't recognise, marked actions, tool definitions, the protection against
+  steering) and the rules that name
   an exact action, which protects its owner from another person's loosening, and only the owner can give them up; what
   the workspace set for everybody besides **loosens for it too** (other rules, content rules, files, the mode, one touch
   for several risky actions), because that protection is the workspace's to give and take back, and the owner can set

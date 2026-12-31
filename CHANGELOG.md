@@ -128,6 +128,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
+- Three settings say how far an allowed category reaches, for the workspace and for one connection: `marked: follow` lets
+  the actions a connector marks (such as GitHub's search) follow their category, `unknown: allow` does the same for
+  requests kelso doesn't recognise, and `tool_definitions: any` lets a service's own tools run without pinning each
+  definition. The defaults stay strict, and no shortcut sets them. `kelso permissions set` has a flag for each.
 - **Look at your policies:** a rule for an operation now also applies to the operations that cover it, as the design
   says. The same holds for data rules and for the settings of single actions. An action you set by name, by its own
   setting or an allow rule with its exact id, keeps that against the mere category of an operation it covers, as with

@@ -84,7 +84,7 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
   const bad = (path: string) => new MockError(400, "invalid_input", path);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("permissions");
   const s = structuredClone(raw) as Settings & Record<string, unknown>;
-  const known = new Set(["shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "confirm_by", "steering", "send_as_you", "services"]);
+  const known = new Set(["shortcut", "read", "write", "outward", "high_risk", "high_risk_touch", "confirm_by", "steering", "send_as_you", "marked", "unknown", "tool_definitions", "services"]);
   for (const k of Object.keys(s)) if (!known.has(k)) throw bad(`permissions.${k}`);
   const perm = (p: unknown, path: string) => {
     if (p !== undefined && !(typeof p === "string" && p in rank)) throw bad(path);
@@ -124,6 +124,16 @@ function written(raw: unknown, cons: PermConnection[]): Settings {
 const eff = (s: Settings, label: string, c: Cat): Perm => s.services?.[label]?.[c] ?? s[c]!;
 const steeringOf = (s: Settings, label?: string) => ((label ? (s.services?.[label]?.steering ?? s.steering) : s.steering) === "ask" ? "ask" : "off");
 
+/** reachOf is how far the permissions reach, resolved: a service's own values, else the workspace's, else the defaults. */
+const reachOf = (s: Settings, label?: string) => {
+  const svc = label ? s.services?.[label] : undefined;
+  return {
+    marked: svc?.marked ?? s.marked ?? "own_choice",
+    unknown: svc?.unknown ?? s.unknown ?? "deny",
+    tool_definitions: svc?.tool_definitions ?? s.tool_definitions ?? "pinned",
+  } as const;
+};
+
 /** sendAsYouOf is "Send as you" as the gateway resolves it: own value, else what all four own imply, else the workspace's. */
 function sendAsYouOf(s: Settings, label?: string): Perm {
   const implied = (f: Record<Cat, Perm>): Perm => (cats.every((c) => four["full-access"][c] === f[c]) ? "allow" : cats.every((c) => four["read-only"][c] === f[c]) ? "deny" : "ask");
@@ -143,7 +153,7 @@ function resolve(s: Settings, label: string, op: S["ConnectorOp"]): { perm: Perm
   const outgrown = !!o?.categories && oc.some((c) => !o.categories!.includes(c));
   if (o && !outgrown) return { perm: o.permission, by: "override", changed: false };
   const p = oc.map((c) => eff(s, label, c)).reduce<Perm>((a, b) => (rank[b] > rank[a] ? b : a), "allow");
-  if (op.explicit && p === "allow") return { perm: undefined, by: "rules", changed: outgrown };
+  if (op.explicit && p === "allow" && reachOf(s, label).marked !== "follow") return { perm: undefined, by: "rules", changed: outgrown };
   return { perm: p, by: "category", changed: outgrown };
 }
 
@@ -235,6 +245,7 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
     shortcut: shortcutOf(fourOf(s), s.confirm_by),
     steering: steeringOf(s),
     send_as_you: sendAsYouOf(s),
+    ...reachOf(s),
     services: cons.map((con) => {
       const f = fourOf(s, con.label);
       const ops = s.services?.[con.label]?.ops ?? {};
@@ -246,6 +257,7 @@ function viewOf(pw: PermWorld, cons: PermConnection[], rules: S["PermissionRule"
         shortcut: shortcutOf(f, s.services?.[con.label]?.confirm_by ?? s.confirm_by),
         steering: steeringOf(s, con.label),
         send_as_you: sendAsYouOf(s, con.label),
+        ...reachOf(s, con.label),
         permissions: f,
         confirm_by: {},
         overrides: Object.entries(ops).map(([id, o]) => {

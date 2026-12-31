@@ -15,11 +15,12 @@ import (
 
 // Requests kelso doesn't recognise (31 Unknown requests): a raw request or tool call that no op, pattern or pinned
 // document classified. Only this setting reaches it, never a category's allow; an unknown write is in every write
-// category and never runs without a person (the floor).
+// category and, unless the setting is allow, never runs without a person (the floor).
 const (
 	UnknownDeny     = "deny"      // refused (the default)
 	UnknownReads    = "reads"     // unknown reads follow the read category; unknown writes are refused
 	UnknownReadsAsk = "reads_ask" // as reads, and unknown writes ask (never less than ask)
+	UnknownAllow    = "allow"     // unknown reads and writes follow the categories, like known ones
 )
 
 // unknownLooseness orders the settings from the strictest.
@@ -29,16 +30,18 @@ func unknownLooseness(v string) int {
 		return 1
 	case UnknownReadsAsk:
 		return 2
+	case UnknownAllow:
+		return 3
 	}
 	return 0
 }
 
 func checkUnknown(path, v string) error {
 	switch v {
-	case UnknownDeny, UnknownReads, UnknownReadsAsk:
+	case UnknownDeny, UnknownReads, UnknownReadsAsk, UnknownAllow:
 		return nil
 	}
-	return perr(path, "must be deny, reads or reads_ask")
+	return perr(path, "must be deny, reads, reads_ask or allow")
 }
 
 // unknown returns the unknown-requests setting on connection label: the service's, else the workspace's, else deny.
@@ -189,6 +192,12 @@ func checkPins(path string, pins map[string]string) error {
 	return nil
 }
 
+// AnyToolDefinition reports whether a tool of connection label runs on the definition its server has now, pinned or not
+// (tool_definitions: any).
+func (p *Policy) AnyToolDefinition(label string) bool {
+	return p.perms != nil && p.perms.toolDefinitions(label) == ToolDefinitionsAny
+}
+
 // Pins returns the vendor MCP tools pinned for connection label: tool name to the reviewed definition hash.
 func (p *Policy) Pins(label string) map[string][]byte {
 	if p.perms == nil {
@@ -234,7 +243,7 @@ func (p *Policy) Patterns(label string) []manifest.Pattern {
 }
 
 // unknownRule is the decision of the unknown-requests setting on an unknown request: nil when the setting admits
-// it (its categories then decide, and the floor makes an unknown write ask), else a deny naming the setting.
+// it (its categories then decide, and below allow the floor makes an unknown write ask), else a deny naming the setting.
 func (p *Policy) unknownRule(d *core.Descriptor, norm normalised) *compiledRule {
 	label := d.Connection.Label
 	v := UnknownDeny

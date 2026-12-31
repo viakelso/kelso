@@ -1080,9 +1080,10 @@ export interface paths {
          * Call a tool of the connection's vendor MCP server (tier 2r, design 31).
          * @description Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
          *     an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-         *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-         *     and never runs without a person. A pinned tool whose definition changed since is refused
-         *     (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+         *     overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+         *     pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+         *     settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+         *     server lists right before it. The broker is the MCP client: it checks the definition hash
          *     and the class against its own manifest, sends the call with the connection's credential and leak-scans the
          *     answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
          *     `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -5485,7 +5486,7 @@ export interface components {
             /** @description The hash of the definition the server lists now (sha256:<hex>), as a pin is written. */
             definition_hash: string;
             /**
-             * @description Whether the owner pinned this definition, pinned an earlier one (calls are refused), or none.
+             * @description Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
              * @enum {string}
              */
             pin: "pinned" | "changed" | "unpinned";
@@ -5501,7 +5502,7 @@ export interface components {
                 by: "pattern" | "default";
                 pattern?: string;
             };
-            /** @description Calls are actions with the class now (pinned on this definition and classified). */
+            /** @description Calls are actions with the class now (classified */
             known: boolean;
             /** @description The tool's definition as the server lists it (name, title, description, inputSchema, annotations), screened. */
             definition: {
@@ -5875,18 +5876,32 @@ export interface components {
             };
             /** @description The connection's own setting for requests kelso doesn't recognise; left out, the workspace's. */
             unknown?: components["schemas"]["UnknownRequests"];
+            /** @description The connection's own setting for marked actions; left out, the workspace's. */
+            marked?: components["schemas"]["MarkedActions"];
+            /** @description The connection's own setting for tool definitions; left out, the workspace's. */
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description The owner's patterns (design 31 Ops, patterns, defaults), tried in order after the manifest's: a request one matches is an action with its class, reached by the categories and the per-action overrides. A read class is accepted only where the broker counts the request as a read too (GET and HEAD, GraphQL queries) until API definitions exist at the broker. Adding or changing one is a loosening. */
             patterns?: components["schemas"]["RequestPattern"][];
-            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. */
+            /** @description The connection's vendor MCP tools the owner pinned (design 31 Custom MCP servers): tool name to the definition hash the owner reviewed (MCPTool.definition_hash). Only a pinned tool on its pinned definition is known; a pinned tool whose definition changed is refused until it is pinned again. Pinning a tool, or pinning it again, is a loosening. Under tool_definitions any the pins decide nothing. */
             tools?: {
                 [key: string]: string;
             };
         };
         /**
-         * @description Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask. An unknown write never runs without a person.
+         * @description Requests kelso doesn't recognise (design 31 Unknown requests): deny (the default) refuses them; reads lets unknown reads follow the read category and refuses unknown writes; reads_ask also lets unknown writes ask; allow lets both follow the categories, an unknown write the strictest of write, outward and high_risk. Below allow an unknown write never runs without a person.
          * @enum {string}
          */
-        UnknownRequests: "deny" | "reads" | "reads_ask";
+        UnknownRequests: "deny" | "reads" | "reads_ask" | "allow";
+        /**
+         * @description Actions a connector marks because they reach further than their category suggests (design 30 Categories): own_choice (the default) runs one only under its own per-action setting or a rule that allows it; follow lets them follow their categories like the others. Setting follow is a loosening.
+         * @enum {string}
+         */
+        MarkedActions: "own_choice" | "follow";
+        /**
+         * @description The definitions a service's own MCP tools run on (design 31 Custom MCP servers): pinned (the default) knows a tool only on the definition the owner pinned; any lets the patterns classify a tool on whatever definition its server lists right before the call. The log then says which definition ran; nobody reviewed it. Setting any is a loosening.
+         * @enum {string}
+         */
+        ToolDefinitions: "pinned" | "any";
         RequestPattern: {
             id: string;
             label?: string;
@@ -5935,6 +5950,10 @@ export interface components {
             send_as_you?: components["schemas"]["Permission"];
             /** @description Requests kelso doesn't recognise, for every connection without its own setting (deny when left out). */
             unknown?: components["schemas"]["UnknownRequests"];
+            /** @description Marked actions, for every connection without its own setting (own_choice when left out). */
+            marked?: components["schemas"]["MarkedActions"];
+            /** @description Tool definitions, for every connection without its own setting (pinned when left out). */
+            tool_definitions?: components["schemas"]["ToolDefinitions"];
             /** @description Per connection label. */
             services?: {
                 [key: string]: components["schemas"]["ServicePermissionSettings"];
@@ -5957,6 +5976,9 @@ export interface components {
             steering: components["schemas"]["Steering"];
             /** @description The workspace's "Send as you", resolved. */
             send_as_you: components["schemas"]["Permission"];
+            marked: components["schemas"]["MarkedActions"];
+            unknown: components["schemas"]["UnknownRequests"];
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             services: components["schemas"]["PermissionService"][];
             /** @description The policy's own rules; they combine with the settings, the most restrictive outcome winning. */
             rules: components["schemas"]["PermissionRule"][];
@@ -5981,6 +6003,12 @@ export interface components {
             steering: components["schemas"]["Steering"];
             /** @description The connection's "Send as you", resolved. */
             send_as_you: components["schemas"]["Permission"];
+            /** @description The connection's setting for marked actions, its own value or the workspace's. */
+            marked: components["schemas"]["MarkedActions"];
+            /** @description The connection's setting for requests kelso doesn't recognise, its own value or the workspace's. */
+            unknown: components["schemas"]["UnknownRequests"];
+            /** @description The connection's setting for tool definitions, its own value or the workspace's. */
+            tool_definitions: components["schemas"]["ToolDefinitions"];
             /** @description The resolved permission per category. */
             permissions: {
                 [key: string]: components["schemas"]["Permission"];

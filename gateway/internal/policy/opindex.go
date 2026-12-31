@@ -153,9 +153,10 @@ func wideningReasons(prev, next *Document, ix OpIndex) []string {
 				}
 			}
 			op := ix[label][id]
-			// A category's allow doesn't reach an explicit op.
+			// A category's allow doesn't reach an explicit op, unless marked actions followed their categories.
+			covers := op.coversExplicit && (!existed || pp.marked(label) != MarkedFollow)
 			if slices.ContainsFunc(op.Own, func(c string) bool { return was(c) != core.OutcomeAsk }) ||
-				slices.ContainsFunc(op.covered, func(c string) bool { return was(c) == core.OutcomeDeny }) || op.coversExplicit {
+				slices.ContainsFunc(op.covered, func(c string) bool { return was(c) == core.OutcomeDeny }) || covers {
 				out = append(out, fmt.Sprintf("permissions for %s: the override of %s is looser", label, id))
 			}
 		}

@@ -592,9 +592,10 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	}
 	if outcome != core.OutcomeDeny {
 		switch {
-		case norm.unmatchedRaw && norm.write:
-			// 31 Unknown requests: a change kelso doesn't recognise never runs without a person. Describing it with a
-			// pattern makes it known, and then its category decides.
+		case norm.unmatchedRaw && norm.write && (d.MCP != nil && d.MCP.Unpinned || p.perms.unknown(d.Connection.Label) != UnknownAllow):
+			// 31 Unknown requests: a change kelso doesn't recognise runs without a person only under unknown: allow.
+			// Describing it with a pattern makes it known, and then its category decides. A tool that a pattern describes
+			// and that isn't pinned still asks then: whether its definition counts is what tool_definitions says.
 			raise(core.OutcomeAsk, "floor.unknown_write", "a change kelso doesn't recognise needs a person's approval")
 		}
 	}

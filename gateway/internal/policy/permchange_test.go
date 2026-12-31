@@ -22,8 +22,11 @@ func TestSettingsNamer(t *testing.T) {
 		{[]string{"services", "github", "ops", "github.issue.delete", "permission"}, "allow", "github · Delete issues", "Allowed"},
 		{[]string{"services", "github", "ops", "github.repo.archive", "permission"}, "deny", "github · github.repo.archive", "Forbidden"},
 		{[]string{"services", "github", "ops", "github.issue.delete", "categories"}, `["write"]`, "", ""},
-		{[]string{"services", "github", "unknown"}, "reads", "", ""},
-		{[]string{"unknown"}, "reads", "", ""},
+		{[]string{"services", "github", "unknown"}, "allow", "github · Requests kelso doesn't recognise", "Follow the permissions"},
+		{[]string{"unknown"}, "reads", "Requests kelso doesn't recognise", "Only reads"},
+		{[]string{"marked"}, "follow", "Marked actions", "Follow their permission"},
+		{[]string{"services", "github", "tool_definitions"}, "any", "github · A service's own tools", "Also when they changed"},
+		{[]string{"services", "github", "tools", "draft_message"}, "sha256:00", "", ""},
 		{[]string{"write"}, "sometimes", "Write", ""},
 	} {
 		if got := n.Name(c.keys); got != c.name {

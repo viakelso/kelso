@@ -315,6 +315,14 @@ and no command opens a pool's store yet.
   the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
   unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
   ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
+- **Tools without a review.** An owner may let a service's own tools run on any definition (`tool_definitions: any`,
+  [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
+  description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
+  from the server; the broker's ceiling, its check of the class and its fence; the screening of descriptions and answers;
+  and the log, which has the hash of the definition that ran. That is a record, not a check.
+- **Changes nobody described.** Under `unknown: allow` a raw request or tool call that kelso can't classify runs without a
+  person where every write category is allowed. The broker's ceiling, the fence, the protection against steering where it
+  is on, and the log hold.
 - **Declared reads** (R2, [09](09-connectors.md#declared-reads)): connector code reads before the decision or for a
   preview only through read ops its manifest declares. The gateway prepares each request against the read op's
   routes and signs a read grant for that op; the broker checks the same, so a compromised connector can't reach a

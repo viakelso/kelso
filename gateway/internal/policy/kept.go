@@ -3,7 +3,8 @@ package policy
 // Kept settings (14 Personal connections): what a personal connection keeps when somebody else loosens the workspace.
 //
 //   - Kept: the permission settings that reach the connection (the categories, "Send as you", who confirms, single
-//     actions, requests kelso doesn't recognise, the protection against steering) and the rules naming exact op ids.
+//     actions, requests kelso doesn't recognise, marked actions, tool definitions, the protection against steering) and
+//     the rules naming exact op ids.
 //     Each former value the change would loosen is written into the owner's entry as a rule that asks or refuses,
 //     marked by its id (keptPrefix). The strictest rule wins, so a kept one holds and every later tightening does too.
 //   - Refused: more trusted authors, reads that no longer taint, and request patterns or pinned tools, when they reach
@@ -149,7 +150,7 @@ func (s settingsOf) decide(id string, cats []string) (v permValue, set bool) {
 		}
 		v.reviewers = v.reviewers && x.reviewers
 	}
-	explicit := s.ix.explicit(s.label, id)
+	explicit := s.ix.explicit(s.label, id) && s.p.marked(s.label) != MarkedFollow
 	if id == core.OpBrowserOpen().ID && v.outcome == core.OutcomeAllow {
 		v.outcome, explicit = s.p.openBrowser(s.label), false
 	}
@@ -312,6 +313,14 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 		set.have = c.Entry.Rules
 	}
 	was, is := newSettingsOf(prev, c.Label, ix), newSettingsOf(next, c.Label, ix)
+	if was.p.marked(c.Label) != MarkedFollow && is.p.marked(c.Label) == MarkedFollow {
+		set.add(keptMarked, "marked actions needed a choice of their own", Rule{When: "false", Outcome: core.OutcomeDeny})
+		is.p = is.p.withMarked(c.Label, MarkedOwnChoice) // so nothing more has to be kept for them below
+	}
+	if was.p.toolDefinitions(c.Label) != ToolDefinitionsAny && is.p.toolDefinitions(c.Label) == ToolDefinitionsAny {
+		set.add(keptTools, "tools ran only on the definition the owner pinned",
+			Rule{Match: Match{Tier: List{string(core.TierMCP)}}, When: "false", Outcome: core.OutcomeDeny})
+	}
 
 	pd, nd := projectOnto(prev, c), projectOnto(next, c)
 	before, after := allowed(pd, c), allowed(nd, c)
@@ -398,10 +407,13 @@ func keptRules(prev, next *Document, c PersonalConnection, ix OpIndex, inert boo
 	}
 
 	if a, b := was.p.unknown(c.Label), is.p.unknown(c.Label); unknownLooseness(b) > unknownLooseness(a) {
-		if a == UnknownDeny {
+		switch a {
+		case UnknownDeny:
 			set.add("unknown", "requests kelso doesn't recognise were Forbidden", Rule{When: "!op.known", Outcome: core.OutcomeDeny})
-		} else {
+		case UnknownReads:
 			set.add("unknown", "changes kelso doesn't recognise were Forbidden", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeDeny})
+		default:
+			set.add("unknown", "changes kelso doesn't recognise asked", Rule{When: "!op.known && !" + whenReads, Outcome: core.OutcomeAsk})
 		}
 	}
 	if was.p.steering(c.Label) != SteeringOff && is.p.steering(c.Label) == SteeringOff { // taintGate, as rules

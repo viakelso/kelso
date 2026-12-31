@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -19,16 +20,17 @@ import (
 type toolPins struct {
 	mu   sync.Mutex
 	pins map[string][]byte
+	any  bool
 }
 
-func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef) (map[string][]byte, error) {
+func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef) (map[string][]byte, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := map[string][]byte{}
 	for k, v := range p.pins {
 		out[k] = v
 	}
-	return out, nil
+	return out, p.any, nil
 }
 
 func (p *toolPins) pin(tool string, h []byte) {
@@ -233,6 +235,52 @@ func TestMCPListingPinStates(t *testing.T) {
 	}
 	if !strings.Contains(string(by["frobnicate"].Definition), "Does something") {
 		t.Errorf("definition %s", by["frobnicate"].Definition)
+	}
+}
+
+// Where tools run on any definition, the patterns classify a tool whether it is pinned, was pinned on an earlier definition
+// or isn't, and the call is bound to the definition the server lists now. Pinned definitions only: a tool a pattern
+// describes is told apart from one nothing describes, as unknown: allow doesn't let it run.
+func TestMCPToolsOnAnyDefinition(t *testing.T) {
+	for _, anyDefinition := range []bool{false, true} {
+		w := newWorld(t)
+		sent := w.mcpServer(`{"result":{"content":[]}}`)
+		w.pins.any = anyDefinition
+		w.pins.pin("create_issue", make([]byte, 32)) // pinned on an earlier definition
+		var got core.Descriptor
+		w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+			if d.MCP != nil && d.MCP.Tool != manifest.ToolsList && (got.MCP == nil || got.MCP.Tool != d.MCP.Tool) {
+				got = d // the call itself, which is decided before what its answer shows
+			}
+			return allowAll(d, dc)
+		}
+		if _, err := w.callTool("get_me", `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if got.Op.Known() != anyDefinition || got.MCP.Unpinned == anyDefinition {
+			t.Errorf("any %v: get_me is decided as %+v, %+v", anyDefinition, got.Op, got.MCP)
+		}
+		if _, err := w.callTool("frobnicate", `{}`); err != nil || got.Op.Known() || got.MCP.Unpinned {
+			t.Errorf("any %v: a tool nothing describes: %v %+v %+v", anyDefinition, err, got.Op, got.MCP)
+		}
+		_, _ = w.callTool("create_issue", `{}`)
+		bound := make([]byte, 32)
+		if anyDefinition {
+			bound = toolHash(t, vendorTools[1])
+		}
+		if last := (*sent)[len(*sent)-1]; last.GetTool() != "create_issue" || !bytes.Equal(last.GetToolDefinitionHash(), bound) {
+			t.Errorf("any %v: the broker got %s on %x, want %x", anyDefinition, last.GetTool(), last.GetToolDefinitionHash(), bound)
+		}
+		list, err := w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead),
+			Connection: "work-github"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tl := range list.Tools {
+			if want := anyDefinition && tl.Name != "frobnicate"; tl.Known != want {
+				t.Errorf("any %v: %s is listed as known %v", anyDefinition, tl.Name, tl.Known)
+			}
+		}
 	}
 }
 

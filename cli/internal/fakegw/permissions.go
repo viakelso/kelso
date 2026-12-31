@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -87,6 +88,16 @@ func loosens(prev, next gen.PermissionSettings) []string {
 	if next.SendAsYou != nil && rank(next.SendAsYou) < rank(sendAsYouOf(prev.SendAsYou)) {
 		out = append(out, "permissions.send_as_you is looser")
 	}
+	was, is := reachOf(prev), reachOf(next)
+	if is.marked == "follow" && was.marked != "follow" {
+		out = append(out, "permissions.marked lets marked actions follow their categories")
+	}
+	if order := []gen.UnknownRequests{"deny", "reads", "reads_ask", "allow"}; slices.Index(order, is.unknown) > slices.Index(order, was.unknown) {
+		out = append(out, "permissions.unknown is looser")
+	}
+	if is.tools == "any" && was.tools != "any" {
+		out = append(out, "permissions.tool_definitions lets tools run on any definition")
+	}
 	if next.Services != nil {
 		for label, s := range *next.Services {
 			if s.Tools != nil {
@@ -130,10 +141,33 @@ func steeringOf(v *gen.Steering) gen.Steering {
 	return gen.SteeringOff
 }
 
+// reach is how far the permissions reach, the defaults where nothing is set.
+type reach struct {
+	marked  gen.MarkedActions
+	unknown gen.UnknownRequests
+	tools   gen.ToolDefinitions
+}
+
+func reachOf(s gen.PermissionSettings) reach {
+	r := reach{"own_choice", "deny", "pinned"}
+	if s.Marked != nil {
+		r.marked = *s.Marked
+	}
+	if s.Unknown != nil {
+		r.unknown = *s.Unknown
+	}
+	if s.ToolDefinitions != nil {
+		r.tools = *s.ToolDefinitions
+	}
+	return r
+}
+
 func (g *Gateway) permView(p *PermState) gen.PermissionsView {
 	v := gen.PermissionsView{Version: p.Version, Settings: p.Settings, Shortcut: "custom", Steering: steeringOf(p.Settings.Steering),
 		SendAsYou: *sendAsYouOf(p.Settings.SendAsYou), Services: []gen.PermissionService{}, Rules: []gen.PermissionRule{}}
 	s := p.Settings
+	r := reachOf(s)
+	v.Marked, v.Unknown, v.ToolDefinitions = r.marked, r.unknown, r.tools
 	for name, four := range shortcutFour {
 		if s.Read != nil && s.Write != nil && s.Outward != nil && s.HighRisk != nil && string(*s.Read) == four[0] &&
 			string(*s.Write) == four[1] && string(*s.Outward) == four[2] && string(*s.HighRisk) == four[3] && name != "reviewer-assisted" {

@@ -302,14 +302,14 @@ func permissionsView(v core.PolicyVersion, doc *Document, cons []core.Permission
 	}
 	out := core.PermissionsView{Version: v.Version, ETag: v.ETag, Settings: raw,
 		Shortcut: shortcutOrCustom(perms.CategoryPermissions, perms.ConfirmBy, perms.sendAsYou("")), Steering: perms.steering(""),
-		SendAsYou: perms.sendAsYou(""), Services: []core.PermissionService{}, Rules: documentRules(doc)}
+		SendAsYou: perms.sendAsYou(""), PermissionReach: perms.reach(""), Services: []core.PermissionService{}, Rules: documentRules(doc)}
 	byLabel := consByLabel(cons)
 	cats := opCategoriesOf(cons)
 	for _, label := range sortedLabels(doc) {
 		svc, own := perms.Services[label]
 		ps := core.PermissionService{Connection: label, Own: own, Steering: perms.steering(label), SendAsYou: perms.sendAsYou(label),
-			Permissions: map[string]core.Outcome{},
-			ConfirmBy:   confirmByMap(perms.confirmBy(label)), Overrides: []core.PermissionOverride{}}
+			PermissionReach: perms.reach(label), Permissions: map[string]core.Outcome{},
+			ConfirmBy: confirmByMap(perms.confirmBy(label)), Overrides: []core.PermissionOverride{}}
 		if c, ok := byLabel[label]; ok {
 			ps.ConnectionID, ps.Connector = string(c.Connection.ID), c.Connection.Connector
 		}

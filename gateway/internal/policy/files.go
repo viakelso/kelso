@@ -477,12 +477,12 @@ func (e *Engine) FileRules(ctx context.Context, wsp core.WorkspaceID, con core.C
 
 // Pins returns the vendor MCP tools the owner pinned for a connection under the workspace's active policy (31
 // Custom MCP servers). Without an active policy it fails: no tool is known then.
-func (e *Engine) Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) (map[string][]byte, error) {
+func (e *Engine) Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) (map[string][]byte, bool, error) {
 	p, err := e.policyFor(ctx, wsp, core.DecisionContext{})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return p.Pins(con.Label), nil
+	return p.Pins(con.Label), p.AnyToolDefinition(con.Label), nil
 }
 
 // Patterns returns the owner's request patterns for a connection's service under the workspace's active policy (31

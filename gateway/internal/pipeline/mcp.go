@@ -21,6 +21,8 @@ import (
 // same fixed stages as an op call. Describe classifies the tool: a tool the owner pinned (policy
 // permissions.services.<label>.tools) is classified by the manifest's tool patterns, then the owner's; any other
 // tool, and a pinned one no pattern classifies, is an unknown write, which the unknown-requests setting decides.
+// Where the settings let tools run on any definition (tool_definitions: any) the pins decide nothing: the patterns
+// classify every tool, and a call binds the definition the server lists right before it.
 // Annotations a server sends (readOnlyHint) are shown, never trusted. A held call shows the approver the tool, its
 // class and the arguments, and runs as that one call once approved. Execute sends one mcp action whose grant names
 // the tool, the pinned definition hash and the arguments hash: the broker lists the tools, refuses the call when
@@ -33,9 +35,10 @@ type MCPServers interface {
 	MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, error)
 }
 
-// PinSource returns the vendor tools the owner pinned for a connection: *policy.Engine implements it.
+// PinSource returns the vendor tools the owner pinned for a connection, and whether its tools run on any definition
+// instead (policy.ToolDefinitionsAny): *policy.Engine implements it.
 type PinSource interface {
-	Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) (map[string][]byte, error)
+	Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef) (pins map[string][]byte, anyDefinition bool, err error)
 }
 
 // MCPCallRequest is one tool call as the API received it.
@@ -56,8 +59,8 @@ type MCPListRequest struct {
 // Pin states of a listed tool.
 const (
 	PinPinned   = "pinned"   // pinned, and the definition is the pinned one
-	PinChanged  = "changed"  // pinned, and the definition changed since: calls are refused until it is pinned again
-	PinUnpinned = "unpinned" // not pinned: calls are unknown writes
+	PinChanged  = "changed"  // pinned, and the definition changed since: calls are refused until it is pinned again, or run on any
+	PinUnpinned = "unpinned" // not pinned: calls are unknown writes, unless tools run on any definition
 )
 
 // MCPTool is one tool of a listing: its screened definition, its current definition hash, whether the owner pinned
@@ -189,7 +192,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 	default:
 		return nil, core.Denial(r.decision)
 	}
-	// A tool the owner hasn't pinned runs on the definition the server lists now: the grant (and an approval)
+	// A tool that isn't bound to a pin runs on the definition the server lists now: the grant (and an approval)
 	// binds that hash, so a tool changed after it was shown is refused.
 	var def json.RawMessage
 	if !pinned {
@@ -230,13 +233,14 @@ func mcpArguments(in json.RawMessage) (json.RawMessage, error) {
 }
 
 // describeMCP classifies a call of tool with the owner's pins and patterns and sets the run's descriptor, input,
-// summary, dh and MCP call. pinned reports whether the owner pinned the tool; tdh is then the pin, else zero (or,
-// for an approved call, held: the definition hash the approval bound). It returns pinned.
+// summary, dh and MCP call. pinned reports whether the call is bound to the owner's pin; tdh is then the pin, else
+// zero (or, for an approved call, held: the definition hash the approval bound). It returns pinned.
 func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, tool string,
 	args json.RawMessage, held []byte) (bool, error) {
 	p := r.p
 	var owner []manifest.Pattern
 	var pins map[string][]byte
+	var anyDefinition bool
 	if p.cfg.Patterns != nil {
 		var err error
 		if owner, err = p.cfg.Patterns.Patterns(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
@@ -245,14 +249,16 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	}
 	if p.cfg.Pins != nil {
 		var err error
-		if pins, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+		if pins, anyDefinition, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
 			return false, err
 		}
 	}
 	pin, pinned := pins[tool]
-	cls := manifest.Class{Kind: manifest.KindWrite, By: manifest.ByDefault}
-	if pinned {
-		cls = m.ClassifyTool(tool, owner)
+	pinned = pinned && !anyDefinition
+	cls := m.ClassifyTool(tool, owner)
+	unpinned := !pinned && !anyDefinition && cls.By != manifest.ByDefault
+	if !pinned && !anyDefinition {
+		cls = manifest.Class{Kind: manifest.KindWrite, By: manifest.ByDefault}
 	}
 	op := mcpOpRef(cls)
 	tdh := make([]byte, 32)
@@ -279,7 +285,7 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	if !op.Known() {
 		class = "unknown"
 	}
-	ref := &core.MCPRef{Server: m.ID, Tool: tool, Class: class}
+	ref := &core.MCPRef{Server: m.ID, Tool: tool, Class: class, Unpinned: unpinned}
 	if tdh != nil && !bytes.Equal(tdh, make([]byte, 32)) {
 		ref.DefinitionHash = manifest.ToolHashString(tdh)
 	}
@@ -450,8 +456,9 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 		return MCPToolList{}, r.refuse(ctx, core.Denial(r.decision))
 	}
 	var pins map[string][]byte
+	var anyDefinition bool
 	if p.cfg.Pins != nil {
-		if pins, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
+		if pins, anyDefinition, err = p.cfg.Pins.Pins(ctx, r.pr.Workspace, conn); err != nil && kelso.CodeOf(err) != problem.NotFound {
 			return MCPToolList{}, r.refuse(ctx, err)
 		}
 	}
@@ -487,6 +494,7 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest) (MCPToolList, err
 			if cls.By == manifest.ByPattern && len(cls.Ops) > 0 {
 				t.Class.Pattern = cls.Ops[0]
 			}
+			t.Known = anyDefinition && cls.By != manifest.ByDefault
 			if pin, ok := pins[name]; ok {
 				t.PinnedHash = manifest.ToolHashString(pin)
 				t.Pin = PinChanged
