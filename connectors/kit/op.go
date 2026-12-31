@@ -573,6 +573,7 @@ func (op Op[In, Out]) RenderPreview(ctx Ctx, raw json.RawMessage) (Preview, erro
 type internals interface {
 	checkProblems() []string
 	hasPreview() bool
+	paged() bool
 	canonicalizers() Targets
 	inputModel() *node
 	outputModel() *node
@@ -613,6 +614,7 @@ func (op Op[In, Out]) checkProblems() []string {
 }
 
 func (op Op[In, Out]) hasPreview() bool        { return op.Preview != nil }
+func (op Op[In, Out]) paged() bool             { return op.meta().paginated }
 func (op Op[In, Out]) canonicalizers() Targets { return op.Targets }
 func (op Op[In, Out]) inputModel() *node       { return op.meta().in }
 func (op Op[In, Out]) outputModel() *node      { return op.meta().out }
@@ -703,7 +705,12 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 				out = append(out, key+": a write needs a preview")
 			}
 		case manifest.KindRead:
-			if in.hasPreview() {
+			switch {
+			case mo.LongRead && !in.hasPreview():
+				out = append(out, key+": a long read needs a preview")
+			case mo.LongRead && !in.paged():
+				out = append(out, key+": a long read has pages")
+			case !mo.LongRead && in.hasPreview():
 				out = append(out, key+": a read has no preview")
 			}
 		}

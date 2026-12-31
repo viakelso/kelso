@@ -73,6 +73,8 @@ one day while the log keeps verifying ([why, and what lies where](#deleting-cont
   when the same agent had another before. It is absent without one: for a person in the web admin, a request refused before
   anybody was recognised, and a renewal by kelso itself. The entries of an approval name the access of the request, whoever
   decided or ended it; a decision of an app that kelso refused (`approval.client_refused`) names the app's.
+- **`read_approval`** is on a page of a long read that went ahead under the approval of the read's first page
+  ([39](39-long-reads.md#one-approval-for-a-whole-read)).
 - **Summaries** are rendered from summary-safe fields only, and after masking. A `sensitive` field never reaches an
   entry: it is replaced by `‹redacted:len›` before hashing. The log is never more revealing than the response.
 - **Read calls** log identifiers, the GraphQL operation name and roots, and the **shape** of query text. Query text

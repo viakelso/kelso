@@ -117,6 +117,9 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		return fail(kelso.CodeOf(err), err)
 	}
 	r.def, r.op = def, op
+	if def.LongRead {
+		r.read = a.ID
+	}
 	r.enter(StepDescribe)
 	now, _, err := p.cfg.Runtime.Describe(ctx, r.pr, def, op, cl.Input)
 	if err != nil {
@@ -147,7 +150,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	copy(dh[:], r.dhFor(def, cl.Input))
 	r.dh = dh
 	resp, err = r.execute(ctx, core.RunRequest{Call: a.Call, Descriptor: cl.Descriptor, Decision: cl.Decision,
-		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID})
+		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID, Read: r.read})
 	finishRun(finish, err)
 	return resp, err
 }

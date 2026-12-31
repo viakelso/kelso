@@ -29,6 +29,9 @@ type LongRead struct {
 	Op       kit.AnyOp
 	// Place is the op's input that names the fake's place, Other that of another place.
 	Place, Other map[string]any
+	// Option is the name of the op's option that a read from resume keeps (longread.Reader.OptionName), and Value one that
+	// may be chosen; "" for an op without one.
+	Option, Value string
 	// New returns the service with an empty place.
 	New func() LongReadService
 	// Excused reports whether a sign of the read says that it, a thing the read didn't give, may be missing.
@@ -78,6 +81,38 @@ var longReadChecks = []struct {
 	{"failed page", LongRead.checkFailedPage},
 	{"rate limited", LongRead.checkRateLimited},
 	{"input", LongRead.checkInput},
+	{"approval", LongRead.checkApproval},
+}
+
+// checkApproval checks what one approval for the whole read stands on: the mark, and what the approver is told.
+func (lr LongRead) checkApproval() []string {
+	r := lr.start()
+	since := longReadEpoch.Add(-time.Hour)
+	in := with(lr.Place, "since", since.Format(time.RFC3339))
+	if lr.Option != "" {
+		in[lr.Option] = lr.Value
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	id := lr.Op.Definition().ID
+	i := slices.IndexFunc(lr.Manifest.Ops, func(o manifest.Op) bool { return o.ID == id })
+	if i < 0 || !lr.Manifest.Ops[i].LongRead || !lr.Manifest.Ops[i].Background {
+		return []string{id + " is not marked long_read and background in the manifest"}
+	}
+	ctx := NewCtx(context.Background(), lr.Manifest, lr.Manifest.Ops[i], kit.Connection{ID: "con_x"}, r.svc.Backend(), r.now)
+	p, err := lr.Op.RenderPreview(ctx, raw)
+	if err != nil {
+		return []string{"preview: " + err.Error()}
+	}
+	if at := since.Format(time.RFC3339); p.Names["place"] == "" || p.Names["since"] != at || !strings.Contains(p.Text, at) {
+		r.fail("the approver isn't told the place and since: %+v", p)
+	}
+	if lr.Option != "" && (p.Names[lr.Option] != lr.Value || !strings.Contains(p.Text, lr.Option+" "+lr.Value)) {
+		r.fail("the approver isn't told the option %s: %+v", lr.Option, p)
+	}
+	return r.problems
 }
 
 // longReadEpoch is when the fake's first items are written.
