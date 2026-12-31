@@ -215,7 +215,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | `invalid_dpop` | 401 | the DPoP proof isn't accepted. Renewing doesn't help: repeat the request with a new proof, and with the nonce from the `DPoP-Nonce` header when the detail is `use_dpop_nonce` |
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
-| `use_not_permitted` (planned) | 403 | the app behind the connection may not be used for this, or not by this caller; `reason` says why ([40](40-oauth-app-use.md#where-it-is-decided)) |
+| `use_not_permitted` | 403 | the connection's credential may not be used for this, or not by this caller; `reason` says why, and the detail who can change it ([40](40-oauth-app-use.md#where-it-is-decided)) |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
 | `not_found` | 404 | unknown **or invisible** connection/op: indistinguishable on purpose |
 | `definition_changed`, `unclassified` | 409 | tier-2 tool needs review |

@@ -62,7 +62,8 @@ func TestFirstBatchesShareOneQueue(t *testing.T) {
 	defer cancel()
 	em := &blockedEmitter{got: make(chan watch.Batch, 4), release: make(chan struct{})}
 	src := source{rec: brokerlocal.SourceRecord{ID: "src_1"}}
-	r := &runner{h: &Host{c: Config{Emitter: em, Receipts: noReceipts{}, Clock: clock.Real{}}}, srcs: []source{src},
+	r := &runner{h: &Host{c: Config{Emitter: em, Receipts: noReceipts{}, Clock: clock.Real{}},
+		may: func(context.Context, *runner, source) error { return nil }}, srcs: []source{src},
 		gap:  map[string]bool{"src_1": true},
 		live: map[string]liveSource{"src_1": {ctx: &meetCtx{Context: ctx, second: make(chan struct{})}, cancel: cancel}}}
 	var wg sync.WaitGroup

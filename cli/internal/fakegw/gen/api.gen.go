@@ -2191,6 +2191,7 @@ const (
 	ErrorCodeUpstreamError              ErrorCode = "upstream_error"
 	ErrorCodeUpstreamHostsChanged       ErrorCode = "upstream_hosts_changed"
 	ErrorCodeUpstreamUnavailable        ErrorCode = "upstream_unavailable"
+	ErrorCodeUseNotPermitted            ErrorCode = "use_not_permitted"
 	ErrorCodeUserDisabled               ErrorCode = "user_disabled"
 	ErrorCodeUserUnknown                ErrorCode = "user_unknown"
 	ErrorCodeWatchKindUnknown           ErrorCode = "watch_kind_unknown"
@@ -2391,6 +2392,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeUpstreamHostsChanged:
 		return true
 	case ErrorCodeUpstreamUnavailable:
+		return true
+	case ErrorCodeUseNotPermitted:
 		return true
 	case ErrorCodeUserDisabled:
 		return true
@@ -8506,6 +8509,9 @@ type Problem struct {
 
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
+
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	Reason *string `json:"reason,omitempty"`
 
 	// Refusal The broker refusal code
 	Refusal *string `json:"refusal,omitempty"`

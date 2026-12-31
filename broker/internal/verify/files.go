@@ -289,7 +289,7 @@ func fileFailure(code string, sent bool) (brokerv1.ExecResult_Status, string) {
 	switch code {
 	case grant.RefusalFenceViolation, grant.RefusalSSRFBlocked, grant.RefusalRouteMismatch,
 		grant.RefusalOAuthRefreshRejected, grant.RefusalOAuthClientRejected, grant.RefusalCredentialMissing,
-		grant.RefusalCredentialMoved:
+		grant.RefusalCredentialMoved, grant.RefusalUseNotPermitted, grant.RefusalStoreUnavailable:
 		if !sent {
 			return brokerv1.ExecResult_REFUSED, code
 		}

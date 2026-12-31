@@ -104,6 +104,11 @@ describe("errors", () => {
     expect(describeError(e)).toBe("The broker refused the change: that account is already connected on another connection of this broker (account_pinned_elsewhere). Held by work-github (con_x); remove that connection first.");
   });
 
+  it("says who can change a use that isn't permitted, and the code not at all", () => {
+    const e = new ApiError(403, { type: "about:blank", title: "Use not permitted", status: 403, code: "use_not_permitted", refusal: "use_not_permitted", reason: "app_not_verified", detail: "whoever may reconnect the account signs in again" } as Schemas["Problem"]);
+    expect(describeError(e)).toBe("This use of the connection isn't permitted. Whoever may reconnect the account signs in again.");
+  });
+
   it("names the server a credential's check couldn't reach: the network, not the password", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "endpoint_unreachable", detail: "The broker could not reach submission://smtp.example.com:465: connect timeout (no answer in 8s); check the host, the port and the broker host's network" } as Schemas["Problem"]);
     // The code once, the broker's detail as the explanation, not a second sentence saying the same.

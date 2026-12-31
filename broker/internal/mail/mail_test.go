@@ -94,6 +94,7 @@ func newEnv(t testing.TB, o fakes.MailOptions, config map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tr.SetPermit(anybody)
 	t.Cleanup(tr.Close)
 	e.tr = tr
 	return e
@@ -502,6 +503,7 @@ func TestProbeUnreachable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		tr.SetPermit(anybody)
 		t.Cleanup(tr.Close)
 		return tr
 	}
@@ -677,3 +679,6 @@ func TestUIDFromBounded(t *testing.T) {
 		t.Errorf("UID %v, want %v", sc.UID, want)
 	}
 }
+
+// anybody lets everybody use every credential.
+func anybody(store.Credential, []string, []string) error { return nil }

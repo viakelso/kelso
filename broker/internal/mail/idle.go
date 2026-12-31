@@ -38,7 +38,9 @@ import (
 
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -71,6 +73,7 @@ const IdleStop = 5 * time.Second
 type IdleFolder struct {
 	Con, Slot, Folder string
 	Sources           []string
+	For               []string // the sources' consumers
 	Cap               time.Duration
 }
 
@@ -138,6 +141,7 @@ func (t *Transport) Idle(ctx context.Context, c IdleConfig) error {
 		for _, f := range c.Hooks.IdleFolders() {
 			if g, ok := want[f.key()]; ok {
 				f.Sources = append(g.Sources, f.Sources...)
+				f.For = append(g.For, f.For...)
 				f.Cap = min(f.Cap, g.Cap)
 			}
 			want[f.key()] = f
@@ -289,8 +293,8 @@ func errorKind(err error) string {
 	return "session"
 }
 
-// errConnectionGone is a watched folder whose connection is no longer active (disabled, removed), lacks the slot or
-// whose folder limit leaves the folder out: no session is opened for it, and the folder waits for the idler's next listing to drop it.
+// errConnectionGone is a watched folder whose connection is no longer active (disabled, removed), lacks the slot, may not be
+// used by any of the folder's sources or whose folder limit leaves the folder out: no session is opened for it, and the folder waits for the idler's next listing to drop it.
 var errConnectionGone = errors.New("mail: the connection is not active")
 
 // errNoSession is a folder whose connection has no session token for IDLE now.
@@ -446,7 +450,10 @@ func (t *Transport) idlePool(ctx context.Context, c IdleConfig, f IdleFolder) (*
 	if err != nil {
 		return fail(err)
 	}
-	p, login, cred, err := t.poolOf(ctx, m, rec, f.Slot, ep)
+	p, login, cred, err := t.poolOf(ctx, m, rec, f.Slot, ep, f.For)
+	if oe, ok := errors.AsType[*verify.OutboundError](err); ok && oe.Code == grant.RefusalUseNotPermitted {
+		return fail(errConnectionGone) // the sources' polls say why
+	}
 	if err != nil {
 		return fail(err)
 	}

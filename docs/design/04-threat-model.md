@@ -241,15 +241,17 @@ the product and refuses.
 
 Part of this is there already: the gateway signs for whom a sign-in begins, and the broker records it. In an ordinary
 workspace a compromised gateway can have a consent recorded for the wrong consumer: for the workspace, or for a
-product of the host's list. Nothing is permitted by such an entry yet, but it refuses a sign-in for another consumer
-on this connection until the credential is deleted or replaced by a pasted token. A compromised gateway can also end
-an entry: it begins a sign-in without saying for whom, as an older gateway does, and has a person finish it. **What it
-had recorded stays** after the gateway is clean again. So before entries permit anything, an operator must be able to
-see and withdraw them ([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the
-gateway signs. Every other grant can name somebody too: only what the gateway said, and a compromised one can name
-anybody. The broker decides nothing by it yet. The list itself can only be changed on the host. So can whether the
-broker [serves other people's workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and
-can't loosen the broker's rules.
+product of the host's list. Such an entry permits nothing that is refused without it, but it refuses a sign-in for
+another consumer on this connection, and on a hosted install also their calls, until the credential is deleted or
+replaced by a pasted token. A compromised gateway can also end an entry: it begins a sign-in without saying for whom,
+as an older gateway does, and has a person finish it. **What it had recorded stays** after the gateway is clean again.
+So before entries permit anything, an operator must be able to see and withdraw them
+([40](40-oauth-app-use.md#order-of-work)). In a managed workspace the broker ignores what the gateway signs. Every
+other grant can name somebody too: only what the gateway said, and a compromised one can name anybody. The broker
+refuses by it: whoever withdrew, and on a hosted install whoever the credential wasn't made for. **That holds against
+apps and products, not against a compromised gateway,** which can name one that is permitted. The list itself can only
+be changed on the host. So can whether the broker [serves other people's
+workspaces](40-oauth-app-use.md#standalone-or-hosted): a gateway only learns it, and can't loosen the broker's rules.
 
 **A pasted credential passes the gateway sealed, and the broker takes each sealed entry for one change only**
 ([06](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)). So a compromised gateway can't use an entry

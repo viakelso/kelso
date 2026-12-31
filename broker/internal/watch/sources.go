@@ -102,9 +102,9 @@ func (s *Sources) changed(tx *store.Tx, recs ...brokerlocal.SourceRecord) {
 func refuse(code, reason string) error { return &state.ChangeError{Code: code, Reason: reason} }
 
 // pollGrant is the grant-shaped description of a poll of rec that the ceiling checks (step 6): a read of the
-// kind's op by the source's root. It is never signed or sent; the source record is the standing authority.
+// kind's op by the source's root, for its consumer. It is never signed or sent; the source record is the standing authority.
 func pollGrant(rec brokerlocal.SourceRecord, op string) grant.Grant {
-	return grant.Grant{Con: rec.Con, Act: grant.Action{K: grant.ActionHTTP, Op: op, Slot: brokerlocal.SlotDefault},
+	return grant.Grant{Con: rec.Con, Act: grant.Action{K: grant.ActionHTTP, Op: op, Slot: brokerlocal.SlotDefault, Consumer: rec.For()},
 		Cls: grant.Class{Kind: manifest.KindRead}, Chain: grant.Chain{Root: rec.Root}}
 }
 
