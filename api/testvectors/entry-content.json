@@ -1,0 +1,25 @@
+{
+  "description": "Entries of version 2 (docs/design/12-audit-log.md, The entry). content_commit = SHA-256(\"kelso-entry-content-v1\" || content_salt || JCS(content)), a member of the entry in lower-case hex; commit = SHA-256(salt || JCS(entry)). Binary values are hex.",
+  "entries": [
+    {
+      "name": "call",
+      "entry": "{\"call\":\"call_1\",\"content_commit\":\"d185dacf9326d8ad86dd88af7198af76dc0572fe69f1965c3aba17dc29334ccf\",\"event\":\"call.completed\",\"kind\":\"call\",\"v\":2}",
+      "salt": "01010101010101010101010101010101",
+      "commit": "42ec08d9ebf796e7759a64651582a176ded06440c3144d5d19ce4af27cd8cd01",
+      "content": "{\"summary\":\"Read \\\"a\\\" <b>\", \"openings\":[{\"salt\":\"05050505050505050505050505050505\",\"receipt\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"respd\":\"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"rh\":\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\",\"acct\":\"acct_1\"}], \"n\": 1.0}",
+      "content_jcs": "{\"n\":1,\"openings\":[{\"acct\":\"acct_1\",\"receipt\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"respd\":\"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"rh\":\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\",\"salt\":\"05050505050505050505050505050505\"}],\"summary\":\"Read \\\"a\\\" <b>\"}",
+      "content_salt": "81818181818181818181818181818181",
+      "content_commit": "d185dacf9326d8ad86dd88af7198af76dc0572fe69f1965c3aba17dc29334ccf"
+    },
+    {
+      "name": "empty",
+      "entry": "{\"call\":\"call_1\",\"content_commit\":\"3738677605d981830452f32e56b1014dcda9bf3c5b25abb94f09e73d1413a367\",\"event\":\"call.completed\",\"kind\":\"call\",\"v\":2}",
+      "salt": "02020202020202020202020202020202",
+      "commit": "47186a19acafb6913e975f0fd856676204e80de6537682244217dfa093c68442",
+      "content": "{}",
+      "content_jcs": "{}",
+      "content_salt": "82828282828282828282828282828282",
+      "content_commit": "3738677605d981830452f32e56b1014dcda9bf3c5b25abb94f09e73d1413a367"
+    }
+  ]
+}

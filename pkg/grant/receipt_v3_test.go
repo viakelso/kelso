@@ -137,7 +137,7 @@ func TestUnknownReceiptVersion(t *testing.T) {
 		Receipt
 		Extra string `cbor:"extra"`
 	}
-	for _, v := range []uint{0, 4, 99} {
+	for _, v := range []uint{0, 5, 99} {
 		r := sampleReceiptV3()
 		r.V = v
 		payload, err := dcbor.Marshal(future{Receipt: r, Extra: "x"})
@@ -172,7 +172,7 @@ func TestUnknownReceiptVersion(t *testing.T) {
 	if _, err := VerifyReceipt(b, pub); err == nil || errors.Is(err, ErrUnknownReceiptVersion) {
 		t.Fatalf("a receipt without v: %v", err)
 	}
-	for _, v := range []uint64{1, 2, 3} {
+	for _, v := range []uint64{1, 2, 3, 4} {
 		if !KnownReceiptVersion(v) {
 			t.Errorf("v%d unknown", v)
 		}

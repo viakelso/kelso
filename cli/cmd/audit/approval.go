@@ -58,14 +58,15 @@ type Decision struct {
 	AuthTime  *time.Time `json:"auth_time,omitempty"`
 	// KeyReplacedBy is the app.keys_seen entry that replaced the client key's set before the decision (0: the key
 	// was current): the decision verified with a set kelso still had cached, and is flagged.
-	KeyReplacedBy uint64    `json:"key_replaced_by,omitempty"`
-	InBatch       bool      `json:"in_batch,omitempty"`
-	Op            string    `json:"op"`
-	Connection    string    `json:"connection"`
-	Broker        string    `json:"broker"`
-	Effects       []string  `json:"effects"`
-	IssuedAt      time.Time `json:"issued_at"`
-	ExpiresAt     time.Time `json:"expires_at"`
+	KeyReplacedBy uint64 `json:"key_replaced_by,omitempty"`
+	InBatch       bool   `json:"in_batch,omitempty"`
+	// What the statement says; absent for a deny that has none.
+	Op         string    `json:"op,omitempty"`
+	Connection string    `json:"connection,omitempty"`
+	Broker     string    `json:"broker,omitempty"`
+	Effects    []string  `json:"effects,omitempty"`
+	IssuedAt   time.Time `json:"issued_at,omitzero"`
+	ExpiresAt  time.Time `json:"expires_at,omitzero"`
 }
 
 // ApprovalResult is a verified approval.
@@ -190,6 +191,8 @@ func verifyBundle(b tlog.ApprovalBundle, log Log) (ApprovalResult, error) {
 			if d.Client.STHash != nil {
 				dec.Op, dec.Connection, dec.Broker, dec.Effects = v.Statement.Op, v.Statement.Con, v.Statement.Brk, v.Statement.Eff
 				dec.IssuedAt, dec.ExpiresAt = unix(v.Statement.Iat), unix(v.Statement.Exp)
+			} else {
+				res.Notes = append(res.Notes, noStatementNote(d.Seq))
 			}
 			if !d.Client.AuthTime.IsZero() {
 				t := d.Client.AuthTime
@@ -231,7 +234,7 @@ func upstreamInBundle(b tlog.ApprovalBundle) bool {
 		var f struct {
 			Evidence []byte `json:"evidence"`
 		}
-		if json.Unmarshal(d.Record.Entry, &f) != nil {
+		if body, err := d.Record.Body(); err != nil || json.Unmarshal(body, &f) != nil {
 			continue
 		}
 		set, err := evidence.DecodeDecisionEvidence(f.Evidence)
@@ -250,7 +253,9 @@ func upstreamInBundle(b tlog.ApprovalBundle) bool {
 func credential(b tlog.ApprovalBundle, seq uint64) string {
 	for _, d := range b.Decisions {
 		if d.Record.Seq == seq {
-			return tlog.EntryField(d.Record.Entry, "credential_id")
+			if body, err := d.Record.Body(); err == nil {
+				return tlog.EntryField(body, "credential_id")
+			}
 		}
 	}
 	return ""

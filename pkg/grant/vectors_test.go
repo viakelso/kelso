@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/grant/jcs"
 )
 
@@ -52,11 +53,23 @@ type descriptorVector struct {
 	Error     string `json:"error,omitempty"` // stable code (grant.ErrorCode); any error is acceptable to a consumer
 }
 
+type openingVector struct {
+	Name    string   `json:"name"`
+	Salt    string   `json:"salt"`
+	RH      string   `json:"rh"`
+	RespD   string   `json:"respd"`
+	Acct    string   `json:"acct,omitempty"`
+	Hosts   []string `json:"hosts,omitempty"`
+	Content string   `json:"content"` // deterministic CBOR
+	C       string   `json:"c"`
+}
+
 type grantFile struct {
 	Description string             `json:"description"`
 	Grants      []signedVector     `json:"grants"`
 	Keysets     []signedVector     `json:"keysets"`
 	Receipts    []signedVector     `json:"receipts"`
+	Openings    []openingVector    `json:"receipt_openings"`
 	TrustBundle map[string]string  `json:"trust_bundle"`
 	ChainHash   map[string]any     `json:"chain_hash"`
 	Requests    []requestVector    `json:"request_hash"`
@@ -130,6 +143,9 @@ func buildGrantVectors(t *testing.T) grantFile {
 			r.Out, r.Ref, r.St, r.Aid = "refused", RefusalFenceViolation, 0, ""
 			return r
 		}(),
+		"v4-call": sampleReceiptV4(),
+		"v4-file": sampleFileV4(),
+		"v4-poll": samplePollV4(),
 	} {
 		rb, err := SignReceipt(ctx, brk, r)
 		if err != nil {
@@ -139,6 +155,17 @@ func buildGrantVectors(t *testing.T) grantFile {
 		add(&f.Receipts, name, brk, AlgEd25519, m.Payload, rb, true)
 	}
 	sortByName(f.Receipts)
+	for _, v := range []struct {
+		name string
+		o    ReceiptOpening
+	}{{"v4-call", sampleOpening()}, {"v4-file", sampleFileOpening()}} {
+		enc, err := dcbor.Marshal(receiptContent{RH: v.o.RH, RespD: v.o.RespD, Acct: v.o.Acct, Hosts: v.o.Hosts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Openings = append(f.Openings, openingVector{Name: v.name, Salt: hx(v.o.Salt), RH: hx(v.o.RH), RespD: hx(v.o.RespD),
+			Acct: v.o.Acct, Hosts: v.o.Hosts, Content: hx(enc), C: hx(mustCommit(v.o))})
+	}
 
 	tb := TrustBundle{V: 1, Wsp: "ten_01", Keyset: ksb, BrokerCA: []byte{0x30, 0x03, 0x02, 0x01, 0x01}, GatewayIdentity: h32("gid")}
 	tbb, err := EncodeTrustBundle(tb)

@@ -184,13 +184,13 @@ type Receipt struct {
 	Brk   string `cbor:"brk"`
 	Gid   []byte `cbor:"gid"`
 	Call  string `cbor:"call"`
-	RH    []byte `cbor:"rh"`
-	St    uint   `cbor:"st"`  // upstream HTTP status, 0 if none
-	Out   string `cbor:"out"` // "ok" | "refused" | "failed" | "unknown"
+	RH    []byte `cbor:"rh,omitempty"` // every version before 4 has it, and respd (ValidateReceipt)
+	St    uint   `cbor:"st"`           // upstream HTTP status, 0 if none
+	Out   string `cbor:"out"`          // "ok" | "refused" | "failed" | "unknown"
 	Ref   string `cbor:"ref,omitempty"`
 	Aid   string `cbor:"aid,omitempty"`
 	Acct  string `cbor:"acct,omitempty"`
-	RespD []byte `cbor:"respd"` // SHA-256 of the response body as returned to the gateway
+	RespD []byte `cbor:"respd,omitempty"` // SHA-256 of the response body as returned to the gateway
 	T0    uint64 `cbor:"t0"`
 	T1    uint64 `cbor:"t1"`
 	Scrub uint   `cbor:"scrub"`
@@ -202,6 +202,12 @@ type Receipt struct {
 	Src string `cbor:"src,omitempty"`
 	// Hosts lists the host of every hop of a file step, in order (receipt_v3.go). v3 only.
 	Hosts []string `cbor:"hosts,omitempty"`
+	// C is the commitment that stands for RH, RespD, Acct and Hosts (receipt_v4.go). v4 only, on every receipt but a poll's.
+	C []byte `cbor:"c,omitempty"`
+	// File says that the receipt is a file step's. v4 only.
+	File bool `cbor:"file,omitempty"`
+	// Empty says that a poll returned no pages. v4 only, on a poll's receipt.
+	Empty bool `cbor:"empty,omitempty"`
 }
 
 // Receipt versions, and the Call value of a poll's receipt (api/cddl/receipt.cddl).

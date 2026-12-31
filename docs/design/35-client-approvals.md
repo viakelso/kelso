@@ -165,7 +165,8 @@ Two calls, both with the client's own access token for the person (DPoP-bound, `
 
    A **reject** needs no statement, as a deny on kelso's page needs none: the client may skip step 1 and leave
    `st_hash` out. That is the only way to reject a request too large to be approved
-   ([08 Approval fatigue](08-approvals.md#approval-fatigue)), for which `client-statement` answers `invalid_input`. An
+   ([08 Approval fatigue](08-approvals.md#approval-fatigue)), for which `client-statement` answers `invalid_input` with
+   the detail `too_large`. An
    approve without `st_hash` is refused.
 
 ### The signed decision
@@ -191,7 +192,7 @@ Claims (all required unless marked; unknown members are refused):
 | `aud` | kelso's issuer identifier, exactly (a string, or an array holding only it) |
 | `sub` | the approving principal: the person's user id (`usr_…`), the subject of the client's access token |
 | `aid` | the approval id, the same as the path's |
-| `st_hash` | base64url (no padding) of SHA-256 of the statement bytes from `client-statement`; a reject may leave it out |
+| `st_hash` | base64url (no padding) of SHA-256 of the statement bytes from `client-statement`; a reject may leave it out (`null` counts as left out, an empty text is refused) |
 | `decision` | `approve` or `reject` |
 | `amr` | the step-up methods the client used, a non-empty array of `passkey`, `totp`, `password`, or `["none"]` alone |
 | `auth_time` | when the step-up happened (NumericDate); required unless `amr` is `["none"]`, where it is ignored |
@@ -400,6 +401,7 @@ call.
 |---|---|---|
 | `client_approval_disabled` | 403 | the client's `signed_approval_decisions` is off, or the app is disabled |
 | `client_decision_invalid` | 401 | the JWS fails a check; `detail` names it: `signature`, `claims`, `expired`, `step_up_stale`, `replayed` |
+| `invalid_input` | 400 | `client-statement` with detail `too_large`: the request can't be approved, only rejected, without `st_hash` |
 | `client_approval_refused` | 403 | policy asks more of a client's approval; `detail`: `kelso_page` or `step_up` |
 | `insufficient_scope` | 403 | not the client's own token for a person, or without `approvals:decide` (in the token or, now, in the app's scopes) |
 | `not_found`, `approval_expired`, `approval_closed`, `conflict` | as on kelso's page | the approval or its statement |

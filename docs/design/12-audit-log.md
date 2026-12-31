@@ -402,6 +402,8 @@ execution it wants hidden by listing its grant on another entry, such as an earl
 | `entry_unreadable` | a call entry whose body was pruned or erased in the window, or a watch entry that doesn't parse |
 | `op_mismatch` | a receipt `v: 2` names another op than the entry that lists its grant, or the entry names none: an execution described as another op, such as a write logged as a read |
 | `con_mismatch` | a receipt `v: 2` (or a poll receipt) names another connection than the entry |
+| `content_missing` | an entry names a receipt `v: 4` and has no [opening](#the-receipt) for it |
+| `content_mismatch` | the opening an entry has for a receipt `v: 4` isn't the receipt's |
 | `poll_unlogged` | a poll receipt that no `watch.batch` entry names and no `watch.polls` range of its source covers: a poll the gateway doesn't account for |
 | `batch_without_receipt` | a `watch.batch` entry names a receipt the broker doesn't have |
 | `summary_mismatch` | a `watch.polls` entry's poll count or receipts hash isn't the broker's receipts in its range, or another summary covers them already |
@@ -564,8 +566,9 @@ be erased.
 
 ## Deleting content while the evidence stays
 
-**Proposed, not built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)). The rest of this
-document says what kelso does today; besides pruning, [Erasure](#erasure) is the only deletion it has.
+**Only the readers are built** ([ADR-0067](../adr/0067-log-content-apart-from-evidence.md)): `kelso audit`, the Go client
+and the packages behind them read both formats. No gateway writes the new entry yet, and no broker the new receipt. The
+rest of this document says what kelso does today; besides pruning, [Erasure](#erasure) is the only deletion it has.
 
 When an authorization ends, [what came from the service goes and operational data may
 stay](40-oauth-app-use.md#what-may-stay-afterwards). An entry is one body under one commitment, so today it can only go
@@ -597,8 +600,13 @@ An entry gets a second part, its **content**, stored beside the first. The first
 
 `content_commit = SHA-256("kelso-entry-content-v1" ‖ content_salt ‖ JCS(content))`
 
-- `content_commit` is a member of the first part (`v: 2`), which has the commitment, the chain, the tree and the
+- `content_commit`, in lower-case hex, is a member of the first part (`v: 2`), which has the commitment, the chain, the tree and the
   checkpoints of today. `content_salt` is random, 16 bytes, and the content's own.
+- **The API and an export** give the second part beside the first, as `content` and `content_salt`.
+- **The two parts never contradict each other.** An object may lie in both, as `file` with its direction in the first
+  part and its hosts in the content. Any other member is in one of them only; in both it is `content_mismatch`.
+- **An opening** lies in the content's list `openings`, one per receipt: `receipt` (the hash of the signed receipt),
+  `salt`, `rh` and `respd` in lower-case hex, and where the receipt has them `acct` and `hosts`.
 - **Deleting** removes the content **and its salt** in one statement. Without the salt nobody can test a guess, not even
   a short one.
 - **What isn't listed below is content.** A member can be moved to what stays later, never back.
@@ -658,12 +666,15 @@ lost, its opening is lost; the outcome stays.
   with the opening, unless a record of the deletion follows. Otherwise it is a finding (`content_missing`), so a gateway
   can't avoid a comparison by leaving the content out.
 - **Content that is there must match:** `content_commit`, the opening against `c`, a file's digest and hosts against the
-  opening. If not: `content_mismatch`.
+  opening. If not: `content_mismatch`; for a file object that says something else than the opening, `file_mismatch` as
+  today.
+- **Missing content without a record of its deletion** is `content_unrecorded`. No such record exists yet, so today that
+  is every missing content. The log doesn't verify then, and `reconcile` compares nothing.
 - **Deleted content is named as that,** neither as fine nor as a mismatch. `verify` counts these entries, `verify-approval`
-  answers `content_deleted`, and `reconcile` lists the file steps it couldn't compare.
+  answers `content_deleted`, and `reconcile` lists the file steps it couldn't compare. This comes with the deletion.
 - **What a gateway that lies can gain:** it can delete content to avoid the comparison of a file, and the log shows the
   deletion. It can also name no receipt, as an honest one does when the answer was lost; `reconcile` lists a file step
-  whose receipt the entry doesn't name as not compared. It can't hide the call, its operation, its
+  whose receipt the entry doesn't name as not compared (`files_not_compared`). It can't hide the call, its operation, its
   connection or its outcome.
 
 ### Versions together

@@ -92,7 +92,7 @@ func (c FileCall) falselyUnfinished() bool {
 type UnfinishedFile struct {
 	Grant   string   `json:"grant"` // hex gid
 	Seq     uint64   `json:"seq"`
-	Hosts   []string `json:"hosts"`
+	Hosts   []string `json:"hosts,omitempty"`
 	RespD   string   `json:"respd,omitempty"` // hex SHA-256 of the service's answer
 	Outcome string   `json:"outcome"`
 }
@@ -116,12 +116,42 @@ func UnfinishedFiles(calls []FileCall, receipts []FileReceipt) (out []Unfinished
 	return out
 }
 
-// FileReceipt is the part of a v3 receipt reconciliation compares.
+// UncomparedFile is a file step whose entry doesn't name the broker's receipt, as an honest gateway's when the answer was
+// lost: a v4 receipt alone says neither hosts nor digests, so ReconcileFiles had nothing to compare.
+type UncomparedFile struct {
+	Grant   string `json:"grant"` // hex gid
+	Seq     uint64 `json:"seq"`
+	Outcome string `json:"outcome"`
+}
+
+// UncomparedFiles lists those file steps, in the receipts' order. Those of an entry that describes no file, or that says
+// it is unfinished, are left to ReconcileFiles and UnfinishedFiles.
+func UncomparedFiles(calls []FileCall, receipts []FileReceipt) (out []UncomparedFile) {
+	byGrant := map[string]FileCall{}
+	for _, c := range calls {
+		for _, g := range append([][]byte{c.Grant}, c.Grants...) {
+			if _, dup := byGrant[string(g)]; !dup {
+				byGrant[string(g)] = c
+			}
+		}
+	}
+	for _, r := range receipts {
+		if c, ok := byGrant[string(r.Grant)]; ok && r.Unopened && c.File != nil && !c.File.Unfinished {
+			out = append(out, UncomparedFile{Grant: hex.EncodeToString(r.Grant), Seq: c.Seq, Outcome: r.Outcome})
+		}
+	}
+	return out
+}
+
+// FileReceipt is the part of a file step's receipt reconciliation compares: a v3 receipt's own, or the opening's of a
+// v4 one.
 type FileReceipt struct {
 	Grant   []byte
 	Hosts   []string
 	RespD   []byte
 	Outcome string
+	// Unopened marks a v4 receipt without its opening: nothing is known but that it is a file step.
+	Unopened bool
 }
 
 // ReconcileFiles compares every v3 receipt with the entry that logged its grant (calls, as Reconcile matched
@@ -130,7 +160,7 @@ type FileReceipt struct {
 // audited party's own record, so an entry that leaves either out doesn't pass. An upload step's receipt
 // may be on any grant of an entry whose file object is an upload: every host it names must be one the entry lists,
 // whatever the outcome (a service that refused the file answered all the same). A v3 receipt on any grant of an
-// entry without a file object is a mismatch too, so a file step can't hide among the earlier grants of another call. A v3 receipt without an entry is
+// entry without a file object is a mismatch too, opened or not, so a file step can't hide among the earlier grants of another call. A v3 receipt without an entry is
 // already receipt_without_entry in Reconcile and isn't reported again. The upload of a call whose gateway ended before it
 // (FileObject.Unfinished) has nothing to compare: UnfinishedFiles lists it. The same mark on any other entry is a mismatch,
 // with or without a receipt. Findings are ordered by grant id.
@@ -174,6 +204,7 @@ func ReconcileFiles(calls []FileCall, receipts []FileReceipt) []Finding {
 		switch {
 		case c.File == nil:
 			out = append(out, f)
+		case r.Unopened:
 		case c.upload():
 			if len(r.Hosts) == 0 || slices.ContainsFunc(r.Hosts, func(h string) bool { return !slices.Contains(c.File.Hosts, h) }) {
 				out = append(out, f)

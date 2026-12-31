@@ -74,17 +74,20 @@ type wireProof struct {
 }
 
 type wireEntry struct {
-	Seq       uint64          `json:"seq"`
-	Kind      string          `json:"kind"`
-	Time      time.Time       `json:"time"`
-	Entry     json.RawMessage `json:"entry"`
-	Salt      *string         `json:"salt"`
-	Commit    string          `json:"commit"`
-	Leaf      string          `json:"leaf"`
-	Prev      *string         `json:"prev"`
-	State     string          `json:"state"`
-	Redacted  bool            `json:"redacted"`
-	Inclusion *wireProof      `json:"inclusion"`
+	Seq   uint64          `json:"seq"`
+	Kind  string          `json:"kind"`
+	Time  time.Time       `json:"time"`
+	Entry json.RawMessage `json:"entry"`
+	Salt  *string         `json:"salt"`
+	// The second part of an entry of version 2 (tlog.Record).
+	Content     json.RawMessage `json:"content"`
+	ContentSalt *string         `json:"content_salt"`
+	Commit      string          `json:"commit"`
+	Leaf        string          `json:"leaf"`
+	Prev        *string         `json:"prev"`
+	State       string          `json:"state"`
+	Redacted    bool            `json:"redacted"`
+	Inclusion   *wireProof      `json:"inclusion"`
 }
 
 type wireCheckpoint struct {
@@ -166,6 +169,17 @@ func (w *wireEntry) record() (AuditRecord, error) {
 			return r, auditErr("entry too large")
 		}
 		r.Entry = bytes.Clone(w.Entry)
+	}
+	if w.ContentSalt != nil {
+		if r.ContentSalt, err = b64(*w.ContentSalt); err != nil {
+			return r, auditErr("content salt")
+		}
+	}
+	if len(w.Content) > 0 && !bytes.Equal(bytes.TrimSpace(w.Content), []byte("null")) {
+		if len(w.Content) > 4*tlog.MaxContentBytes {
+			return r, auditErr("content too large")
+		}
+		r.Content = bytes.Clone(w.Content)
 	}
 	if w.Inclusion != nil {
 		if r.Inclusion, err = w.Inclusion.hashes(); err != nil {

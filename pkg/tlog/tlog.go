@@ -40,6 +40,7 @@ const ChainTag = "kelso-chain-v1"
 
 // MaxEntryBytes caps the canonical JSON of one entry. Entries hold ids, summaries and hashes, never content
 // bodies (12 What is logged). The largest is an approval's decision, whose evidence holds every statement of a batch.
+// The content of an entry of version 2 has a limit of its own (MaxContentBytes).
 const MaxEntryBytes = 64 << 10
 
 // Hash is a SHA-256 value.
@@ -57,15 +58,17 @@ var (
 
 // Canonical returns the JCS (RFC 8785) form of an entry. It fails for invalid JSON, duplicate keys, numbers JCS
 // can't represent, and entries over MaxEntryBytes. The error doesn't quote the entry.
-func Canonical(entry []byte) ([]byte, error) {
-	if len(entry) > 4*MaxEntryBytes {
+func Canonical(entry []byte) ([]byte, error) { return canonical(entry, MaxEntryBytes) }
+
+func canonical(entry []byte, limit int) ([]byte, error) {
+	if len(entry) > 4*limit {
 		return nil, ErrEntryTooLarge
 	}
 	c, err := jcs.Canonicalize(entry)
 	if err != nil {
 		return nil, fmt.Errorf("tlog: entry is not canonicalisable JSON: %w", err)
 	}
-	if len(c) > MaxEntryBytes {
+	if len(c) > limit {
 		return nil, ErrEntryTooLarge
 	}
 	return c, nil

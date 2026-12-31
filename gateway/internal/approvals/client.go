@@ -34,6 +34,10 @@ const (
 // DetailReplayed is client_decision_invalid's detail for a decision whose jti was used before.
 const DetailReplayed = "replayed"
 
+// DetailTooLarge is invalid_input's detail for a request whose statement the audit log couldn't hold: an app can only
+// reject it, without a statement.
+const DetailTooLarge = "too_large"
+
 // ResolveClientDecider returns the person a client app decides for (35 Client approvals, Verification 1): p is the
 // app's own token for a user (the app set, the user its subject, no agent in between), holding approvals:decide and
 // DPoP-bound. Anything else is insufficient_scope.
@@ -272,8 +276,8 @@ func (s *Service) ClientStatement(ctx context.Context, p core.Principal, id core
 	if err != nil {
 		return core.ClientStatement{}, internal("encode statement", err)
 	}
-	if err := fitsAlone(st, false); err != nil {
-		return core.ClientStatement{}, err
+	if fitsAlone(st, false) != nil {
+		return core.ClientStatement{}, invalid(DetailTooLarge)
 	}
 	err = s.tx(ctx, p.Workspace, func(q *store.Queries) error {
 		if err := q.ApprovalInsertStatement(ctx, store.ApprovalInsertStatementParams{

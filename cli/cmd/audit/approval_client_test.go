@@ -3,6 +3,7 @@ package audit_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -59,7 +60,8 @@ func TestVerifyApprovalClientDecision(t *testing.T) {
 		}
 		d := res.Decisions[0]
 		if d.Method != audit.MethodClient || d.App != "app_board" || d.ClientKey != app.JKT || !slices.Equal(d.AMR, []string{"totp"}) ||
-			d.AuthTime == nil || d.Op != "github.issue.comment.create@1" || len(res.Notes) == 0 {
+			d.AuthTime == nil || d.Op != "github.issue.comment.create@1" || len(res.Notes) == 0 ||
+			slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "names no statement") }) {
 			t.Fatalf("%+v %v", d, res.Notes)
 		}
 	}
@@ -88,6 +90,13 @@ func TestVerifyApprovalClientDecision(t *testing.T) {
 		if err != nil || !res.OK || len(res.Decisions) != 1 || res.Decisions[0].Decision != "deny" ||
 			res.Decisions[0].ClientKey != app.JKT || !res.Decisions[0].IssuedAt.IsZero() {
 			t.Fatalf("a reject without a statement: %+v %v", res, err)
+		}
+		if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "names no statement") }) {
+			t.Errorf("the notes don't say that it names no statement: %v", res.Notes)
+		}
+		out, _ := json.Marshal(res.Decisions[0]) //nolint:gosec // client_key is a thumbprint of a public key
+		if bytes.Contains(out, []byte(`"issued_at"`)) || bytes.Contains(out, []byte(`"op"`)) {
+			t.Errorf("shows fields it doesn't know: %s", out)
 		}
 	}
 	res, _, err = audit.VerifyApproval(context.Background(), srv.Source(), lg, &config.AuditState{}, rejected)

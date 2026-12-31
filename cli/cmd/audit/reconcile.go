@@ -129,8 +129,11 @@ type ReconcileResult struct {
 	// FilesUnfinished lists upload steps the broker ran for calls whose gateway ended before the call did: nothing of the
 	// gateway's says what they were, so they were not compared. Not findings.
 	FilesUnfinished []tlog.UnfinishedFile `json:"files_unfinished,omitempty"`
-	Notes           []string              `json:"notes,omitempty"`
-	OK              bool                  `json:"ok"`
+	// FilesNotCompared lists file steps whose entry names no receipt, as when its answer was lost: the broker's receipt
+	// alone says neither where the file went nor which bytes it had. Not findings.
+	FilesNotCompared []tlog.UncomparedFile `json:"files_not_compared,omitempty"`
+	Notes            []string              `json:"notes,omitempty"`
+	OK               bool                  `json:"ok"`
 }
 
 // exportEnd is the end of the period a receipt export covers, by the broker's clock.
@@ -286,7 +289,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 		}
 		h := sha256.Sum256(r.Signed)
 		receipts = append(receipts, tlog.BrokerReceipt{Grant: r.Gid, Call: r.Call, Hash: h[:], Outcome: r.Out,
-			V: r.V, Op: r.Op, Con: r.Con, St: r.St})
+			V: r.V, Op: r.Op, Con: r.Con, St: r.St, C: r.C, File: r.File})
 		at[string(r.Gid)] = r.At
 		ref[string(r.Gid)] = r.Ref
 	}
@@ -295,6 +298,7 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	}
 	var calls []tlog.GatewayCall
 	files := map[uint64]*tlog.FileObject{} // file objects of call entries, by seq
+	openings := map[uint64]tlog.EntryOpenings{}
 	var batches []tlog.BatchEntry
 	var summaries []tlog.PollsEntry
 	hidden := newRedactedEntries()
@@ -338,8 +342,14 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 		if e.Broker != opts.Broker || (e.Grant == "" && len(e.Grants) == 0) {
 			continue
 		}
-		if fo, ok := tlog.ParseFileObject(r.Entry); ok {
-			files[r.Seq] = &fo
+		if body, err := r.Body(); err == nil { // the log verified, so the parts agree
+			if fo, ok := tlog.ParseFileObject(body); ok {
+				files[r.Seq] = &fo
+			}
+		}
+		if r.Content != nil {
+			os, err := tlog.ParseOpenings(r.Content)
+			openings[r.Seq] = tlog.EntryOpenings{Openings: os, Err: err}
 		}
 		for _, c := range execs {
 			_, matched := at[string(c.Grant)]
@@ -406,8 +416,10 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	n := len(res.UndecidedEntries)
 	f = res.setAside(f, undecided)
 	res.Entries -= len(res.UndecidedEntries) - n
-	f = fileFindings(f, calls, files, rs.Receipts)
-	noteUnfinished(&res, calls, files, rs.Receipts)
+	opened, of := tlog.ReconcileOpenings(calls, kept, openings)
+	fr := fileReceipts(rs.Receipts, opened, of)
+	f = mergeFindings(f, append(of, tlog.ReconcileFiles(fileCalls(calls, files), fr)...))
+	noteFiles(&res, fileCalls(calls, files), fr)
 	noteSkipped(&res, skipped)
 	res.Findings = append(append([]tlog.Finding{}, f...), res.Findings...)
 	tlog.SortFindings(res.Findings)

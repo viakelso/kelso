@@ -463,8 +463,14 @@ func DecodeTrustBundle(b, wantHash []byte) (TrustBundle, Keyset, error) {
 }
 
 // ValidateReceipt checks a receipt against api/cddl/receipt.cddl: version 1, or version 2 with op and con (and
-// src only on a poll's receipt, whose call is "poll"), or version 3 (receipt_v3.go). Only v3 carries hosts.
+// src only on a poll's receipt, whose call is "poll"), version 3 (receipt_v3.go), or version 4 (receipt_v4.go). Only v3 carries hosts.
 func ValidateReceipt(r Receipt) error {
+	if r.V == ReceiptV4 {
+		return validateReceiptV4(r)
+	}
+	if r.C != nil || r.File || r.Empty {
+		return errors.New("grant: receipt with a later version's fields")
+	}
 	if r.V == ReceiptV3 {
 		return validateReceiptV3(r)
 	}

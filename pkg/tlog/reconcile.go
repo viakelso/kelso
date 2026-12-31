@@ -77,6 +77,9 @@ type BrokerReceipt struct {
 	Con string
 	// St is the upstream HTTP status the receipt records (0: none), compared with GatewayCall.HTTP.
 	St uint
+	// C and File are a v4 receipt's commitment and whether it is a file step's (ReconcileOpenings).
+	C    []byte
+	File bool
 }
 
 // Learned is an execution whose outcome the gateway's entry leaves "unknown" and names no receipt for (it never
