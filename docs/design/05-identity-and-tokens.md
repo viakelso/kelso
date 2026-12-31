@@ -419,7 +419,7 @@ the agent with `POST /v1/agents {name, jkt}` under the web session (`parent` = t
 gateway mints, for that agent only, a refreshable family for `/v1` (a new work session) and a child family for `/mcp`,
 both bound to the agent's key, rooted at the user (chain user → agent), at the standard level, with the scopes asked
 for (default `ops:read ops:write catalog:read approvals:wait`) within the user's roles and never an `admin:*` or
-deciding scope, ending `ttl` (1 minute to 30 days) after issue, and sooner with its work session. The answer carries the
+deciding scope, ending `ttl` (1 minute to 30 days) after issue. Its timed-out work sessions follow each other until then ([below](#an-apps-session-goes-on)); closing one stops the agent for good. The answer carries the
 refresh tokens once; the page puts them and the key into one file for `kelso agent import` and keeps nothing. The key is
 extractable only because
 it must leave the browser in that file: the same trust as `kelso agent token` writing a 0600 file for the agent.
@@ -497,7 +497,8 @@ scope taint and pseudonyms ([ADR-0017](../adr/0017-work-sessions.md)). kelso def
   through `POST /v1/sessions`. Every token in the family carries the same `wsid`.
 - Taint level, confidentiality high-water mark, issued pseudonyms and withheld items attach to the work session.
 - A session ends on explicit close, on family revocation, or after its TTL (default 24 h of inactivity, max 7 days).
-  Only an app's session that ended by its TTL goes on in another one ([below](#an-apps-session-goes-on)).
+  Only the session of an app, or of an agent's own access, that ended by its TTL goes on in another one
+  ([below](#an-apps-session-goes-on)).
 - The token endpoint doesn't renew a family whose session has ended: every request with the new token would be refused. It
   answers `invalid_grant`, with `code: session_ended` and `can_pass: false` for a client that proved who it is. The
   refused refresh token stays unused.
@@ -680,12 +681,11 @@ no further look at the chain. The check of a request says whether a use is due, 
 a day for each access. A call counts when kelso signs its first order to a broker: nothing reaches a service without one, so
 no kind of call can be left out. An internal operation that a person has to approve
 counts when it runs, not when it is asked for. A setting that is saved again as it was isn't told apart from a change: a
-person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. Until
-there are limits the lag is one day. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
+person does that, and no client on a timer. kelso delivers events only to readers so far, so no delivery counts yet. A use whose record fails holds up no request: the gateway keeps it in memory and writes it with the next round of its
 background work. If the gateway ends before that, the use is lost, and the access may end too early: if its next recorded
 use comes later than the one before it allows, which is its lag and the limit without use after that. With a limit of 30
-days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. The end is built too, with the default of
-30 days and no other. **Not built yet:** the limits and the notice.
+days and uses on days 0, 20 and 40, losing the one of day 20 ends it on day 31. The end is built too, with the limits of whoever
+runs kelso. **Not built yet:** what a person or a workspace can choose, and the notice.
 
 ### The clock
 
@@ -730,8 +730,9 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
 - **The stored limits hold, for all gateways.** A gateway that starts with another value than the one last asked for
   stores it as the new wish and says so in its log. Each use is recorded under the stored limits, read in the same
   transaction, so two gateways can't judge one access differently.
-- **The first stored limits hold at once.** In a new installation they are those that are set; at the update they are
+- **The first stored limits hold at once.** In a workspace that never had an access they are those that are set; at the update they are
   the built-in ones, so a limit that is set together with the update is a change like any other.
+  A workspace that is made while a gateway runs gets that gateway's limits when it is made.
 - **After that a looser limit takes effect when the gateway starts, and a stricter one waits,** be it the default, the
   maximum or the absolute end (`KELSO_ACCESS_AGE_MAX`). It waits for `kelso-gateway admin access-limits apply`, which
   shows how many accesses it would end, and asks. Until then the old one holds, and the log and the admins' page say so.
@@ -739,7 +740,7 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   concerned get the notice.
 - **A workspace's stricter limit** is saved only after the number of accesses it would end was shown, and then holds at
   once. A dry run says the number in the API.
-- **A loosened limit brings none back.** Each change of a limit first marks what has ended under the old one, with the
+- **A loosened limit brings no access back.** Each change of a limit first marks what has ended under the old one, with the
   time and the reason, and then what has ended under the new one, in one transaction with the change of the stored
   limit. An access that is marked can't record a use.
 - **Ended** means what revoking means: tokens, lent agents and what waits under the access end with it. The entry stays,
@@ -769,14 +770,17 @@ If a refresh token had an end of its own, an access that says "never" would stil
   it, such as the one for `/mcp`: an agent can't exchange for a new one.
 - **A family that a device or an app exchanged for another resource** ends alone when it wasn't renewed for the idle
   limit, so that forgotten ones don't pile up. Its holder exchanges again. Without an idle limit none ends. A change of
-  limits marks these families as it marks accesses, so a looser one brings none back.
+  limits doesn't mark these families: the access they come from goes on, and marking one would pause the watches made with
+  it. So a looser limit lets such a token be renewed again. One whose holder exchanged it further and goes on with that one
+  isn't over: that one stands for its use.
 - Whether a token is still good is worked out from the limits that hold now, not from a stored date.
 - **Bearer clients keep their stricter rule:** without a key binding, a refresh token ends 24 hours after it was issued,
   whatever the access says.
 - Rotation at each use, the binding to key and client, and reuse detection stay. No process has to run to keep an unused
   access that never ends.
 
-**Built:** all of this, for the default of 30 days. One function in the database, `kelso_family_end`, says when a family
+**Built:** all of this, and the three limits of whoever runs kelso with their command. Not yet: a workspace's own stricter
+limit, *keep* and *keep until I end it*, the page, the CLI and the notice. One function in the database, `kelso_family_end`, says when a family
 ends; the check of a request, the background work and all that is shown read it, and no table stores a date that it works
 out. So a request that comes before the background work is refused with the same reason as one after it.
 
@@ -949,7 +953,8 @@ out nothing.
 Done once, in the migration, and not again at a later start:
 
 - **Living** is an access of which some token could still be used or renewed under the old rules. A first token that ran
-  out doesn't matter while one exchanged from it still works. Everything else stays ended.
+  out doesn't matter while one exchanged from it still works. Everything else stays ended, but for the agent logins
+  below.
 - **The last use** of a living access is the newest renewal or issue of any token in it, unchanged. This is an
   approximation: renewals are what kelso has. `lag` is one day.
 - **Nothing ends by the idle limit in the first 7 days,** whatever the limit is: `not_before` is the update plus 7 days.
@@ -960,7 +965,7 @@ Done once, in the migration, and not again at a later start:
 - **Agents from before stay lent** and keep today's limits: at most 7 days until a person starts their next session. The
   grace of 7 days is long enough for each of them. At that moment the CLI offers to give the agent an access of its own.
 - **Agent logins from the web admin** are roots already. They keep the end that was chosen, and their session now goes
-  on until then.
+  on until then, also one that had run out by time before the update.
 - File links from before keep the old binding for the 10 minutes they live.
 
 ### What the first version leaves out
@@ -978,7 +983,7 @@ Done once, in the migration, and not again at a later start:
   stricter workspace; a default that is tightened and an access that its person keeps; a stricter default, maximum and
   absolute end before and after the command, and taken back before it; the first start of a new installation, and an
   update with a stricter limit set; a gateway whose clock is a day fast; a use at the same moment as a change of limits;
-  an exchanged family that had ended before a limit was loosened; two gateways with different values and an access that
+  an exchanged family that nobody renews, its watches, and each change of a limit; two gateways with different values and an access that
   is over one of them but not marked; an access that is unused for 400 days without an idle limit and then works with
   new tokens; a bearer client that doesn't.
 - **Whose use:** only `/mcp` used; two accesses of one app, of which one is idle; an app that only shows approvals, one

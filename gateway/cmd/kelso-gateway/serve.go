@@ -107,23 +107,24 @@ type serveFlags struct {
 	proxies                stringList
 	proxyProtocolFrom      []netip.Prefix // peers whose PROXY v2 header names the client (tailscale serve --tcp)
 	unboundSessions        bool
-	sessionIdle            time.Duration // web session idle timeout (0: authn's default)
-	sessionLifetime        time.Duration // web session absolute lifetime (0: authn's default)
-	adminSessionMax        time.Duration // the longest admin session (kelso login --admin --ttl) a user may choose
-	cliDownloads           string        // optional: a directory of CLI builds, <os>_<arch>/kelso
-	notifyPrivate          stringList    // hosts approval notifications may reach on private addresses (ADR-0054)
-	rawOff                 stringList    // connectors without raw requests (catalog.UseRawOff)
-	maxResponseMiB         uint64        // the largest response body a call returns (tunnelhub.Config.MaxResponse)
-	limits                 requestLimits // what a request may cost the gateway (limits.go)
-	tunnelSendTimeout      time.Duration // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
-	checkTimeout           time.Duration // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
-	trustPermissionTTL     time.Duration // how long an author's looked-up push access is kept (taint.PermissionCache)
-	idempotencyRetention   time.Duration // how long an Idempotency-Key is kept (idempotency.Keys)
-	auditRetentionDays     int           // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
-	applyTimeout           time.Duration // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
-	diffTimeout            time.Duration // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
-	notifyTune             notifyTuning  // tests only
-	accessTTL              time.Duration // tests only: how long an access token lives (0: tokens' default)
+	sessionIdle            time.Duration       // web session idle timeout (0: authn's default)
+	sessionLifetime        time.Duration       // web session absolute lifetime (0: authn's default)
+	accessLimits           tokens.AccessLimits // when an access ends by itself (accesslimits.go)
+	adminSessionMax        time.Duration       // the longest admin session (kelso login --admin --ttl) a user may choose
+	cliDownloads           string              // optional: a directory of CLI builds, <os>_<arch>/kelso
+	notifyPrivate          stringList          // hosts approval notifications may reach on private addresses (ADR-0054)
+	rawOff                 stringList          // connectors without raw requests (catalog.UseRawOff)
+	maxResponseMiB         uint64              // the largest response body a call returns (tunnelhub.Config.MaxResponse)
+	limits                 requestLimits       // what a request may cost the gateway (limits.go)
+	tunnelSendTimeout      time.Duration       // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
+	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
+	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
+	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
+	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
+	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
+	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
+	notifyTune             notifyTuning        // tests only
+	accessTTL              time.Duration       // tests only: how long an access token lives (0: tokens' default)
 }
 
 func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
@@ -159,6 +160,9 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 		"web admin sessions end after this long without activity, 1m to 8h, default 2h (KELSO_WEB_SESSION_IDLE)")
 	fs.DurationVar(&f.sessionLifetime, "web-session-lifetime", lifetime,
 		"web admin sessions end this long after sign-in, active or not, at most 72h (KELSO_WEB_SESSION_LIFETIME)")
+	if f.accessLimits, err = accessLimitsFromEnv(); err != nil {
+		return err
+	}
 	adminMax, err := envDuration("KELSO_ADMIN_SESSION_MAX", tokens.DefaultTopMaxTTL)
 	if err != nil {
 		return err
@@ -647,6 +651,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.tokens = tok
+	if err := g.askAccessLimits(ctx, cfg.Workspace, tokens.NewAccessLimiter(st, alog, clock.Now), f.accessLimits); err != nil {
+		return err
+	}
 	if f.unboundSessions {
 		log.Warn("insecure-unbound-web-sessions: web sessions without a DPoP key are accepted (development only)")
 	}
@@ -1196,8 +1203,8 @@ func (g *gateway) loop(ctx context.Context, f serveFlags) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// A day is spare for clocks that differ: nothing finds a credential by its expired locator.
-			if _, err := g.idn.SweepLocators(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+			// A day is spare for a gateway whose clock dated an expiry: nothing finds a credential by its expired locator.
+			if _, err := g.idn.SweepLocators(ctx, 24*time.Hour); err != nil {
 				g.log.Error("credential locator sweep", "err", err.Error())
 			}
 			if f.cert != "" {

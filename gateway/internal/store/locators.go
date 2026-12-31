@@ -105,10 +105,10 @@ func (i *Identity) DropLocator(ctx context.Context, kind LocatorKind, publicID s
 	})
 }
 
-// SweepLocators removes the locators that expired before t, and returns how many.
-func (i *Identity) SweepLocators(ctx context.Context, before time.Time) (n int64, err error) {
+// SweepLocators removes the locators that expired longer than spare ago by the identity database's clock, and returns how many.
+func (i *Identity) SweepLocators(ctx context.Context, spare time.Duration) (n int64, err error) {
 	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
-		n, err = q.SweepCredentialLocators(ctx, before)
+		n, err = q.SweepCredentialLocators(ctx, spare.Seconds())
 		return err
 	})
 	return n, err

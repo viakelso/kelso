@@ -868,7 +868,8 @@ func TestChangeSetPermissionsItemShowsOnlyTheChange(t *testing.T) {
 	// An action by its label, one without a label by its op, a workspace category, and a field with no human name.
 	d := doc("telegram")
 	d["services"].(map[string]any)["telegram"] = map[string]any{"write": "allow"}
-	d["services"].(map[string]any)["github"] = map[string]any{"unknown": "reads", "ops": map[string]any{
+	hash := "sha256:" + strings.Repeat("ab", 32)
+	d["services"].(map[string]any)["github"] = map[string]any{"unknown": "reads", "tools": map[string]any{"draft": hash}, "ops": map[string]any{
 		"github.issue.delete": map[string]any{"permission": "allow"}, "github.repo.archive": map[string]any{"permission": "deny"}}}
 	d["outward"] = "deny"
 	sum, fields = shown(c.proposed(c.agentP(c.agent), item("PUT", "/v1/admin/permissions", d)))
@@ -876,7 +877,8 @@ func TestChangeSetPermissionsItemShowsOnlyTheChange(t *testing.T) {
 		"Outward=Ask me → Forbidden",
 		"github · Delete issues=(not set) → Allowed",
 		"github · github.repo.archive=(not set) → Forbidden",
-		"services.github.unknown=(not set) → reads",
+		"services.github.tools.draft=(not set) → " + hash,
+		"github · Requests kelso doesn't recognise=(not set) → Only reads",
 	}
 	if !slices.Equal(fields, want) || !strings.Contains(sum, "github · Delete issues: (not set) → Allowed") {
 		t.Fatalf("labels: summary %q, fields %q", sum, fields)

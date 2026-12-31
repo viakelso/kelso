@@ -190,6 +190,7 @@ function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void;
           <div className="flex min-w-0 flex-col gap-0.5">
             <CardTitle className="flex flex-wrap items-center gap-2 text-base">
               <PlainText escaped={d.name || (d.kind === "agent" ? "agent" : "device")} max={64} />
+              {d.stopped ? <Badge variant="warning">stopped</Badge> : null}
               {d.level !== "standard" ? <Badge variant="warning">{d.level}</Badge> : null}
             </CardTitle>
             <CardDescription className="flex flex-wrap gap-x-2">
@@ -220,7 +221,7 @@ function Entry({ d, onRevoke, agents, origin }: { d: Item; onRevoke: () => void;
           <dt className="text-muted-foreground">Connections</dt>
           <dd>{d.connections?.length ? d.connections.join(", ") : "all you can use"}</dd>
           <dt className="text-muted-foreground">Ends</dt>
-          <dd>{d.expires_at ? `${when(d.expires_at)} (${relative(d.expires_at)})` : "—"}</dd>
+          <dd>{d.stopped ? "It has stopped: its work session was closed. Remove it to take it off this list." : d.expires_at ? `${when(d.expires_at)} (${relative(d.expires_at)})` : "—"}</dd>
           {agents ? (
             <>
               <dt className="text-muted-foreground">Agents</dt>

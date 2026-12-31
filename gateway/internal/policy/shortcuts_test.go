@@ -91,7 +91,7 @@ func TestShortcutsSkipExplicitOps(t *testing.T) {
 		if dec := decide(p, desc()); dec.Outcome != core.OutcomeAllow {
 			t.Errorf("%s: other reads %+v", preset, dec)
 		}
-		if dec := decide(p, search); !slices.Contains(dec.Reasons, "explicit op: a category's allow doesn't reach it; a per-action override or a rule must") {
+		if dec := decide(p, search); !slices.Contains(dec.Reasons, "this action reaches further than its category suggests, so the category's allow doesn't reach it: its own setting, a rule or marked: follow does") {
 			t.Errorf("%s: reasons %v", preset, dec.Reasons)
 		}
 		p = mustPolicy(t, "version: 1\nconnections: { github-org: { shortcut: "+preset+

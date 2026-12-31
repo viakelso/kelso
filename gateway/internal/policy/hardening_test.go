@@ -260,6 +260,7 @@ func TestUnknownAndPatternsAreLoosenings(t *testing.T) {
 		want       string
 	}{
 		{"workspace reads", doc("", "deny", ""), doc(", unknown: reads", "deny", ""), "permissions.unknown is looser"},
+		{"service allow", doc("", "reads_ask", ""), doc("", "allow", ""), "unknown requests are looser"},
 		{"service reads_ask", doc("", "reads", ""), doc("", "reads_ask", ""), "unknown requests are looser"},
 		{"pattern added", doc("", "deny", ""), doc("", "deny", pat), "pattern billing.search"},
 		{"pattern changed", doc("", "deny", pat), doc("", "deny", pat2), "pattern billing.search"},
@@ -275,6 +276,7 @@ func TestUnknownAndPatternsAreLoosenings(t *testing.T) {
 		name       string
 		prev, next *Document
 	}{
+		{"no longer allowed", doc(", unknown: allow", "allow", ""), doc(", unknown: reads_ask", "reads_ask", "")},
 		{"stricter", doc(", unknown: reads_ask", "reads_ask", pat), doc(", unknown: reads", "deny", pat)},
 		{"read pattern removed", doc("", "deny", pat), doc("", "deny", "")},
 		{"same", doc("", "reads", pat), doc("", "reads", pat)},

@@ -56,6 +56,13 @@ jobs ([below](#ci)), but the local run is the gate. It fails on any of:
 
 Run single steps with `make fmt`, `make vet`, `make lint`, `make test`, `make test-timing`, `make vuln`, `make brokerdeps`, `make web`.
 
+`make` builds with `-trimpath`, so that worktrees share the Go build cache. For the same when you run `go` yourself, set
+`GOFLAGS=-trimpath`; commands with and without it share nothing. A failing `go vet` can then name a file of another
+worktree: repeat it with `go vet -trimpath=false`, as `make vet` does by itself.
+Run tests with `-count=1` then: Go can otherwise report another worktree's pass when a test reads a file outside its module.
+`go vet` can also miss a mistake in a file that build tags exclude when another worktree has passed: in doubt, run it with
+`-trimpath=false`.
+
 `make check` first runs the steps that write the tree (`make generate` for the generated-code check, the admin build
 the gateway embeds) alone, then five lanes in parallel against one test Postgres: `make check-names` and
 `make check-secrets`, the Go analysis, `make test` with `make test-timing`,

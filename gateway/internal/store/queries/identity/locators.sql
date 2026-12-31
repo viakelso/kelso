@@ -24,4 +24,6 @@ WHERE kind = @kind AND public_id = @public_id;
 DELETE FROM credential_locators WHERE kind = @kind AND public_id = @public_id;
 
 -- name: SweepCredentialLocators :execrows
-DELETE FROM credential_locators WHERE expires_at IS NOT NULL AND expires_at < @before::timestamptz;
+-- By the database's clock, which dates the chosen end of an access.
+DELETE FROM credential_locators
+WHERE expires_at IS NOT NULL AND expires_at < clock_timestamp() - make_interval(secs => @spare_s::float8);

@@ -2149,9 +2149,10 @@ type ClientInterface interface {
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-	// and never runs without a person. A pinned tool whose definition changed since is refused
-	// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+	// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+	// server lists right before it. The broker is the MCP client: it checks the definition hash
 	// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 	// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 	// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -2165,9 +2166,10 @@ type ClientInterface interface {
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-	// and never runs without a person. A pinned tool whose definition changed since is refused
-	// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+	// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+	// server lists right before it. The broker is the MCP client: it checks the definition hash
 	// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 	// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 	// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -7145,9 +7147,10 @@ func (c *Client) CallHTTP(ctx context.Context, connection ConnectionPath, params
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-// and never runs without a person. A pinned tool whose definition changed since is refused
-// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+// server lists right before it. The broker is the MCP client: it checks the definition hash
 // and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 // answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 // `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -7171,9 +7174,10 @@ func (c *Client) CallMCPToolWithBody(ctx context.Context, connection ConnectionP
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-// and never runs without a person. A pinned tool whose definition changed since is refused
-// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+// server lists right before it. The broker is the MCP client: it checks the definition hash
 // and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 // answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 // `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -21237,9 +21241,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-	// and never runs without a person. A pinned tool whose definition changed since is refused
-	// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+	// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+	// server lists right before it. The broker is the MCP client: it checks the definition hash
 	// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 	// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 	// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -21253,9 +21258,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 	// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-	// and never runs without a person. A pinned tool whose definition changed since is refused
-	// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+	// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+	// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+	// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+	// server lists right before it. The broker is the MCP client: it checks the definition hash
 	// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 	// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 	// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -35701,9 +35707,10 @@ func (c *ClientWithResponses) CallHTTPWithResponse(ctx context.Context, connecti
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-// and never runs without a person. A pinned tool whose definition changed since is refused
-// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+// server lists right before it. The broker is the MCP client: it checks the definition hash
 // and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 // answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 // `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
@@ -35723,9 +35730,10 @@ func (c *ClientWithResponses) CallMCPToolWithBodyWithResponse(ctx context.Contex
 //
 // Design 31 Custom MCP servers. A tool the owner pinned (`services.<label>.tools`) on its pinned definition is
 // an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default),
-// and never runs without a person. A pinned tool whose definition changed since is refused
-// (definition_changed) until it is pinned again. The broker is the MCP client: it checks the definition hash
+// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
+// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
+// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
+// server lists right before it. The broker is the MCP client: it checks the definition hash
 // and the class against its own manifest, sends the call with the connection's credential and leak-scans the
 // answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
 // `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.

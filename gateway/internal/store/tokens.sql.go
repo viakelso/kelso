@@ -150,6 +150,20 @@ func (q *Queries) CountDeviceAuthorizations(ctx context.Context, arg CountDevice
 	return i, err
 }
 
+const countLivingAccesses = `-- name: CountLivingAccesses :one
+SELECT count(*) FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = $1 AND f.parent_family_id IS NULL AND f.refreshable AND f.revoked_at IS NULL
+  AND kelso_family_end(f, w, true) > clock_timestamp()
+`
+
+func (q *Queries) CountLivingAccesses(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countLivingAccesses, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const decideDeviceAuthorization = `-- name: DecideDeviceAuthorization :one
 UPDATE device_authorizations
 SET status = $1, user_id = $2, device_name = $3,
@@ -407,9 +421,9 @@ func (q *Queries) GetRefreshToken(ctx context.Context, workspaceID string, iD st
 const getSignedInDeviceByKey = `-- name: GetSignedInDeviceByKey :one
 SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address FROM devices d
 WHERE d.workspace_id = $1 AND d.user_id = $2 AND d.dpop_jkt = $3 AND d.status = 'active'
-  AND EXISTS (SELECT 1 FROM token_families f
+  AND EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
               WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.dpop_jkt = $3
-                AND f.revoked_at IS NULL AND kelso_family_end(f) > clock_timestamp())
+                AND f.revoked_at IS NULL AND kelso_family_end(f, w) > clock_timestamp())
 ORDER BY d.created_at DESC
 LIMIT 1
 `
@@ -434,7 +448,7 @@ func (q *Queries) GetSignedInDeviceByKey(ctx context.Context, workspaceID string
 }
 
 const getTokenFamily = `-- name: GetTokenFamily :one
-SELECT workspace_id, id, principal_id, parent_family_id, level, scopes, constraints, constraints_version, wsid, dpop_jkt, client_id, depth, created_at, revoked_at, revoked_reason, root_principal_id, not_after, auth_time, refreshable, resource, app_id, managed_kid, counts_for, last_used_at, use_lag_s, not_before, renewed_at FROM token_families WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, principal_id, parent_family_id, level, scopes, constraints, constraints_version, wsid, dpop_jkt, client_id, depth, created_at, revoked_at, revoked_reason, root_principal_id, not_after, auth_time, refreshable, resource, app_id, managed_kid, counts_for, last_used_at, use_lag_s, not_before, renewed_at, idle_lifted, with_access FROM token_families WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetTokenFamily(ctx context.Context, workspaceID string, iD string) (TokenFamily, error) {
@@ -468,6 +482,8 @@ func (q *Queries) GetTokenFamily(ctx context.Context, workspaceID string, iD str
 		&i.UseLagS,
 		&i.NotBefore,
 		&i.RenewedAt,
+		&i.IdleLifted,
+		&i.WithAccess,
 	)
 	return i, err
 }
@@ -488,17 +504,18 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, f.managed_kid, c.hop::integer AS hop,
        clock_timestamp()::timestamptz AS now,
        coalesce(f.revoked_reason, '')::text AS revoked_reason,
-       (kelso_family_end(f) <= clock_timestamp())::boolean AS ended,
-       (kelso_family_end(f, true) <= clock_timestamp())::boolean AS access_ended,
-       coalesce(f.not_after <= clock_timestamp(), false)::boolean AS past_ceiling,
-       coalesce(extract(epoch FROM nullif(kelso_family_end(f, true), 'infinity')), 0)::bigint AS access_end,
+       (kelso_family_end(f, w) <= clock_timestamp())::boolean AS ended,
+       (kelso_family_end(f, w, true) <= clock_timestamp())::boolean AS access_ended,
+       coalesce(kelso_fixed_end(f, w) <= clock_timestamp(), false)::boolean AS past_ceiling,
+       coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS access_end,
        coalesce(f.counts_for, '')::text AS counts_for,
-       coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, 86400)), false)::boolean AS use_due,
+       coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, '')::text AS root_status
 FROM chain c
 JOIN token_families f ON f.workspace_id = c.workspace_id AND f.id = c.id
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 LEFT JOIN users u ON u.workspace_id = f.workspace_id AND u.id = f.principal_id
 LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
 LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
@@ -891,7 +908,8 @@ VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
   $9, $10, $11, $12, $13, $14,
   $15, $16, $17)
-RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families, true), 'infinity')), 0)::bigint AS access_end,
+RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
+  (SELECT w FROM workspaces w WHERE w.workspace_id = $1), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now
 `
 
@@ -1099,8 +1117,9 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 
 const listEndedAccesses = `-- name: ListEndedAccesses :many
 SELECT f.id FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.parent_family_id IS NULL AND f.refreshable AND f.revoked_at IS NULL AND f.id > $2
-  AND kelso_family_end(f, true) <= clock_timestamp()
+  AND kelso_family_end(f, w, true) <= clock_timestamp()
 ORDER BY f.id
 LIMIT $3
 `
@@ -1129,9 +1148,9 @@ func (q *Queries) ListEndedAccesses(ctx context.Context, workspaceID string, aft
 const listLapsedDevices = `-- name: ListLapsedDevices :many
 SELECT d.workspace_id, d.id, d.user_id, d.name, d.dpop_jkt, d.status, d.created_at, d.last_seen_at, d.last_seen_address FROM devices d
 WHERE d.workspace_id = $1 AND d.status = 'active' AND d.id > $2
-  AND NOT EXISTS (SELECT 1 FROM token_families f
+  AND NOT EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
                   WHERE f.workspace_id = d.workspace_id AND f.principal_id = d.id AND f.revoked_at IS NULL
-                    AND kelso_family_end(f) > clock_timestamp())
+                    AND kelso_family_end(f, w) > clock_timestamp())
 ORDER BY d.id
 LIMIT $3
 `
@@ -1171,9 +1190,10 @@ func (q *Queries) ListLapsedDevices(ctx context.Context, workspaceID string, aft
 }
 
 const listLiveTokenFamiliesByRoot = `-- name: ListLiveTokenFamiliesByRoot :many
-SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, coalesce(extract(epoch FROM nullif(kelso_family_end(f), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, f.idle_lifted, f.with_access, coalesce(extract(epoch FROM nullif(kelso_family_end(f, w), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.revoked_at IS NULL
-  AND kelso_family_end(f) > clock_timestamp()
+  AND kelso_family_end(f, w) > clock_timestamp()
 ORDER BY f.created_at DESC
 LIMIT 2000
 `
@@ -1221,6 +1241,8 @@ func (q *Queries) ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID s
 			&i.TokenFamily.UseLagS,
 			&i.TokenFamily.NotBefore,
 			&i.TokenFamily.RenewedAt,
+			&i.TokenFamily.IdleLifted,
+			&i.TokenFamily.WithAccess,
 			&i.EndsAt,
 		); err != nil {
 			return nil, err
@@ -1265,8 +1287,43 @@ func (q *Queries) ListPendingDeviceAuthorizations(ctx context.Context, workspace
 	return items, nil
 }
 
+const listStoppedFamilies = `-- name: ListStoppedFamilies :many
+WITH RECURSIVE s AS (
+  SELECT f.id AS family_id, ws.closed_at, ws.continued_by
+  FROM token_families f JOIN work_sessions ws ON ws.workspace_id = f.workspace_id AND ws.id = f.wsid
+  WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.revoked_at IS NULL
+  UNION ALL
+  SELECT s.family_id, ws.closed_at, ws.continued_by
+  FROM s JOIN work_sessions ws ON ws.workspace_id = $1 AND ws.id = s.continued_by
+)
+SELECT DISTINCT family_id FROM s WHERE closed_at IS NOT NULL
+`
+
+// The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
+// renewed any more.
+func (q *Queries) ListStoppedFamilies(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStoppedFamilies, workspaceID, rootPrincipalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var family_id string
+		if err := rows.Scan(&family_id); err != nil {
+			return nil, err
+		}
+		items = append(items, family_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTokenFamiliesByRoot = `-- name: ListTokenFamiliesByRoot :many
-SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, coalesce(extract(epoch FROM nullif(kelso_family_end(f), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, f.idle_lifted, f.with_access, coalesce(extract(epoch FROM nullif(kelso_family_end(f, w), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.id > $3
 ORDER BY f.id
 LIMIT $4
@@ -1320,6 +1377,8 @@ func (q *Queries) ListTokenFamiliesByRoot(ctx context.Context, workspaceID strin
 			&i.TokenFamily.UseLagS,
 			&i.TokenFamily.NotBefore,
 			&i.TokenFamily.RenewedAt,
+			&i.TokenFamily.IdleLifted,
+			&i.TokenFamily.WithAccess,
 			&i.EndsAt,
 		); err != nil {
 			return nil, err
@@ -1341,7 +1400,8 @@ WITH RECURSIVE tree AS (
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = $1 AND t.hop < 16
 )
-SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, coalesce(extract(epoch FROM nullif(kelso_family_end(f), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+SELECT f.workspace_id, f.id, f.principal_id, f.parent_family_id, f.level, f.scopes, f.constraints, f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.revoked_at, f.revoked_reason, f.root_principal_id, f.not_after, f.auth_time, f.refreshable, f.resource, f.app_id, f.managed_kid, f.counts_for, f.last_used_at, f.use_lag_s, f.not_before, f.renewed_at, f.idle_lifted, f.with_access, coalesce(extract(epoch FROM nullif(kelso_family_end(f, w), 'infinity')), 0)::bigint AS ends_at FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.id IN (SELECT tree.id FROM tree) AND f.id > $2
 ORDER BY f.id
 LIMIT $3
@@ -1395,6 +1455,8 @@ func (q *Queries) ListTokenFamilyTree(ctx context.Context, workspaceID string, a
 			&i.TokenFamily.UseLagS,
 			&i.TokenFamily.NotBefore,
 			&i.TokenFamily.RenewedAt,
+			&i.TokenFamily.IdleLifted,
+			&i.TokenFamily.WithAccess,
 			&i.EndsAt,
 		); err != nil {
 			return nil, err
@@ -1488,6 +1550,35 @@ func (q *Queries) ListUserDevices(ctx context.Context, workspaceID string, userI
 	return items, nil
 }
 
+const lockAccessLimits = `-- name: LockAccessLimits :one
+SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.access_limits_asked,
+  EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.refreshable AND f.parent_family_id IS NULL) AS used
+FROM workspaces w WHERE w.workspace_id = $1
+FOR NO KEY UPDATE OF w
+`
+
+type LockAccessLimitsRow struct {
+	AccessIdleDefaultS *int32
+	AccessIdleMaxS     *int32
+	AccessAgeMaxS      *int32
+	AccessLimitsAsked  json.RawMessage
+	Used               bool
+}
+
+// The limits of a workspace's accesses and those last asked for, locked against another change; and whether it has had an access.
+func (q *Queries) LockAccessLimits(ctx context.Context, workspaceID string) (LockAccessLimitsRow, error) {
+	row := q.db.QueryRow(ctx, lockAccessLimits, workspaceID)
+	var i LockAccessLimitsRow
+	err := row.Scan(
+		&i.AccessIdleDefaultS,
+		&i.AccessIdleMaxS,
+		&i.AccessAgeMaxS,
+		&i.AccessLimitsAsked,
+		&i.Used,
+	)
+	return i, err
+}
+
 const lockActiveDevice = `-- name: LockActiveDevice :one
 SELECT workspace_id, id, user_id, name, dpop_jkt, status, created_at, last_seen_at, last_seen_address FROM devices
 WHERE workspace_id = $1 AND id = $2 AND status = 'active'
@@ -1514,13 +1605,14 @@ func (q *Queries) LockActiveDevice(ctx context.Context, workspaceID string, iD s
 }
 
 const lockEndedAccess = `-- name: LockEndedAccess :one
-SELECT (f.not_after IS NOT NULL AND f.not_after <= clock_timestamp())::boolean AS by_ceiling FROM token_families f
+SELECT coalesce(kelso_fixed_end(f, w) <= clock_timestamp(), false)::boolean AS by_ceiling FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.id = $2 AND f.revoked_at IS NULL
-  AND kelso_family_end(f, true) <= clock_timestamp()
-FOR UPDATE
+  AND kelso_family_end(f, w, true) <= clock_timestamp()
+FOR UPDATE OF f
 `
 
-// One of them, locked and judged again, since a use may have come first; and whether a chosen end was the cause.
+// One of them, locked and judged again, since a use may have come first; and whether a fixed end was the cause.
 func (q *Queries) LockEndedAccess(ctx context.Context, workspaceID string, iD string) (bool, error) {
 	row := q.db.QueryRow(ctx, lockEndedAccess, workspaceID, iD)
 	var by_ceiling bool
@@ -1529,10 +1621,11 @@ func (q *Queries) LockEndedAccess(ctx context.Context, workspaceID string, iD st
 }
 
 const lockPrincipalFamilies = `-- name: LockPrincipalFamilies :many
-SELECT f.id, (kelso_family_end(f) > clock_timestamp())::boolean AS live FROM token_families f
+SELECT f.id, (kelso_family_end(f, w) > clock_timestamp())::boolean AS live FROM token_families f
+JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND f.principal_id = $2 AND f.revoked_at IS NULL
 ORDER BY f.id
-FOR UPDATE
+FOR UPDATE OF f
 `
 
 type LockPrincipalFamiliesRow struct {
@@ -1704,10 +1797,11 @@ func (q *Queries) RaiseWorkSessionTaint(ctx context.Context, taint string, works
 }
 
 const recordAccessUse = `-- name: RecordAccessUse :execrows
-UPDATE token_families f SET last_used_at = clock_timestamp(), use_lag_s = 86400
-WHERE f.workspace_id = $1 AND f.id = $2 AND f.revoked_at IS NULL
-  AND kelso_family_end(f, true) > clock_timestamp()
-  AND clock_timestamp() > f.last_used_at + make_interval(secs => least(f.use_lag_s, 86400))
+UPDATE token_families f SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(f, w)
+FROM workspaces w
+WHERE f.workspace_id = $1 AND f.id = $2 AND f.revoked_at IS NULL AND w.workspace_id = f.workspace_id
+  AND kelso_family_end(f, w, true) > clock_timestamp()
+  AND clock_timestamp() > f.last_used_at + make_interval(secs => least(f.use_lag_s, kelso_use_lag(f, w)))
 `
 
 // Records a use of a living access (05 The clock), by the database's clock, unless the last one is recent enough. The
@@ -1721,11 +1815,13 @@ func (q *Queries) RecordAccessUse(ctx context.Context, workspaceID string, iD st
 }
 
 const recordUseByWatches = `-- name: RecordUseByWatches :exec
-UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = 86400
-WHERE t.workspace_id = $1 AND t.id IN (
+UPDATE token_families t SET last_used_at = clock_timestamp(), use_lag_s = kelso_use_lag(t, l)
+FROM workspaces l
+WHERE t.workspace_id = $1 AND l.workspace_id = t.workspace_id AND t.id IN (
   SELECT a.id FROM token_families a
-  WHERE a.workspace_id = $1 AND a.revoked_at IS NULL AND kelso_family_end(a, true) > clock_timestamp()
-    AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, 86400))
+  JOIN workspaces aw ON aw.workspace_id = a.workspace_id
+  WHERE a.workspace_id = $1 AND a.revoked_at IS NULL AND kelso_family_end(a, aw, true) > clock_timestamp()
+    AND clock_timestamp() > a.last_used_at + make_interval(secs => least(a.use_lag_s, kelso_use_lag(a, aw)))
     AND a.id IN (
       SELECT f.counts_for
       FROM watches w
@@ -1733,7 +1829,7 @@ WHERE t.workspace_id = $1 AND t.id IN (
       JOIN token_families f ON f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
       WHERE w.workspace_id = $1 AND w.status = 'active' AND f.revoked_at IS NULL
         AND s.status IN ('active', 'degraded') AND s.exp > clock_timestamp())
-  FOR NO KEY UPDATE SKIP LOCKED)
+  FOR NO KEY UPDATE OF a SKIP LOCKED)
 `
 
 // RecordAccessUse for every access that a round of its watches uses now. A watch whose source no broker works on does
@@ -1846,6 +1942,31 @@ func (q *Queries) RevokeTokenFamilyTree(ctx context.Context, revokedAt *time.Tim
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAccessLimits = `-- name: SetAccessLimits :exec
+UPDATE workspaces SET access_idle_default_s = $1, access_idle_max_s = $2,
+  access_age_max_s = $3, access_limits_asked = $4
+WHERE workspace_id = $5
+`
+
+type SetAccessLimitsParams struct {
+	IdleDefaultS *int32
+	IdleMaxS     *int32
+	AgeMaxS      *int32
+	Asked        json.RawMessage
+	WorkspaceID  string
+}
+
+func (q *Queries) SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error {
+	_, err := q.db.Exec(ctx, setAccessLimits,
+		arg.IdleDefaultS,
+		arg.IdleMaxS,
+		arg.AgeMaxS,
+		arg.Asked,
+		arg.WorkspaceID,
+	)
+	return err
 }
 
 const spendActorJTI = `-- name: SpendActorJTI :one

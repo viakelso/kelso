@@ -168,9 +168,9 @@ for m in "${!tidymods[@]}"; do
 done
 for m in $(printf '%s\n' "${!modpkgs[@]}" | sort); do
 	p=${modpkgs[$m]# }
-	go_steps+=("vet $m|cd $m && go vet $p")
+	go_steps+=("vet $m|cd $m && $root/scripts/vet.sh $p")
 	go_steps+=("lint $m|cd $m && $BIN/golangci-lint run --allow-parallel-runners --config $root/.golangci.yml $p")
-	go_steps+=("sqlguard $m|(cd gateway && go build -o $BIN/sqlguard ./internal/store/sqlguard/cmd/sqlguard) && cd $m && go vet -vettool=$BIN/sqlguard $p")
+	go_steps+=("sqlguard $m|(cd gateway && go build -o $BIN/sqlguard ./internal/store/sqlguard/cmd/sqlguard) && cd $m && $root/scripts/vet.sh -vettool=$BIN/sqlguard $p")
 done
 if [ ${#changed_imports[@]} -gt 0 ]; then
 	# Every workspace package that imports a changed one, directly or not, per module, not already checked above.
@@ -189,7 +189,7 @@ if [ ${#changed_imports[@]} -gt 0 ]; then
 		done < <(cd "$m" && go list -f '{{.ImportPath}} {{join .Deps " "}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... 2>/dev/null || true)
 	done
 	for m in $(printf '%s\n' "${!rdeps[@]}" | sort); do
-		go_steps+=("vet importers $m|cd $m && go vet ${rdeps[$m]}")
+		go_steps+=("vet importers $m|cd $m && $root/scripts/vet.sh ${rdeps[$m]}")
 	done
 fi
 for d in "${!gopkgs[@]}"; do
@@ -197,7 +197,7 @@ for d in "${!gopkgs[@]}"; do
 	[ -n "${gomods[$(module_of "$d/x")]:-}" ] && continue
 	if e2e_tagged "$d"; then
 		m=$(module_of "$d/x")
-		go_steps+=("vet $d (kelso_e2e)|cd $m && go vet -tags kelso_e2e $(relpkg "$d" "$m")")
+		go_steps+=("vet $d (kelso_e2e)|cd $m && $root/scripts/vet.sh -tags kelso_e2e $(relpkg "$d" "$m")")
 		go_steps+=("lint $d (kelso_e2e)|cd $m && $BIN/golangci-lint run --allow-parallel-runners --build-tags kelso_e2e --config $root/.golangci.yml $(relpkg "$d" "$m")")
 	fi
 done

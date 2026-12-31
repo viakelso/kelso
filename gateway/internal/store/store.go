@@ -42,6 +42,7 @@ var (
 // Store is a pool of connections as the application role. It is safe for concurrent use.
 type Store struct {
 	pool connPool
+	made Provision // OnNewWorkspace
 }
 
 // Options tune Open. The zero value is usable.

@@ -10,9 +10,9 @@ import (
 // SettingsNamer names the fields of a permissions section and their values as the settings page does (30 A proposed
 // change set: "GitHub, Delete issues: Ask me → Allowed"), for what a change set's permissions item changes: the
 // categories and "Send as you" by their names and permissions, an action by its label, the protection against
-// steering, who confirms and risky actions in a group by the page's words; a connection's own field after its label
-// ("github · Delete issues"). A field it has no words for (unknown requests, patterns, tools, an override's recorded
-// categories) is left to its path. It implements changeset.FieldNamer.
+// steering, who confirms, risky actions in a group, marked actions, unknown requests and tool
+// definitions by the page's words; a connection's own field after its label ("github · Delete issues"). A field it has no
+// words for (patterns, tools, an override's recorded categories) is left to its path. It implements changeset.FieldNamer.
 type SettingsNamer struct {
 	Locale string
 	// Actions are the action labels by connection label and op id; an op without one is named by its id.
@@ -24,6 +24,9 @@ type settingText struct {
 	steering, steeringOff, steeringAsk string
 	confirmBy                          string
 	touch, touchEach, touchGroup       string
+	// reach has the names of the settings beside the categories (PermissionReach), and reachValues their values' names.
+	reach       map[string]string
+	reachValues map[string]map[string]string
 }
 
 var settingWords = map[string]settingText{
@@ -31,6 +34,13 @@ var settingWords = map[string]settingText{
 		steering: "Protection against steering", steeringOff: "Off", steeringAsk: "Ask",
 		confirmBy: "Who confirms",
 		touch:     "Risky actions in a group", touchEach: "One touch each", touchGroup: "Can be approved together",
+		reach: map[string]string{"marked": "Actions that reach further than usual (such as a search over everything)", "unknown": "Requests kelso doesn't recognise", "tool_definitions": "A service's own tools"},
+		reachValues: map[string]map[string]string{
+			"marked": {MarkedOwnChoice: "Need their own choice", MarkedFollow: "Follow their permission"},
+			"unknown": {UnknownDeny: "Forbidden", UnknownReads: "Only reads", UnknownReadsAsk: "Reads, and ask for changes",
+				UnknownAllow: "Follow the permissions"},
+			"tool_definitions": {ToolDefinitionsPinned: "Only as reviewed", ToolDefinitionsAny: "Without review"},
+		},
 	},
 }
 
@@ -59,6 +69,8 @@ func (n SettingsNamer) name(keys []string, con string) string {
 		return CategoryName(n.Locale, keys[0])
 	case len(keys) == 1 && keys[0] == "steering":
 		return n.words().steering
+	case len(keys) == 1 && n.words().reach[keys[0]] != "":
+		return n.words().reach[keys[0]]
 	case len(keys) == 1 && keys[0] == "high_risk_touch" && con == "":
 		return n.words().touch
 	case len(keys) == 2 && keys[0] == "confirm_by" && isCategory(keys[1]):
@@ -90,6 +102,8 @@ func (n SettingsNamer) Value(keys []string, v string) string {
 		case "ask":
 			return n.words().steeringAsk
 		}
+	case len(keys) == 1 && n.words().reach[last] != "":
+		return n.words().reachValues[last][v]
 	case len(keys) == 1 && last == "high_risk_touch":
 		switch v {
 		case "each":

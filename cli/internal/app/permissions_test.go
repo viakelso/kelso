@@ -111,6 +111,19 @@ func TestPermissionsShowAndSet(t *testing.T) {
 		t.Fatalf("service send as you: %d %s %s", r.code, r.out, r.err)
 	}
 
+	// How far the permissions reach: each looser value is a loosening, for the workspace and for one connection.
+	steps = len(h.g.StepUpRequests)
+	r = h.run("permissions", "set", "--marked", "follow", "--unknown", "allow", "--tool-definitions", "any")
+	if last := h.g.Perms.Puts[len(h.g.Perms.Puts)-1]; r.code != 0 || r.json(t)["marked"] != "follow" || r.json(t)["unknown"] != "allow" ||
+		r.json(t)["tool_definitions"] != "any" || len(h.g.StepUpRequests) != steps+1 || last.Marked == nil {
+		t.Fatalf("reach: %d %s %s", r.code, r.out, r.err)
+	}
+	r = h.run("permissions", "set", "--connection", "github-org", "--marked", "own_choice", "--unknown", "deny", "--tool-definitions", "pinned")
+	if svc := (*h.g.Perms.Puts[len(h.g.Perms.Puts)-1].Services)["github-org"]; r.code != 0 || svc.Marked == nil || *svc.Marked != "own_choice" ||
+		svc.Unknown == nil || *svc.Unknown != "deny" || svc.ToolDefinitions == nil || *svc.ToolDefinitions != "pinned" {
+		t.Fatalf("service reach: %d %s %s", r.code, r.out, r.err)
+	}
+
 	// Usage errors change nothing.
 	puts := len(h.g.Perms.Puts)
 	for _, args := range [][]string{
@@ -123,6 +136,8 @@ func TestPermissionsShowAndSet(t *testing.T) {
 		{"permissions", "set", "--outward", "sometimes"},
 		{"permissions", "set", "--steering", "sometimes"},
 		{"permissions", "set", "--connection", "github-org", "--inherit", "--steering", "ask"},
+		{"permissions", "set", "--unknown", "sometimes"},
+		{"permissions", "set", "--connection", "github-org", "--inherit", "--marked", "follow"},
 	} {
 		if r := h.run(args...); r.code != 2 {
 			t.Errorf("%v: exit %d %s", args, r.code, r.err)
