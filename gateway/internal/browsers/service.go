@@ -4,8 +4,7 @@
 // Everything about one profile happens under the lock of its browser_profiles row, and what a change does is in the
 // database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
 //
-// Not here yet: no provider has an adapter, and nothing calls Round, ends a browser at a provider,
-// looks for one that turns up after its profile was freed, or hands out an address.
+// Not here yet: no provider has an adapter, and nothing calls Round, Address, SayEnded or Restored.
 // Hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
 // always refused; and revoking access ends a session at its next renewal, not at once.
 package browsers
@@ -58,6 +57,15 @@ const (
 	EventViewerGone        = "browser.viewer_gone"
 	// EventProfileFreed: the browser of a start without an answer may still turn up, and the profile was given back.
 	EventProfileFreed = "browser.profile_freed"
+	// EventLateBrowser: a browser turned up that nobody waited for, late or forgotten. If somebody else has the profile, sign-ins
+	// in it may be older than expected.
+	EventLateBrowser = "browser.late_browser"
+	// EventEndUnconfirmed: the provider hasn't confirmed an end for a while. The profile waits.
+	EventEndUnconfirmed = "browser.end_unconfirmed"
+	// EventSaidEnded: a person says that a browser has ended.
+	EventSaidEnded = "browser.said_ended"
+	// EventAddressGiven: the opener has fetched the browser's address.
+	EventAddressGiven = "browser.address_given"
 	EventUnknown      = "browser.unknown_event"
 )
 
@@ -101,7 +109,8 @@ type Service struct {
 	mu    sync.Mutex
 	lines map[string]*line // by host
 
-	starts sync.WaitGroup // the browsers that this process is starting
+	starts   sync.WaitGroup       // the browsers that this process is starting
+	searched map[string]time.Time // by provider: when this process last had a complete list of its browsers
 }
 
 var _ core.InternalOp = (*Service)(nil)
@@ -121,7 +130,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}}, nil
+	return &Service{cfg: cfg, lines: map[string]*line{}, searched: map[string]time.Time{}}, nil
 }
 
 // Ops are the internal operations of the package.

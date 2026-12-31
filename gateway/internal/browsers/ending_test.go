@@ -1,0 +1,327 @@
+package browsers
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+)
+
+// said counts the audit entries of an event.
+func (w *world) said(event string) (fields []map[string]any) {
+	for _, e := range w.audit.Entries() {
+		if e.Event == event {
+			fields = append(fields, e.Fields)
+		}
+	}
+	return fields
+}
+
+// The next session gets the profile when the browser before it has ended and the profile is saved, and not earlier.
+func TestSessionAtAProviderToItsEnd(t *testing.T) {
+	w, f, con := provided(t)
+	p, other := w.agent(w.owner.ID), w.agent(w.owner.ID)
+	id := w.open(p)
+	next := w.open(other)
+	browser := f.runs[0].ID
+
+	address, err := w.s().Address(w.ctx, p, id)
+	if err != nil || !strings.Contains(address, browser) {
+		t.Fatalf("%v", err)
+	}
+	w.isOver(id, stateActive, "")
+	if again, err := w.s().Address(w.ctx, p, id); err != nil || again != address {
+		t.Errorf("fetched again: another one, %v", err)
+	}
+	_, err = w.s().Address(w.ctx, other, id)
+	w.refused(err, problem.NotFound)
+	_, err = w.s().Address(w.ctx, other, next)
+	w.refused(err, problem.Conflict)
+
+	f.saving = true
+	if err := w.s().Close(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	w.isOver(id, stateEnding, "closed")
+	_, err = w.s().Address(w.ctx, p, id)
+	w.refused(err, problem.Conflict)
+	w.round(0)
+	w.has(con, "ended held")
+	w.isOver(next, stateWaiting, "")
+	f.saving = false
+	w.round(firstLook)
+	w.isOver(id, stateEnded, "closed")
+	w.isOver(next, stateReady, "")
+	w.has(con, "saved", "running held")
+	if !slices.Equal(f.ended, []string{browser}) {
+		t.Errorf("ended %q", f.ended)
+	}
+	w.noCanary()
+}
+
+// A session goes on for as long as its access lasts, and no longer than that and its time.
+func TestRunningBrowserIsChecked(t *testing.T) {
+	for reason, end := range map[string]func(w *world, p string){
+		"access_ended": func(w *world, _ string) { w.exec("UPDATE token_families SET revoked_at = now()") },
+		"profile_off":  func(w *world, con string) { w.exec("UPDATE connections SET status = 'disabled' WHERE id = '%s'", con) },
+		"provider_off": func(w *world, _ string) {
+			w.exec("UPDATE connections SET status = 'disabled' WHERE connector = 'acme'")
+		},
+		"policy": func(w *world, _ string) {
+			w.rules(`{version: 1, connections: {shop: {}}, permissions: {shortcut: read-only}}`)
+		},
+		"not_used": func(w *world, _ string) { w.clock.Advance(MaxUnused) },
+		"time_up": func(w *world, con string) { // the time that the provider was asked for
+			w.exec("UPDATE browser_profiles SET lease_end = '%s' WHERE connection_id = '%s'", w.clock.Now().UTC().Format(time.RFC3339), con)
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			w, f, con := provided(t)
+			id := w.open(w.agent(w.owner.ID))
+			w.round(checkTime)
+			w.isOver(id, stateReady, "")
+			end(w, con)
+			w.round(checkTime)
+			if reason != "time_up" { // that is found first, and its browser ended in the same round
+				w.isOver(id, stateEnding, reason)
+			}
+			w.round(0)
+			w.isOver(id, stateEnded, reason)
+			if len(f.ended) != 1 {
+				t.Errorf("ended %q", f.ended)
+			}
+		})
+	}
+}
+
+// An end that nobody confirms keeps the profile, whatever kelso's clock says. The provider's own limit counts, if there is one.
+func TestEndWithoutAnAnswer(t *testing.T) {
+	for _, longest := range []time.Duration{6 * time.Hour, 0} {
+		t.Run(longest.String(), func(t *testing.T) {
+			w, f, con := provided(t)
+			f.longest, f.stuck, f.unsaid = longest, errLost, errLost
+			p := w.agent(w.owner.ID)
+			id := w.open(p)
+			if err := w.s().Close(w.ctx, p, id); err != nil {
+				t.Fatal(err)
+			}
+			for range 10 {
+				w.round(longestPause)
+			}
+			w.has(con, "ending held")
+			if n := len(w.said(EventEndUnconfirmed)); n != 1 {
+				t.Errorf("told %d times", n)
+			}
+			w.round(20*time.Minute + limitGrace - time.Second)
+			w.has(con, "ending held")
+			w.round(longestPause)
+			w.round(longestPause)
+			if longest > 0 {
+				w.has(con, "ended held") // and nobody says that the profile is saved
+			} else {
+				w.has(con, "ending held")
+			}
+			w.isOver(id, stateEnding, "closed")
+
+			w.refused(w.s().Free(w.ctx, w.owner, "shop"), problem.Conflict)
+			w.refused(w.s().SayEnded(w.ctx, p, "shop"), problem.PolicyDenied)
+			if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+				t.Fatal(err)
+			}
+			w.has(con, "saved")
+			w.isOver(id, stateEnded, "closed")
+			if said := w.said(EventSaidEnded); len(said) != 1 || said[0]["actor"] != string(w.owner.ID) {
+				t.Errorf("the log has %v", said)
+			}
+		})
+	}
+}
+
+// The late start: it is carried out after the profile was freed and somebody else has it. The late browser is ended, theirs goes
+// on, and the log says so.
+func TestLateStart(t *testing.T) {
+	w, f, con := provided(t)
+	f.start = func(Run) (bool, error) { return false, errLost }
+	w.open(w.agent(w.owner.ID))
+	f.start = nil
+	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	w.s().starts.Wait()
+	theirs := w.one("SELECT session_id FROM browser_runs WHERE state = 'running'")
+	first := f.asked[0]
+	f.runs = append(f.runs, Browser{ID: "late", Namespace: first.Namespace, Run: first.ID, Profile: "external", Started: w.clock.Now()})
+	w.exec("UPDATE browser_sessions SET state = 'active', active_at = turn_at, length_s = 14400")
+	w.exec("UPDATE browser_profiles SET lease_end = lease_end + interval '4 hours'")
+	w.round(searchEvery)
+	w.round(checkTime)
+	w.has(con, "saved", "running held")
+	w.isOver(theirs, stateActive, "")
+	if !slices.Equal(f.ended, []string{"late"}) {
+		t.Errorf("ended %q", f.ended)
+	}
+	if late := w.said(EventLateBrowser); len(late) != 1 || late[0]["in_use"] != true {
+		t.Errorf("the log has %v", late)
+	}
+}
+
+// restored makes the database one from before anything was started, as a backup is, with a new gateway on it.
+func (w *world) restored() {
+	w.Helper()
+	w.exec("UPDATE browser_profiles SET session_id = NULL, lease_end = NULL; DELETE FROM browser_runs; DELETE FROM browser_sessions")
+	w.restart()
+}
+
+// A restore has forgotten a browser that runs. It is found before anything is started, and the profile waits until it has ended
+// and is saved.
+func TestForgottenBrowser(t *testing.T) {
+	w, f, con := provided(t)
+	w.open(w.agent(w.owner.ID))
+	forgotten := f.runs[0].ID
+	f.runs = append(f.runs, Browser{ID: "foreign", Namespace: "kelso-other", Run: "x", Profile: "external"},
+		Browser{ID: "lost", Namespace: namespaceOf(w.wsp), Run: ids.New(ids.PrefixBrowserRun), Profile: "removed"})
+	w.restored()
+
+	f.list = errLost
+	id := w.open(w.agent(w.owner.ID))
+	if f.sent() != 1 {
+		t.Fatal("started without a complete list")
+	}
+	f.list, f.saving = nil, true
+	w.round(0)
+	if f.sent() != 1 {
+		t.Fatal("started beside a forgotten browser")
+	}
+	w.has(con, "ending held")
+	w.round(0)
+	w.has(con, "ended held")
+	f.saving = false
+	w.round(firstLook)
+	w.isOver(id, stateReady, "")
+	slices.Sort(f.ended)
+	if want := []string{forgotten, "lost"}; !slices.Equal(f.ended, want) {
+		t.Errorf("ended %q, want %q", f.ended, want)
+	}
+	if n := len(w.said(EventLateBrowser)); n != 2 {
+		t.Errorf("%d entries", n)
+	}
+}
+
+// After a restore that was announced, a start that the backup doesn't know may still be carried out. An empty list doesn't free
+// the profile, only time does, or a person.
+func TestRestoreWithoutTheAttempt(t *testing.T) {
+	const longest = 6 * time.Hour
+	for name, c := range map[string]struct {
+		choice  string
+		longest time.Duration
+		frees   bool
+	}{
+		"by itself":                {"free", longest, true},
+		"waits":                    {"wait", longest, false},
+		"by itself, with no limit": {"free", 0, false},
+		"waits, with no limit":     {"wait", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, f, con := provided(t)
+			f.longest = c.longest
+			w.exec("UPDATE workspaces SET browser_unclear_start = '%s'", c.choice)
+			f.start = func(Run) (bool, error) { return false, errLost }
+			w.open(w.agent(w.owner.ID))
+			attempt := f.asked[0]
+			w.restored()
+			if err := w.s().Restored(w.ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.start = nil
+			waits := w.open(w.agent(w.owner.ID))
+			w.has(con, "unclear held")
+
+			// It is carried out now, long after an empty list.
+			w.round(searchEvery)
+			f.runs = []Browser{{ID: "late", Namespace: attempt.Namespace, Run: attempt.ID, Profile: "external", Started: w.clock.Now()}}
+			w.round(searchEvery)
+			w.round(0)
+			if f.sent() != 1 || !slices.Equal(f.ended, []string{"late"}) {
+				t.Fatalf("%d starts, ended %q", f.sent(), f.ended)
+			}
+			w.isOver(waits, stateEnded, "waited_too_long")
+
+			w.round(longest + lateStart - 2*searchEvery - time.Second)
+			next := w.open(w.agent(w.owner.ID))
+			w.isOver(next, stateWaiting, "")
+			w.round(longestPause)
+			if !c.frees {
+				w.isOver(next, stateWaiting, "")
+				if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
+					t.Fatal(err)
+				}
+				w.s().starts.Wait()
+			}
+			w.isOver(next, stateReady, "")
+			if f.sent() != 2 {
+				t.Errorf("%d starts", f.sent())
+			}
+		})
+	}
+}
+
+// The time of a lost start is over, but its browser still runs: nobody could ask the provider before.
+func TestRestoreFreesNothingThatRuns(t *testing.T) {
+	w, f, con := provided(t)
+	w.restored()
+	if err := w.s().Restored(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.list = errLost
+	w.round(f.longest + lateStart + time.Second)
+	f.list, f.stuck, f.unsaid = nil, errLost, errLost
+	f.runs = []Browser{{ID: "late", Namespace: namespaceOf(w.wsp), Run: ids.New(ids.PrefixBrowserRun), Profile: "external", Started: w.clock.Now()}}
+	w.round(longestPause)
+	w.round(longestPause)
+	if got := w.runs(con); !slices.Contains(got, "unclear held") {
+		t.Errorf("the runs are %q", got)
+	}
+}
+
+// What the backup knows of ends too, and doesn't free the profile with it.
+func TestRestoreWithARunningBrowser(t *testing.T) {
+	w, f, con := provided(t)
+	id := w.open(w.agent(w.owner.ID))
+	waits := w.open(w.agent(w.owner.ID))
+	if err := w.s().Restored(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.isOver(id, stateEnded, "gateway_restored")
+	w.isOver(waits, stateEnded, "gateway_restored")
+	w.has(con, "ending held") // the one that is known keeps the profile until it is saved
+	next := w.open(w.agent(w.owner.ID))
+	w.round(firstLook)
+	w.round(firstLook)
+	if got := w.runs(con); len(got) != 2 || !slices.Contains(got, "saved") || !slices.Contains(got, "unclear held") || len(f.ended) != 1 {
+		t.Errorf("the runs are %q, ended %q", got, f.ended)
+	}
+	w.isOver(next, stateWaiting, "")
+	if f.sent() != 1 {
+		t.Error("started while a lost start may still be carried out")
+	}
+}
+
+// The provider lists a browser that has ended by its limit or by a person's word: it is ended again.
+func TestEndedBrowserThatStillRuns(t *testing.T) {
+	w, f, con := provided(t)
+	w.open(w.agent(w.owner.ID))
+	if err := w.s().SayEnded(w.ctx, w.owner, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	w.has(con, "saved")
+	w.round(searchEvery)
+	w.has(con, "ending")
+	w.round(0)
+	w.has(con, "saved")
+	if len(f.ended) != 1 || len(f.runs) != 0 {
+		t.Errorf("ended %q, and %v run", f.ended, f.runs)
+	}
+}

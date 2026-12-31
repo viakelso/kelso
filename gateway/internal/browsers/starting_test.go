@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -22,6 +23,7 @@ import (
 type pretend struct {
 	mu      sync.Mutex
 	longest time.Duration
+	secret  string // in every address
 	now     func() time.Time
 	// start decides about each start: whether the browser runs, and what the answer is.
 	start  func(Run) (runs bool, err error)
@@ -31,6 +33,10 @@ type pretend struct {
 	begun  []Start
 	asked  []Run
 	runs   []Browser
+	ended  []string      // what it was asked to end
+	stuck  error         // of End, and nothing ends
+	unsaid error         // of Status
+	saving bool          // what has ended isn't saved yet
 	hangs  chan struct{} // while it is open, every start waits
 	inside chan struct{} // gets one for each start that waits
 }
@@ -77,6 +83,34 @@ func (f *pretend) Find(_ context.Context, r Run) (out []Browser, err error) {
 	return slices.Clone(f.runs), f.list
 }
 
+func (f *pretend) End(_ context.Context, r Run) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, r.External)
+	if f.stuck == nil {
+		f.runs = slices.DeleteFunc(f.runs, func(b Browser) bool { return b.ID == r.External })
+	}
+	return f.stuck
+}
+
+func (f *pretend) Status(_ context.Context, r Run) (Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.unsaid != nil:
+		return StatusSaved, f.unsaid // an answer beside an error counts for nothing
+	case slices.ContainsFunc(f.runs, func(b Browser) bool { return b.ID == r.External }):
+		return StatusRuns, nil
+	case f.saving:
+		return StatusEnded, nil
+	}
+	return StatusSaved, nil
+}
+
+func (f *pretend) Address(_ context.Context, r Run) (string, error) {
+	return "wss://browser.example/" + r.External + "?key=" + f.secret, nil
+}
+
 func (f *pretend) Longest() time.Duration { return f.longest }
 
 func (f *pretend) sent() int {
@@ -92,7 +126,7 @@ var errLost = errors.New("no answer")
 func provided(t *testing.T) (w *world, f *pretend, con string) {
 	t.Helper()
 	w = testWorld(t)
-	f = &pretend{longest: 6 * time.Hour, now: w.clock.Now}
+	f = &pretend{longest: 6 * time.Hour, now: w.clock.Now, secret: canary.New("address")}
 	w.cfg.Providers = map[string]Provider{"acme": f}
 	w.restart()
 	w.rules(allowed, "shop")
@@ -137,7 +171,10 @@ func (w *world) open(p core.Principal) string {
 func (w *world) round(after time.Duration) {
 	w.Helper()
 	w.clock.Advance(after)
-	if err := errors.Join(w.s().Sweep(w.ctx), w.s().Round(w.ctx)); err != nil {
+	if err := w.s().Sweep(w.ctx); err != nil {
+		w.Fatal(err)
+	}
+	if err := w.s().Round(w.ctx); err != nil && !errors.Is(err, errLost) && !errors.Is(err, errOdd) {
 		w.Fatal(err)
 	}
 	w.s().starts.Wait()
@@ -179,6 +216,7 @@ func TestProviderStarts(t *testing.T) {
 	w.isOver(next, stateWaiting, "")
 
 	// Its time is over, and its browser may still run: nobody else gets the profile.
+	f.stuck = errLost
 	w.round(2 * time.Hour)
 	w.isOver(id, stateEnding, "time_up")
 	w.has(con, "ending held")
@@ -296,7 +334,9 @@ func TestGatewayStopsWhileItStarts(t *testing.T) {
 				f.runs = []Browser{{ID: "b", Namespace: namespaceOf(w.wsp), Run: w.one("SELECT id FROM browser_runs"), Profile: "external"}}
 			}
 			w.round(claimTime / 2)
-			w.has(con, "sending held") // the other one may still be at it
+			if !arrived { // else the search has found it already
+				w.has(con, "sending held") // the other one may still be at it
+			}
 			w.round(claimTime / 2)
 			if arrived {
 				w.has(con, "running held")
@@ -380,7 +420,7 @@ func TestUnclearStartFreesTheProfile(t *testing.T) {
 			w.isOver(id, stateEnding, "waited_too_long")
 			next := w.open(w.agent(w.owner.ID))
 
-			f.list = errors.New("a page of the list is missing")
+			f.list = fmt.Errorf("a page of the list is missing: %w", errLost)
 			w.round(2 * longestPause)
 			w.has(con, "unclear held")
 
@@ -686,9 +726,10 @@ func TestFreeForSomebodyWhoLeft(t *testing.T) {
 		change string
 		ok     bool
 	}{
-		"nothing happened":   {"SELECT 1", false},
-		"the owner has left": {"UPDATE users SET status = 'left' WHERE id = '%[1]s'", true},
-		"it was removed":     {"UPDATE connections SET status = 'removed' WHERE id = '%[2]s'", true},
+		"nothing happened":    {"SELECT 1", false},
+		"the owner has left":  {"UPDATE users SET status = 'left' WHERE id = '%[1]s'", true},
+		"its account is gone": {"UPDATE users SET status = 'deleted' WHERE id = '%[1]s'", true},
+		"it was removed":      {"UPDATE connections SET status = 'removed' WHERE id = '%[2]s'", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := provided(t)
@@ -750,15 +791,16 @@ func TestAnswerAfterTheProfileWasFreed(t *testing.T) {
 	if err := w.s().Free(w.ctx, w.owner, "shop"); err != nil {
 		t.Fatal(err)
 	}
+	w.s().starts.Wait() // the session gets another one at once
 	close(hangs)
 	slow.starts.Wait()
-	w.has(con, "ending")
-	if got := w.one("SELECT external_id FROM browser_runs"); got != "browser-"+f.asked[0].ID {
+	w.has(con, "ending", "running held")
+	if got := w.one("SELECT external_id FROM browser_runs WHERE NOT holds"); got == "" || got == w.one("SELECT external_id FROM browser_runs WHERE holds") {
 		t.Errorf("stored as %q", got)
 	}
-	w.isOver(o.Session, stateWaiting, "") // not with that one
-	w.round(notSentPause)
-	w.has(con, "ending", "running held")
+	w.isOver(o.Session, stateReady, "")
+	w.round(time.Second)
+	w.has(con, "saved", "running held")
 	w.isOver(o.Session, stateReady, "")
 }
 
@@ -783,6 +825,9 @@ func TestSearchThatCannotBeTrusted(t *testing.T) {
 			w.has(con, "unclear held")
 			if !strings.Contains(w.logs.String(), r.ID) {
 				t.Error("nothing in the log says why it stays held")
+			}
+			if err := w.s().searchedFor(w.ctx, con); err == nil {
+				t.Error("the search counts as complete, and other profiles start after it")
 			}
 			f.runs = nil
 			w.round(longestPause)

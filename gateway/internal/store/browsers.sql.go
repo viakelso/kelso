@@ -132,6 +132,32 @@ func (q *Queries) BrowserProfileActivate(ctx context.Context, now time.Time, wor
 	return result.RowsAffected(), nil
 }
 
+const browserProfileAtProvider = `-- name: BrowserProfileAtProvider :many
+SELECT p.connection_id FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+WHERE p.workspace_id = $1 AND c.browser_provider_id = $2::text AND p.provider_profile = $3::text
+  AND p.released_at IS NULL
+`
+
+func (q *Queries) BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfileAtProvider, workspaceID, providerID, providerProfile)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserProfileConnection = `-- name: BrowserProfileConnection :many
 SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, coalesce(h.status, v.status, '')::text AS holder_status, coalesce(h.connection, 0)::bigint AS host_connection,
        v.owner_user_id AS provider_owner
@@ -350,7 +376,7 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 }
 
 const browserProfileOwnerThere = `-- name: BrowserProfileOwnerThere :one
-SELECT count(*) FROM users WHERE workspace_id = $1 AND id = $2 AND status <> 'left'
+SELECT count(*) FROM users WHERE workspace_id = $1 AND id = $2 AND status NOT IN ('left', 'deleted')
 `
 
 // 1 while a profile's owner hasn't left the workspace, 0 afterwards.
@@ -397,6 +423,30 @@ func (q *Queries) BrowserProfileSet(ctx context.Context, arg BrowserProfileSetPa
 		arg.ConnectionID,
 	)
 	return err
+}
+
+const browserProfilesAtProviders = `-- name: BrowserProfilesAtProviders :many
+SELECT connection_id FROM browser_profiles WHERE workspace_id = $1 AND provider IS NOT NULL AND released_at IS NULL ORDER BY connection_id
+`
+
+func (q *Queries) BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfilesAtProviders, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var connection_id string
+		if err := rows.Scan(&connection_id); err != nil {
+			return nil, err
+		}
+		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const browserProfilesDue = `-- name: BrowserProfilesDue :many
@@ -532,6 +582,50 @@ func (q *Queries) BrowserProfilesToStart(ctx context.Context, workspaceID string
 	return items, nil
 }
 
+const browserProviderPerson = `-- name: BrowserProviderPerson :one
+SELECT coalesce(c.owner_user_id, c.adopted_by,
+  (SELECT r.root FROM browser_runs r WHERE r.workspace_id = c.workspace_id AND r.provider_id = c.id ORDER BY r.sent_at DESC LIMIT 1),
+  (SELECT min(u.id) FROM role_bindings b JOIN roles o ON o.workspace_id = b.workspace_id AND o.id = b.role_id
+   JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
+   WHERE b.workspace_id = c.workspace_id AND o.name = 'owner' AND b.scope = 'workspace' AND u.status = 'active'), '')::text
+FROM connections c WHERE c.workspace_id = $1 AND c.id = $2
+`
+
+// On whose authority a browser is found and ended that no session names: whose the provider is, who adopted it, whoever had a
+// browser there last, or an owner of the workspace.
+func (q *Queries) BrowserProviderPerson(ctx context.Context, workspaceID string, iD string) (string, error) {
+	row := q.db.QueryRow(ctx, browserProviderPerson, workspaceID, iD)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const browserProviders = `-- name: BrowserProviders :many
+SELECT id FROM connections WHERE workspace_id = $1 AND connector = ANY ($2::text[]) AND status = 'active'
+  AND broker_group_id IS NOT NULL ORDER BY id
+`
+
+// The connections that can have browsers.
+func (q *Queries) BrowserProviders(ctx context.Context, workspaceID string, connectors []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProviders, workspaceID, connectors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserRunConnection = `-- name: BrowserRunConnection :many
 SELECT connection_id FROM browser_runs WHERE workspace_id = $1 AND id = $2
 `
@@ -603,9 +697,10 @@ func (q *Queries) BrowserRunHolding(ctx context.Context, workspaceID string, con
 
 const browserRunInsert = `-- name: BrowserRunInsert :exec
 
-INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try)
+INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try,
+                          external_id, started_at, end_reason)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-        $10, $11, $12::timestamptz)
+        $10, $11, $12::timestamptz, $13, $14, $15)
 `
 
 type BrowserRunInsertParams struct {
@@ -621,6 +716,9 @@ type BrowserRunInsertParams struct {
 	LimitS       *int32
 	SentAt       time.Time
 	NextTry      time.Time
+	ExternalID   *string
+	StartedAt    *time.Time
+	EndReason    *string
 }
 
 // Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
@@ -638,8 +736,62 @@ func (q *Queries) BrowserRunInsert(ctx context.Context, arg BrowserRunInsertPara
 		arg.LimitS,
 		arg.SentAt,
 		arg.NextTry,
+		arg.ExternalID,
+		arg.StartedAt,
+		arg.EndReason,
 	)
 	return err
+}
+
+const browserRunKnown = `-- name: BrowserRunKnown :many
+SELECT workspace_id, id, provider_id, connection_id, session_id, number, root, external_id, state, holds, limit_s, sent_at, started_at, searched_at, ended_at, end_reason, freed_by, tries, next_try FROM browser_runs WHERE workspace_id = $1 AND provider_id = $2
+  AND (external_id = $3::text OR (id = $4 AND external_id IS NULL AND state <> 'refused'))
+`
+
+// The run of a browser that a provider lists: by the provider's id for it, or by the mark of a start whose browser isn't known.
+func (q *Queries) BrowserRunKnown(ctx context.Context, workspaceID string, providerID string, externalID string, iD string) ([]BrowserRun, error) {
+	rows, err := q.db.Query(ctx, browserRunKnown,
+		workspaceID,
+		providerID,
+		externalID,
+		iD,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserRun{}
+	for rows.Next() {
+		var i BrowserRun
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ProviderID,
+			&i.ConnectionID,
+			&i.SessionID,
+			&i.Number,
+			&i.Root,
+			&i.ExternalID,
+			&i.State,
+			&i.Holds,
+			&i.LimitS,
+			&i.SentAt,
+			&i.StartedAt,
+			&i.SearchedAt,
+			&i.EndedAt,
+			&i.EndReason,
+			&i.FreedBy,
+			&i.Tries,
+			&i.NextTry,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const browserRunLock = `-- name: BrowserRunLock :many

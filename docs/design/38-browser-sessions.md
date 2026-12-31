@@ -276,6 +276,7 @@ for. An empty search doesn't tell either. So every profile counts as one with an
 - **By itself:** it is free when the longest time limit that the provider allows and one hour more have passed. The time counts
   from the moment the restore is announced to the gateway. Every older gateway is stopped before that, so nothing was sent
   later.
+- **A browser that the backup knows** is ended first and saved, and only then does the time begin for its profile.
 - **Wait until I free it:** every such profile waits for a person, also one that the backup shows as free.
 - **Without a hard time limit** at the provider it waits for a person with both.
 - A person can free each one at once, as above.
@@ -328,8 +329,9 @@ and the next session waits.
 - **No answer, or a refusal:** the gateway tries again, first after seconds, later every 5 minutes, and tells the profile's
   owner.
 - **What else counts as an end:** the provider's absolute time limit that was set at the start, plus 5 minutes, for a
-  session whose start is known. That trusts the provider to keep its own limit, as its confirmation does. A lost answer or
-  a time limit of kelso never counts.
+  session whose start is known. That trusts the provider to keep its own limit, as its confirmation does. It counts only
+  while the provider gives no clear answer: if it says that the browser runs, the browser runs. A lost answer or a time
+  limit of kelso never counts.
 - **A person can say that it has ended,** after looking at the provider's own page: the profile's owner, or an admin for a
   shared one, with a step-up. The audit log has it as that person's word.
 - **Ended isn't saved.** A provider writes the profile back after the browser is gone. A session that starts too early
@@ -356,8 +358,9 @@ seconds, for exactly one request. What is new is on whose authority.
   looks something up [for a watch](10-content-pipeline.md).
 - **The usual checks for a call don't apply:** a paused profile, a removed member or a used-up approval doesn't stop it.
 - **The chain** has one entry: the owner of a personal provider connection, or the person on whose authority the session
-  was opened for a shared one. If that isn't known any more, it is whoever connected the provider. The broker checks it
-  against `root_principals`, as always.
+  was opened for a shared one. If that isn't known any more, it is the first of these that there is: who adopted the
+  provider connection, the person of the last browser there, an owner of the workspace. The broker checks it against
+  `root_principals`, as always.
 - **The audit entry** says `actor: system`, `authorized_by: browser_session`, the session and the reason.
 
 **It can only end.** Four things see to that:
@@ -385,8 +388,8 @@ lost. It is an ordinary grant too, for one read, and narrower than ending:
 | What follows | the session is stored first: with its attempt if that is known, otherwise with the provider connection alone. Only then may it be used for its attempt or marked `ending`, and only the authority above ends it |
 | What it can never do | start, end, hand out an address, or make or delete a profile |
 
-The chain and the audit entry are as for ending, with `authorized_by: browser_search`. If no person is known for it, the
-chain names whoever connected the provider.
+The chain and the audit entry are as for ending, with `authorized_by: browser_search`. Its person is
+found as for a session whose person isn't known.
 
 **What this doesn't protect against** is a compromised gateway: it signs every grant and could sign one that starts a
 session. There only the broker's ceiling helps. An operator can leave starting out of it and keep ending.

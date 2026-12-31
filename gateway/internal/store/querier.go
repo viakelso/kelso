@@ -223,6 +223,7 @@ type Querier interface {
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, and the status of its browser host or provider.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -237,6 +238,7 @@ type Querier interface {
 	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
+	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)
 	// Profiles whose lease has run out, or with a session that has waited too long.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
@@ -245,11 +247,18 @@ type Querier interface {
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
 	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
 	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
+	// On whose authority a browser is found and ended that no session names: whose the provider is, who adopted it, whoever had a
+	// browser there last, or an owner of the workspace.
+	BrowserProviderPerson(ctx context.Context, workspaceID string, iD string) (string, error)
+	// The connections that can have browsers.
+	BrowserProviders(ctx context.Context, workspaceID string, connectors []string) ([]string, error)
 	BrowserRunConnection(ctx context.Context, workspaceID string, iD string) ([]*string, error)
 	// The browser that has a profile, or may have it.
 	BrowserRunHolding(ctx context.Context, workspaceID string, connectionID string) ([]BrowserRun, error)
 	// Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
 	BrowserRunInsert(ctx context.Context, arg BrowserRunInsertParams) error
+	// The run of a browser that a provider lists: by the provider's id for it, or by the mark of a start whose browser isn't known.
+	BrowserRunKnown(ctx context.Context, workspaceID string, providerID string, externalID string, iD string) ([]BrowserRun, error)
 	BrowserRunLock(ctx context.Context, workspaceID string, iD string) ([]BrowserRun, error)
 	BrowserRunSet(ctx context.Context, arg BrowserRunSetParams) error
 	// Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.

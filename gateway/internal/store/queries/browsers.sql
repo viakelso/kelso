@@ -36,7 +36,7 @@ UPDATE connections SET status = 'active', updated_at = @now WHERE workspace_id =
 
 -- name: BrowserProfileOwnerThere :one
 -- 1 while a profile's owner hasn't left the workspace, 0 afterwards.
-SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND id = @id AND status <> 'left';
+SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND id = @id AND status NOT IN ('left', 'deleted');
 
 -- name: BrowserProfileSet :exec
 -- The wanted state with its number, the session that has the profile and its lease, in one step.
@@ -148,9 +148,10 @@ DELETE FROM browser_sessions WHERE workspace_id = @workspace_id AND state = 'ask
 -- Browsers at a provider (browser_runs). Whoever changes one that has a profile holds the profile's lock first.
 
 -- name: BrowserRunInsert :exec
-INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try)
+INSERT INTO browser_runs (workspace_id, id, provider_id, connection_id, session_id, number, root, state, holds, limit_s, sent_at, next_try,
+                          external_id, started_at, end_reason)
 VALUES (@workspace_id, @id, @provider_id, sqlc.narg(connection_id), sqlc.narg(session_id), sqlc.narg(number), @root, @state, @holds,
-        sqlc.narg(limit_s), @sent_at, @next_try::timestamptz);
+        sqlc.narg(limit_s), @sent_at, @next_try::timestamptz, sqlc.narg(external_id), sqlc.narg(started_at), sqlc.narg(end_reason));
 
 -- name: BrowserRunConnection :many
 SELECT connection_id FROM browser_runs WHERE workspace_id = @workspace_id AND id = @id;
@@ -189,3 +190,31 @@ ORDER BY p.connection_id;
 -- What an unclear start does to the profile: its own choice, else the workspace's.
 SELECT coalesce(p.unclear_start, w.browser_unclear_start)::text FROM browser_profiles p JOIN workspaces w ON w.workspace_id = p.workspace_id
 WHERE p.workspace_id = @workspace_id AND p.connection_id = @connection_id;
+
+-- name: BrowserRunKnown :many
+-- The run of a browser that a provider lists: by the provider's id for it, or by the mark of a start whose browser isn't known.
+SELECT * FROM browser_runs WHERE workspace_id = @workspace_id AND provider_id = @provider_id
+  AND (external_id = @external_id::text OR (id = @id AND external_id IS NULL AND state <> 'refused'));
+
+-- name: BrowserProfileAtProvider :many
+SELECT p.connection_id FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+WHERE p.workspace_id = @workspace_id AND c.browser_provider_id = @provider_id::text AND p.provider_profile = @provider_profile::text
+  AND p.released_at IS NULL;
+
+-- name: BrowserProfilesAtProviders :many
+SELECT connection_id FROM browser_profiles WHERE workspace_id = @workspace_id AND provider IS NOT NULL AND released_at IS NULL ORDER BY connection_id;
+
+-- name: BrowserProviders :many
+-- The connections that can have browsers.
+SELECT id FROM connections WHERE workspace_id = @workspace_id AND connector = ANY (@connectors::text[]) AND status = 'active'
+  AND broker_group_id IS NOT NULL ORDER BY id;
+
+-- name: BrowserProviderPerson :one
+-- On whose authority a browser is found and ended that no session names: whose the provider is, who adopted it, whoever had a
+-- browser there last, or an owner of the workspace.
+SELECT coalesce(c.owner_user_id, c.adopted_by,
+  (SELECT r.root FROM browser_runs r WHERE r.workspace_id = c.workspace_id AND r.provider_id = c.id ORDER BY r.sent_at DESC LIMIT 1),
+  (SELECT min(u.id) FROM role_bindings b JOIN roles o ON o.workspace_id = b.workspace_id AND o.id = b.role_id
+   JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
+   WHERE b.workspace_id = c.workspace_id AND o.name = 'owner' AND b.scope = 'workspace' AND u.status = 'active'), '')::text
+FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = @id;
