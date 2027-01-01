@@ -1,0 +1,42 @@
+{
+  "args": {
+    "link": "https://github.com/Kelso-Test/Widgets"
+  },
+  "input": {
+    "link": "https://github.com/Kelso-Test/Widgets"
+  },
+  "op": "github.link.resolve@1",
+  "outputs": [
+    {
+      "full_name": "kelso-test/widgets",
+      "id": 7710001,
+      "kind": "repo",
+      "name": "widgets",
+      "owner": "kelso-test",
+      "visibility": "private"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/widgets"
+    }
+  ],
+  "summary": "Find what a GitHub link points to",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

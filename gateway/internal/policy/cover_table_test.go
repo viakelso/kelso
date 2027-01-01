@@ -98,6 +98,7 @@ var coverTable = map[string][]coverRow{
 		{"pull.closing_issue.list", "issue.get", ""},
 		{"pull.review.list", "", "reviews, which no pull request read shows"},
 		{"notification.list", "issue.get pull.get", ""},
+		{"link.resolve", "repo.get", ""},
 		{"repo.activity.list", "issue.list pull.list issue.comment.list pull.review.list", ""},
 		{"milestone.get", "", ""},
 		{"assignee.get", "", ""},

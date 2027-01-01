@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.link: does not match the pattern ^https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?$"
+  },
+  "input": {
+    "link": "https://gitlab.com/kelso-test/widgets"
+  },
+  "op": "github.link.resolve@1",
+  "requests": []
+}

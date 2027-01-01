@@ -3,7 +3,8 @@
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
 > conformance test, and so are the [half of a rate group](#budget) for background work, also shared by the connections
 > that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). The first operation that uses
-> them is `github.repo.activity.list`. The rest isn't built.
+> them is `github.repo.activity.list`. [Links](#finding-a-place-and-the-command-line) are built for GitHub. The rest
+> isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -518,8 +519,10 @@ was up. After a gap those can't be found again.
 - **By list:** `slack.channel.list` and `github.repo.list` stay as they are. The second lists what the account owns or
   shares. Other public repositories can be read, but aren't listed.
 - **By link:** `slack.link.resolve` and `github.link.resolve` take the link somebody pasted and give the place, and the
-  item it points to. The address itself is never opened. The operation takes the ids from it, refuses one of another
-  workspace or host before anything is sent, and reads the place with the ordinary operation.
+  item it points to (built for GitHub). The address itself is never opened. The operation takes the ids from it and reads
+  only the place, and the rules on the ordinary read of that place hold for it. A link of another host or workspace is
+  refused before anything of it is sent. Slack's usual link names its workspace by address, which a connection doesn't know, so
+  that operation asks Slack for its own first (`auth.test`).
 - **[`--all`](24-agent-interface.md#all-pages)** on the command line (built) follows `next`, waits when it is told to, and
   prints one item a line. When it ends or is interrupted, it prints a short command that goes on, so nobody has to carry
   the `resume` or `cursor`.

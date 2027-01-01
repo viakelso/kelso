@@ -969,6 +969,18 @@ covers and what it can't show. It reads the repository's issues, issue comments 
 and the reviews of each pull request it gives. Its items are of several types, so its identity names where each item's own
 type stands (`type_at`).
 
+### Pasted links
+
+`github.link.resolve` (GitHub 1.22.0) takes a `link` and gives the place it names and what it points to there
+([39](39-long-reads.md#finding-a-place-and-the-command-line)). Only the place is read. The item comes from the link's text
+alone: that it exists, and that the account may read it, is for the operation that reads it.
+
+| Operation | The place | What the link points to |
+|---|---|---|
+| `github.link.resolve` | `id`, `full_name`, `owner`, `name`, `visibility` | `kind`: `repo`, `issue`, `pull`, `comment`, `review`, `review_comment` or `other`; `number`, `item_id`. GitHub opens the address of an issue for a pull request too, so `issue` and `pull` are what the link says |
+
+`other` is something else in the place, such as a file.
+
 ### Links between items
 
 A client that shows items from several services needs to tell when two of them are about the same work: a merge

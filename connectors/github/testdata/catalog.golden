@@ -3199,6 +3199,71 @@
     "version": 1
   },
   {
+    "id": "github.link.resolve",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "link": {
+          "description": "An https://github.com/… link to a repository, or to an issue, pull request, comment or review in one. It is not opened.",
+          "maxLength": 2048,
+          "pattern": "^https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?$",
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "full_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "item_id": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "visibility": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "full_name",
+        "owner",
+        "name",
+        "visibility",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Find what a GitHub link points to",
+    "version": 1
+  },
+  {
     "id": "github.milestone.get",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
