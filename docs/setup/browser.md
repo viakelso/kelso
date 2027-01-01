@@ -59,3 +59,24 @@ saved; check their profile pages before relying on them.
 `--delete-profiles` explicitly chooses destruction of that data and the worker's key. Local removal leaves the worker's
 record in the gateway; withdrawal or marking that it will not return is separate. The profile page supports pausing,
 resuming and deleting individual profiles, and reports when the worker has not confirmed deletion.
+
+### Text in the live picture
+
+Paste and Keyboard support printable ASCII, Tab and Enter. Non-ASCII text (including Cyrillic, umlauts and emoji)
+is refused before any of that input is sent; it is not silently transliterated. Native keys use the worker
+keyboard layout. Direct CDP text insertion cannot type into Chromium’s address bar and would require a distinct
+worker input path with the same person-control checks, so it is not used as a fallback.
+
+The rendered input regression is opt-in because it builds and runs the shipped Chromium and Neko containers plus
+an outer Chromium viewer. After `make web-install` and `cd web/apps/admin && pnpm exec playwright install chromium`,
+run from the repository root:
+
+```sh
+go test -tags kelso_container,kelso_viewer_text -count=1 -timeout 8m \
+  -run '^TestViewerPrintableTextWithChromiumAndNeko$' ./browser/internal/containers
+```
+
+It serves an isolated local echo page, sends all printable ASCII through paste and Keyboard both immediately and
+with 100 ms between characters, compares the actual field and visible echo, and checks that Shift is released after
+typing and closing a view with Shift down. Typed values are excluded from diagnostics. The ordinary web check also
+tests explicit Cyrillic, umlaut and emoji refusal without partial input; it does not replace the rendered regression.

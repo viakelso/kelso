@@ -44,6 +44,11 @@ func newHostWorldSealing(t *testing.T, now func() time.Time, sealing hpke.Opener
 		ms, err = state.EmbeddedManifests()
 		must(t, err)
 	}
+	return newHostWorldManifests(t, ms, now, sealing, opts...)
+}
+
+func newHostWorldManifests(t *testing.T, ms *state.Manifests, now func() time.Time, sealing hpke.Opener, opts ...option) *hostWorld {
+	t.Helper()
 	w := &hostWorld{}
 	w.world = newWorldHostSealing(t, ms, now, true, func(kw keywrap.KeyWrapper) oauth.HostApps {
 		reg, err := pool.OpenRegister(filepath.Join(t.TempDir(), "pool.db"), "brk_pool", true)

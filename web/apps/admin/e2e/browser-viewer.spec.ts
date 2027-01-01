@@ -173,3 +173,51 @@ test("held pointer moves precede later keys, wheels and scroll-button input", as
     else expect(inputs[1]?.wheel?.dy).toBe(kind === "up" ? -120 : 120);
   }
 });
+
+test("generated text sets Shift only around shifted ASCII and refuses unsupported Unicode without partial input", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  for (const sample of ["A!az", "Ж", "ü", "😀", "prefixЖ"]) {
+    const before = messages.length;
+    await page.getByLabel("Type into the browser").fill(sample);
+    if (/[^\x20-\x7e]/.test(sample)) {
+      await expect(page.getByRole("alert")).toHaveText(/Nothing was typed.*Other letters, accents and emoji/);
+      expect(messages.slice(before).some((m) => m.input?.key)).toBe(false);
+    } else {
+      await expect.poll(() => messages.slice(before).filter((m) => m.input?.key).length).toBe(12);
+      let shift = false;
+      let correct = true;
+      for (const m of messages.slice(before)) {
+        const k = m.input?.key;
+        if (!k) continue;
+        if (k.keysym === 65505) shift = k.down;
+        else if (k.down && k.keysym < 256) correct &&= shift === /[A-Z!]/.test(String.fromCodePoint(k.keysym));
+      }
+      expect(correct && !shift).toBe(true);
+    }
+  }
+});
+
+
+test("Windows and lone carriage returns become Enter, and holding a key inside the picture does not release it", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  const before = messages.length;
+  await page.locator("#screen").evaluate((canvas) => {
+    const data = new DataTransfer(); data.setData("text/plain", "a\r\nb\rc");
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => messages.slice(before).filter((m) => m.input?.key?.down && m.input.key.keysym === 65293).length).toBe(2);
+  await expect(page.getByRole("alert")).toBeEmpty();
+  const screen = page.locator("#screen");
+  await screen.focus();
+  const held = messages.length;
+  await page.keyboard.down("a");
+  await screen.hover();
+  await page.waitForTimeout(250);
+  expect(messages.slice(held).some((m) => m.input?.key?.keysym === 97 && !m.input.key.down)).toBe(false);
+  await page.keyboard.up("a");
+  await expect.poll(() => messages.slice(held).some((m) => m.input?.key?.keysym === 97 && !m.input.key.down)).toBe(true);
+});
