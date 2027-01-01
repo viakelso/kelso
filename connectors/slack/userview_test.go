@@ -580,3 +580,24 @@ func TestDMGetPagesThroughTheIMs(t *testing.T) {
 		t.Fatalf("no IM on any page: %v %v after %d requests", out, err, len(ctx.Sent))
 	}
 }
+
+// A beginning-of-history read must not send Slack's invalid fractional-zero oldest.
+func TestHistoryBeginningOmitsOldest(t *testing.T) {
+	for _, op := range []string{"slack.message.list", "slack.dm.message.list"} {
+		t.Run(op, func(t *testing.T) {
+			w := newWorld(t, fakes.SlackUserViewToken)
+			input := `{"oldest":"0.000000"}`
+			if op == "slack.message.list" {
+				input = `{"channel":"` + general + `","oldest":"0.000000"}`
+			}
+			out, _, err := w.invoke(op, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, _ := out["items"].([]any)
+			if len(items) == 0 {
+				t.Fatal("beginning-of-history messages missing")
+			}
+		})
+	}
+}

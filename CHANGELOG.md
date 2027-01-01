@@ -6,12 +6,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
-- Browser profiles have a page and `kelso browser profiles` commands for creating, listing, renaming, pausing, resuming,
-  changing sites and deleting them. A sole eligible worker is selected automatically; all public sites and existing
-  connection permissions are the defaults. Deletion removes access immediately and reports worker data deletion as
-  unconfirmed until the worker explicitly answers. Confirmed deletions leave the list; a manager can put an unconfirmed
-  removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
-  warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
+- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection and user assertions remain unavailable on a real gateway.
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
@@ -25,6 +20,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   new confirmation or settlement, and the final credential outcome follows that decision. Earlier former-store records without
   an epoch or an operator's settlement need a new confirmation or a fresh settlement after their pool is revoked.
 
+- Browser profiles have a page and `kelso browser profiles` commands for creating, listing, renaming, pausing, resuming,
+  changing sites and deleting them. A sole eligible worker is selected automatically; all public sites and existing
+  connection permissions are the defaults. Deletion removes access immediately and reports worker data deletion as
+  unconfirmed until the worker explicitly answers. Confirmed deletions leave the list; a manager can put an unconfirmed
+  removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
+  warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
@@ -33,6 +35,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
+
+- Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.
 
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
