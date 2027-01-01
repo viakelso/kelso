@@ -261,13 +261,15 @@ type Querier interface {
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
 	// The personal profiles on a host that aren't removed, with their owners.
 	BrowserHostPersonalProfiles(ctx context.Context, workspaceID string, hostID string) ([]BrowserHostPersonalProfilesRow, error)
+	BrowserHostProfilesDeleted(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
 	// says, and its code.
 	BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error)
 	BrowserHostSetEvents(ctx context.Context, eventsStored int64, workspaceID string, iD string) error
 	// Its certificates and renewals are refused from now on. Its row and its profiles stay.
 	BrowserHostWithdraw(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
-	// The workers that keep the workspace from being sealed (kelso_seal_browser_profiles), with the profiles that hold it up.
+	// The workers that hold the workspace's deletion up: all of their profiles until they have confirmed that they deleted them, and those
+	// that may have a browser (open), which also keep the workspace from being sealed (kelso_seal_browser_profiles).
 	BrowserHostsLeft(ctx context.Context, workspaceID string) ([]BrowserHostsLeftRow, error)
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
@@ -1417,12 +1419,16 @@ type Querier interface {
 	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
 	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	// The browser hosts that still have to delete the workspace's profiles, with how many.
+	RemovalBrowserHosts(ctx context.Context, workspaceID string) ([]RemovalBrowserHostsRow, error)
 	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
 	RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error)
+	// When the last browser host confirmed that it deleted the workspace's profiles, no row if none did.
+	RemovalHostsConfirmed(ctx context.Context, workspaceID string) ([]*time.Time, error)
 	// What people have of the workspace on machines of their own, where kelso can have nothing destroyed. brokers: whether one joined that
-	// isn't a pool's store (those have an enrolment in place of a join token). browser_host: a host with profiles that nobody said is gone
-	// for good, and profiles how many. given_up: profiles whose host is gone. connections: those that a broker had, also removed ones,
-	// but not those that never became one.
+	// isn't a pool's store (those have an enrolment in place of a join token). waiting: profiles on hosts that haven't confirmed that they
+	// deleted them, and of which nobody said that they are gone for good. given_up: profiles whose host is gone without that word.
+	// connections: those that a broker had, also removed ones, but not those that never became one.
 	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)

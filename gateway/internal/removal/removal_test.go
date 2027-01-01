@@ -51,6 +51,8 @@ type world struct {
 	pools *brokerpools.Records
 	// pool answers the order to remove a workspace's store: whether that is gone.
 	pool func(core.WorkspaceID) (gone bool, err error)
+	// host answers the order to delete a workspace's profiles in place of a browser host.
+	host func(id string) error
 	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, tries how often drafts were to be ended,
 	// last how often what was left had to be given up, and woken how often the job was.
 	kept, tries, last int
@@ -83,7 +85,7 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.must(err)
 	w.home = storetest.NewWorkspace(t, db, w.st, "home", w.provision).ID
 	w.cfg = removal.Config{Home: w.home, Store: w.st, Identity: w.idn, Audit: alog, Pins: pins, Keys: w.km,
-		EndStore: w.endStore, Wake: func() { w.woken.Add(1) },
+		EndStore: w.endStore, DeleteProfiles: w.deleteProfiles, Wake: func() { w.woken.Add(1) },
 		Withdraw: func(_ context.Context, wsp core.WorkspaceID, _ []string) error {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -110,6 +112,19 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 	w.fix.Exec(`INSERT INTO ` + w.fix.Ident("managing_app_keys") + ` (app_id, kid, key_set, jwk, thumbprint, added_at)
 		VALUES ('app_one', 'k1', 'manage', '{}', 'k1', now()), ('app_one', 'a1', 'act', '{}', 'a1', now())`)
 	return w
+}
+
+// deleteProfiles does what browsers.Service does: the host's confirmation is recorded before it returns.
+func (w *world) deleteProfiles(_ context.Context, wsp core.WorkspaceID, id string, deletion int64) (int, error) {
+	if w.host == nil {
+		return 0, errors.New("no host was expected to be asked")
+	}
+	if err := w.host(id); err != nil {
+		return 0, err
+	}
+	w.fix.Exec(`UPDATE browser_hosts h SET profiles_deleted_at = now() FROM workspace_fences f
+		WHERE h.workspace_id = $1 AND h.id = $2 AND f.workspace_id = h.workspace_id AND f.generation = $3`, string(wsp), id, deletion)
+	return 1, nil
 }
 
 // endStore does what the gateway does, with the real records and w.pool in place of the pool, whose present connection is the one
@@ -606,7 +621,8 @@ func TestOneDeletionHangs(t *testing.T) {
 				if w.rows(b)["users"] == "" {
 					t.Fatal("the second had a turn after the round's time")
 				}
-				if _, err := r.Round(t.Context()); err == nil || strings.Contains(err.Error(), string(b)) {
+				r.Pause(a, time.Hour) // longer than the other's turn can take, or the round could end before it names this one
+				if _, err := r.Round(t.Context()); err == nil || !strings.Contains(err.Error(), string(a)) || strings.Contains(err.Error(), string(b)) {
 					t.Fatalf("the round after: %v", err)
 				}
 			}
@@ -615,6 +631,64 @@ func TestOneDeletionHangs(t *testing.T) {
 				t.Errorf("the hanging one was asked %d times, its rows: %v", asked, w.rows(a))
 			}
 		})
+	}
+}
+
+// Deletions that wait, each for less than its turn, don't keep the others from theirs when the round is too short for all.
+func TestEveryDeletionGetsATurn(t *testing.T) {
+	w := newWorld(t)
+	var all, asked []core.WorkspaceID
+	for _, name := range []string{"alice", "bob", "carol"} {
+		all = append(all, w.workspace(name))
+		w.begin(all[len(all)-1], 0)
+	}
+	w.cfg.EndStore = func(_ context.Context, wsp core.WorkspaceID) (bool, error) {
+		asked = append(asked, wsp)
+		return false, nil
+	}
+	r := w.remover()
+	r.SetTimes(time.Nanosecond, time.Minute)
+	for range all {
+		_, err := r.Round(t.Context())
+		w.must(err)
+	}
+	slices.Sort(all)
+	slices.Sort(asked)
+	if !slices.Equal(asked, all) {
+		t.Errorf("in three rounds with one turn each: %v, of %v", asked, all)
+	}
+}
+
+// Deletions that come between the rounds, as many as a round has turns for, don't keep an older one from its next turn.
+func TestNewDeletionsDontStarveAnOlderOne(t *testing.T) {
+	w := newWorld(t)
+	old := w.workspace("alice")
+	w.begin(old, 0)
+	var asked []core.WorkspaceID
+	w.cfg.EndStore = func(_ context.Context, wsp core.WorkspaceID) (bool, error) {
+		asked = append(asked, wsp)
+		return false, nil
+	}
+	r := w.remover()
+	r.SetTimes(time.Nanosecond, time.Minute)
+	round := func() {
+		t.Helper()
+		_, err := r.Round(t.Context())
+		w.must(err)
+	}
+	round()
+	for _, name := range []string{"bob", "carol", "dave"} {
+		w.begin(w.workspace(name), 0)
+		round()
+	}
+	again := 0
+	for _, wsp := range asked[1:] {
+		if wsp == old {
+			again++
+		}
+	}
+	if len(asked) != 4 || asked[0] != old || again == 0 || again == 3 {
+		t.Errorf("in four rounds with one turn each, and a new deletion before each but the first: %v, the older one is %s", asked, old)
 	}
 }
 

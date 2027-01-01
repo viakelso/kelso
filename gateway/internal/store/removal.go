@@ -390,9 +390,10 @@ func (i *Identity) HasPoolStore(ctx context.Context, wsp ids.WorkspaceID) (has b
 
 // NoteOutside records, once, that nothing of the workspace is left outside the database that the deletion waits for. The database
 // refuses it while the workspace's store in a broker pool hasn't ended, and finds out what that says of its credentials:
-// "destroyed", "not_confirmed" or "none" (0074). unconfirmed: somebody else had some too. entry is written with it.
-func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, entry func(credentials string) (HomeEntry, error)) error {
-	detail, err := json.Marshal(map[string]bool{"unconfirmed": unconfirmed})
+// "destroyed", "not_confirmed" or "none" (0074, 0079). unconfirmed: somebody else had some too. hostsConfirmed: when the last of the
+// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. entry is written with it.
+func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, entry func(credentials string) (HomeEntry, error)) error {
+	detail, err := json.Marshal(map[string]any{"unconfirmed": unconfirmed, "confirmed_at": hostsConfirmed})
 	if err != nil {
 		return err
 	}

@@ -28,7 +28,7 @@ func (o Operator) Left(ctx context.Context) (left []store.BrowserRunsLeftRow, er
 	return left, err
 }
 
-// WorkersLeft are kelso's own workers that keep the workspace from being sealed.
+// WorkersLeft are kelso's own workers that hold the workspace's deletion up.
 func (o Operator) WorkersLeft(ctx context.Context) (left []store.BrowserHostsLeftRow, err error) {
 	err = o.s.tx(ctx, func(q *store.Queries) (err error) {
 		left, err = q.BrowserHostsLeft(ctx, string(o.s.cfg.Workspace))
