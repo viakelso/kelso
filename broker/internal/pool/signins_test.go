@@ -2,6 +2,7 @@ package pool
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,6 +144,53 @@ func TestSlackOffersUseTheSharedAppTeamLimiter(t *testing.T) {
 		}
 	}
 	canary.AssertAbsent(t, "Slack offers", []byte(offers.String()))
+}
+
+// A product's own Google app offers each of Google's sign-ins. Without an app, or with one entered for another server, none is.
+func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
+	s, _, _ := newApps(t)
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := ms.Get("google", 1)
+	if !ok {
+		t.Fatal("Google manifest missing")
+	}
+	if _, err = s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "first-product", ManagingApp: app1}, {ID: "second-product", ManagingApp: app2}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	read := func(managingApp, app, reason string) {
+		t.Helper()
+		offers, err := s.Of(managingApp).SignIns([]manifest.Manifest{m.Manifest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range offers.Offers {
+			ids = append(ids, row.Authorization)
+			if row.App != app || row.Reason != reason {
+				t.Errorf("want %q %q: %s", app, reason, row)
+			}
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, []string{"oauth_app", "oauth_calendar_send", "oauth_mail_files"}) {
+			t.Errorf("offered %v", ids)
+		}
+		canary.AssertAbsent(t, "Google offers", []byte(offers.String()))
+	}
+	set := func(server string) {
+		t.Helper()
+		if _, err := s.SetSecret(context.Background(), "google", "google-app", app1, []string{server}, []byte(canary.ClientSecret("google-offer"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(app1, "", "no_oauth_app")
+	set(tokenServer)
+	read(app1, "", "app_needs_servers")
+	set("https://oauth2.googleapis.com")
+	read(app1, "product", "")
+	read(app2, "", "no_oauth_app")
 }
 
 func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {

@@ -341,7 +341,7 @@ func connectFailure(v StagingResult) (state, reason string) {
 	switch v.Code {
 	case "superseded", "access_ended":
 		return "cancelled", v.Code
-	case "other_account", "already_connected", "account_busy", "account_limited":
+	case "other_account", "already_connected", "account_busy", "account_limited", "refresh_required":
 		return "failed", v.Code
 	case "oauth_failed", "probe_failed":
 		switch v.FailureClass {

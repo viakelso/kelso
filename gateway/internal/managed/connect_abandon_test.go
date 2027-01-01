@@ -158,3 +158,21 @@ func TestConnectLateActivationAbandonsOnlyUnacceptedProposal(t *testing.T) {
 		t.Fatal("late activation left an unpublished proposal behind")
 	}
 }
+
+// The broker's refusal of access that can't be renewed is final and keeps its own reason: as an error of kelso it would tell the
+// product nothing, and the person could only run into it again.
+func TestConnectKeepsTheReasonOfAccessWithoutRenewal(t *testing.T) {
+	w := newConnectWorld(t)
+	s := w.create()
+	cookie, state := w.start(s)
+	w.pool.answer = func(v *managed.StagingResult) {
+		v.Status, v.Code, v.Account = "dropped", "refresh_required", nil
+	}
+	if err := w.engine.Callback(t.Context(), w.workspace.ID, s.ID, cookie, state, canary.New("callback"), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	w.run(s.ID)
+	if got := w.get(s.ID); got.State != "failed" || got.Reason != "refresh_required" || got.Connection != nil {
+		t.Fatalf("ended %s %s", got.State, got.Reason)
+	}
+}

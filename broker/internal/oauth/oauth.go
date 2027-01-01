@@ -514,6 +514,11 @@ func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss str
 		return state.Committed{}, refusal(exchangeRefusal(err), "code exchange")
 	}
 	defer is.tokens.Clear()
+	if staging != nil && o.AuthorizeParams["access_type"] == "offline" && len(is.tokens.Refresh) == 0 {
+		// The manifest asked for access that can be renewed. Without it the account would stop working within the hour, and
+		// nobody would have told the person. Services that are asked for no such thing may leave the refresh token out.
+		return state.Committed{}, errRefreshRequired
+	}
 	kind := o
 	if k, ok := oauthVariant(mf.Manifest, p.kind); ok {
 		kind = k
