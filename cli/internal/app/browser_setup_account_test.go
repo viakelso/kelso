@@ -170,6 +170,22 @@ func TestBrowserSetupSignsInAgainWhenSignedOut(t *testing.T) {
 	}
 }
 
+// A machine that is signed in to another gateway is told that, and not that it isn't signed in.
+func TestBrowserSetupNamesTheOtherGatewayFirst(t *testing.T) {
+	onLinuxHere(t)
+	h := newHarness(t)
+	h.login()
+	h.machine = newMachine()
+	h.tty = true
+	r := h.runTTYIn("", "browser", "setup", "--source", checkout(t), "--yes", "--gateway", "https://other.example")
+	if r.code == 0 || !strings.Contains(r.err, "signed in to another gateway") {
+		t.Errorf("%d %s", r.code, r.err)
+	}
+	if strings.Contains(r.err, "isn't signed in to kelso") {
+		t.Errorf("it says both: %s", r.err)
+	}
+}
+
 // Even --yes preserves a person's sign-in until saving is confirmed; only the separate flag interrupts it.
 func TestBrowserSetupWaitsForSignInBeforeStopping(t *testing.T) {
 	for _, interrupt := range []bool{false, true} {

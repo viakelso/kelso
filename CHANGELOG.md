@@ -12,8 +12,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   Docker's own messages.
 
 - `kelso browser open` hands a gateway's self-signed certificate to the command it starts, in `NODE_EXTRA_CA_CERTS` and for
-  that command only, so that Node clients can connect. With a certificate from a local authority it says which file to
-  name; the profile's page says it too. A variable that is already set stays as it is.
+  that command only, so that Node clients can connect. One that may sign others (`CA:TRUE`, openssl's default) is not handed
+  over, since the command would trust the gateway's key for every site; a note says what you can set and what that means.
+  With a certificate from a local authority it says which file to name; the profile's page says it
+  too. A variable that is already set stays as it is.
 
 - The Browser profiles page can pause a whole worker and resume it, apart from the pause of one profile. Without a worker it
   shows the complete setup command with the gateway's address.

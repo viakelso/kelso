@@ -569,22 +569,23 @@ func TestBrowserLogMasksEveryPrivateAddressPrefix(t *testing.T) {
 func TestBrowserOpenHandsOnASelfSignedCertificate(t *testing.T) {
 	const show = `printf '%s\n' "${NODE_EXTRA_CA_CERTS-unset}"; [ -z "${NODE_EXTRA_CA_CERTS-}" ] || cat "$NODE_EXTRA_CA_CERTS" 2>/dev/null; exit 0`
 	for name, c := range map[string]struct {
-		self, elsewhere bool
-		set             []string
-		want            string // "" for the certificate
-		says            string
+		self, ca, elsewhere bool
+		set                 []string
+		want                string // "" for the certificate
+		says                string
 	}{
-		"self-signed":          {self: true, says: "for this run only"},
-		"set by the person":    {self: true, set: []string{"NODE_EXTRA_CA_CERTS=/nonexistent/mine.pem"}, want: "/nonexistent/mine.pem\n"},
-		"set to nothing":       {self: true, set: []string{"NODE_EXTRA_CA_CERTS="}, want: "\n"},
-		"from a private CA":    {want: "unset\n", says: "set NODE_EXTRA_CA_CERTS to the file of that CA"},
-		"an address elsewhere": {self: true, elsewhere: true, want: "unset\n"},
+		"self-signed":              {self: true, says: "for this run only"},
+		"one that may sign others": {self: true, ca: true, want: "unset\n", says: "you can set NODE_EXTRA_CA_CERTS to a copy of the gateway's certificate file"},
+		"set by the person":        {self: true, set: []string{"NODE_EXTRA_CA_CERTS=/nonexistent/mine.pem"}, want: "/nonexistent/mine.pem\n"},
+		"set to nothing":           {self: true, set: []string{"NODE_EXTRA_CA_CERTS="}, want: "\n"},
+		"from a private CA":        {want: "unset\n", says: "set NODE_EXTRA_CA_CERTS to the file of that CA"},
+		"an address elsewhere":     {self: true, elsewhere: true, want: "unset\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			var cert []byte
 			if c.self {
-				cert = h.g.SelfSign()
+				cert = h.g.SelfSign(c.ca)
 			}
 			h.client = &http.Client{}
 			h.environ = func() []string {

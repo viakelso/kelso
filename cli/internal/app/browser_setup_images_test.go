@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"strings"
@@ -88,26 +89,39 @@ func (w *watched) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// A terminal shows the time passed while it builds, on one line.
+// A terminal shows the time passed while it builds, on one line that no write makes wider than the terminal.
 func TestATerminalShowsTheTimePassed(t *testing.T) {
 	was := progressTick
 	progressTick = time.Millisecond
 	t.Cleanup(func() { progressTick = was })
-	clock := &fakeClock{now: time.Now()}
-	out := &watched{want: "building, 1m5s", seen: make(chan struct{})}
-	inv := &invocation{env: Env{Stderr: out, Now: clock.Now}}
-	if err := inv.timed("Image 1 of 2, kelso-browser", true, func() error {
-		_ = clock.Sleep(t.Context(), 65*time.Second)
-		select {
-		case <-out.seen:
-		case <-time.After(10 * time.Second):
-			t.Error("the time passed doesn't show")
+	for _, width := range []int{0, 120, 50, 40, 10} {
+		clock := &fakeClock{now: time.Now()}
+		out := &watched{want: "building, 1m5s"[:min(14, cmp.Or(width, 80)-1)], seen: make(chan struct{})}
+		inv := &invocation{env: Env{Stderr: out, Now: clock.Now}}
+		if err := inv.timed("Image 1 of 2, kelso-browser", true, func() int { return width }, func() error {
+			_ = clock.Sleep(t.Context(), 65*time.Second)
+			select {
+			case <-out.seen:
+			case <-time.After(10 * time.Second):
+				t.Errorf("%d columns: the time passed doesn't show", width)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if s := out.b.String(); strings.Count(s, "\n") != 1 || !strings.Contains(s, "built in 1m5s.") || !strings.HasSuffix(s, "\n") {
-		t.Errorf("%q", s)
+		s := out.b.String()
+		if strings.Count(s, "\n") != 1 || !strings.HasSuffix(s, "\n") || width != 10 && !strings.Contains(s, "built in 1m5s.") {
+			t.Errorf("%d columns: %q", width, s)
+		}
+		shown := ""
+		for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\r") {
+			if len(l) >= cmp.Or(width, 80) {
+				t.Fatalf("%d columns: a line of %d wraps: %q", width, len(l), l)
+			}
+			shown = l + shown[min(len(l), len(shown)):] // what stands on the line after this write
+		}
+		if last := strings.TrimRight(shown, " "); width != 10 && !strings.HasSuffix(last, "built in 1m5s.") {
+			t.Errorf("%d columns: an earlier line shows through: %q", width, last)
+		}
 	}
 }

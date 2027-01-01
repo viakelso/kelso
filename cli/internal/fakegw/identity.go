@@ -142,12 +142,14 @@ func (g *Gateway) RotateTLSKey(bind bool) {
 	}
 }
 
-// SelfSign gives the gateway a certificate signed with its own key and no CA, and returns it as PEM.
-func (g *Gateway) SelfSign() []byte {
+// SelfSign gives the gateway a certificate signed with its own key and returns it as PEM. With ca it may sign others
+// (CA:TRUE), as openssl makes them by default.
+func (g *Gateway) SelfSign(ca bool) []byte {
 	g.id.mu.Lock()
 	defer g.id.mu.Unlock()
 	tmpl := *g.id.leaf.Leaf
 	tmpl.Issuer = tmpl.Subject
+	tmpl.BasicConstraintsValid, tmpl.IsCA = true, ca
 	k, _ := g.id.leaf.PrivateKey.(*ecdsa.PrivateKey)
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &k.PublicKey, k)
 	if err != nil {

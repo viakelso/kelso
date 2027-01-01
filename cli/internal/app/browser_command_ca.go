@@ -19,10 +19,11 @@ const nodeCA = "NODE_EXTRA_CA_CERTS"
 // environment, and what removes the file that it names. The file holds only the certificate that this CLI verified through
 // the gateway's pinned identity. A variable that is set already is the person's choice and stays.
 //
-// Node takes a certificate from this list as an authority. One that may sign others (CA:TRUE, as openssl makes them by
-// default) therefore lets the holder of the gateway's TLS key pass for any host towards this command, so it goes to this
-// command only. A certificate that a private CA signed doesn't help Node without that CA, which the CLI has never
-// verified: then the person is told what to set.
+// Node trusts a certificate from this list for every host, and as an authority unless the certificate says that it is none.
+// One that may sign others (CA:TRUE, as openssl makes them by default) would let the holder of the gateway's TLS key pass for
+// any site towards this command, so only one that says CA:FALSE is handed over. For the others the person is told what
+// trusting it means and decides. A certificate that a private CA signed doesn't help Node without that CA, which the CLI
+// has never verified: then, too, the person is told what to set.
 func (inv *invocation) commandCA(s *session, address string) ([]string, func(), error) {
 	none := func() {}
 	if s.trust == nil || inv.env.Environ != nil && slices.ContainsFunc(inv.env.Environ(), func(kv string) bool { return strings.HasPrefix(kv, nodeCA+"=") }) {
@@ -39,6 +40,12 @@ func (inv *invocation) commandCA(s *session, address string) ([]string, func(), 
 			inv.note("This gateway's certificate is from a private CA. If the command doesn't trust it, set %s to the file of that CA, "+
 				"for a Node command such as npx, and run this again. The installer keeps its CA in ca/kelso-ca.pem.", nodeCA)
 		}
+		return nil, none, nil
+	}
+	if c := last.Certificate; !c.BasicConstraintsValid || c.IsCA {
+		inv.note("This gateway's self-signed certificate may also sign certificates for other sites, so the command doesn't get it. "+
+			"If a Node command such as npx refuses the gateway, you can set %s to a copy of the gateway's certificate file and run this again. "+
+			"The command then trusts whoever holds the gateway's key for every site it visits. A certificate made with CA:FALSE avoids that.", nodeCA)
 		return nil, none, nil
 	}
 	f, err := os.CreateTemp("", "kelso-gateway-*.pem") // mode 0600

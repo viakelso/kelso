@@ -30,7 +30,7 @@ func (inv *invocation) browserImages() (browserSetupImages, error) {
 func (images browserSetupImages) prepare(ctx context.Context, inv *invocation, m machine) error {
 	inv.note("Building 2 images from %s; the first time takes some minutes.", images.source)
 	for i, target := range []struct{ stage, tag string }{{"browser", images.browser}, {"worker", images.worker}} {
-		err := inv.timed(fmt.Sprintf("Image %d of 2, %s", i+1, target.tag), termout.IsTerminal(inv.env.Stderr), func() error {
+		err := inv.timed(fmt.Sprintf("Image %d of 2, %s", i+1, target.tag), termout.IsTerminal(inv.env.Stderr), func() int { return termout.Width(inv.env.Stderr) }, func() error {
 			// The default builder loads into this Docker; another may build elsewhere and load nothing here.
 			_, err := m.docker(ctx, nil, "buildx", "build", "--builder", "default", "--load", "--quiet",
 				"-f", filepath.Join(images.source, "browser", "image", "Dockerfile"), "--target", target.stage, "-t", target.tag, images.source)
@@ -50,8 +50,8 @@ func (images browserSetupImages) prepare(ctx context.Context, inv *invocation, m
 var progressTick = time.Second
 
 // timed says what runs and how long it took. A terminal (live) shows the time passed meanwhile, on one line that it writes
-// over; a log gets a line at the start and one at the end.
-func (inv *invocation) timed(what string, live bool, run func() error) error {
+// over and that stays inside its width; a log gets a line at the start and one at the end.
+func (inv *invocation) timed(what string, live bool, width func() int, run func() error) error {
 	started := inv.env.Now()
 	passed := func() string { return inv.env.Now().Sub(started).Round(time.Second).String() }
 	if !live {
@@ -62,7 +62,18 @@ func (inv *invocation) timed(what string, live bool, run func() error) error {
 		}
 		return err
 	}
-	line := func(s string) { _, _ = fmt.Fprintf(inv.env.Stderr, "\r%-70s", what+": "+s) }
+	before := 0
+	line := func(s string) {
+		room := cmp.Or(width(), 80) - 1 // some terminals wrap once the last column is written
+		text := what + ": " + s
+		if len(text) > room {
+			text = s // the time passed matters more than the image's name, which a log or the next line has
+		}
+		text = text[:min(len(text), max(room, 0))]
+		// Spaces write over the rest of a longer line.
+		_, _ = fmt.Fprintf(inv.env.Stderr, "\r%-*s", min(before, max(room, 0)), text)
+		before = len(text)
+	}
 	line("building")
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {

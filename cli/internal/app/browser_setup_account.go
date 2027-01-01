@@ -76,8 +76,9 @@ func (inv *invocation) setupLogin(top bool) *invocation {
 }
 
 func (inv *invocation) setupDeviceLogin(ctx context.Context) error {
-	inv.note("This machine isn't signed in to kelso. Setup asks for two confirmations in the browser: one for this machine, then one for the top-level sign-in.")
-	return runLogin(ctx, inv.setupLogin(false))
+	login := inv.setupLogin(false)
+	login.loginNote = "This machine isn't signed in to kelso. Setup asks for two confirmations in the browser: one for this machine, then one for the top-level sign-in."
+	return runLogin(ctx, login)
 }
 
 // pastesCode reports whether the top-level sign-in of setup takes a pasted code: a browser on another machine, as over
