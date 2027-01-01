@@ -642,6 +642,22 @@ func (q *Queries) EventStats(ctx context.Context, workspaceID string, subscripti
 	return i, err
 }
 
+const eventTakeBack = `-- name: EventTakeBack :exec
+WITH s AS (
+  SELECT id FROM subscriptions WHERE workspace_id = $1 AND id = $3 FOR UPDATE
+)
+UPDATE event_queue q SET deliveries = q.deliveries - 1
+FROM s
+WHERE q.workspace_id = $1 AND q.subscription_id = s.id AND q.event_id = ANY($2::text[])
+`
+
+// Undoes what EventHandOut counted for @events, by their ids: another reader may have moved them since. The subscription's row
+// comes first here too.
+func (q *Queries) EventTakeBack(ctx context.Context, workspaceID string, events []string, subscriptionID string) error {
+	_, err := q.db.Exec(ctx, eventTakeBack, workspaceID, events, subscriptionID)
+	return err
+}
+
 const eventWorkspaceBytes = `-- name: EventWorkspaceBytes :one
 SELECT coalesce(sum(body_bytes), 0)::bigint AS bytes FROM event_queue WHERE workspace_id = $1
 `

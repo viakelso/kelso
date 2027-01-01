@@ -1325,8 +1325,10 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   last check of its access, for a stream one event at a time. What was only read from the queue uses up none, however the
   request or stream ends, and an event whose delivery can't be counted doesn't go out. For a stream and a request with
   `wait` that holds for a token that expires before the count is done, too; a request without `wait` is checked when it comes.
+  A count that is committed only after that time is taken back where possible: another reader that comes in between still
+  counts it, and at the very last delivery may end the event.
   A delivery is an attempt that was committed: what went out to a client that is gone by then has used up one, and so can a
-  gateway that dies between counting and sending. An event never goes out more often than the limit, also with several
+  gateway that dies between counting and sending, or a database that doesn't answer in between. An event never goes out more often than the limit, also with several
   readers. A peek reads by long-poll, never by stream (below), and stops after a few events (`--count`).
 
 ### Server-sent events

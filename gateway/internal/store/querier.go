@@ -765,6 +765,9 @@ type Querier interface {
 	EventRelease(ctx context.Context, first int64, workspaceID string, subscriptionID string, sources []string) error
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
+	// Undoes what EventHandOut counted for @events, by their ids: another reader may have moved them since. The subscription's row
+	// comes first here too.
+	EventTakeBack(ctx context.Context, workspaceID string, events []string, subscriptionID string) error
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
 	// another watch of the subscription has the old one.
