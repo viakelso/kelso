@@ -208,7 +208,8 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 	var row store.BrowserHost
 	var replaced *string // the token of a host that came with a new one
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		// The maker's row is held before the token and the host are locked (store.HoldMember).
+		// The order of the locks is the maker's row (store.HoldMember), the host, then the tokens: a host's old token and
+		// its new one used at once would otherwise wait for each other, as this one takes the old one too.
 		maker, err := q.JoinTokenMaker(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
@@ -217,6 +218,11 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 			return denied
 		}
 		if _, err := store.HoldMember(ctx, q, string(wsp), maker[0]); err != nil {
+			return err
+		}
+		// Locked before it is checked: a change of its owner or scope that commits meanwhile is what is checked.
+		hs, err := q.BrowserHostByKeyForUpdate(ctx, string(wsp), string(key))
+		if err != nil {
 			return err
 		}
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
@@ -242,11 +248,6 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		// A key is a broker's or a host's, never both.
 		if bs, err := q.BrokerGet(ctx, string(wsp), string(key)); err != nil || len(bs) != 0 {
 			return errors.Join(err, denied)
-		}
-		// Locked before it is checked: a change of its owner or scope that commits meanwhile is what is checked.
-		hs, err := q.BrowserHostByKeyForUpdate(ctx, string(wsp), string(key))
-		if err != nil {
-			return err
 		}
 		if len(hs) == 1 && claim.Record != "" && hs[0].ID != claim.Record {
 			return denied
@@ -375,7 +376,7 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 }
 
 // issueHost signs a host's certificate with the workspace's CA, which must still be the one the caller checked. also runs
-// in the transaction that records it, before the host's row is written; optional.
+// in the transaction that records it, after the host's row is written; optional.
 func (h *Hub) issueHost(ctx context.Context, wsp core.WorkspaceID, by *x509.Certificate, row store.BrowserHost, csr []byte,
 	also func(q *store.Queries) error) ([]byte, error) {
 	c, err := h.trust.sameCA(ctx, wsp, by)
@@ -387,13 +388,14 @@ func (h *Hub) issueHost(ctx context.Context, wsp core.WorkspaceID, by *x509.Cert
 		return nil, err
 	}
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		// also first: it takes the token, and a registration locks the token before the host, as the host is then.
-		if also != nil {
-			if err := also(q); err != nil {
-				return err
-			}
+		// The host before the token that also takes, in the order of a registration.
+		if err := q.BrowserHostCertificateIssued(ctx, notAfter, string(wsp), row.ID); err != nil {
+			return err
 		}
-		return q.BrowserHostCertificateIssued(ctx, notAfter, string(wsp), row.ID)
+		if also != nil {
+			return also(q)
+		}
+		return nil
 	}); err != nil {
 		if errors.Is(err, errTokenSpent) {
 			return nil, err

@@ -956,7 +956,8 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	var row store.Broker
 	var group string
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		// The maker's row is held before the token is locked, for a group that lets brokers in (store.HoldMember).
+		// The order of the locks is the maker's row, for a group that lets brokers in (store.HoldMember), the broker, then
+		// the token, as for a browser host.
 		maker, err := q.JoinTokenMaker(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
@@ -965,6 +966,10 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 			return denied
 		}
 		if _, err := store.HoldMember(ctx, q, string(wsp), maker[0]); err != nil {
+			return err
+		}
+		bs, err := q.BrokerGetForUpdate(ctx, string(wsp), string(brk))
+		if err != nil {
 			return err
 		}
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
@@ -987,10 +992,6 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		if subtle.ConstantTimeCompare(t.TrustBundleHash, bundleHash) != 1 {
 			return connect.NewError(connect.CodeFailedPrecondition, errors.New("the gateway keys changed since the token was created; create a new join token"))
-		}
-		bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
-		if err != nil {
-			return err
 		}
 		if len(bs) == 1 {
 			row = bs[0]

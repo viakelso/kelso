@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -147,4 +149,39 @@ func TestARightIsReadUnderTheMembersLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A host's old token and its new one used at the same moment both answer: the registration with the new one takes the
+// old one too, so both lock the host before any token. Here the new one comes first and waits for the host's row, then the
+// old one; in the order token, host, old token they would wait for each other until the database ended one.
+func TestAHostsOldAndNewTokenAtOnce(t *testing.T) {
+	w := newHostWorld(t)
+	b := newBroker(t)
+	old := w.hostToken(tunnelhub.HostToken{Name: "den"})
+	r, err := w.registerHost(b, old)
+	if err != nil || r.GetStatus() != brokerv1.RegisterResult_STATUS_PENDING {
+		t.Fatalf("the first registration: %v, %v", r, err)
+	}
+	id := r.GetBrowserHostId()
+	next := w.hostToken(tunnelhub.HostToken{Name: "den", Local: "den", Key: b.id})
+	oldReq, nextReq := b.hostRequest(t, old), b.hostRequest(t, next)
+	release := w.hold("browser_hosts", id)
+	answers := make(chan error, 2)
+	register := func(req *brokerv1.RegisterRequest) {
+		_, err := w.client(nil).Register(w.ctx, connect.NewRequest(req))
+		answers <- err
+	}
+	go register(nextReq)
+	w.waitFor("browser_hosts")
+	go register(oldReq)
+	w.waitFor("browser_hosts", 2)
+	release()
+	for range 2 {
+		if err := <-answers; err != nil && connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("a registration: %v", err)
+		}
+	}
+	if h := w.host(id); h.Status != tunnelhub.HostActive || h.JoinTokenID == nil || *h.JoinTokenID != tokenID(t, next) {
+		t.Errorf("the host is %s with token %v", h.Status, h.JoinTokenID)
+	}
 }
