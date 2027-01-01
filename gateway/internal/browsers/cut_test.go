@@ -307,7 +307,7 @@ func TestTheEndComesOnTimeWhileALookHangs(t *testing.T) {
 	confirmWithin := 500 * time.Millisecond
 	lookLimit := 10 * time.Second
 	s, db := w.flakyService(50*time.Millisecond, 20*time.Millisecond, lookLimit, confirmWithin)
-	// A host with small windows, which reads nothing after its first frame: the frames below fill the connection, and a
+	// A host with small windows, which reads nothing after its first two frames: the frames below fill the connection, and a
 	// send hangs.
 	url, client := w.serveOne(s)
 	tr := client.Transport.(*http.Transport).Clone()
@@ -316,6 +316,9 @@ func TestTheEndComesOnTimeWhileALookHangs(t *testing.T) {
 	hello := &v1.Hello{Profiles: []*v1.ProfileState{{ProfileId: con, Number: uint64(w.wanted(con).Number)}}}
 	if err := st.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: hello}}); err != nil {
 		t.Fatal(err)
+	}
+	if f, err := st.Receive(); err != nil || f.GetSettings() == nil {
+		t.Fatalf("connected: %v, %v", f, err)
 	}
 	if f, err := st.Receive(); err != nil || f.GetWant() == nil {
 		t.Fatalf("connected: %v, %v", f, err)

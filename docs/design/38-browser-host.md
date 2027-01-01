@@ -418,8 +418,9 @@ the worker connect anywhere.
   with its own limits outside these bounds, and ends a connection whose other side names such limits, with an error that
   says which. The gateway opens no stream beyond the limit, and the worker refuses one. `Closed` is sent only if there
   is room for it: ending a stream never waits. This doesn't make one TCP connection faster, nor does it shorten what a
-  lost packet delays. The planned test fills every permitted stream in both directions, stops reading for a minute, and
-  checks that renewals, a `Want` and the end of a `Connect` still arrive in time. If the HTTP/2 library doesn't keep to
+  lost packet delays. A test of the gateway fills every permitted stream in both directions, reads none of them, and
+  checks that a renewal and a `Want` still arrive. The planned one between the real gateway and the real worker goes on
+  like that for a minute and then ends the `Connect`. If the HTTP/2 library doesn't keep to
   this, the streams move to a second connection of their own, bound by the link as above.
 - **Limits** of the worker's owner: CDP streams per session (2), viewers per profile (3), pictures a second (5), the
   size and quality of a picture; the gateway's operator sets a ceiling for pictures a second (10 by default). A picture
