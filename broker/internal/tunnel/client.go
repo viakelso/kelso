@@ -646,6 +646,9 @@ func (s *session) hello(permit []byte) error {
 	h.FileProtocol = verify.FileProtocol() // streamed file steps (stream.go)
 	if c.State.Store().TakesOrders() {
 		h.DestroyProtocol = 1
+		if executor, ok := c.Exec.(interface{ StagingProtocol() uint32 }); ok {
+			h.StagingProtocol = executor.StagingProtocol()
+		}
 	}
 	if !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}) {
 		return errSessionEnded

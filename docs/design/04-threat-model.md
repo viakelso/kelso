@@ -298,6 +298,10 @@ of the design.
 Planned ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account.
 
+Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
+only a request to recheck readiness: activation still verifies the committed pool store and every background job.
+Periodic discovery recovers a lost wake after a gateway stops.
+
 | Attacker | Can | Can't |
 |---|---|---|
 | The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |
@@ -702,3 +706,14 @@ contains only connector/authorization identifiers and product/shared availabilit
 or secrets; building it never opens a secret or contacts a provider. Unknown state is explicit. Host app changes notify
 open stores, and health reports detect changes independently. The report does not authorize an exchange or a call:
 those still check the current host state themselves.
+
+### Staged pool sign-in orders
+
+A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash
+binds the session, original connection/owner/authorization/scopes, generation and callback inputs; unknown orders and
+fields are refused. The host chooses the OAuth app and may withdraw it before activation. Ordinary OAuth completion
+cannot consume a staged authorization. An exchange-start marker is committed before the one-use code leaves the
+broker: losing its in-memory state requires a new attempt, never an uncertain second exchange. Private identity
+metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
+the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
+generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.

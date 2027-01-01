@@ -597,3 +597,15 @@ func putOAuthRow(b *bolt.Bucket, row oauthRow) error {
 	}
 	return b.Put(oauthKey(row.Connector, row.Client), v)
 }
+
+// CanUse checks the host's current permission without opening any OAuth app secret.
+func (o AppsOf) CanUse(connector, client string) error {
+	a, err := o.s.App(connector, client)
+	if err != nil {
+		return err
+	}
+	if !a.MayUse(o.managingApp) {
+		return ErrNoApp
+	}
+	return nil
+}
