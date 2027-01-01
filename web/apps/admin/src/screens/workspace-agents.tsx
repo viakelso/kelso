@@ -15,15 +15,18 @@ import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { defaultScopes, endsUnder, identityOf, type Issued, IssuedLogin, ttls } from "./connect";
+import { AgentOffers } from "./agent-offers";
 import { NewKey } from "./new-key";
 import { allUsers, isManager, TeamTabs } from "./users";
 
 type Agent = Schemas["WorkspaceAgent"];
-type Choice = { every: boolean; ids: string[]; readOnly: string[] };
+/** The workspace's members by their ids. */
+export type People = Map<string, { name: string; active: boolean }>;
+export type Choice = { every: boolean; ids: string[]; readOnly: string[] };
 
 /** What such an agent may hold: nothing that decides or administers. */
-const scopeChoices = [...defaultScopes, "http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
-const none: Choice = { every: false, ids: [], readOnly: [] };
+export const scopeChoices = [...defaultScopes, "http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
+export const none: Choice = { every: false, ids: [], readOnly: [] };
 
 /** bodyOf is a choice as the API takes it. A limit counts only for a connection that is chosen. */
 export function bodyOf(c: Choice): Schemas["WorkspaceAgentChoice"] {
@@ -47,13 +50,13 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
   const { api, me } = useSession();
   const may = isManager(me) && !skip;
   const asked = JSON.stringify(query);
-  const [answer, setAnswer] = useState<{ asked: string; rules?: Schemas["AgentRule"][]; error?: unknown }>();
+  const [answer, setAnswer] = useState<{ asked: string; rules?: Schemas["AgentRule"][]; warnings?: string[]; error?: unknown }>();
   useEffect(() => {
     if (!may) return;
     let live = true;
     const t = setTimeout(() => {
       api.previewAgentRules(JSON.parse(asked) as Schemas["AgentRulesQuery"]).then(
-        (r) => live && setAnswer({ asked, rules: r.rules }),
+        (r) => live && setAnswer({ asked, rules: r.rules, warnings: r.handover_warnings }),
         (error: unknown) => live && setAnswer({ asked, error }),
       );
     }, 400);
@@ -64,9 +67,9 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
   }, [api, asked, may]);
   if (!may || answer?.asked !== asked) return null;
   if (answer.error) return <ErrorAlert error={answer.error} />;
-  if (!answer.rules?.length) return null;
-  const closed = answer.rules.filter(opensNothing);
-  const hold = answer.rules.filter((r) => !opensNothing(r));
+  if (!answer.rules?.length && !answer.warnings?.length) return null;
+  const closed = (answer.rules ?? []).filter(opensNothing);
+  const hold = (answer.rules ?? []).filter((r) => !opensNothing(r));
   const list = (rules: Schemas["AgentRule"][]) => (
     <ul className="list-disc ps-5">
       {rules.map((r) => (
@@ -77,22 +80,36 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
     </ul>
   );
   return (
-    <Alert data-testid="held-role-rules" role="status" className="flex flex-col gap-1 text-sm">
-      {hold.length ? (
-        <>
-          <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
-          {list(hold)}
-          <span className="text-muted-foreground">
-            Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
-          </span>
-        </>
+    <>
+      <HandoverWarnings warnings={answer.warnings} />
+      {answer.rules?.length ? (
+        <Alert data-testid="held-role-rules" role="status" className="flex flex-col gap-1 text-sm">
+          {hold.length ? (
+            <>
+              <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
+              {list(hold)}
+              <span className="text-muted-foreground">
+                Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
+              </span>
+            </>
+          ) : null}
+          {closed.length ? (
+            <>
+              <span className="font-medium">These rules allow by role, so they open nothing for agents of the workspace</span>
+              {list(closed)}
+            </>
+          ) : null}
+        </Alert>
       ) : null}
-      {closed.length ? (
-        <>
-          <span className="font-medium">These rules allow by role, so they open nothing for agents of the workspace</span>
-          {list(closed)}
-        </>
-      ) : null}
+    </>
+  );
+}
+
+export function HandoverWarnings({ warnings }: { warnings?: string[] }) {
+  if (!warnings?.length) return null;
+  return (
+    <Alert data-testid="handover-policy-rules" role="status" className="text-sm">
+      <ul className="list-disc ps-5">{warnings.map((line) => <li key={line}><PlainText text={line} /></li>)}</ul>
     </Alert>
   );
 }
@@ -101,7 +118,7 @@ export function WorkspaceAgents() {
   const { api, me } = useSession();
   const manager = isManager(me);
   const list = useLoad(() => (manager ? api.listWorkspaceAgents() : Promise.resolve(undefined)), [api, manager]);
-  const people = useLoad(async () => (manager ? new Map((await allUsers(api)).map((u) => [u.id, u.display_name || u.id])) : undefined), [api, manager]);
+  const people = useLoad(async () => (manager ? new Map((await allUsers(api)).map((u) => [u.id, { name: u.display_name || u.id, active: u.status === "active" }])) : undefined), [api, manager]);
   const shared = useLoad(async () => (manager ? (await allConnections(api)).filter((c) => c.scope === "shared" && (c.status === "active" || c.status === "pending")) : []), [api, manager]);
   const items = list.data?.items ?? [];
   return (
@@ -119,6 +136,7 @@ export function WorkspaceAgents() {
         <>
           {list.loading && !list.data ? <Loading what="agents" /> : null}
           <ErrorAlert error={list.error} />
+          <AgentOffers people={people.data} onAccepted={list.reload} />
           {list.data && !items.length ? <Empty title="The workspace has no agents of its own.">Make one below. An agent that a person made ends with that person.</Empty> : null}
           {items.length ? (
             <>
@@ -126,7 +144,7 @@ export function WorkspaceAgents() {
               <ul className="flex flex-col gap-2">
                 {items.map((a) => (
                   <li key={a.id}>
-                    <Entry a={a} responsible={a.responsible ? (people.data?.get(a.responsible) ?? a.responsible) : undefined} shared={shared.data ?? []} onDone={list.reload} />
+                    <Entry a={a} people={people.data} shared={shared.data ?? []} onDone={list.reload} />
                   </li>
                 ))}
               </ul>
@@ -139,12 +157,12 @@ export function WorkspaceAgents() {
   );
 }
 
-const reachOf = (a: Agent) =>
+export const reachOf = (a: Pick<Agent, "every_shared" | "connections" | "left_out">) =>
   a.every_shared
     ? `every shared one, also those made later${a.left_out?.length ? `, but not ${a.left_out.map((c) => c.label).join(", ")}: their list of who may use them doesn't name it` : ""}`
     : a.connections.map((c) => `${c.label}${c.may ? (c.may.length === 1 ? " (read only)" : " (limited)") : ""}${c.usable ? "" : " (not usable now)"}`).join(", ") || "none: it reaches no connection";
 
-function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: string | undefined; shared: Schemas["Connection"][]; onDone: () => void }) {
+function Entry({ a, people, shared, onDone }: { a: Agent; people: People | undefined; shared: Schemas["Connection"][]; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const [open, setOpen] = useState<"connections" | "end" | null>(null);
@@ -229,14 +247,10 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
               </>
             ) : null}
           </dd>
-          {responsible ? (
-            <>
-              <dt className="text-muted-foreground">Ask about it</dt>
-              <dd>
-                <PlainText text={responsible} max={64} />
-              </dd>
-            </>
-          ) : null}
+          <dt className="text-muted-foreground">Ask about it</dt>
+          <dd>
+            <Responsible a={a} people={people} onDone={onDone} />
+          </dd>
           <dt className="text-muted-foreground">Ends</dt>
           <dd>
             {a.stopped ? "It has stopped: its work session was closed. A new key brings it back." : a.access ? <AccessEnd holder={a.id} name={a.name} access={a.access} onDone={onDone} /> : "Its access has ended, so it can't sign in any more. A new key brings it back."}
@@ -284,12 +298,66 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
   );
 }
 
-const complete = (c: Choice) => c.every || c.ids.length > 0;
-const queryOf = (c: Choice): Schemas["AgentRulesQuery"] => (c.every ? { every_shared: true } : { connections: c.ids });
-const wordsOf = (c: Choice, shared: Schemas["Connection"][]) =>
+/** Responsible is whom to ask about the agent, and another one in their place. It gives nobody a right, so it takes no passkey. */
+function Responsible({ a, people, onDone }: { a: Agent; people: People | undefined; onDone: () => void }) {
+  const { api } = useSession();
+  const [next, setNext] = useState<string | null>(null);
+  const save = useAction(async () => {
+    await api.setWorkspaceAgentResponsible(a.id, next!);
+    setNext(null);
+    onDone();
+  });
+  const now = a.responsible ? people?.get(a.responsible) : undefined;
+  if (next === null)
+    return (
+      <>
+        <PlainText text={a.responsible ? (now?.name ?? a.responsible) : "nobody is named"} max={64} />
+        {now && !now.active ? " (not active here any more)" : ""}
+        <Button size="sm" variant="outline" className="ms-2" aria-label={`Change whom to ask about ${a.name}`} onClick={() => setNext("")}>
+          Change
+        </Button>
+      </>
+    );
+  return (
+    <form
+      className="flex flex-col gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save.run();
+      }}
+    >
+      <span className="flex flex-wrap items-center gap-2">
+        <Select className="w-56" aria-label={`Who to ask about ${a.name}`} value={next} onChange={(e) => setNext(e.target.value)}>
+          <option value="" disabled>
+            Choose a person
+          </option>
+          {[...(people ?? [])].map(([id, u]) =>
+            u.active && id !== a.responsible ? (
+              <option key={id} value={id}>
+                {u.name}
+              </option>
+            ) : null,
+          )}
+        </Select>
+        <Button size="sm" type="submit" disabled={!next || save.busy}>
+          Save
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setNext(null)}>
+          Cancel
+        </Button>
+      </span>
+      <span className="text-xs text-muted-foreground">It only says whom to ask. They get no right by it.</span>
+      <ErrorAlert error={save.error} />
+    </form>
+  );
+}
+
+export const complete = (c: Choice) => c.every || c.ids.length > 0;
+export const queryOf = (c: Choice): Schemas["AgentRulesQuery"] => (c.every ? { every_shared: true } : { connections: c.ids });
+export const wordsOf = (c: Choice, shared: Schemas["Connection"][]) =>
   c.every ? "every shared one, also those made later" : c.ids.map((id) => `${shared.find((x) => x.id === id)?.label ?? id}${c.readOnly.includes(id) ? " (read only)" : ""}`).join(", ");
 
-function ChoiceFields({ id, shared, c, set }: { id: string; shared: Schemas["Connection"][]; c: Choice; set: (c: Choice) => void }) {
+export function ChoiceFields({ id, shared, c, set }: { id: string; shared: Schemas["Connection"][]; c: Choice; set: (c: Choice) => void }) {
   const toggle = (list: string[], x: string, on: boolean) => (on ? [...list, x] : list.filter((y) => y !== x));
   // One that is off now stays in the choice, so that saving doesn't take it away unseen.
   const gone = c.ids.filter((x) => !shared.some((s) => s.id === x));

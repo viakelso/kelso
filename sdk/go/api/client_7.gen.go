@@ -134,6 +134,21 @@ func (c *Client) OauthTokenWithFormdataBody(ctx context.Context, params *OauthTo
 	return c.Client.Do(req)
 }
 
+// ListAgentOffers The agents that their persons offer to the workspace. Needs admin:connections too.
+//
+// Corresponds with GET /v1/admin/agent-offers (the `ListAgentOffers` operationId).
+func (c *Client) ListAgentOffers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentOffersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListBrokers Brokers, including pending ones with their short authentication string.
 //
 // Corresponds with GET /v1/admin/brokers (the `ListBrokers` operationId).
@@ -1159,6 +1174,33 @@ func NewGetReadinessRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := "/readyz"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListAgentOffersRequest constructs an http.Request for the ListAgentOffers method
+func NewListAgentOffersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agent-offers"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -2386,6 +2428,15 @@ type GetReadinessResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+type ListAgentOffersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentOfferList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r PreviewAgentRulesResponse) GetJSON200() *AgentRules {
 	return r.JSON200
@@ -2406,6 +2457,16 @@ type ResetWorkspaceAgentKeyResponse struct {
 	JSON201 *AgentKeyCode
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SetWorkspaceAgentResponsibleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetWorkspaceAgentResponsibleResponse) GetBody() []byte {
+	return r.Body
 }
 
 // Status returns HTTPResponse.Status
@@ -3112,6 +3173,22 @@ func (r PutAgentLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
 // GetBody returns the raw response body bytes
 func (r PutAgentLimitsResponse) GetBody() []byte {
 	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r WithdrawAgentOfferResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OfferAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -3898,6 +3975,25 @@ func (r ResumeWatchResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// AcceptAgentOfferWithBodyWithResponse Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+//
+// The agent belongs to the workspace from then on, with the connections of the offer, and the caller is who to ask about it.
+// Its key, its logins, its helpers and what it had begun end at once, and its watches wait until an owner or admin lets each
+// go on. Its access goes on, with its age, its end and everything it has read, for whoever enters the code on its machine
+// (bindAgentKey). What it did before stays with its former person. 409 when the offer isn't the one named any more, or when
+// the workspace has an agent of that name.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/accept (the `AcceptAgentOffer` operationId).
+func (c *ClientWithResponses) AcceptAgentOfferWithBodyWithResponse(ctx context.Context, agent string, params *AcceptAgentOfferParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptAgentOfferResponse, error) {
+	rsp, err := c.AcceptAgentOfferWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAcceptAgentOfferResponse(rsp)
+}
+
 // CreateJoinTokenWithBodyWithResponse Create a single-use join token for the group (step-up). The secret is shown once.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -4492,6 +4588,39 @@ func (c *ClientWithResponses) ListTokenFamiliesWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseListTokenFamiliesResponse(rsp)
+}
+
+// ParseAcceptAgentOfferResponse parses an HTTP response from a AcceptAgentOfferWithResponse call
+func ParseAcceptAgentOfferResponse(rsp *http.Response) (*AcceptAgentOfferResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AcceptAgentOfferResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListBrokerGroupsResponse parses an HTTP response from a ListBrokerGroupsWithResponse call

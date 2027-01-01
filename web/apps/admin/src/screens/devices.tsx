@@ -20,6 +20,7 @@ import { AccessEnd } from "./access-end";
 import { AgentLimits } from "./agent-limits";
 import { Bundles } from "./bundles";
 import { normaliseCode } from "./device";
+import { HandOver, OpenOffer } from "./agent-offers";
 import { NewKey } from "./new-key";
 import { WithoutAgent } from "./without-agent";
 
@@ -80,11 +81,12 @@ function ThisBrowser() {
 }
 
 export function Devices() {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { navigate } = useRouter();
   const list = useLoad(() => api.listSignedInDevices(), [api]);
   const [code, setCode] = useState("");
   const [confirm, setConfirm] = useState<Item | null>(null);
+  const [handing, setHanding] = useState<Item | null>(null);
   const revoke = useAction(async (d: Item) => {
     await api.revokeSignedInDevice(d.id);
     setConfirm(null);
@@ -156,7 +158,7 @@ export function Devices() {
           <ul className="flex flex-col gap-2">
             {agents.map((d) => (
               <li key={d.id}>
-                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} origin={agentOrigin(d, devices)} />
+                <Entry d={d} onRevoke={() => setConfirm(d)} onKept={list.reload} origin={agentOrigin(d, devices)} {...(me?.with_others ? { onHandOver: () => setHanding(d) } : {})} />
               </li>
             ))}
           </ul>
@@ -185,6 +187,7 @@ export function Devices() {
           </Button>
         </div>
       </Dialog>
+      {handing ? <HandOver key={handing.id} d={handing} onClose={() => setHanding(null)} onDone={list.reload} /> : null}
       <Bundles />
       <ThisBrowser />
     </Page>
@@ -218,7 +221,7 @@ function Reach({ d }: { d: Item }) {
   return d.connections.map((id) => withLimit(d.connection_labels?.[id] ?? `${id} (you can't use it now)`, d.may?.[id])).join(", ");
 }
 
-function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () => void; onKept: () => void; agents?: number; origin?: string }) {
+function Entry({ d, onRevoke, onKept, agents, origin, onHandOver }: { d: Item; onRevoke: () => void; onKept: () => void; agents?: number; origin?: string; onHandOver?: () => void }) {
   const [limits, setLimits] = useState(false);
   return (
     <Card data-testid="signed-in" data-id={d.id}>
@@ -239,6 +242,11 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
           </div>
           <div className="flex flex-wrap gap-2">
             {d.kind === "agent" && d.access && !d.stopped ? <NewKey agent={d.id} name={d.name || d.id} waits={d.awaits_key ?? false} onDone={onKept} /> : null}
+            {onHandOver && d.access && !d.stopped && (!d.offer || d.offer.requires_named_connections && d.offer.every_shared) ? (
+              <Button size="sm" variant="outline" onClick={onHandOver} aria-label={`Hand over ${d.name || d.id}`}>
+                Hand over
+              </Button>
+            ) : null}
             <Button size="sm" variant="outline" onClick={onRevoke} aria-label={`${d.kind === "agent" ? "Remove" : "Sign out"} ${d.name}`}>
               {d.kind === "agent" ? "Remove" : "Sign out"}
             </Button>
@@ -246,6 +254,7 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
+        {d.offer ? <OpenOffer d={d} offer={d.offer} onDone={onKept} /> : null}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           <dt className="text-muted-foreground">Signed in</dt>
           <dd>{when(d.created_at)}</dd>

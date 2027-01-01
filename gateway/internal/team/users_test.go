@@ -236,9 +236,15 @@ func TestDisableAndTheLastOwner(t *testing.T) {
 	if _, err := e.svc.Update(ctx, e.as(e.owner), e.owner, nil, &disabled); code(err) != problem.LastOwner {
 		t.Fatalf("the last owner disabled: %v", err)
 	}
+	agent := ids.New(ids.PrefixAgent)
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ($1, $2, $3, $3, 'bot', 'jkt')`, string(e.wsp), agent, string(member))
+	e.offer(agent, member)
 	u, err := e.svc.Update(ctx, e.as(admin), member, nil, &disabled)
 	if err != nil || u.Status != core.UserDisabled {
 		t.Fatalf("disable a member: %+v %v", u, err)
+	}
+	if n := e.scalar(`SELECT count(*) FROM agent_offers`).(int64); n != 0 {
+		t.Error("the offer of a disabled member stays open, and comes back with them")
 	}
 	if len(e.events("user.disabled")) != 1 {
 		t.Fatal("no user.disabled entry")

@@ -29,7 +29,8 @@ type PolicyStore struct {
 	DefaultLocks map[string][]core.DefaultLock
 	Widening     func(prevSource, nextSource string) bool
 	// RulesAboutRoles answers RoleRules (nil: none).
-	RulesAboutRoles func(source string, cons []core.ConnectionRef) []core.RoleRule
+	RulesAboutRoles     func(source string, cons []core.ConnectionRef) []core.RoleRule
+	WarningsForHandover func(person, agent string, cons []core.ConnectionRef) []string
 	// TestResult is returned by Test.
 	TestResult core.PolicyTestResult
 	// CheckResult is returned by Check (a valid draft with no findings when zero); Drafted is returned by DraftRule
@@ -273,4 +274,12 @@ func (s *PolicyStore) EnsureConnection(ctx context.Context, wsp core.WorkspaceID
 	v = s.view(wsp, s.versions[wsp][v.Version-1])
 	s.mu.Unlock()
 	return v, nil
+}
+
+// HandoverWarnings implements core.PolicyStore with the configured advisory preview.
+func (s *PolicyStore) HandoverWarnings(_ context.Context, _ core.WorkspaceID, person, agent string, cons []core.ConnectionRef) ([]string, error) {
+	if s.WarningsForHandover == nil {
+		return nil, nil
+	}
+	return s.WarningsForHandover(person, agent, cons), nil
 }

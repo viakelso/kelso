@@ -181,6 +181,18 @@ is written, and `kelso team agent add` and `kelso team agent connections` before
 by what the rule names of the caller; whether the rule meets a certain call depends on the rest of it. An answer of `policy
 explain`, and the reason of a refused call, says when a rule holds only because such an agent has no role.
 
+An agent that is [handed over](05-identity-and-tokens.md#handing-an-agent-over) changes sides with its first call after that: rules that
+name its person by id or use `of: person` no longer hold, and those with `of: workspace` can hold. A rule naming the agent's own id stays;
+role-dependent rules follow the conservative treatment above. The former identity is not retained as a hidden policy bound.
+
+Beside the role rules, the handover page, CLI and confirmation name `deny` and `ask` rules that hold for the personal agent now but will
+stop holding, on connections in the offer only. This includes person-only matchers, the former person's id in a condition, and conditions
+that depend on that person. Where call-specific facts leave the result undecided the warning says the rule may stop holding. Each says
+how to retain it: use `of: workspace` or a rule for the agent's id. Allowing rules that end need no warning. The active policy is read again
+when acceptance derives its confirmation details; a rule changed meanwhile can require a new confirmation. The owner or admin handing
+over their own agent sees the same warnings. A person without policy-read permission sees only a general explanation; the accepting
+administrator sees the rules. With no affected restrictive rules, nothing is shown.
+
 To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
 takes `of` too.
 

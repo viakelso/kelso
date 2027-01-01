@@ -23,11 +23,12 @@ const (
 	works    forWorkspaceAgent = iota + 1 // it gets that far for what is its own: the answer is the one a person's agent gets
 	personal                              // refused: it is about a person, or only a person does it
 	nothing                               // it has nothing there: a web session, and what a person's own session makes
+	scoped                                // its scopes refuse the operation
 )
 
-// workspaceAgentRoutes has a row for every operation whose scopes don't already refuse an agent of the workspace, so whoever adds one
-// decides.
+// workspaceAgentRoutes records what an operation is to an agent of the workspace. An explicit scoped row also guards its scope refusal.
 var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
+	scoped: `listAgentOffers acceptAgentOffer declineAgentOffer setWorkspaceAgentResponsible`,
 	works: `getMe listTokenFamilies revokeTokenFamily listAgents createAgent deleteAgent createSession getSession closeSession getCatalog
 		listConnectors listConnections getConnection callOp callHTTP callGraphQL listMCPTools callMCPTool callOpAny getIdempotencyKey
 		requestContentRelease listApprovals getApproval waitApproval cancelApproval getSetupMode explainPolicy fetchFile createStage
@@ -39,7 +40,7 @@ var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed
 		removeChosenEnd getNotificationSettings putNotificationSettings deleteNotificationSettings stageNotificationDestination
 		testNotification getDeviceAuthorization decideDeviceAuthorization startRemoteSignIn describeAuthorization decideAuthorization
-		createAgentLogin getAgentLimits putAgentLimits resetAgentKey confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet openSetupMode extendSetupMode
+		createAgentLogin getAgentLimits putAgentLimits resetAgentKey offerAgent withdrawAgentOffer confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet openSetupMode extendSetupMode
 		prepareConnectionConfirmation openConnectionConfirmationHandOff listMyApps revokeMyApp addMyAppConnection
 		removeMyAppConnection addMyAppRule removeMyAppRule checkAppReturn listIdentities unlinkIdentity leaveWorkspace`,
 	nothing: `getStepUp getStepUpHandOff denyStepUpHandOff getConnectionConfirmation getConnectionConfirmationHandOff checkApprovalReturn
@@ -164,7 +165,7 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 			left++
 		}
 		if len(op.Scopes) > 0 && !slices.ContainsFunc(op.Scopes, func(s string) bool { return slices.Contains(tokens.WorkspaceAgentScopes, s) }) {
-			if decided {
+			if decided && row != scoped {
 				t.Errorf("%s has a row and needs none: its scopes refuse", op.ID)
 			}
 			if w.code != http.StatusForbidden || w.problem() != "insufficient_scope" {
@@ -173,6 +174,8 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 			continue
 		}
 		switch {
+		case row == scoped:
+			t.Errorf("%s: its scopes no longer refuse an agent of the workspace", op.ID)
 		case !decided:
 			t.Errorf("%s: may an agent of the workspace do it?", op.ID)
 		case row == works && (w.code != p.code || w.problem() != p.problem() || w.code == http.StatusUnauthorized || w.code == http.StatusForbidden || w.code >= 500):

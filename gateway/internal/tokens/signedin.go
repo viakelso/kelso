@@ -140,6 +140,10 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return err
 		}
+		offers, err := q.ListAgentOffers(ctx, string(p.Workspace), &user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
 		for _, a := range agents {
 			live := byPrincipal[a.ID]
 			if len(live) == 0 {
@@ -148,6 +152,13 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
 				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
 			summarise(&v, live, ends, stopped, bundles, refused)
+			if i := slices.IndexFunc(offers, func(o store.ListAgentOffersRow) bool { return o.AgentOffer.AgentID == a.ID }); i >= 0 {
+				o, err := s.offerView(ctx, q, p, offers[i].AgentOffer, a.Name, false)
+				if err != nil {
+					return err
+				}
+				v.Offer = &o
+			}
 			out = append(out, v)
 		}
 		notes, err := q.ListAgentBundles(ctx, string(p.Workspace), user)
@@ -273,6 +284,9 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.Level = core.Level(f.Level)
 		}
 		cs := view.Constraints
+		if v.Kind == "agent" && f.Refreshable && !slices.Contains(stopped, f.ID) && (f.ParentFamilyID == nil || f.WithAccess) && len(cs.May) > 0 {
+			v.HandoverNamedConnections = true
+		}
 		if refused[f.ID] {
 			v.LimitsUnreadable = true
 			cs = core.Constraints{Connections: []string{emptyMark}}

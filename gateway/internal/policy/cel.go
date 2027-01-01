@@ -258,9 +258,10 @@ func matchesTargetBinding(restrictive bool) func(args ...ref.Val) ref.Val {
 
 // celProgram is a compiled `when`.
 type celProgram struct {
-	src   string
-	prg   cel.Program
-	roles bool // it reads principal.roles
+	src    string
+	prg    cel.Program
+	roles  bool // it reads principal.roles
+	person bool // it reads the personal identity that a handover changes
 	// byRole: for an agent of the workspace it is never true, because of the roles alone.
 	byRole bool
 }
@@ -308,7 +309,7 @@ func compileWhen(src string, restrictive, exactOps bool, targetCheck targetCheck
 		return nil, err
 	}
 	root := a.NativeRep().Expr()
-	return &celProgram{src: src, prg: prg, roles: readsRoles(root), byRole: mayBe(root, true, true) && !mayBe(root, true, false)}, nil
+	return &celProgram{src: src, prg: prg, roles: readsRoles(root), person: readsPerson(root), byRole: mayBe(root, true, true) && !mayBe(root, true, false)}, nil
 }
 
 // targetCheck checks the values of one matchesTarget call; see compileWhen.
