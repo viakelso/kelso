@@ -26,6 +26,10 @@ the public API. Neither has an endpoint of its own ([ADR-0021](../adr/0021-api-f
 
 ## The CLI
 
+If `kelso agent token` finds its name already taken, its error points to `kelso agent list`. The person can identify an
+interrupted attempt and end it with `kelso agent remove <id>`, or choose another name. A conflict never removes an
+existing agent by itself.
+
 `kelso` (in `cli/`, built on `sdk/go`) is the reference client. Its use by agents (the `key=value` grammar, the agent
 catalog, profiles with a central folder map, several accounts per service, and `kelso mcp` per profile) is designed
 in [24](24-agent-interface.md):

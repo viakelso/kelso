@@ -34,6 +34,9 @@ type PolicyState struct {
 	KeyLost     bool              // the answer to a code that was taken doesn't arrive
 	KeyLogins   int               // how many logins it has then; 0: one
 	NoLimits    bool              // makes logins as a gateway that ignores what may be done on single connections
+
+	CreateAgentProblem *gen.Problem
+
 	// Limits are those of every agent, LimitsVersion their version, and LimitSets what PutAgentLimits was sent and took.
 	Limits        gen.AgentLimitsView
 	LimitsVersion int
@@ -235,6 +238,9 @@ func (g *Gateway) ActivatePolicyVersion(_ context.Context, req gen.ActivatePolic
 func (g *Gateway) CreateAgent(_ context.Context, req gen.CreateAgentRequestObject) (gen.CreateAgentResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if p := g.Policy.CreateAgentProblem; p != nil {
+		return gen.CreateAgentdefaultApplicationProblemPlusJSONResponse{Body: *p, StatusCode: p.Status}, nil
+	}
 	g.n++
 	a := gen.Agent{Id: fmt.Sprintf("agt_%026d", g.n), Name: req.Body.Name, Jkt: req.Body.Jkt, Parent: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", CreatedAt: g.now()}
 	g.Policy.Agents = append(g.Policy.Agents, a)
