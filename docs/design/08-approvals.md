@@ -304,6 +304,7 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   scope and authors, so a rule scoped to any of them still applies; lifting removes the withhold rules and adds no
   keep, so a broader mask under them still masks. The rules are re-checked at release and at each preview: the
   stricter of those recorded with the request and the current ones, so tightening a rule while a release waits
-  applies to it and loosening one does not.
+  applies to it and loosening one does not. kelso keeps with the value by which way it was read, for a
+  [provider's rule](09-connectors.md#a-providers-rule) about who may get what came by the API.
 - `detokenize`: a write carrying pseudonyms to a target other than their origin. The preview shows the
   real values highlighted.

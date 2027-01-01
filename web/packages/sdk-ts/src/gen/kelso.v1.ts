@@ -7715,6 +7715,15 @@ export interface components {
             /** @description Cursor after the last event; absent when there are none. */
             cursor?: string;
             more: boolean;
+            /** @description Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
+            held_back?: components["schemas"]["EventsHeldBack"][];
+        };
+        EventsHeldBack: {
+            source: string;
+            /** @description `provider_rule`: a rule of the service's provider keeps this reader off events read by its API. */
+            code: string;
+            /** @description The rule, whose it is, and what the person can do. */
+            detail: string;
         };
         AckRequest: {
             cursor: string;

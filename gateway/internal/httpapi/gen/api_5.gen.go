@@ -1025,7 +1025,20 @@ type EventPage struct {
 	// Cursor Cursor after the last event; absent when there are none.
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
-	More   bool    `json:"more"`
+
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
+	More     bool              `json:"more"`
+}
+
+// EventsHeldBack defines model for EventsHeldBack.
+type EventsHeldBack struct {
+	// Code `provider_rule`: a rule of the service's provider keeps this reader off events read by its API.
+	Code string `json:"code"`
+
+	// Detail The rule, whose it is, and what the person can do.
+	Detail string `json:"detail"`
+	Source string `json:"source"`
 }
 
 // ExplanationOutcome defines model for Explanation.Outcome.

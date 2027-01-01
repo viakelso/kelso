@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 )
@@ -40,7 +41,8 @@ func TestIntakeWithheldPerSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := content.New(content.Config{Tx: f.st.WithWorkspace, Keys: f.km, Audit: f.audit, Filter: filter.New(), Clock: f.clock})
+	svc, err := content.New(content.Config{Tx: f.st.WithWorkspace, Keys: f.km, Audit: f.audit, Filter: filter.New(), Clock: f.clock,
+		Manifest: func(string, int) (*manifest.Manifest, bool) { return &manifest.Manifest{}, true }})
 	if err != nil {
 		t.Fatal(err)
 	}

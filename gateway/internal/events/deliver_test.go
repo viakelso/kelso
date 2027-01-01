@@ -536,6 +536,34 @@ func TestWhatThePolicyHoldsBackIsKept(t *testing.T) {
 	}
 }
 
+// What a provider's rule keeps from a reader waits as well, and each page says so as long as some does: the reader can do something
+// about it. Events of other sources come, and it doesn't count as a failure.
+func TestAPageSaysWhatAProvidersRuleHoldsBack(t *testing.T) {
+	w := newWorld(t, nil)
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	free, ruled := newSource(), newSource()
+	w.policy.hold = map[core.SourceID]bool{ruled: true}
+	w.policy.rule = &kelso.Error{Code: problem.ProviderRule, Detail: "Demo's rule"}
+	a, b := w.event(ruled, "1", "v1", "a", core.TaintNone), w.event(free, "2", "v1", "b", core.TaintNone)
+	w.enqueue(sub.ID, a, b)
+	want := []core.HeldBack{{Source: ruled, Code: problem.ProviderRule, Detail: "Demo's rule"}}
+	page := w.read(w.appX, sub.ID, "", 10)
+	if got := pageIDs(t, page); !slices.Equal(got, fmtIDs(b)) || !slices.Equal(page.HeldBack, want) {
+		t.Fatalf("%v, held back %+v", got, page.HeldBack)
+	}
+	page = w.read(w.appX, sub.ID, page.Cursor, 10)
+	if len(page.Events) != 0 || !slices.Equal(page.HeldBack, want) || w.queued(nil, a.ID) != 1 {
+		t.Fatalf("the next page: %d events, held back %+v, %d queued", len(page.Events), page.HeldBack, w.queued(nil, a.ID))
+	}
+	w.policy.mu.Lock()
+	w.policy.hold = nil
+	w.policy.mu.Unlock()
+	page = w.read(w.appX, sub.ID, "", 10)
+	if got := pageIDs(t, page); !slices.Contains(got, fmtIDs(a)[0]) || page.HeldBack != nil {
+		t.Errorf("when it may go: %v, held back %+v", got, page.HeldBack)
+	}
+}
+
 // taint: nothing is tainted at intake; delivery raises the reader
 // session; an interactive app's user-action session stays clean after 1 000 untrusted events; an automated app's
 // own session is its reader session. Delivered event ids are recorded for kelso_taint_from.

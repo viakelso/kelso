@@ -605,3 +605,20 @@ func TestEventCommandExitCodes(t *testing.T) {
 		}
 	}
 }
+
+// Why events wait that this sign-in can't have is said in both forms of the answer, also when no event came with it.
+func TestEventsListSaysWhatIsHeldBack(t *testing.T) {
+	h, ev := eventsHarness(t, false)
+	sub := ev.AddSubscription("board")
+	h.g.Events = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"events":[],"more":false,"held_back":[{"source":"src_a","code":"provider_rule","detail":"Demo's rule"}]}`))
+	})
+	if r := h.run("events", "list", sub); r.code != 0 || !strings.Contains(r.out, `"held_back"`) || !strings.Contains(r.out, "Demo's rule") {
+		t.Errorf("JSON: %d %s %s", r.code, r.out, r.err)
+	}
+	h.tty = true
+	if r := h.run("events", "list", sub); r.code != 0 || !strings.Contains(r.err, "events of src_a are held back: Demo's rule") {
+		t.Errorf("table: %d %s %s", r.code, r.out, r.err)
+	}
+}
