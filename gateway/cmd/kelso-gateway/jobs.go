@@ -318,13 +318,12 @@ func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.D
 // recoverRound ends the calls of the workspace that a gateway left running when it ended, with what belongs to them, and the
 // approvals it left executing whose call had sent nothing.
 func (g *gateway) recoverRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-	if may, err := core.MayUse(g.mayUse).Allows(ctx, wsp); !may {
-		return 0, err
+	localErr := g.approve.SweepServiceQuestions(ctx, wsp)
+	may, serviceErr := core.MayUse(g.mayUse).Allows(ctx, wsp)
+	if may && serviceErr == nil {
+		serviceErr = g.calls.MaintainServiceQuestions(ctx, wsp)
 	}
-	if err := g.calls.MaintainServiceQuestions(ctx, wsp); err != nil {
-		return 0, err
-	}
-	return 0, recoverBoth(ctx, func(ctx context.Context) error {
+	return 0, errors.Join(localErr, serviceErr, recoverBoth(ctx, func(ctx context.Context) error {
 		n, err := g.starts.Recover(ctx, wsp)
 		if n > 0 {
 			g.log.Warn("interrupted calls are now unknown", "workspace", string(wsp), "count", n)
@@ -336,7 +335,7 @@ func (g *gateway) recoverRound(ctx context.Context, wsp core.WorkspaceID) (time.
 			g.log.Warn("approvals left executing are now unknown", "workspace", string(wsp), "count", n)
 		}
 		return err
-	})
+	}))
 }
 
 // recoverBoth gives the calls part of a round, whatever keeps them, so that the approvals always have the rest.

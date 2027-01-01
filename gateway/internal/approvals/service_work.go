@@ -174,6 +174,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 // SweepServiceQuestions drops ended private material in foreign-key order. An active executor protects its data
 // even under a retention shorter than one request; after restart its intent remains uncertain and cannot be sent again.
 func (s *Service) SweepServiceQuestions(ctx context.Context, wsp core.WorkspaceID) error {
+	s.retryServiceReleases(ctx, wsp)
 	return s.tx(ctx, wsp, func(q *store.Queries) error {
 		if err := q.ServiceQuestionAnswersDrop(ctx, string(wsp), s.now()); err != nil {
 			return err

@@ -679,3 +679,38 @@ func TestALastingServiceAnswerUsesTheDecidersCurrentRoleScopes(t *testing.T) {
 	}
 	wantCode(t, err, problem.InsufficientScope)
 }
+
+func TestServiceQuestionMaintenanceRetriesAStoppedRunsHandoff(t *testing.T) {
+	w, h := serviceWorld(t)
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.deny(w.owner, a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+	if err != nil || claimed.Refusal != nil {
+		t.Fatal("service refusal could not be claimed", err, claimed.Refusal)
+	}
+	defer clear(claimed.Payload)
+	defer clear(claimed.Reply)
+	failed, cancel := context.WithCancel(w.ctx)
+	cancel()
+	if err := w.svc.ReleaseServiceCall(failed, w.wsp, h.Call, claimed.Version, claimed.Executor); err == nil {
+		t.Fatal("cancelled handoff unexpectedly succeeded")
+	}
+	if err := w.svc.SweepServiceQuestions(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	open, err := w.store.OpenExecutions(w.ctx, []core.WorkspaceID{w.wsp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range open {
+		if call.Executor == nil {
+			return
+		}
+	}
+	t.Fatal("local maintenance left a stopped run with its live executor")
+}
