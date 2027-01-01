@@ -56,6 +56,11 @@ func TestCoversPage(t *testing.T) {
 		{name: "another session", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			d.Session.ID = core.SessionID(ids.New(ids.PrefixSession))
 		}},
+		{name: "the session it went on in", want: true, change: func(w *world, id core.ApprovalID, d *core.Descriptor) {
+			line := w.line(3)
+			w.exec("UPDATE approvals SET session_id = '" + string(line[0]) + "' WHERE id = '" + string(id) + "'")
+			d.Session.ID = line[2]
+		}},
 		{name: "another login", change: func(_ *world, _ core.ApprovalID, d *core.Descriptor) {
 			d.Principal.Family = core.FamilyID(ids.New(ids.PrefixFamily))
 		}},

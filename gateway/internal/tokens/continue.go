@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -186,6 +187,49 @@ func (s *Service) continueSession(ctx context.Context, q *store.Queries, l *line
 	}
 	return ws, s.appendAudit(ctx, q, l.wsp, "session.created", map[string]any{"session": ws.ID, "family": l.leaf().ID,
 		"taint": ws.Taint, "conf_max": ws.ConfMax, "continues": old.ID})
+}
+
+// sessionOfHeld returns the session in which work of the lineage runs now that was held in the session held ("" for none), where
+// ws is the lineage's own (nil without one). An access whose sessions follow each other carries it out in the one that held went
+// on in, and starts that one if held ran out and nobody has renewed since. In a managed workspace what waited in a session ends
+// with it (37 Which work session a token has).
+func (s *Service) sessionOfHeld(ctx context.Context, q *store.Queries, l *lineage, st core.Standing, held core.SessionID,
+	ws *store.WorkSession) (core.SessionID, error) {
+	over := kelso.New(problem.Unauthenticated, "session ended")
+	if ws == nil {
+		if held != "" {
+			return "", over
+		}
+		return "", nil
+	}
+	usable := s.sessionUsable(*ws, l.root)
+	if usable && (held == "" || string(held) == ws.ID) {
+		return core.SessionID(ws.ID), nil
+	}
+	if held == "" || st.App != "" || !usable && !l.goesOn(*ws) {
+		return "", over
+	}
+	if ok, err := q.SessionWentOnIn(ctx, ws.ID, string(l.wsp), string(held)); err != nil {
+		return "", kelso.Wrap(problem.Internal, err, "")
+	} else if !ok {
+		return "", over
+	}
+	if usable {
+		return core.SessionID(ws.ID), nil
+	}
+	// Moving the family to the session it is in locks its row first, as a renewal does, and finds a revocation.
+	if n, err := q.MoveFamilySession(ctx, ws.ID, string(l.wsp), l.leaf().ID); err != nil {
+		return "", kelso.Wrap(problem.Internal, err, "")
+	} else if n == 0 {
+		return "", errRevoked
+	}
+	if err := s.renewSession(ctx, q, l, ws.ID, 0); err != nil {
+		if oe := (*core.OAuthError)(nil); errors.As(err, &oe) { // closed meanwhile
+			return "", over
+		}
+		return "", err
+	}
+	return core.SessionID(*l.leaf().Wsid), nil
 }
 
 // raiseSession raises a session's taint, and that of the sessions it went on in.

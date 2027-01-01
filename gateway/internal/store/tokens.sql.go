@@ -2618,6 +2618,23 @@ func (q *Queries) SeeEndedAccesses(ctx context.Context, workspaceID string, root
 	return err
 }
 
+const sessionWentOnIn = `-- name: SessionWentOnIn :one
+WITH RECURSIVE s AS (
+  SELECT h.id, h.closed_at, h.continued_by FROM work_sessions h WHERE h.workspace_id = $2 AND h.id = $3
+  UNION ALL
+  SELECT w.id, w.closed_at, w.continued_by FROM s JOIN work_sessions w ON w.workspace_id = $2 AND w.id = s.continued_by
+)
+SELECT (EXISTS (SELECT 1 FROM s WHERE s.id = $1::text) AND NOT EXISTS (SELECT 1 FROM s WHERE s.closed_at IS NOT NULL))::boolean AS went_on
+`
+
+// Whether the session now is one that the session held went on in, with none closed from there on.
+func (q *Queries) SessionWentOnIn(ctx context.Context, now string, workspaceID string, held string) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionWentOnIn, now, workspaceID, held)
+	var went_on bool
+	err := row.Scan(&went_on)
+	return went_on, err
+}
+
 const setAccessLimits = `-- name: SetAccessLimits :exec
 UPDATE workspaces SET access_idle_default_s = $1, access_idle_max_s = $2,
   access_age_max_s = $3, access_limits_asked = $4

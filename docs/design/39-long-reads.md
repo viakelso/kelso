@@ -280,7 +280,8 @@ as the approved call.
   be moved to another cursor, and a cursor from a read that needed no approval names none.
 - **A page that asks goes ahead without a person** if its cursor names an approval that holds for it: the first page was
   executed, the read hasn't given its last page, fewer than 24 hours have passed since the decision, and the page is
-  asked for by the same chain, login, session and app. A stop of the workspace or its app in between ends it.
+  asked for by the same chain, login and app, in the same session or one [it went on
+  in](05-identity-and-tokens.md#going-on-with-a-session). A stop of the workspace or its app in between ends it.
 - **It is for one account.** The connection must still be signed in to the account, and lead to the server, that it had when
   the person was asked. If not, the page asks again. A renewed token or a new sign-in of the same account changes nothing.
   When the broker replaces the pinned id by a [steady one](09-connectors.md#steady-account-ids), a running read asks once

@@ -309,6 +309,15 @@ SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR 
 UPDATE work_sessions SET continued_by = @continued_by::text
 WHERE workspace_id = @workspace_id AND id = @id AND continued_by IS NULL AND closed_at IS NULL;
 
+-- name: SessionWentOnIn :one
+-- Whether the session now is one that the session held went on in, with none closed from there on.
+WITH RECURSIVE s AS (
+  SELECT h.id, h.closed_at, h.continued_by FROM work_sessions h WHERE h.workspace_id = @workspace_id AND h.id = @held
+  UNION ALL
+  SELECT w.id, w.closed_at, w.continued_by FROM s JOIN work_sessions w ON w.workspace_id = @workspace_id AND w.id = s.continued_by
+)
+SELECT (EXISTS (SELECT 1 FROM s WHERE s.id = @now::text) AND NOT EXISTS (SELECT 1 FROM s WHERE s.closed_at IS NOT NULL))::boolean AS went_on;
+
 -- name: MoveFamilySession :execrows
 UPDATE token_families SET wsid = @wsid::text
 WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;

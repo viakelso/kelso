@@ -711,9 +711,9 @@ func rawWrites(d core.Descriptor) bool {
 }
 
 // CheckLineage implements core.TokenService: at approval execution (08 rule 3) the family and every ancestor must
-// still be valid, the session it was asked for in (d.Session, when named) must still be the family's, and the stored
-// request must still be inside the family's current effective constraints. It
-// returns the requester with the session's current taint (read by the caller through the descriptor), and never with a scope
+// still be valid, the session it was asked for in (d.Session, when named) must still be the family's or have gone on in it,
+// and the stored request must still be inside the family's current effective constraints. A named session that ran out goes
+// on in a next one, which this starts. It returns the requester, in the session it acts in now, and never with a scope
 // that d.Principal, when it names any, didn't have: the token of the request may have been narrower than its family.
 func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error) {
 	var p core.Principal
@@ -750,12 +750,8 @@ func (s *Service) CheckLineage(ctx context.Context, wsp core.WorkspaceID, family
 		if rawWrites(d) && !slices.Contains(p.Scopes, core.ScopeOpsWrite) {
 			return core.RawNeedsWrite(p)
 		}
-		// What was asked for in a session is not carried out in the one it went on in: the person decided on a request of
-		// the old one, and what it had read (its pseudonyms, its withheld items) is not there any more.
-		if d.Session.ID != "" && d.Session.ID != p.Session || ws != nil && !s.sessionUsable(*ws, l.root) {
-			return kelso.New(problem.Unauthenticated, "session ended")
-		}
-		return nil
+		p.Session, err = s.sessionOfHeld(ctx, q, l, st, d.Session.ID, ws)
+		return err
 	})
 	if err != nil {
 		return core.Principal{}, st.Fault(asKelso(err), true) // no caller: a stop is said to whoever reads the approval

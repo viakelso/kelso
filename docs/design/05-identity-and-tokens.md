@@ -916,9 +916,9 @@ What holds for [an app's session](#an-apps-session-goes-on) holds for an agent's
 the next session, with the old one's taint, confidentiality mark and length. It doesn't hold for a lent agent, whose
 limits stay, or for a session that somebody closed.
 
-**Built:** that, for the agent logins from the web admin, which are the accesses that agents have today. Not yet: the
-confirmation for a clean session, and the approval that survives the change. Until then a waiting approval is refused once
-the session went on, as an app's is, and the agent asks again.
+**Built:** that, for the agent logins from the web admin, which are the accesses that agents have today, and the approval
+that survives the change, for these and for an app's access. Not yet: the confirmation for a clean session. No call raises or
+reads the confidentiality mark yet, and there are no pseudonyms, so an approval has nothing to ask of either.
 
 - **Only a person starts a clean session,** on the page or with `kelso session new`, from their own sign-in and never
   with the agent's token. Neither time, nor a new token, nor a helper gives one. Where the [protection against
@@ -936,12 +936,17 @@ the session went on, as an app's is, and the agent asks again.
    today when the session hasn't changed, and with the confidentiality mark of now, where today it takes the one from
    when the call was held. That they have risen is no reason of its own to refuse;
 3. everything its input refers to still exists. Pseudonyms and withheld items stay with their old session, so a request
-   that needs one fails and names it. Nothing is put together anew.
+   that needs one fails and names it (`session_went_on`). So does one of kelso's own operations, which act on what belongs
+   to one session. Nothing is put together anew.
 
 **If the session has run out and nobody has renewed yet, running the approval starts the next one,** as a renewal would
 and with the same marks. An agent that sleeps over a weekend renews nothing, and its approval still runs on Monday. A
 closed session, or one of a lent agent, still starts no next one. A managed workspace keeps [its own
-rule](37-managed-workspaces.md) for sessions and what waits in them.
+rule](37-managed-workspaces.md#which-work-session-a-token-has) for sessions and what waits in them.
+
+**What an approval covers goes on with it:** the same request [joins](08-approvals.md#state-machine) the one that waits, and the pages
+that follow a [long read](39-long-reads.md#one-approval-for-a-whole-read) need no other, also from the next session. A request that
+is decided under a taint that has risen since asks for itself.
 
 Otherwise it fails as today, nothing is sent, and the reason is given.
 
