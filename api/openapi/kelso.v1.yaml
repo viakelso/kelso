@@ -2313,7 +2313,7 @@ paths:
     post:
       tags: [approvals]
       operationId: buildClientApprovalStatement
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [approvals:decide]
       summary: Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
       description: |
@@ -2341,7 +2341,7 @@ paths:
     post:
       tags: [approvals]
       operationId: decideApprovalByClient
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [approvals:decide]
       summary: Approve or reject an approval with a client app's signed decision (35 Client approvals).
       description: |
