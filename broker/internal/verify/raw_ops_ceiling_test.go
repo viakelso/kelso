@@ -41,6 +41,15 @@ func TestRawRequestOnAnOpRouteNeedsTheOp(t *testing.T) {
 	commits := httpReq{method: http.MethodGet, url: "https://api.github.com/repos/acme/app/commits",
 		header: http.Header{"Accept": {"application/json"}}}
 	expectStatus(t, raw(commits), brokerv1.ExecResult_OK, "")
+	// With a "/" at its end an op's path is no op's, and the op has to be in the ceiling all the same.
+	slash := func(r httpReq) httpReq { r.url += "/"; return r }
+	before := h.out.count()
+	expectStatus(t, raw(slash(issueGet())), brokerv1.ExecResult_REFUSED, grant.RefusalCeilingDenied)
+	if h.out.count() != before {
+		t.Error("a refused request was sent")
+	}
+	expectStatus(t, raw(slash(commits)), brokerv1.ExecResult_OK, "")
+	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, ceiling.OpRawHTTP, slash(issueGet()))), slash(issueGet())), brokerv1.ExecResult_OK, "")
 	// The wide connection (ops github.*) still runs the raw request on the op's route.
 	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, ceiling.OpRawHTTP, issueGet())), issueGet()), brokerv1.ExecResult_OK, "")
 }

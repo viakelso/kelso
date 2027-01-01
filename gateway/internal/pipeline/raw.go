@@ -200,20 +200,43 @@ func (r *run) rawScope() error {
 // countsAs adds to a refusal of a raw request that counts as several operations, by the policy or a ceiling, which they are. Who may
 // do one of them learns that way what to call instead: the path is refused for the sake of another. Not where the login's own limit
 // on the connection refuses (core.RuleMay): that is about what kind of action the request is, whichever operation it is called as.
+// A path with a "/" too many counts as the operation and as what the path itself is (core.OpRef.Near), and can be written without.
 func (r *run) countsAs(err error) error {
 	var ke *kelso.Error
-	if !isRaw(r.desc.Tier) || r.desc.Op == nil || len(r.desc.Op.Candidates) < 2 || !errors.As(err, &ke) || ke.Rule == core.RuleMay ||
+	if !isRaw(r.desc.Tier) || r.desc.Op == nil || !errors.As(err, &ke) || ke.Rule == core.RuleMay ||
 		ke.Code != problem.PolicyDenied && ke.Code != problem.CeilingDenied && ke.Refusal != grant.RefusalCeilingDenied {
 		return err
 	}
-	ops := make([]string, len(r.desc.Op.Candidates))
-	for i, ref := range r.desc.Op.Candidates {
-		ops[i], _, _ = strings.Cut(ref, "@")
+	var says string
+	switch op := r.desc.Op; {
+	case op.Near != nil:
+		itself := op.ID
+		if !op.Known() {
+			itself = "a request kelso doesn't recognise"
+		}
+		says = `with the "/" at its end this path counts as ` + strings.Join(countedOps(*op.Near), " and ") + " and as " + itself +
+			` together; write the path without that "/"`
+	case len(op.Candidates) > 1:
+		says = "a raw request here counts as " + strings.Join(countedOps(*op), " and ") +
+			" together; if you need only one of them, call that operation"
+	default:
+		return err
 	}
 	c := *ke
-	c.Detail = strings.TrimPrefix(c.Detail+"; ", "; ") + "a raw request here counts as " + strings.Join(ops, " and ") +
-		" together; if you need only one of them, call that operation"
+	c.Detail = strings.TrimPrefix(c.Detail+"; ", "; ") + says
 	return &c
+}
+
+// countedOps are the ids of the operations a raw request on op's route counts as.
+func countedOps(op core.OpRef) []string {
+	if len(op.Candidates) == 0 {
+		return []string{op.ID}
+	}
+	ids := make([]string, len(op.Candidates))
+	for i, ref := range op.Candidates {
+		ids[i], _, _ = strings.Cut(ref, "@")
+	}
+	return ids
 }
 
 // rawSummary names a raw request without its content, made safe (SafeSummary): the operation type and roots of a
@@ -319,29 +342,15 @@ func nonNil(s []string) []string {
 
 func sameClass(a, b core.OpRef) bool {
 	return a.ID == b.ID && a.Version == b.Version && a.Kind == b.Kind && a.Risk == b.Risk &&
-		a.ClassifiedBy == b.ClassifiedBy && slices.Equal(a.Effects, b.Effects) && slices.Equal(a.Candidates, b.Candidates)
+		a.ClassifiedBy == b.ClassifiedBy && slices.Equal(a.Effects, b.Effects) && slices.Equal(a.Candidates, b.Candidates) &&
+		(a.Near == nil) == (b.Near == nil) && (a.Near == nil || sameClass(*a.Near, *b.Near))
 }
 
 // rawFields are a raw call's audit fields: the class and the request's shape, never its query text, variables or
 // body.
 func (r *run) rawFields(f map[string]any) {
 	if o := r.desc.Op; o != nil {
-		// The whole class, so a replay of the decision (policyreplay) decides on what was decided then.
-		c := map[string]any{"by": o.ClassifiedBy, "kind": o.Kind, "risk": o.Risk, "effects": nonNil(o.Effects),
-			"flow": nonNil(o.Flow)}
-		if o.Explicit {
-			c["explicit"] = true
-		}
-		if o.ID != "" {
-			c["id"] = opName(*o)
-			if o.ClassifiedBy == manifest.ByPattern {
-				c["id"] = o.ID
-			}
-		}
-		if len(o.Candidates) > 0 {
-			c["candidates"] = o.Candidates
-		}
-		f["class"] = c
+		f["class"] = classFields(*o)
 	}
 	if h := r.desc.HTTP; h != nil {
 		f["http"] = map[string]any{"method": h.Method, "path": h.Path}
@@ -349,6 +358,28 @@ func (r *run) rawFields(f map[string]any) {
 	if g := r.desc.GraphQL; g != nil {
 		f["graphql"] = map[string]any{"type": g.Type, "roots": g.Roots, "operation_name": g.OperationName}
 	}
+}
+
+// classFields is the whole class, so a replay of the decision (policyreplay) decides on what was decided then.
+func classFields(o core.OpRef) map[string]any {
+	c := map[string]any{"by": o.ClassifiedBy, "kind": o.Kind, "risk": o.Risk, "effects": nonNil(o.Effects),
+		"flow": nonNil(o.Flow)}
+	if o.Explicit {
+		c["explicit"] = true
+	}
+	if o.ID != "" {
+		c["id"] = opName(o)
+		if o.ClassifiedBy == manifest.ByPattern {
+			c["id"] = o.ID
+		}
+	}
+	if len(o.Candidates) > 0 {
+		c["candidates"] = o.Candidates
+	}
+	if o.Near != nil {
+		c["near"] = classFields(*o.Near)
+	}
+	return c
 }
 
 // rawFieldMap is the field map of a raw response ({status, content_type, body}): every string runs through the

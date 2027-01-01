@@ -48,6 +48,25 @@ func TestFileRouteNeedsAFileStep(t *testing.T) {
 	expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, "github.issue.get@1", r)), r), brokerv1.ExecResult_OK, "")
 }
 
+// A raw request doesn't fetch a file around the files ceiling, with a "/" at the end of the file's path neither.
+func TestRawRequestOnAFilesPath(t *testing.T) {
+	editManifest = func(id string, m *manifest.Manifest) {
+		telegramShaped(id, m)
+		if id == fakes.ServiceGitHub {
+			m.Ops[len(m.Ops)-1].Routes[0].Path = "/repos/{owner}/{repo}/assets/{file_path}"
+		}
+	}
+	defer func() { editManifest = nil }()
+	h := newHarness(t)
+	for _, path := range []string{"/assets/1", "/assets/1/"} {
+		r := httpReq{method: http.MethodGet, url: "https://api.github.com/repos/acme/app" + path, header: http.Header{"Accept": {"application/json"}}}
+		expectStatus(t, h.execHTTP(h.sign(h.gk, h.baseGrant(h.con, ceiling.OpRawHTTP, r)), r), brokerv1.ExecResult_REFUSED, grant.RefusalXferMismatch)
+	}
+	if h.out.count() != 0 {
+		t.Error("a request was sent")
+	}
+}
+
 // TestRawGrantWithXfer: once the broker speaks the file protocol, step 1 lets a grant with xfer
 // through, and step 8 must still refuse one on a raw op: only a typed file route runs as a file step. Nothing is
 // sent.

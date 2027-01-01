@@ -118,9 +118,10 @@ func HTTP(m *manifest.Manifest, rt *manifest.Router, owner []manifest.Pattern, r
 	case err != nil:
 		return Call{}, invalid("the path is refused")
 	}
-	if c.Pinned() {
-		return Call{}, invalid("the path takes pinned GraphQL documents: call %s", strings.Join(c.Ops, ", "))
+	if on := c.OnRoute(); on.Pinned() {
+		return Call{}, invalid("the path takes pinned GraphQL documents: call %s", strings.Join(on.Ops, ", "))
 	}
+	near := c.Near
 	if c.By == manifest.ByDefault {
 		if p, ok := ownerPattern(owner, c.Kind, func(p manifest.Pattern) bool { return p.MatchHTTP(method, req.Path) }); ok {
 			c = manifest.PatternClassOf(p)
@@ -135,8 +136,13 @@ func HTTP(m *manifest.Manifest, rt *manifest.Router, owner []manifest.Pattern, r
 			}
 		}
 	}
+	op := opRef(m, c)
+	if near != nil { // an owner's pattern doesn't take it away
+		n := opRef(m, *near)
+		op.Near = &n
+	}
 	return Call{
-		Tier: core.TierHTTP, Op: opRef(m, c), HTTP: &core.HTTPRef{Method: method, Path: req.Path},
+		Tier: core.TierHTTP, Op: op, HTTP: &core.HTTPRef{Method: method, Path: req.Path},
 		Method: method, Path: req.Path, RawQuery: rawQuery, Header: header, Body: req.Body,
 		GrantKind: c.Kind, GrantOp: OpHTTP, Template: c.Template,
 	}, nil

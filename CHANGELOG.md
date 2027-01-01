@@ -77,6 +77,8 @@ This will be the first public release. **There is no upgrade path from an instal
   document (`google.drive.file.text.get`). Raw requests to a file, its content, its revisions, its comments and the file list now count as these
   operations; before, they counted as unknown reads. The three operations can also go through Google's Drive MCP server, with an OAuth app marked for AI agents and a
   sign-in of its own; no call takes that way yet.
+- A raw read with a `/` too many at the end of an operation's path now counts as that operation too, besides being a request
+  kelso doesn't recognise: a rule on the operation holds for it. Write the path without the `/`, and it needs the operation alone.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.

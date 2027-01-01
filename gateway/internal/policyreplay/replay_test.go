@@ -111,3 +111,28 @@ func TestRawDecisionsReplay(t *testing.T) {
 		t.Fatalf("limit 0: %+v", items)
 	}
 }
+
+// A replay decides a path with a "/" too many as its operation too, as the call was.
+func TestReplayOfAPathNearAnOperation(t *testing.T) {
+	read := func(by, id string) map[string]any {
+		return map[string]any{"by": by, "id": id, "kind": "read", "risk": 1, "effects": []string{}, "flow": []string{}}
+	}
+	cls := read("default", "")
+	cls["near"] = read("op", "github.repo.get@1")
+	src := policyreplay.Source{
+		Audit: reader{recs: []core.AuditRecord{record(1, core.AuditCall, map[string]any{"call": "cal_n", "connection": con, "connector": "github",
+			"tier": "http", "chain": map[string]any{"ids": []string{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "op": "http.raw",
+			"decision": map[string]any{"outcome": "allow", "taint": "none"}, "class": cls,
+			"http": map[string]any{"method": "GET", "path": "/repos/acme/api/"}})}},
+		Connections: conns{con: {ID: con, Label: "github", Connector: "github", Scope: "shared", Access: "read_write"}},
+	}
+	items, err := src.Recent(context.Background(), wsp, time.Time{}, 100)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("%+v %v", items, err)
+	}
+	draft := compile(t, "version: 1\nconnections: { "+con+": {} }\npermissions: { shortcut: full-access, unknown: reads }\n"+
+		"rules: [ { id: r, match: { op: { id: [github.repo.get] } }, outcome: deny } ]\n")
+	if got := policy.Evaluate(draft, items[0].Descriptor, core.DecisionContext{}).Decision; got.Outcome != core.OutcomeDeny {
+		t.Errorf("%+v", got)
+	}
+}

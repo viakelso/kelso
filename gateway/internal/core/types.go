@@ -448,6 +448,9 @@ type OpRef struct {
 	// the policy decides the request as each and keeps the strictest decision, so a rule or override on any of
 	// them reaches it. Empty when one op (or none) classified the request.
 	Candidates []string `json:"candidates,omitempty"`
+	// Near is the op, or the ops as its Candidates, whose route a raw request's path is but for a "/" at its end
+	// (manifest.Class.Near). The policy decides the request as this too, and keeps the strictest decision.
+	Near *OpRef `json:"near,omitempty"`
 }
 
 // Keys beside the op ids (which have a dot) in a connection's op categories (catalog.OpCategories, policy.OpIndex).

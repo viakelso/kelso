@@ -101,7 +101,7 @@ func TestRawRequestOnALongReadsRouteByName(t *testing.T) {
 }
 
 // Who may see a file's details in Drive and make unknown reads, but not read a file's text, gets its content by no raw request:
-// not of a revision, not as a comment's quote, and not with another spelling of the path or of the parameters.
+// not of a revision, not as a comment's quote, and not with another spelling of the path, a "/" at its end included, or of the parameters.
 func TestRawRequestsForAFilesContent(t *testing.T) {
 	ms := catalogManifests(t)
 	ix := NewCoverIndex(ms...)
@@ -118,6 +118,7 @@ func TestRawRequestsForAFilesContent(t *testing.T) {
 		file + "/export":       core.OutcomeDeny,
 		file + "/revisions/r1": core.OutcomeDeny, file + "/REVISIONS/r1": core.OutcomeDeny,
 		file + "/comments": core.OutcomeDeny, file + "/comments/c1": core.OutcomeDeny,
+		file + "/": core.OutcomeDeny, file + "/export/": core.OutcomeDeny, file + "/revisions/r1/": core.OutcomeDeny,
 		"/drive/v3/files": core.OutcomeAllow, file + "/revisions": core.OutcomeAllow, "/drive/v3/about": core.OutcomeAllow,
 	} {
 		for _, query := range []url.Values{nil, {"alt": {"media"}}, {"ALT": {"MEDIA"}}, {"$alt": {"media"}, "acknowledgeAbuse": {"true"}}} {
@@ -173,6 +174,77 @@ func TestRawRequestForWhoTheConnectionIs(t *testing.T) {
 		d.Principal.Constraints.Ops = c.ops
 		if got := decide(coversPolicy(t, ix, c.src), d); got.Outcome != c.want {
 			t.Errorf("GET %s with a token for %v under %s: %+v, want %s", c.path, c.ops, c.src, got, c.want)
+		}
+	}
+}
+
+// A service may answer a path with a "/" at its end as the one without, or have another resource there. So a raw read with one
+// needs both: that its operation may run, and that requests kelso doesn't recognise may. A pattern of the owner's that takes the
+// path doesn't get it past a rule on the operation.
+func TestRawReadWithASlashAtTheEndNeedsBoth(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "github" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	everything := []manifest.Pattern{{ID: "own.reads", Match: manifest.PatternMatch{HTTP: &manifest.HTTPMatch{Methods: []string{"GET"},
+		Path: "/repos/**"}}, As: manifest.PatternClass{Kind: manifest.KindRead, Risk: 1}}}
+	rule := func(id, outcome string) string {
+		return "rules: [ { id: r, match: { op: { id: [" + id + "] } }, outcome: " + outcome + " } ]\n"
+	}
+	const allow, ask, deny = core.OutcomeAllow, core.OutcomeAsk, core.OutcomeDeny
+	for _, c := range []struct {
+		name, unknown, rules          string
+		owner                         []manifest.Pattern
+		records, slash, other, otherS core.Outcome // the operation's path, with a "/", and a path of no operation likewise
+	}{
+		{name: "both allowed", unknown: "reads", records: allow, slash: allow, other: allow, otherS: allow},
+		{name: "unknown denied", unknown: "deny", records: allow, slash: deny, other: deny, otherS: deny},
+		{name: "operation denied", unknown: "reads", rules: rule("github.repo.get", "deny"), records: deny, slash: deny, other: allow, otherS: allow},
+		{name: "operation asks", unknown: "reads", rules: rule("github.repo.get", "ask"), records: ask, slash: ask, other: allow, otherS: allow},
+		{name: "operation denied, a pattern for all", unknown: "deny", rules: rule("github.repo.get", "deny"), owner: everything,
+			records: deny, slash: deny, other: allow, otherS: allow},
+	} {
+		p := coversPolicy(t, ix, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access, unknown: "+c.unknown+" }\n"+c.rules)
+		for path, want := range map[string]core.Outcome{"/repos/acme/api": c.records, "/repos/acme/api/": c.slash,
+			"/repos/acme/api/unheard": c.other, "/repos/acme/api/unheard/": c.otherS} {
+			call, err := reach.HTTP(m, router, c.owner, reach.HTTPRequest{Method: "GET", Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := desc(op("", "read", 1))
+			d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+			if got := decide(p, d); got.Outcome != want {
+				t.Errorf("%s: GET %s: %+v, want %s", c.name, path, got, want)
+			}
+		}
+	}
+}
+
+// What an operation covers holds with the "/" too, and so does each operation of a path that stands for several.
+func TestRawReadWithASlashAtTheEndAndWhatItCovers(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "github" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/repos/acme/api/issues/", "/repos/acme/api/issues/comments/"} { // github.issue.list; several reads
+		call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := desc(op("", "read", 1))
+		d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+		for denied, want := range map[string]core.Outcome{"github.pull.list": core.OutcomeDeny, "github.repo.get": core.OutcomeAllow} {
+			p := coversPolicy(t, ix, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access, unknown: reads }\n"+
+				"rules: [ { id: r, match: { op: { id: ["+denied+"] } }, outcome: deny } ]\n")
+			if got := decide(p, d); got.Outcome != want {
+				t.Errorf("GET %s with a deny of %s: %+v, want %s", path, denied, got, want)
+			}
 		}
 	}
 }

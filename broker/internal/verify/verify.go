@@ -774,23 +774,24 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		// A raw request on an op's route runs only where the ceiling's ops cover one of the ops it matches, as the
 		// typed op would: ops ["atlassian.jira.*"] keeps Confluence's op routes closed on the raw tier too.
 		// A route that names the reads it returns needs all of those. A request no op route matches is the raw tier's alone.
-		if class.By == manifest.ByOp && !class.RawAllowed(func(op string) bool {
+		on := class.OnRoute()
+		if on.By == manifest.ByOp && !on.RawAllowed(func(op string) bool {
 			return brokerlocal.OpsAllow(ck.rec.Ceiling.Ops, op)
 		}) {
 			return refusedCode(8, grant.RefusalCeilingDenied)
 		}
-		if r := rawOnFileRoute(bound, &ck.m.Manifest, hr.GetMethod(), t); r != nil { // files.go
+		if r := rawOnFileRoute(bound, &ck.m.Manifest, hr.GetMethod(), t, on); r != nil { // files.go
 			return r
 		}
 		// A raw request to a route with pinned GraphQL documents is refused: the raw tier is no way around the
 		// pin (manifest.Class.Pinned); such an API is reached through its typed ops.
-		if class.Pinned() {
+		if on.Pinned() {
 			return bad
 		}
 		// The rate group: the first matched op route's, else the raw tier's (manifest.RawRateGroup), so a raw
 		// request to a path no op declares still charges the budget the service counts it against.
-		if len(class.Matches) > 0 {
-			ck.group, ck.cost = ck.m.Manifest.RawMatchRate(class.Matches)
+		if len(on.Matches) > 0 {
+			ck.group, ck.cost = ck.m.Manifest.RawMatchRate(on.Matches)
 		}
 		if ck.group == "" {
 			rel, _ := bound.RawPath(t) // Classify found it

@@ -79,7 +79,11 @@ func fileRoute(g grant.Grant, rt manifest.Route, c brokerlocal.Ceiling) *refusal
 // rawOnFileRoute is step 8's check of a raw.http request against the manifest's download routes: a
 // request that a download op's file route matches is refused (xfer_mismatch), so raw: read can't fetch files around
 // the files ceiling, its cap, its leak scan and receipt v3. Only a typed file step reaches a file route.
-func rawOnFileRoute(bound *manifest.Bound, m *manifest.Manifest, method string, t netguard.Target) *refusal {
+func rawOnFileRoute(bound *manifest.Bound, m *manifest.Manifest, method string, t netguard.Target, on manifest.Class) *refusal {
+	// The path may have a "/" too many for its route (manifest.Class.Near).
+	if slices.ContainsFunc(on.Matches, func(mt manifest.RouteMatch) bool { return manifest.IsDownload(mt.Op) }) {
+		return refusedCode(8, grant.RefusalXferMismatch)
+	}
 	for _, op := range m.Ops {
 		if up, ok := manifest.UploadRoute(op); ok && up.Host == "" { // raw never reaches an upload route
 			if mt, err := bound.MatchOp(manifest.OpRef(op), method, t); err == nil && mt.Route.Upload {

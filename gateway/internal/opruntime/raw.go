@@ -79,6 +79,9 @@ func (r *Runtime) ClassifyRaw(ctx context.Context, p core.Principal, con core.Co
 
 // answers returns the reads whose items the service's answer to a raw request can show, by the ops it may be.
 func (r *Runtime) answers(conn catalog.Connection, op core.OpRef) []core.OpRef {
+	if op.Near != nil {
+		op = *op.Near
+	}
 	refs := op.Candidates
 	if len(refs) == 0 && op.ClassifiedBy == manifest.ByOp {
 		refs = []string{op.ID + "@" + strconv.Itoa(op.Version)}
