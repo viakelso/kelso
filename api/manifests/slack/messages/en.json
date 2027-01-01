@@ -7,6 +7,10 @@
     "label": "Read channels",
     "description": "List channels and read their details."
   },
+  "slack.link.resolve": {
+    "label": "Find what a link (URL) points to",
+    "description": "Take the conversation and the message from a pasted link, and read the conversation's details."
+  },
   "slack.channel.list": {
     "label": "Read channels",
     "description": "List channels and read their details."

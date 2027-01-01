@@ -1,0 +1,33 @@
+{
+  "args": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOFIN"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "channel_not_found",
+    "status": 200
+  },
+  "input": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOFIN"
+  },
+  "op": "slack.link.resolve@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOFIN"
+    }
+  ],
+  "summary": "Find what a link into C0KELSOFIN points to",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

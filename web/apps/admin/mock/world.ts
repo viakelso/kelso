@@ -134,6 +134,7 @@ const opTitles: Record<string, string> = {
   "github.file.download": "Download a repository file",
   "slack.channel.list": "List channels",
   "slack.channel.get": "Get a channel",
+  "slack.link.resolve": "Find what a link (URL) points to",
   "slack.message.list": "List messages of a channel or thread",
   "slack.message.post": "Post a message",
   "google.message.list": "List mail",

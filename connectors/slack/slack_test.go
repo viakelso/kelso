@@ -72,6 +72,16 @@ func TestConformance(t *testing.T) {
 				{Name: "channel_get_not_found", Op: "slack.channel.get", Input: `{"channel":"C0NOSUCHCH"}`, WantError: "not_found"},
 				{Name: "channel_get_name", Op: "slack.channel.get", Input: `{"channel":"#general"}`, WantError: "invalid_input"},
 				{Name: "channel_get_user_id", Op: "slack.channel.get", Input: `{"channel":"U0KELSOUSR"}`, WantError: "invalid_input"},
+				{Name: "link_channel", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/` + general + `"}`},
+				{Name: "link_reply", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/` + general + `/p1768469460000200?thread_ts=1768469400.000100&cid=` + general + `"}`},
+				{Name: "link_browser", Op: "slack.link.resolve", Input: `{"link":"https://app.slack.com/client/T0KELSO01/` + finance + `"}`},
+				{Name: "link_not_found", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/C0NOSUCHCH"}`, WantError: "not_found"},
+				{Name: "link_other_workspace", Op: "slack.link.resolve", Input: `{"link":"https://other.slack.com/archives/` + general + `"}`, WantError: "invalid_input"},
+				{Name: "link_other_team", Op: "slack.link.resolve", Input: `{"link":"https://app.slack.com/client/T0OTHERWS1/` + general + `"}`, WantError: "invalid_input"},
+				{Name: "link_contradiction", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/` + general + `/p1768469460000200?thread_ts=1768469400.000100&cid=` + finance + `"}`, WantError: "invalid_input"},
+				{Name: "link_other_host", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com.example.com/archives/` + general + `"}`, WantError: "invalid_input"},
+				{Name: "link_user_in_host", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com@example.com/archives/` + general + `"}`, WantError: "invalid_input"},
+				{Name: "link_no_channel", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/team/U0KELSOUSR"}`, WantError: "invalid_input"},
 				{Name: "message_list", Op: "slack.message.list", Input: `{"channel":"` + general + `"}`},
 				{Name: "message_list_paged", Op: "slack.message.list", Input: `{"channel":"` + general + `","limit":2}`, Pages: 1},
 				{Name: "message_list_minimal", Op: "slack.message.list", Input: `{"channel":"` + general + `","fields":"minimal"}`},
@@ -170,6 +180,8 @@ func TestConformance(t *testing.T) {
 				{Name: "bot_message_update_short_ts", Op: "slack.message.update", Input: `{"channel":"` + general + `","ts":"1768470000.101","text":"x"}`, WantError: "invalid_input"},
 				{Name: "bot_user_list", Op: "slack.user.list", Input: `{"limit":1}`},
 				{Name: "bot_user_get", Op: "slack.user.get", Input: `{"user":"` + fakes.SlackBotUserID + `"}`},
+				{Name: "bot_link_private", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/` + finance + `"}`, WantError: "not_found"},
+				{Name: "bot_link", Op: "slack.link.resolve", Input: `{"link":"https://kelso-test.slack.com/archives/` + general + `/p1768469400000100"}`},
 				{Name: "bot_auth_get", Op: "slack.auth.get", Input: `{}`},
 				{Name: "bot_search_messages", Op: "slack.search.messages", Input: `{"text":"deploy"}`, WantError: "source_forbidden"},
 				{Name: "bot_reaction_remove", Op: "slack.reaction.remove", Input: `{"channel":"` + general + `","timestamp":"` + parent + `","name":"white_check_mark"}`},
@@ -237,6 +249,7 @@ func TestConformanceUserView(t *testing.T) {
 	conformance.Run(t, conformance.Suite{
 		Connector: slack.Connector(), Manifest: loadManifest(t), Backend: backend(fakes.SlackUserViewToken),
 		Cases: []conformance.Case{
+			{Name: "uv_link_dm", Op: "slack.link.resolve", Input: `{"link":"https://app.slack.com/client/T0KELSO01/` + fakes.SlackDM + `"}`},
 			{Name: "uv_auth_get", Op: "slack.auth.get", Input: `{}`},
 			// Files with the user's token: the metadata step and a refusal before any file step.
 			{Name: "uv_file_info", Op: "slack.file.info", Input: `{"channel":"` + general + `","file":"` + fakes.SlackFileReport + `"}`},
@@ -338,6 +351,7 @@ func TestCatalog(t *testing.T) {
 		"slack.reaction.add":   "write 2 [outward] flow[public_sink] natural single channel,timestamp",
 		// A user's view.
 		"slack.auth.get":          "read 1 [] flow[private_data]   ",
+		"slack.link.resolve":      "read 1 [] flow[untrusted_content,private_data]   ",
 		"slack.search.messages":   "read 1 [] flow[untrusted_content,private_data]   ",
 		"slack.reaction.list":     "read 1 [] flow[untrusted_content,private_data]   ",
 		"slack.reaction.remove":   "write 2 [outward] flow[public_sink] natural single channel,timestamp",
