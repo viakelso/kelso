@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,6 +51,10 @@ func init() {
 			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m, or what the worker here has)"},
 			{Name: "ca-file", Kind: argv.String, Help: "the CA (PEM) of the gateway's TLS certificate, when only this machine trusts it"},
 			{Name: "enrol-again", Kind: argv.Bool, Help: "enrol this active worker again, keeping its key, memory and profiles"},
+			{Name: "interrupt-sign-in", Kind: argv.Bool, Help: "update even while a person signs in; their browser ends"},
+			{Name: "gateway", Kind: argv.String, Help: "sign in to this gateway before setup, as in kelso login"},
+			{Name: "gateway-identity", Kind: argv.String, Help: "expected gateway identity, carried by the installation or account page"},
+			{Name: "tls-binding-only", Kind: argv.Bool, Help: "trust the gateway TLS key through its pinned identity, as in kelso login"},
 			{Name: "source", Kind: argv.String, Help: "a checkout of kelso to build the images from (default: the one this runs in)"},
 			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the defaults answer"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "open no browser for a passkey: paste the top-level sign-in's code instead, as over ssh"},
@@ -147,7 +152,7 @@ type setupOptions struct {
 	memory, workerMemory int64
 	now                  *current // what the worker that runs here has, when there is one
 	caPEM                []byte
-	source               string
+	images               browserSetupImages
 	machine              string // the machine's name, which the join token and its step-up name
 	again, hasState      bool
 	enrolled             *enrolment
@@ -230,6 +235,7 @@ type setupResult struct {
 	Shared    bool   `json:"shared"`
 	Browsers  int    `json:"browsers"`
 	Enrolled  bool   `json:"enrolled_now"`
+	Next      string `json:"next"`
 	Sandbox   bool   `json:"sandbox"`
 }
 
@@ -239,10 +245,10 @@ func onLinux() error {
 	case "linux":
 		return nil
 	case "darwin":
-		return clierr.New("unsupported_system", clierr.ExitOther, "kelso's browser worker doesn't run on a Mac yet",
+		return clierr.New("unsupported_system", clierr.ExitOther, "the browser worker needs a Linux machine for now; the gateway can stay on this Mac",
 			"run kelso browser setup on a Linux machine with Docker")
 	}
-	return clierr.New("unsupported_system", clierr.ExitOther, "kelso's browser worker runs only on Linux for now",
+	return clierr.New("unsupported_system", clierr.ExitOther, "the browser worker needs a Linux machine for now; the gateway can stay where it is",
 		"run kelso browser setup on a Linux machine with Docker")
 }
 
@@ -280,7 +286,10 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	if o.source, err = inv.browserSource(); err != nil {
+	if o.images, err = inv.browserImages(); err != nil {
+		return err
+	}
+	if err := inv.browserSetupLogin(ctx); err != nil {
 		return err
 	}
 	s, err := inv.open()
@@ -341,7 +350,7 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	// gateway.json can be read once the worker's image is there; a setup that finds a state without it reads it after
 	// the build, before it changes the worker.
 	looked := false
-	if o.hasState && imageThere(ctx, m, workerImage) {
+	if o.hasState && imageThere(ctx, m, o.images.worker) {
 		if o.enrolled, err = o.readEnrolment(ctx, m); err != nil {
 			return err
 		}
@@ -405,6 +414,9 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	for _, line := range o.plan(s.cfg.Gateway, need, free) {
 		inv.note("%s", line)
 	}
+	if o.again {
+		inv.note("Updating ends active browsers. A person signing in is allowed to finish first, unless --interrupt-sign-in is given. A page opened during the update may need to be opened again.")
+	}
 	if ask != nil {
 		if ok, err := ask.yes("Go on", true); err != nil {
 			return err
@@ -413,14 +425,8 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		}
 	}
 
-	inv.note("Building the images from %s; the first time takes some minutes.", o.source)
-	day := inv.env.Now().UTC().Format(time.DateOnly)
-	for _, target := range []struct{ stage, tag string }{{"browser", browserImage}, {"worker", workerImage}} {
-		// The default builder loads into this Docker; another may build elsewhere and load nothing here.
-		if _, err := m.docker(ctx, nil, "buildx", "build", "--builder", "default", "--load", "--quiet", "--build-arg", "DAY="+day,
-			"-f", filepath.Join(o.source, "browser", "image", "Dockerfile"), "--target", target.stage, "-t", target.tag, o.source); err != nil {
-			return fmt.Errorf("the image %s: %w", target.tag, err)
-		}
+	if err := o.images.prepare(ctx, inv, m); err != nil {
+		return err
 	}
 	if o.hasState {
 		if err := inv.stopEnrolment(ctx, m, o.names); err != nil {
@@ -447,10 +453,21 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	if o.again {
+		if err := inv.waitForSignIn(ctx, s, o.record); err != nil {
+			return err
+		}
 		// It ends its browsers first, each after its moment to write its profile.
 		inv.note("Stopping the worker that runs now; its browsers end first.")
-		if _, err := m.docker(ctx, nil, "stop", "--time", "60", o.names.container); err != nil {
+		if err := inv.waitForSignIn(ctx, s, o.record); err != nil {
 			return err
+		}
+		if _, err := m.docker(ctx, nil, "stop", "--time", "60", o.names.container); err != nil {
+			inv.note("The worker's clean stop was not confirmed; some profiles may not have been saved, so check their profile pages.")
+			return err
+		}
+		ended, err := m.docker(ctx, nil, "container", "inspect", "--format", "{{.State.ExitCode}}", o.names.container)
+		if err != nil || strings.TrimSpace(ended) != "0" {
+			inv.note("The worker's clean stop was not confirmed; some profiles may not have been saved, so check their profile pages.")
 		}
 		if _, err := m.docker(ctx, nil, "rm", o.names.container); err != nil {
 			return err
@@ -546,7 +563,13 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		inv.note("The worker %s runs. Chromium's own sandbox doesn't work on this machine, so each browser runs without it, "+
 			"in its container only.", o.names.name)
 	}
-	inv.note("Next: a profile to sign in with. kelso can't make one on this worker yet; this command goes on to it once it can.")
+	res.Next = s.cfg.Gateway + "/browser-profiles?worker=" + url.QueryEscape(res.Host)
+	inv.note("Next: connect a website account and sign in: %s", res.Next)
+	if !inv.flag("no_browser") && inv.env.StdoutTTY && inv.env.OpenURL != nil {
+		if err := inv.env.OpenURL(res.Next); err != nil {
+			inv.note("The account page could not be opened; open the address above.")
+		}
+	}
 	return inv.print(res, nil)
 }
 
@@ -988,7 +1011,7 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 	}
 	makes := func() {
 		say("kelso browser setup makes, on this machine's Docker:")
-		say("  - the images %s and %s, built from %s; Docker also keeps its build cache;", browserImage, workerImage, o.source)
+		say("  - the images %s and %s, built from %s; Docker also keeps its build cache;", o.images.browser, o.images.worker, o.images.source)
 		say("  - the volumes %s (the worker's key, certificate and memory) and %s;", o.names.state, o.names.sockets)
 		say("  - the container %s, on this machine's own network, which Docker starts again after a restart.", o.names.container)
 		say("The worker gets Docker's socket: full power over this machine (root on Linux). A machine or a Docker for this purpose is best.")
@@ -1053,7 +1076,7 @@ func (o *setupOptions) step(suffix string, before []string, args ...string) []st
 		}
 	}
 	a = append(a, before...)
-	return append(append(a, workerImage), args...)
+	return append(append(a, o.images.worker), args...)
 }
 
 // giveUp says in kelso that the worker's old record doesn't come back, so that its name is free again.
@@ -1190,7 +1213,7 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--memory", mem, "--memory-swap", mem, "--pids-limit", "256", "--stop-timeout", "60",
 		"--log-opt", "max-size=10m", "--log-opt", "max-file=3",
-		workerImage, "-name", o.names.name, "-image", browserImage, "-socket-volume", o.names.sockets,
+		o.images.worker, "-name", o.names.name, "-image", o.images.browser, "-socket-volume", o.names.sockets,
 		"-memory", strconv.FormatInt(o.memory, 10), "-slots", strconv.Itoa(o.browsers)); err != nil {
 		return false, fmt.Errorf("the worker's container: %w", err)
 	}

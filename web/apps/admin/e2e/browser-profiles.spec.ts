@@ -140,3 +140,20 @@ test("a changed start racing another page offers continuing or finishing the run
   await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Finish it", exact: true })).toBeEnabled();
 });
+
+
+test("the setup handoff preselects its eligible worker among several", async ({ signedIn: page, mockLog }) => {
+  const worker = "brh_secondsecondsecondsecondse";
+  await page.request.post("/__mock/browser-profiles", { data: { workers: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal" },
+    { id: worker, name: "office", scope: "shared", operator: "colleague" },
+  ] } });
+  await go(page, `/browser-profiles?worker=${worker}`);
+  await expect(page.getByLabel("Worker", { exact: true })).toHaveValue(worker);
+  await expect(page.getByText(/Recorded worker operator: colleague/)).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("shop");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  const made = (await mockLog()).log.find((x) => x.method === "POST" && x.path === "/v1/browser-profiles");
+  expect(JSON.parse(made!.requestBody).worker).toBe(worker);
+});

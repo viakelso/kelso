@@ -69,6 +69,7 @@ type harness struct {
 	// that never ends runs into its deadline at once instead of hanging the test.
 	sleep func(context.Context, time.Duration) error
 	clock *fakeClock
+	sleep func(context.Context, time.Duration) error
 	// machine, when set, is the machine that `kelso browser` works on.
 	machine machine
 	// envs are more variables of the environment.

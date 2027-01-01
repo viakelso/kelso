@@ -9553,6 +9553,7 @@ components:
         isn't active or that the caller can't use.
       properties:
         history: { $ref: "#/components/schemas/ConnectionAbility" }
+        socket_mode_events: { $ref: "#/components/schemas/ConnectionAbility", description: Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps. }
     ConnectionAbility:
       type: object
       description: "history: reading everything from a date on in one go. Ordinary reads don't depend on it."
@@ -12033,6 +12034,11 @@ components:
           type: string
           description: The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
         machine: { type: string, description: The machine that the local token of its last registration named. }
+        person_sign_ins:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named. Absence means unknown, not zero.
         last_connection:
           type: integer
           format: int64

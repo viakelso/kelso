@@ -210,8 +210,11 @@ func (inv *invocation) noteConnections(conns ...api.Connection) {
 	}
 }
 
-// noteHistory says, before somebody tries, why whole histories can't be read on c. Unsupported histories are named too.
+// noteHistory says, before somebody tries, why histories or Socket Mode events are unavailable on c.
 func (inv *invocation) noteHistory(c api.Connection) {
+	if c.Abilities != nil && c.Abilities.SocketModeEvents != nil && c.Abilities.SocketModeEvents.Detail != nil {
+		inv.note("%s: %s", c.Label, *c.Abilities.SocketModeEvents.Detail)
+	}
 	if c.Abilities == nil || c.Abilities.History == nil {
 		return
 	}

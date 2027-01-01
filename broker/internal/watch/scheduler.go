@@ -1615,7 +1615,20 @@ func (s *PollScheduler) ShareKey(ctx context.Context, con string) {
 		return
 	}
 	k := s.c.Keys.Of(ctx, con)
+	if p, ok := s.c.Groups.(interface {
+		Pooled() bool
+		Provider(string, *manifest.Manifest)
+	}); ok && p.Pooled() {
+		if rec, ok, err := s.c.State.Record(con); err == nil && ok {
+			if m, ok := s.c.State.Manifests().Get(rec.Connector, rec.Major); ok {
+				p.Provider(con, &m.Manifest)
+			}
+		}
+	}
 	if s.c.Groups != nil {
+		if appGroups, ok := s.c.Groups.(interface{ SharedApp(string, bool) }); ok {
+			appGroups.SharedApp(con, k.App)
+		}
 		s.c.Groups.Place(con, k.Place)
 	}
 	s.ShareBudget(con, k.Limit)

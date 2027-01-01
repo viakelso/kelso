@@ -181,7 +181,7 @@ func now(ctx kit.Ctx) time.Time {
 
 // Slack error codes (the "error" of an ok:false answer) by class. Codes not listed are invalid_input.
 var (
-	authCodes = []string{"not_authed", "invalid_auth", "account_inactive", "token_revoked", "token_expired",
+	authCodes = []string{"not_authed", "invalid_auth", "account_inactive", "token_revoked", "token_expired", "app_uninstalled",
 		"no_such_token", "not_allowed_token_type_for_auth"}
 	forbiddenCodes = []string{"missing_scope", "not_allowed_token_type", "no_permission", "access_denied",
 		"ekm_access_denied", "team_access_not_granted", "enterprise_is_restricted", "two_factor_setup_required",

@@ -1720,11 +1720,30 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
   kept back, as with the connection's own.
 - A connector whose MCP servers want an app of their own (slot `mcp_app`) has no sign-in for them in a managed workspace yet.
 - The provider's own page shows the name of the OAuth app. Only the product's own app makes that page show the product.
-- **Limits a service sets per app** hold for all workspaces that use it. The pool keeps such a budget, per OAuth app and
-  per tenant of the service, for calls and polls of all workspaces. Today a budget is keyed by the app alone, and the
-  gateway counts watches against it within one workspace only
-  ([23](23-events-and-watches.md#cadence-budgets-and-backoff)). A connector with such limits, or with one event stream
-  per app (Slack has both), isn't offered from a pool before its budgets and streams are kept apart by workspace.
+- **Limits a service sets per app** (`rate_share.by=app`) hold for all stores that use the same OAuth app in
+  the same service workspace, separately for each method group. A connection whose app kelso cannot learn
+  takes no part in this shared count. One coordinator in the pool process counts ordinary calls, polls and
+  background reads against that published budget, as well as each connection's own ceiling. A narrower
+  connection ceiling never narrows the provider's bucket for other stores. Waiting stores take turns within
+  each class: one pending turn per store, method group and class, with no request or content queued. An
+  abandoned turn expires; closing a store removes its turns, but keeps shared bucket state. Poll reserves and
+  the background half still hold ([39](39-long-reads.md)). While both classes wait in a pool, three served calls give the next turn to a poll,
+  urgent before ordinary; an abandoned turn expires and reserves nothing when no poll waits.
+  For ready requests costing at most k tokens, with prompt retries, rate r and N waiting stores in the
+  same priority, a call waits at most 4kN/r seconds and a poll at most 4kN/r seconds, plus retry delays and
+  expired heads' grace periods; provider cooldowns and each connection's own ceiling are additional. Watches that miss their caps report
+  the existing late/gap state. Background reads can starve under sustained calls or polls. Ordinary brokers
+  keep their existing urgent-poll behaviour. A service's `429` pauses all stores on that budget for its
+  `Retry-After`, capped at ten minutes for seconds and dates alike. After the cap a request may try again;
+  another refusal starts another wait. Without a usable `Retry-After`, kelso backs off for one second. A spent
+  provider bucket stays through cache eviction and store reopening, so those don't restart its allowance. The
+  counts are in memory, as on a standalone broker: a process restart starts them afresh. **Two pool processes
+  using the same app count independently**; the operator must divide the service's allowance between them.
+- **Socket Mode content events aren't available in a pool yet.** Calls and polling watches work; polling retains
+  the missing edits, deletions, reactions and old-thread replies named in the watch's coverage. Stream-only watches
+  say `socket_mode_unavailable_in_pool`. Connection abilities, the API, page and CLI explain this before a watch is
+  tried; no connection setting enables it. A single broker keeps its Socket Mode behaviour. Sharing app sockets,
+  routing content and signed lifecycle events across stores come later.
 - Providers have rules for apps used by many people, such as reviews and distribution approval. A connector is
   offered on a gateway only when its operator turned it on.
 
@@ -1971,11 +1990,46 @@ This API may still change until it is built and released. `features` in `/.well-
 serves in full: `managed_workspaces`, `connect_sessions` and `user_assertion_v1`. Clients ignore unknown fields and
 treat an unknown state as "not usable".
 
+### Session engine implementation
+
+The durable session engine and host settings are built behind the closed Connect routes. Links and completion codes
+are kept only as hashes. Product return state and the accepted account are sealed separately from disposable callback
+inputs and unaccepted account metadata, all under workspace data keys and covered by key rotation. Every final decision,
+including a bulk ending, erases the disposable envelope immediately, without broker contact. Completed sessions keep
+their accepted account. A row keeps the original secret-free begin bindings while its broker action can be repeated.
+The gateway records deadlines and pending cleanup in its transactions and contacts no broker while a transaction is
+held. Unchanged reads write nothing; changes to leases or retry fields do not re-encrypt unchanged private data.
+
+Each round first enforces local deadlines and access for all sessions, then dispatches due broker actions, with at
+most eight calls in flight. Work waiting longest is dispatched first. Claiming an action moves its retry time forward,
+so an interrupted or failing prefix cannot continually overtake unstarted work in later rounds. A round has at most
+one minute, and each call at most twenty seconds, both shortened by its caller's deadline. A failed action is retried
+and stays visible as a round failure while it is backing off. Terminal sessions are readable for seven days; cleanup
+continues even once their public record can no longer be read.
+
+A normal browser load makes a completion code only once. If that answer is lost, the same browser may deliberately
+ask for another by a same-origin POST with its cookie. This replaces the unaccepted code hash; the last code wins,
+without renewing the staged credential or its five-minute deadline. Once a completion is accepted, the code and
+person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
+
+User removal and the first disconnect record session endings and drops with the end of access. Restore calls
+`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
+credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
+The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still
+answer 501. Their wiring must include deadline and retry scheduling before those routes open.
+
 ## Branding
 
 Per managing app, set by the operator: name, logo, one accent colour, links to privacy and support. No custom HTML, CSS
 or scripts, and the logo is an image kelso re-encodes and serves itself. The page always shows a small "Secured by
-kelso" and runs on the gateway's own address. The person's address and browser are used against abuse while the page is
+kelso" and runs on the gateway's own address. The host sets this with
+`kelso-gateway admin managing-apps connect-settings --app <app> --file <settings.json>`; without `--file` it reads
+current settings. The JSON fields are `name`, `return_urls`, `connectors`, optional `accent` (`#rrggbb`), `privacy`,
+`support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
+no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
+page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
+image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
 open and aren't stored.
 
 ## Several workspaces: what must hold first

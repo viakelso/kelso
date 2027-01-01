@@ -109,6 +109,7 @@ func (d *download) run(ctx context.Context, t netguard.Target) error {
 			}
 			return &verify.OutboundError{Code: code, Sent: sentBefore || sent.Load(), Err: classify(err)}
 		}
+		d.o.providerWait(d.c.Call, resp)
 		if !isRedirect(resp.StatusCode) {
 			return d.final(resp)
 		}

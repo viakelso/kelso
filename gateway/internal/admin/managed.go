@@ -246,6 +246,12 @@ func (a *Admin) EndManaged(ctx context.Context, wsp core.WorkspaceID, by core.Ma
 			return kelso.New(problem.NotFound, "connection")
 		}
 		c = rows[0]
+		if event == "connection.removed" {
+			host, _ := a.Account(c)
+			if err := store.EndConnectSessionsForConnection(ctx, q, c, host, a.now()); err != nil {
+				return internal(err)
+			}
+		}
 		if err := keeper.MarkEnding(ctx, q, wsp, []string{c.ID}, a.now()); err != nil {
 			return internal(err)
 		}

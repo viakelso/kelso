@@ -1177,3 +1177,18 @@ func TestCredentialIsClearedOnceItIsSealedForTheLastTime(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionsShowSaysSocketModeUnavailableInPool(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	reason, detail := "socket_mode_unavailable_in_pool", "Socket Mode events are not available in a broker pool yet; polling watches retain their documented gaps."
+	h.g.Connections = []gen.Connection{{Id: conID, Label: "team-slack", Connector: "slack", Status: gen.ConnectionStatusActive,
+		Origin: gen.ConnectionOriginTunnel, Scope: gen.ConnectionScopeShared, Health: gen.ConnectionHealthOk, BrokerGroup: "default",
+		Abilities: &gen.ConnectionAbilities{SocketModeEvents: &gen.ConnectionAbility{Reason: &reason, Detail: &detail}}}}
+	if r := h.run("connections", "show", "team-slack"); r.code != 0 || !strings.Contains(r.err, detail) {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	if r := h.run("connections", "show", "team-slack", "--json"); r.code != 0 || !strings.Contains(r.out, reason) {
+		t.Fatalf("%d %s", r.code, r.out)
+	}
+}

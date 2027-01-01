@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -422,4 +423,44 @@ func (w *hostsWorld) steppedGiveUp(host string) context.Context {
 	}
 	core.VerifiedStepUpShown(ctx, lines)
 	return ctx
+}
+
+// A worker manager can wait for saving without discovering another person's profile or sites.
+func TestBrowserHostCountsSignInsUntilTheirBrowserEnded(t *testing.T) {
+	w := newHostsWorld(t)
+	host, other := w.addHost("den", ""), w.addHost("other", "")
+	bob := w.join("bob")
+	f := team.New(t, w.db)
+	con, session := ids.New(ids.PrefixConnection), ids.New(ids.PrefixBrowserSession)
+	f.Exec(`INSERT INTO connections (workspace_id,id,label,connector,connector_major,scope,owner_user_id,browser_host_id,status,origin)
+ VALUES ($1,$2,'private-shop','browser',1,'personal',$3,$4,'active','local')`, string(w.wsp), con, string(bob), host)
+	f.Exec(`INSERT INTO browser_sessions (workspace_id,id,connection_id,person_id,purpose,start_url,length_s,state,created_at)
+ VALUES ($1,$2,$3,$4,'sign_in','about:blank',900,'person',now())`, string(w.wsp), session, con, string(bob))
+	count := func(id string) int64 {
+		t.Helper()
+		r, err := w.admin.GetBrowserHost(w.as(), gen.GetBrowserHostRequestObject{Host: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := r.(gen.GetBrowserHost200JSONResponse)
+		b, err := json.Marshal(body)
+		if err != nil || strings.Contains(string(b), "private-shop") {
+			t.Fatalf("profile exposed: %s, %v", b, err)
+		}
+		if body.PersonSignIns == nil {
+			t.Fatal("current gateway omitted its count")
+		}
+		return *body.PersonSignIns
+	}
+	if count(host) != 1 || count(other) != 0 {
+		t.Fatal("wrong worker sign-in count")
+	}
+	f.Exec(`UPDATE browser_sessions SET state='ending',end_reason='closed' WHERE workspace_id=$1 AND id=$2`, string(w.wsp), session)
+	if count(host) != 1 {
+		t.Fatal("saving is still unconfirmed")
+	}
+	f.Exec(`UPDATE browser_sessions SET state='ended',ended_at=now() WHERE workspace_id=$1 AND id=$2`, string(w.wsp), session)
+	if count(host) != 0 {
+		t.Fatal("ended sign-in still counted")
+	}
 }

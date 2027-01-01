@@ -624,26 +624,63 @@ func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen
 			cons = append(cons, core.ConnectionID(c.Id))
 		}
 	}
-	if a.cfg.Histories == nil || len(cons) == 0 {
+	if len(cons) == 0 {
 		return nil
 	}
-	known, err := a.cfg.Histories(ctx, p, cons...)
-	if err != nil {
-		return err
+	var known map[core.ConnectionID]catalog.Ability
+	if a.cfg.Histories != nil {
+		var err error
+		known, err = a.cfg.Histories(ctx, p, cons...)
+		if err != nil {
+			return err
+		}
 	}
+	managed := a.managed(ctx, string(p.Workspace))
+	var poolBroker core.BrokerID
+	poolRead := false
 	for i := range items {
-		h, ok := known[core.ConnectionID(items[i].Id)]
-		if !ok {
+		item := &items[i]
+		if item.Status != gen.ConnectionStatusActive || item.NoAccess != nil && *item.NoAccess {
 			continue
 		}
-		out := gen.ConnectionAbility{Possible: h.Possible, Permitted: h.Permitted, Reason: nonEmpty(h.Reason), Detail: nonEmpty(h.Detail)}
-		if len(h.Needed) > 0 {
-			out.Needed = &h.Needed
+		if h, ok := known[core.ConnectionID(item.Id)]; ok {
+			out := gen.ConnectionAbility{Possible: h.Possible, Permitted: h.Permitted, Reason: nonEmpty(h.Reason), Detail: nonEmpty(h.Detail)}
+			if len(h.Needed) > 0 {
+				out.Needed = &h.Needed
+			}
+			if h.App != "" {
+				out.App = ptr(gen.ConnectionAbilityApp(h.App))
+			}
+			item.Abilities = &gen.ConnectionAbilities{History: &out}
 		}
-		if h.App != "" {
-			out.App = ptr(gen.ConnectionAbilityApp(h.App))
+		if m, ok := a.cfg.Registry.Manifest(item.Connector, item.ConnectorMajor); ok {
+			for _, st := range m.Streams {
+				if st.Mechanism != manifest.StreamSocketMode {
+					continue
+				}
+				// Pools can serve ordinary workspaces too; the enrolled broker decides there, not the workspace's owner.
+				if !managed && !poolRead {
+					if err := a.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
+						standing, err := q.StoreStandingGet(ctx, string(p.Workspace))
+						if err == nil && len(standing) == 1 {
+							poolBroker = core.BrokerID(standing[0].BrokerID)
+						}
+						return err
+					}); err != nil {
+						return internal(err)
+					}
+					poolRead = true
+				}
+				if !managed && (item.Broker == nil || poolBroker == "" || core.BrokerID(*item.Broker) != poolBroker) {
+					break
+				}
+				if item.Abilities == nil {
+					item.Abilities = &gen.ConnectionAbilities{}
+				}
+				item.Abilities.SocketModeEvents = &gen.ConnectionAbility{Reason: ptr("socket_mode_unavailable_in_pool"), Detail: ptr("Socket Mode events are not available in a broker pool yet; polling watches retain their documented gaps. No connection setting enables Socket Mode events here.")}
+				break
+			}
 		}
-		items[i].Abilities = &gen.ConnectionAbilities{History: &out}
 	}
 	return nil
 }

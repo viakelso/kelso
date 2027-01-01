@@ -57,7 +57,9 @@ type Gateway struct {
 	ProfileWorkers []gen.BrowserProfileWorker
 	Browser        Browser
 	// BrowserHostConnection reports accepted worker connections in machine-backed CLI tests.
-	BrowserHostConnection func(id string) int64
+	BrowserHostConnection  func(id string) int64
+	BrowserHostSignIns     func(id string) int64
+	OmitBrowserHostSignIns bool
 
 	// Staged are the files CreateStage received (stages.go).
 	Staged []StagedFile

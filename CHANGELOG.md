@@ -6,6 +6,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
+  return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
+  until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data
+  immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
+  an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
+
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
@@ -14,6 +20,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
+
+- Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
+  provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.
+  Socket Mode content events remain unavailable in pools; connection abilities explain this in the API, page and CLI.
+  Polling watches retain their documented gaps. Ending one store's access leaves other stores' installation intact.
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
@@ -40,6 +51,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   unconfirmed until the worker explicitly answers. Confirmed deletions leave the list; a manager can put an unconfirmed
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
+
+- Browser setup can carry the first CLI sign-in, open the profile page after enrolment, and wait for a person
+  to finish signing in before updating. An unknown sign-in count leaves the worker running; an unclean stop names
+  the risk to unsaved profiles. The handoff selects its worker in the form.
 
 - Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
   to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text

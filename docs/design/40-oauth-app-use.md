@@ -568,6 +568,19 @@ This section is about services with bound uses, and about others as far as someb
 
 ### The steps
 
+**Current pool support:** OAuth apps can be offered from a pool. Calls, polls and background reads share the
+app's rate by service workspace and method group when the app is known; connections whose app cannot be learned take no part in that shared count ([37](37-managed-workspaces.md#oauth-apps)). Socket Mode content is unavailable in a pool. Signed lifecycle
+events, an index of installations across stores and durable uninstall fences are later work, as are the steps
+below. Slack itself refuses old tokens after an uninstall. On each store's next call `token_revoked`,
+`account_inactive` and `app_uninstalled` are credential failures and its connection is shown as having no access,
+just as on a single broker; a new installation supplies new tokens. Ending access in one store never uninstalls
+the shared app or revokes the tokens of the other stores.
+
+**Open for both a single broker and a pool:** kept answers aren't rechecked with Slack on every retrieval.
+`gateway/internal/pipeline/approved.go:mayHave` decides whether local policy and consents still permit handing
+them out. An uninstall alone doesn't erase those answers or update every store before its next call. Erasure
+on the service's word comes with its signed lifecycle events and the storage work below.
+
 | Signal | What ends |
 |---|---|
 | Slack [`app_uninstalled`](https://docs.slack.dev/reference/events/app_uninstalled/) | every credential of this app in this Slack workspace, in all workspaces here |
@@ -871,7 +884,7 @@ For the first version:
    (*built*).
 3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
    on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
-   entries, in a pool for each store. The check knows histories that a manifest ties to the app (step 4), including `slack.channel.activity.list` (fake-tested; its real-workspace trial is pending). Other uses
+   entries, in a pool for each store. The check knows histories that a manifest ties to the app (step 4), including `slack.channel.activity.list` (fake-tested and tried against Slack). Other uses
    aren't bound before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
    again what was withdrawn. A [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)
    carries a number of the broker (*built*), so one the gateway held back is no consent after a withdrawal. Kept items

@@ -356,7 +356,7 @@ func (e *Executor) executeFile(ctx context.Context, req *brokerv1.ExecRequest, c
 	if ck.file != nil {
 		host = ck.file.host
 	}
-	resp, err := fo.Download(sctx, FileCall{Call: Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route,
+	resp, err := fo.Download(sctx, FileCall{Call: Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route,
 		Slot: ck.slot, Method: hr.GetMethod(), URL: url, Header: ck.header.Clone(), Redirects: redir},
 		Xfer: ck.g.Act.Xfer, FileHost: host, SendPath: first.SendPath})
 	if resp != nil && len(resp.Hosts) > 0 {
