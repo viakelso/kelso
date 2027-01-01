@@ -51,11 +51,14 @@ The script is short and readable, and is published with its own signature. It:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
 
-   Before it prints the enrol code, it asks one question: may connections added in the browser also change things? Yes
-   joins with `--allow-changes`, which raises the broker's creation cap
+   At a terminal a new install asks two questions, both before the enrol code sends the person to the browser. Who will
+   open kelso: only this computer (the default), or others too, and then under which address? Passkeys belong to the
+   address, so the installer takes only a name there, not an IP address. `--origin` answers it; without a terminal the
+   answer is the default. And: may connections added in the browser also change things? Yes joins with
+   `--allow-changes`, which raises the broker's creation cap
    ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
    empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
-   requests and the services' own tools shut. An upgrade doesn't ask and changes nothing.
+   requests and the services' own tools shut. An upgrade asks neither and changes nothing.
 5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
    **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
@@ -63,11 +66,12 @@ The script is short and readable, and is published with its own signature. It:
    `recovery_key.set`). Only that public half stays on the host (`recovery.pub`); nobody can show the key again
    ([ADR-0045](../adr/0045-recovery-key-handover-in-the-web-admin.md)). Without WebCrypto X25519 (before Chrome 133,
    Firefox 130, Safari 17), `kelso-gateway recovery-key new` on the host prints it alone, and only to a terminal.
-6. Offers to create the first connection locally (`kelso-broker connection add` with `credential set --slot app` for
-   the OAuth app, then `oauth start` or `credential set`), so the first credential never passes through a page. It
-   then asks which ceiling the connection gets (`read` or `read_write`, an op list, `raw`) and applies it with
-   `kelso-broker ceiling apply`, and the user adopts the connection in the browser with a preset
-   ([06](06-broker-protocol-and-grants.md#local-connections-and-the-gateway)).
+6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line, and points to the browser for the
+   first connection. Connections on this host without an account, which an interrupted run can leave, are named with how
+   to go on. With compose it also names two scripts in the install folder, `kelso-gateway` and `kelso-broker`, that run
+   the commands of these names in the containers. A connection whose credential never passes through a page is made with
+   the broker's own commands (`kelso-broker connection add`, `credential set`, `oauth start`, `ceiling apply`) and adopted
+   in the browser ([06](06-broker-protocol-and-grants.md#local-connections-and-the-gateway)).
 
 **Output.** The installer and the host commands (`kelso-gateway init`, `admin enrol-code`, `admin join-token`,
 `recovery-key`, the CLI's device sign-in) print for people in titled sections, and each value to copy (a URL, an enrol
@@ -92,7 +96,7 @@ Postgres URL. A SQLite single-binary mode comes later ([11](11-data-model-and-ke
   proxy's keys. The [gateway README](../../gateway/cmd/kelso-gateway/README.md#tls-and-exposure) has the three
   setups.
 - Personal installs reachable only on a private network (VPN, tailnet) are supported. Passkeys need a stable
-  origin; the installer asks for it (`install.sh --origin`) and binds the passkeys to it.
+  origin; the installer asks for it at a terminal (or takes `install.sh --origin`) and binds the passkeys to it.
 
 ### A broker on another host
 

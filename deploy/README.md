@@ -453,16 +453,28 @@ trusted by the broker through the identity-signed TLS binding (`kelso-broker joi
 the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
 is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
 
-The installer asks once whether connections added in the browser may also change things. Yes lets new connections write,
-upload files, send requests kelso doesn't recognise and use the services' own tools; your permission settings still
-decide, but a gateway that is broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
+At a terminal a new install asks two things, both before it prints the enrol code.
+
+**Who will open kelso?** Only this computer (the default: `https://localhost:8443`, listening on loopback), or others too.
+For others it asks for the address they open it at, such as `https://kelso.example.org:8443`. Passkeys belong to that
+address, so after a change everybody needs new ones, and it must be a name: browsers give no passkeys to an IP address.
+`--origin` answers the question without asking. An install without a terminal isn't asked and serves only this computer
+unless `--origin` is given.
+
+**May connections added in the browser also change things?** Yes lets new connections write, upload files, send requests
+kelso doesn't recognise and use the services' own tools; your permission settings still decide, but a gateway that is
+broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
 `--answers-from-stdin`, they are read-only. On another host, `kelso-broker join --allow-changes` is that yes. Later,
 `kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply --connection con_…
 --allow-changes` opens one connection; connect its account first.
 
-With Docker Compose there is no `kelso-broker` on the host. Run the broker commands the admin shows in the install directory,
-with `docker compose exec broker /usr/local/bin/kelso` in place of `kelso-broker` (`exec -T` where a command reads standard
-input from a pipe).
+Every run, an upgrade too, ends with the address to open and the CLI's sign-in line. The first connection is added in the
+browser. If an earlier run left a connection on this host without an account, the installer names it and says how to go on.
+
+With Docker Compose the programs are only in the containers. The installer writes two scripts for them into the install
+folder, `~/kelso/kelso-gateway` and `~/kelso/kelso-broker`. Run these where a page or a message names `kelso-gateway` or
+`kelso-broker`; they also read standard input from a pipe. A file named on the command line is looked for in the
+container, so give its content on standard input where the command takes it there.
 
 Prompts read the terminal, so `curl … | sh` works; `--answers-from-stdin` reads them from standard input instead,
 which can't be combined with `curl … | sh` (there standard input is the script). The script is one function called
