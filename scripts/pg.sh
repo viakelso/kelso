@@ -119,6 +119,7 @@ up() {
   if running; then
     if ready "$e"; then url; return; fi
   else
+    KELSO_CONTAINER_ENGINE=$e "$ROOT/scripts/pull-image.sh" "$IMAGE"
     net=$(network "$e")
     for _ in 1 2 3; do
       if [ "$net" = host ]; then start "$e" host "${PORT:-$(freeport)}"; else start "$e" bridge "$PORT"; fi
