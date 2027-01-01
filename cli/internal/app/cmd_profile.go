@@ -307,22 +307,8 @@ func (inv *invocation) mintChildNow(ctx context.Context, name string, opt mintOp
 		return nil, nil, err
 	}
 	opt.replaces = true
-	toks, err := inv.mintChild(ctx, c, opt)
-	if err != nil {
+	if _, err := inv.mintChild(ctx, c, opt); err != nil {
 		return nil, nil, err
-	}
-	if err := saveChildTokens(ctx, c, toks); err != nil {
-		// Nothing here can use the login any more, nor the one before, whose tokens are gone.
-		if opt.own != nil {
-			ctx, cancel := cleanup(ctx)
-			defer cancel()
-			if err := inv.removeOtherLogins(ctx, c, ""); err != nil {
-				inv.note("The login of profile %s was made but not saved; `kelso agent list` shows it and `kelso agent remove` ends it (%v).", name, err)
-			} else {
-				inv.note("The login of profile %s was made but not saved; it is removed again.", name)
-			}
-		}
-		return nil, nil, configError(err)
 	}
 	meta, _ := c.store.LoadMeta()
 	if opt.newSession && old != nil && old.Child != nil && old.Child.Session != nil && meta != nil && meta.Child.Session != nil &&

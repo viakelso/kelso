@@ -10,6 +10,7 @@ import (
 
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	kelso "viakelso.com/kelso/sdk/go"
 )
 
 func (p *profiles) ownLogins() []string {
@@ -151,21 +152,21 @@ func TestAChildsLimitsInOtherWords(t *testing.T) {
 // When a new login can't be saved, no login before it goes on under the new limits, and none is left behind at the gateway that nobody
 // can use.
 func TestAChildsLoginThatCantBeSaved(t *testing.T) {
-	broken := func(p *profiles) {
-		lock := filepath.Join(p.dir("acme-ro"), "tokens.lock")
-		if err := errors.Join(os.RemoveAll(lock), os.Mkdir(lock, 0o700)); err != nil { // no tokens.json can be written without it
-			p.t.Fatal(err)
+	block := func(p *profiles, name string) { // a directory stands where the file goes
+		at := filepath.Join(p.dir("acme-ro"), name)
+		if err := errors.Join(os.RemoveAll(at), os.Mkdir(at, 0o700)); err != nil {
+			p.t.Error(err)
 		}
 	}
 	for name, c := range map[string]struct {
 		before, again []string
-		late          bool // it breaks once the new limits are recorded
-		stays         bool // the login before, which nothing uses, since config.toml says something else
+		late          bool // it breaks once the tokens before are gone, else before anything is changed
 	}{
-		"before the record":        {stays: true},
-		"after the record":         {late: true},
-		"lent, after the record":   {late: true, again: []string{"--lent"}},
-		"after a lent one, record": {late: true, before: []string{"--lent"}},
+		"nothing is changed":  {},
+		"own after own":       {late: true},
+		"lent after own":      {late: true, again: []string{"--lent"}},
+		"own after a lent":    {late: true, before: []string{"--lent"}},
+		"nothing, after lent": {before: []string{"--lent"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProfiles(t)
@@ -175,32 +176,74 @@ func TestAChildsLoginThatCantBeSaved(t *testing.T) {
 			p.ok(p.term("", append([]string{"profile", "init", "acme-ro"}, c.before...)...))
 			old := p.agentIDs()
 			p.config(src)
-			if !c.late {
-				broken(p)
-			}
-			p.said = func(s string) {
-				if c.late && (strings.Contains(s, "has a login of its own") || strings.Contains(s, "works in a new work session")) {
-					broken(p)
+			meta := filepath.Join(p.dir("acme-ro"), config.MetaFile)
+			was := p.meta("acme-ro")
+			if c.late {
+				p.said = func(s string) { // it has read profile.json by now, and writes it after the tokens are removed
+					if strings.Contains(s, "http") || strings.Contains(s, "works in a new work session") {
+						p.said = nil
+						block(p, config.MetaFile)
+					}
 				}
+			} else {
+				block(p, "tokens.lock")
 			}
 			r := p.term("", append([]string{"profile", "init", "acme-ro"}, c.again...)...)
-			p.said = nil
-			if r.code == 0 {
-				t.Fatalf("saved: %s", r.err)
+			if r.code == 0 || p.said != nil {
+				t.Fatalf("saved, or nothing broke: %s", r.err)
 			}
-			if err := os.Remove(filepath.Join(p.dir("acme-ro"), "tokens.lock")); err != nil {
+			if !c.late {
+				if got := p.agentIDs(); !slices.Equal(got, old) {
+					t.Errorf("agents %v, before %v\n%s", got, old, r.err)
+				}
+				return
+			}
+			if _, err := (config.Store{Dir: p.dir("acme-ro")}).Tokens().Load(t.Context()); !errors.Is(err, kelso.ErrSignedOut) {
+				t.Errorf("tokens are left: %v", err)
+			}
+			if err := errors.Join(os.Remove(meta), (config.Store{Dir: p.dir("acme-ro")}).SaveMeta(was)); err != nil {
 				t.Fatal(err)
 			}
-			if r := p.run("whoami", "--profile", "acme-ro"); len(c.before)+len(c.again) == 0 && r.code == 0 {
+			if r := p.run("whoami", "--profile", "acme-ro"); len(c.before) == 0 && r.code == 0 {
 				t.Errorf("the login before goes on: %s", r.out)
 			}
-			if toks, err := (config.Store{Dir: p.dir("acme-ro")}).Tokens().Load(t.Context()); c.late && len(c.again) == 0 && err == nil {
-				t.Errorf("tokens are left: %v", toks.Session)
-			}
-			if got := p.agentIDs(); c.stays && !slices.Equal(got, old) || c.late && len(c.again) == 0 && len(got) != 0 {
+			if got := p.agentIDs(); len(c.before) == 0 && len(got) != 0 || !strings.Contains(r.err, "has none now: it and the one before are removed") {
 				t.Errorf("agents %v, before %v\n%s", got, old, r.err)
 			}
 		})
+	}
+}
+
+// An agent works as a lent child while its person gives it a login of its own. Whatever its commands find in between, the login stays
+// recorded as the child's own, since only so do the limits in config.toml hold for it.
+func TestALentChildAtWorkDoesntUndoItsNewLogin(t *testing.T) {
+	p := newProfiles(t)
+	p.childSetup()
+	src := strings.ReplaceAll(childConfig, "%GW%", p.g.URL())
+	for range 8 {
+		p.config(src)
+		p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
+		agent, done, ended := *p, make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(ended)
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					agent.run("whoami", "--profile", "acme-ro")
+				}
+			}
+		}()
+		r := p.term("", "profile", "init", "acme-ro")
+		close(done)
+		<-ended
+		p.ok(r)
+		if p.meta("acme-ro").Child.Own == nil {
+			t.Fatal("the child is recorded as lent")
+		}
+		p.config(strings.Replace(src, `ops = ["*.get"]`, `ops = ["github.issue.get"]`, 1))
+		p.fails(p.run("whoami", "--profile", "acme-ro"), "reauth_required", 4)
 	}
 }
 
@@ -323,10 +366,20 @@ func TestInitLeavesTheSameLimitsAlone(t *testing.T) {
 		r := p.ok(p.run(append([]string{"init", "--yes", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro",
 			"--child-ops", "*.get"}, more...)...))
 		child, _ := r.json(t)["child"].(map[string]any)
+		f, _ := p.configFile(t)
+		if child["ttl"] != nil || f.Profile["acme-ro"].TTL != "" {
+			t.Errorf("%v: a lifetime of a lent login: %v, %q", more, child["ttl"], f.Profile["acme-ro"].TTL)
+		}
 		if child["change"] != "unchanged" || child["minted"] != true || len(p.g.Policy.Logins) != made ||
 			(len(more) > 0) != strings.Contains(r.err, "profile init acme-ro --lent") {
 			t.Fatalf("%v: %v\n%s", more, child, r.err)
 		}
 		p.ok(p.run("whoami", "--profile", "acme-ro"))
+	}
+	// Narrowed, it needs the person, and the command that it names keeps the end that they chose.
+	p.ok(p.term("", "profile", "init", "acme-ro", "--until-ended"))
+	r := p.ok(p.run("init", "--yes", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "github.*.get"))
+	if !strings.Contains(r.err, "run `kelso profile init acme-ro --until-ended`") {
+		t.Errorf("the command it names: %s", r.err)
 	}
 }

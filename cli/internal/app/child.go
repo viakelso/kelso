@@ -114,15 +114,21 @@ func opLimit(ops []string) []string {
 
 // childNeedsPerson refuses a child with a login of its own that works again only once a person confirms a new one, with the same end.
 func childNeedsPerson(name string, own config.OwnLogin, why string) error {
+	return resolveErr(&resolve.Error{Code: problem.ReauthRequired, Message: why + "; ask the user to run the command below on a terminal and confirm it in a browser",
+		Next: [][]string{profileInit(name, &own)}})
+}
+
+// profileInit is the command that gives a child its login, with the end of own; nil has none.
+func profileInit(name string, own *config.OwnLogin) []string {
 	next := []string{"kelso", "profile", "init", name}
 	switch {
+	case own == nil:
 	case own.UntilEnded:
 		next = append(next, "--until-ended")
 	case own.TTL != "":
 		next = append(next, "--ttl", own.TTL)
 	}
-	return resolveErr(&resolve.Error{Code: problem.ReauthRequired, Message: why + "; ask the user to run the command below on a terminal and confirm it in a browser",
-		Next: [][]string{next}})
+	return next
 }
 
 // prepareChild brings the child's config.json in line with its parent's and makes sure that it has a key.
@@ -176,18 +182,43 @@ type mintOptions struct {
 	replaces bool
 }
 
-// record writes the child's profile.json. The tokens that it replaces go first: whatever breaks off from here on, no login goes on under
-// limits that aren't its own.
-func (c *child) record(ctx context.Context, meta *config.Meta, opt mintOptions) error {
-	if opt.replaces {
-		if err := saveChildTokens(ctx, c, nil); err != nil {
+// record writes the child's profile.json, and for a login that replaces what the child has also its tokens, in one hold of their lock:
+// a command that renews a lent child meanwhile would else find none and record the child as lent again. The tokens that are replaced go
+// first: whatever breaks off from here on, no login goes on under limits that aren't its own. made is the agent of a new login of the
+// child's own, which is taken back then.
+func (inv *invocation) record(ctx context.Context, parent *session, c *child, meta *config.Meta, toks *kelso.Tokens, opt mintOptions, made string) error {
+	if !opt.replaces { // the renewal holds the lock and saves the tokens
+		if err := c.store.SaveMeta(meta); err != nil {
 			return configError(err)
 		}
+		return nil
 	}
-	if err := c.store.SaveMeta(meta); err != nil {
+	gone := false
+	err := c.store.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) {
+		if err := c.store.Remove(config.TokensFile); err != nil {
+			return nil, err
+		}
+		gone = true
+		return toks, c.store.SaveMeta(meta)
+	})
+	if err == nil {
+		return nil
+	}
+	if !gone {
+		if made != "" {
+			inv.takeBack(ctx, parent, made)
+		}
 		return configError(err)
 	}
-	return nil
+	// No login of the child can be used any more, neither the new one nor one before.
+	ctx, cancel := cleanup(ctx)
+	defer cancel()
+	if rerr := inv.removeOtherLogins(ctx, c, ""); rerr != nil {
+		inv.note("The new login of profile %s was not saved, so the profile has none now; `kelso agent list` shows what is left of it and of the one before, and `kelso agent remove` ends it (%v).", c.name, rerr)
+	} else {
+		inv.note("The new login of profile %s was not saved, so the profile has none now: it and the one before are removed.", c.name)
+	}
+	return configError(err)
 }
 
 // mintChild mints the child's tokens from the parent: it pins the child's connections, makes sure the child has its
@@ -285,7 +316,7 @@ func (inv *invocation) mintChild(ctx context.Context, c *child, opt mintOptions)
 		return nil, clierr.New("exchange_failed", clierr.ExitOther, "minting profile "+c.name+" from "+c.parentName+" failed: "+output.Clean(err.Error()),
 			"check the profile's connections and ops in config.toml against the parent's sign-in")
 	}
-	if err := c.record(ctx, meta, opt); err != nil {
+	if err := inv.record(ctx, parent, c, meta, toks, opt, ""); err != nil {
 		return nil, err
 	}
 	return toks, nil
@@ -317,15 +348,15 @@ func (inv *invocation) mintOwn(ctx context.Context, parent *session, c *child, m
 		body.UntilEnded = &own.UntilEnded
 	}
 	l, toks, err := inv.ownLogin(ctx, parent, *ar, body)
-	if err == nil {
-		own.Agent, own.Ops = ar.Id, c.cfg.Ops
-		now := inv.env.Now().UTC().Truncate(time.Second)
-		meta.Child.Own = &own
-		meta.Child.Session = &config.SessionMeta{WSID: toks.Session, ParentLoginID: loginID, CreatedAt: &now}
-		err = c.record(ctx, meta, opt)
-	}
 	if err != nil {
 		inv.takeBack(ctx, parent, ar.Id)
+		return nil, err
+	}
+	own.Agent, own.Ops = ar.Id, c.cfg.Ops
+	now := inv.env.Now().UTC().Truncate(time.Second)
+	meta.Child.Own = &own
+	meta.Child.Session = &config.SessionMeta{WSID: toks.Session, ParentLoginID: loginID, CreatedAt: &now}
+	if err := inv.record(ctx, parent, c, meta, toks, opt, ar.Id); err != nil {
 		return nil, err
 	}
 	inv.note("Profile %s has a login of its own. %s It doesn't depend on the sign-in of %s.", c.name, ownLoginEnds(l), c.parentName)
@@ -576,11 +607,6 @@ func exchangeChild(ctx context.Context, parent *session, agent string, key *dpop
 		toks.Session = session
 	}
 	return toks, nil
-}
-
-// saveChildTokens replaces the child's tokens (profile init, session new).
-func saveChildTokens(ctx context.Context, c *child, toks *kelso.Tokens) error {
-	return c.store.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return toks, nil })
 }
 
 // childProfilesOf lists the child profiles of a parent that have a work session recorded and live on the parent's sign-in.

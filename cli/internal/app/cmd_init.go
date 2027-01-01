@@ -841,7 +841,7 @@ func (inv *invocation) childChange(ctx context.Context, c *initChild, old *profi
 	}
 	oldTTL := old.TTL
 	if c.own != nil {
-		oldTTL = c.TTL // it says nothing about a login of its own
+		oldTTL, c.TTL = "", "" // it says nothing about a login of its own
 		if inv.str("child_ttl") != "" {
 			inv.note("Child profile %s has a login of its own, which --child-ttl doesn't change; `kelso profile init %s --lent` lends it one instead.", c.Name, c.Name)
 		}
@@ -1046,12 +1046,12 @@ func (inv *invocation) initMintChild(ctx context.Context, c *initChild, promptin
 			opt.own = &config.OwnLogin{}
 		}
 		if opt.own != nil && !inv.interactive() { // nobody to confirm it
-			inv.note("Child profile %s needs you to confirm its login%s: run `kelso profile init %s` on a terminal.", c.Name, what, c.Name)
+			inv.note("Child profile %s needs you to confirm its login%s: run `%s` on a terminal.", c.Name, what, strings.Join(profileInit(c.Name, opt.own), " "))
 			return
 		}
 		if _, _, err := inv.mintChildNow(ctx, c.Name, opt); err != nil {
 			e := clierr.From(err)
-			inv.note("warning: child profile %s was not minted%s: %s; run `kelso profile init %s` on a terminal.", c.Name, what, e.Message, c.Name)
+			inv.note("warning: child profile %s was not minted%s: %s; run `%s` on a terminal.", c.Name, what, e.Message, strings.Join(profileInit(c.Name, opt.own), " "))
 			return
 		}
 		c.Minted = true
@@ -1069,7 +1069,7 @@ func (inv *invocation) initMintChild(ctx context.Context, c *initChild, promptin
 		if c.Minted {
 			inv.note("Child profile %s is minted; its limits are unchanged.", c.Name)
 		} else if c.own != nil {
-			inv.note("Child profile %s's limits are unchanged, but it isn't signed in: run `kelso profile init %s` on a terminal.", c.Name, c.Name)
+			inv.note("Child profile %s's limits are unchanged, but it isn't signed in: run `%s` on a terminal.", c.Name, strings.Join(profileInit(c.Name, c.own), " "))
 		} else {
 			inv.note("Child profile %s's limits are unchanged; it renews from %s at its next use.", c.Name, c.Parent)
 		}
