@@ -77,6 +77,8 @@ type Config struct {
 	Now func() time.Time
 	// Apps are the host's OAuth apps, as oauth.Config.Apps: their secrets are removed from answers like the connection's own.
 	Apps oauth.HostApps
+	// SignInServer supplies current pool admission for typed Mattermost/GitLab tokens. Nil leaves ordinary brokers unchanged.
+	SignInServer func(service, origin string) ServerAdmission
 }
 
 func (c Config) userAgent() string {
@@ -310,7 +312,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 	if err != nil || !brokerlocal.InFence(c.Record.Fence[c.Slot], t) {
 		return nil, fail(grant.RefusalFenceViolation, false, "url outside the slot's fence")
 	}
-	if err := o.checkHost(ctx, t); err != nil {
+	if err := o.checkRecordHost(ctx, c.Record, c.Slot, t); err != nil {
 		return nil, err
 	}
 	cred, err := o.credential(ctx, c)
@@ -431,7 +433,7 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		return nil, err
 	}
 	fence := c.Record.Fence[c.Slot]
-	client := &http.Client{Transport: rt, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: o.tokenTransport(c.Record.Connector, typedToken(cred.Kind, cred.Variant, cred.Generation), rt), CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		// A credential in the path is never carried to another URL, and the URL that holds it is never handed back:
 		// the call fails (redirect refused) instead of returning the redirect.
 		if v.Kind == manifest.AuthPath {

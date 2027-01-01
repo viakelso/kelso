@@ -132,3 +132,25 @@ func RunConfiguredStaging(t *testing.T, makeTarget func(*testing.T) ConfiguredIn
 		}
 	})
 }
+
+// ServerPinTarget prepares an explicit reconnect after its first connection has been activated.
+type ServerPinTarget struct {
+	Connect   func() InputDecision
+	Reconnect func(changedServer bool) InputDecision
+}
+
+// RunServerPin keeps a form from silently moving an existing account to another server's id namespace.
+func RunServerPin(t *testing.T, makeTarget func(*testing.T) ServerPinTarget) {
+	t.Run("another server needs a new connection", func(t *testing.T) {
+		s := makeTarget(t)
+		if got := s.Connect(); got.Status != "activated" {
+			t.Fatalf("connect: %+v", got)
+		}
+		if got := s.Reconnect(false); got.Status != "begun" {
+			t.Fatalf("reconnect: %+v", got)
+		}
+		if got := s.Reconnect(true); got.Status != "refused" || got.Code != "server_changed" {
+			t.Fatalf("changed server: %+v", got)
+		}
+	})
+}

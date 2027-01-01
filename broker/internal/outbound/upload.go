@@ -51,7 +51,7 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 	if c.FileHost == nil && !brokerlocal.InFence(c.Record.Fence[c.Slot], t) || !place.firstHop(t) {
 		return nil, fail(grant.RefusalFenceViolation, false, "upload url outside the fence and the route's file host")
 	}
-	if err := o.checkHost(ctx, t); err != nil {
+	if err := o.checkRecordHost(ctx, c.Record, c.Slot, t); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, c.Method, t.SendURL(), c.Body)
@@ -83,11 +83,13 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 	}
 	req.Header.Set("User-Agent", o.c.userAgent())
 	var injected [][]byte
+	kind := ""
 	if service {
 		cred, err := o.credential(ctx, c.Call)
 		if err != nil {
 			return nil, credentialFailure(err)
 		}
+		kind = typedToken(cred.Kind, cred.Variant, cred.Generation)
 		injected, err = attachVariant(req, c.Manifest.Manifest, cred)
 		cred.Secret.Clear()
 		if err != nil {
@@ -96,7 +98,7 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 	} else if err := o.permitSlot(ctx, c.Call); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Transport: o.transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := &http.Client{Transport: o.tokenTransport(c.Record.Connector, kind, o.transport), CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse // an upload follows no redirect: the 3xx is the answer
 	}}
 	var sent atomic.Bool

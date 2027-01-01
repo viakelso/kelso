@@ -26,6 +26,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
 
+- Pool brokers can stage sealed Mattermost and GitLab access tokens for admitted HTTPS servers. Read-only probes
+  identify the account before activation; GitLab reports verified API scopes or unknown rights. Reconnecting to
+  another server requires a new connection. Copied tokens need manual revocation at the service. This does not
+  open the gateway's customer-account Connect routes.
+
 - Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
   provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.
   Socket Mode content events remain unavailable in pools; connection abilities explain this in the API, page and CLI.

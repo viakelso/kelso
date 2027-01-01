@@ -293,6 +293,13 @@ including its always-forbidden and operator-added ranges. The setting does not w
 turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
 refuses the result and closes an opened connection before returning it. Each staged adapter must also
 check preparation, activation and use, including reused connections, before its sign-in method is offered.
+Staged Mattermost/GitLab tokens use a fresh HTTP/1 connection and recheck its original admission/private decision
+after TLS before any credential is sent; Mattermost socket reads/writes keep that check, and use of streamed
+content rechecks admission. GitLab token rights that cannot be read remain unknown as in ordinary pasted entry,
+not an invented scope; known scopes restrict operations and the same product consent. The probes only read
+identity/token metadata. Another hostname is another account namespace, not proof of an instance move; explicit
+reconnect refuses it. Copied tokens are forgotten locally, with manual revocation instructions, not revoked at
+the service where other integrations may share them. Gateway-served JavaScript retains the limits above.
 
 ### A gateway that serves several workspaces
 
