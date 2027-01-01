@@ -170,7 +170,12 @@ func caseAssertion(r *run) {
 	try("assertion of the next version", "typ", r.App.Act, head("typ", "kelso-user-assertion-v2+jwt"))
 	try("assertion without a signature", "alg", r.App.Act, head("alg", "none"))
 	try("assertion with a manage key", "kid", r.App.Manage, nil)
-	try("assertion with another app's key", "kid", r.Other.Act, nil)
+	otherDetail := "kid"
+	// A kid belongs to its app. The same spelling in another app selects our key, then fails its signature.
+	if r.Other.Act.Public.Kid == r.App.Act.Public.Kid || r.App.Spare != nil && r.Other.Act.Public.Kid == r.App.Spare.Public.Kid {
+		otherDetail = "signature"
+	}
+	try("assertion with another app's key", otherDetail, r.Other.Act, nil)
 	forged := *r.Other.Act
 	forged.Public.Kid = r.App.Act.Public.Kid
 	try("assertion signed by another key", "signature", &forged, nil)
@@ -237,14 +242,16 @@ func caseOwnership(r *run) {
 func caseStop(r *run) {
 	ws := r.workspace()
 	manage, act := r.managing(r.App), r.acting(ws, "u1")
+	// Probe a workspace-scoped route: connection administration is still home-only.
+	r.is(r.api(act, get, "/v1/catalog", nil), http.StatusOK)
 	r.operator(Stop)
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "app_stopped", "")
 	r.refused(r.token("management token", func() url.Values { return r.manageForm(r.App, r.App.Manage) }), "app_stopped", "")
 	r.refused(r.api(manage, get, "/v1/managed-workspaces/"+ws, nil), "app_stopped", "")
 	r.refused(r.api(manage, get, "/v1/managed-workspaces", nil), "app_stopped", "")
-	r.refused(r.api(act, get, "/v1/connections", nil), "app_stopped", "")
+	r.refused(r.api(act, get, "/v1/catalog", nil), "app_stopped", "")
 	r.operator(Start)
-	r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK)
+	r.is(r.api(act, get, "/v1/catalog", nil), http.StatusOK)
 }
 
 func caseBlind(r *run) {

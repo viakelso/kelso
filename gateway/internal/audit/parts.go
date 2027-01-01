@@ -24,9 +24,10 @@ var stays = members{
 	// Every entry, with the members Append writes itself (reserved).
 	"connection": isID, "connector": isWord, "consumer": isWord, "use": isWord, "way": isWord,
 	// Who.
-	"chain":   members{"root": isID, "leaf": isID, "hash": isHex},
-	"access":  isID,
-	"session": isID, "client_id": isClient, "app": isID,
+	"chain":       members{"root": isID, "leaf": isID, "hash": isHex},
+	"access":      isID,
+	"acting_user": members{"id": isID, "stated_by": isID},
+	"session":     isID, "client_id": isClient, "app": isID,
 	"pool": isID,
 	// Call, refusal, declared read. refusal.broker decides whether reconciliation expects a refused receipt.
 	"call": isID, "op": isOp, "tier": isWord, "broker": isID, "approval": isID, "read_approval": isID,

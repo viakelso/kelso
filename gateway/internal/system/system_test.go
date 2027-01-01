@@ -221,7 +221,7 @@ func TestDiscoveryServesRotatedLogKeysWithTheirCheckpoint(t *testing.T) {
 	if d.McpRevision != system.MCPRevision || d.AuditOrigin != "gw.test/"+string(wsp) || d.GatewayIdentityPub == nil || d.TlsBinding != nil {
 		t.Fatalf("%+v", d)
 	}
-	if d.History == nil || *d.History == "" || d.Features == nil || !slices.Equal(*d.Features, []string{"managed_workspaces"}) {
+	if d.History == nil || *d.History == "" || d.Features == nil || !slices.Equal(*d.Features, []string{"managed_workspaces", "user_assertion_v1"}) {
 		t.Fatal("discovery does not name its history and exactly the managed features it serves")
 	}
 	keys := *d.PublicKeys.AuditLog

@@ -160,7 +160,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		spec.Roles, spec.ConnectionOwner, spec.Users = nil, false, users
 	}
 	quorum := min(max(1, spec.Min), 100)
-	rc := recordContext{
+	rc := recordContext{ActingUser: d.Principal.ActingUser,
 		Taint: d.Session.Taint, ConfMax: d.Session.ConfMax, Floor: h.Decision.Floor,
 		ConnectionLabel: d.Connection.Label, ConnectionOwner: d.Connection.Owner, App: core.AppID(d.Principal.App),
 		Access:  d.Principal.Access,

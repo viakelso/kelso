@@ -537,6 +537,14 @@ func asOAuth(err error) error {
 			return refusedOAuth("unauthorized_client", "The app may not use this workspace now.", 400, ke)
 		case problem.WorkspaceDeleted:
 			return refusedOAuth("invalid_grant", "The workspace was deleted.", 400, ke)
+		case problem.AssertionInvalid:
+			return refusedOAuth("invalid_grant", "The assertion wasn't accepted.", 400, ke)
+		case problem.KeysDiffer:
+			return refusedOAuth("invalid_request", "The signatures use different keys.", 400, ke)
+		case problem.WorkspaceUnknown:
+			return refusedOAuth("invalid_grant", "The app has no such workspace.", 400, ke)
+		case problem.AppLimitReached:
+			return refusedOAuth("temporarily_unavailable", "Try again later.", 429, ke)
 		case problem.UserUnknown:
 			return refusedOAuth("invalid_grant", "The workspace has no such user.", 400, ke)
 		case problem.AuthorizationInactive, problem.AuthorizationExpired:

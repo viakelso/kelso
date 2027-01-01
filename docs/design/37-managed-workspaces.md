@@ -13,7 +13,7 @@
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. User assertions are not built yet.
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals and work keys are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -22,7 +22,7 @@
 > [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
 > `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
-> suites for the product and gateway. The management suite also runs against a real gateway and broker pool; passing it alone does not provide account connection. Discovery advertises `managed_workspaces` and a stable `history`, but neither `connect_sessions` nor `user_assertion_v1`.
+> suites for the product and gateway. The management and assertion suites also run against a real gateway and broker pool; passing them does not provide account connection. Discovery advertises `managed_workspaces`, `user_assertion_v1` and a stable `history`, but not `connect_sessions`.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the
@@ -377,6 +377,8 @@ off. A false hit is enough, and so is one mail that a stranger wrote to cause it
 agents, one key for each task, and uses the user's own token only for what it writes and for what no stranger wrote. A
 way for the operator to clear this session's taint on purpose must exist before the first `automated` product goes
 live. It doesn't change the contract.
+
+**What is built today:** work keys are not implemented. A sent `kelso_work` is ignored, without a work-state answer. Each user has one logical reader session for their own tokens and one for all derived agents. These keep their accumulated taint and mark across new assertions, session expiry and closing, until that user is removed. An ended session starts a new one with the old state; its old tokens and waiting approvals stay ended. Several requests at once share the same work.
 
 **Without keys a product is safe but asks more.** Taint only gathers in the one session. After the first stranger's text
 all agents ask more and their opaque writes are refused, and that doesn't end while the user is active.
@@ -1617,8 +1619,8 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
 ## Approvals in the product
 
 [Client approvals](35-client-approvals.md) work without a kelso account. A token from an assertion is the app's own
-token for a person, which is what they require. Creating a managed workspace also creates the app's record there, with
-`signed_approval_decisions` and the approval scopes when the operator allows them for the app.
+token for a person, which is what they require. The first assertion grant creates the app's local record. Client-signed
+approvals are not implemented yet; they will use the approval scopes that the operator allows for the app.
 
 - Each approval is a request of its own: the app fetches kelso's statement with the user's token and sends the signed
   decision. The log names the user as the decider and the app it came through

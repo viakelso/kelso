@@ -745,6 +745,9 @@ type ChildSessions interface {
 
 // ChildRequest is a child session request.
 type ChildRequest struct {
+	// Existing and Floor are selected by the gateway for unkeyed managed work, never by a token request.
+	Existing  SessionID
+	Floor     Taint
 	Parent    SessionID
 	Owner     OwnerKey // the subject's owner key: whose read taints the references are looked up under
 	Subject   Chain    // the minting subject's chain (root first), the new agent not included

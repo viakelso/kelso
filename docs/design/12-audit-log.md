@@ -28,6 +28,10 @@ app that reads its own entries is shown a file's digest only where it is of what
 
 ### Entry shape
 
+Work stated by a managing app names `acting_user`: the kelso user `id`, the product's `external_id`, and the app
+`stated_by`. This identifies the product's statement, not a kelso sign-in. The ids stay in the entry; `external_id` is
+deletable content. `token.assertion_issued` records each issued assertion token with the app, key, family and session.
+
 An entry has two parts. The first says who did what, when, on which connection and how it ended, and is what the log
 commits to. The second, its **content**, has everything else, and the first commits to it. So the content can be deleted
 one day while the log keeps verifying ([why, and what lies where](#deleting-content-while-the-evidence-stays)).

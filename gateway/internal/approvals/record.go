@@ -17,12 +17,13 @@ import (
 // recordContext is the approvals.context column: what the approver sees about the request's situation and what
 // eligibility needs about the connection. No values of the request.
 type recordContext struct {
-	Taint           core.Taint  `json:"taint"`
-	ConfMax         string      `json:"conf_max,omitempty"`
-	Floor           bool        `json:"floor,omitempty"`
-	ConnectionLabel string      `json:"connection_label,omitempty"`
-	ConnectionOwner core.UserID `json:"connection_owner,omitempty"`
-	Wire            string      `json:"wire,omitempty"`
+	ActingUser      *core.ActingUser `json:"acting_user,omitempty"`
+	Taint           core.Taint       `json:"taint"`
+	ConfMax         string           `json:"conf_max,omitempty"`
+	Floor           bool             `json:"floor,omitempty"`
+	ConnectionLabel string           `json:"connection_label,omitempty"`
+	ConnectionOwner core.UserID      `json:"connection_owner,omitempty"`
+	Wire            string           `json:"wire,omitempty"`
 	// WebSession is the web session of a requester without a token family (a user in the web UI): the re-decision
 	// at claim checks it is still live, as CheckLineage does for a family.
 	WebSession string `json:"web_session,omitempty"`
@@ -112,6 +113,9 @@ func unmarshalJSON(b []byte, v any) error {
 
 // logged is f, the members of an entry about r, with the access of the request.
 func (r record) logged(f map[string]any) map[string]any {
+	if r.ctx.ActingUser != nil {
+		f["acting_user"] = r.ctx.ActingUser
+	}
 	audit.AddAccess(f, r.ctx.Access)
 	audit.AddOrigin(f, r.origin())
 	return f
@@ -229,7 +233,7 @@ func (r record) aad() []byte {
 func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.Approval {
 	var dp display
 	a := core.Approval{
-		ID: r.id(), Workspace: r.workspace(), Call: core.CallID(r.row.CallID), Requester: r.chain(), App: r.ctx.App,
+		ActingUser: r.ctx.ActingUser, ID: r.id(), Workspace: r.workspace(), Call: core.CallID(r.row.CallID), Requester: r.chain(), App: r.ctx.App,
 		Connection: r.connection(), Op: r.row.Op, Tier: core.Tier(r.row.Tier),
 		Effects: append([]string{}, r.row.Effects...), Critical: r.row.Critical, Summary: dp.line("summary", r.row.Summary),
 		Bind: map[string]string{}, Rules: append([]string{}, r.row.Rules...), Approvers: r.spec,
