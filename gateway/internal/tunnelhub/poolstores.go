@@ -512,6 +512,11 @@ func (l *poolLink) offered(ctx context.Context, o *brokerv1.StoreOffer) error {
 	if err != nil {
 		return err
 	}
+	if h.cfg.StoreEnrolled != nil {
+		if err := h.cfg.StoreEnrolled(ctx, wsp); err != nil {
+			return err
+		}
+	}
 	l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Binding{Binding: &brokerv1.StoreBinding{Store: ref, Certificate: der,
 		TrustBundle: bundle, GroupConfig: gc}}})
 	return nil

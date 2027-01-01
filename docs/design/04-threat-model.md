@@ -298,6 +298,10 @@ of the design.
 Planned ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account.
 
+Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
+only a request to recheck readiness: activation still verifies the committed pool store and every background job.
+Periodic discovery recovers a lost wake after a gateway stops.
+
 | Attacker | Can | Can't |
 |---|---|---|
 | The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |

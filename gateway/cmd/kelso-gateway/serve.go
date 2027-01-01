@@ -555,7 +555,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
 		return err
 	}
-	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
+	if g.jobs, err = jobs.New(g.backgroundConfig(),
 		g.backgroundJobs(alog)...); err != nil {
 		return err
 	}
@@ -608,7 +608,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pstore.UseCovers(covers)
 	pstore.UseConnectorLocks(contentcfg.Locks(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
+	pools := brokerpools.New(g.idn)
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -2143,4 +2144,21 @@ func mergeOps(sets ...core.InternalOps) core.InternalOps {
 		maps.Copy(out, ops)
 	}
 	return out
+}
+
+func (g *gateway) storeEnrolled(ctx context.Context, wsp core.WorkspaceID) error {
+	due, err := g.managed.StoreEnrolled(ctx, wsp)
+	if err == nil && due {
+		g.jobs.Wake(managedJob, g.cfg.Workspace)
+	}
+	return err
+}
+
+func (g *gateway) backgroundConfig() jobs.Config {
+	return jobs.Config{Home: g.cfg.Workspace, Directory: g.idn, Exists: g.st.WorkspaceExists, Log: g.log,
+		Readied: func(wsp core.WorkspaceID) {
+			if wsp != g.cfg.Workspace {
+				g.jobs.Wake(managedJob, g.cfg.Workspace)
+			}
+		}}
 }

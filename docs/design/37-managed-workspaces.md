@@ -1326,7 +1326,11 @@ a person does orders a credential destroyed or a store removed.
 **Which pool.** The gateway asks the pool that was paired first and is approved. The workspace then waits for that pool, however long it is
 away: no other one is asked unless the operator revokes it. `kelso-gateway admin managed-workspaces show` names the pool and what
 the workspace waits for: the pool, a store whose broker was revoked, or then a [background job](#several-workspaces-what-must-hold-first). The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
-workspace is active. Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
+workspace is active. After both sides of enrolment commit, that gateway makes activation due and wakes its activation job.
+The completion of a workspace's first healthy background rounds, and recovery of a failing round, also wake activation.
+The activation job's wake delay is one second; periodic discovery remains the recovery path if a gateway
+stops between a commit and its wake. No gateway activates a workspace before checking its store and background readiness.
+Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
