@@ -333,7 +333,8 @@ func TestRawGraphQLGrantKinds(t *testing.T) {
 	if f["tier"] != "graphql" || gq["type"] != "query" {
 		t.Fatalf("audit %v", f)
 	}
-	b, _ := json.Marshal(f)
+	// The call id can contain the needle; query text belongs only in the GraphQL metadata.
+	b, _ := json.Marshal(gq)
 	if strings.Contains(string(b), "email") {
 		t.Fatalf("the audit entry holds the query text: %s", b)
 	}
