@@ -1,5 +1,5 @@
 // The recovery key handed over in the web admin (ADR-0045): made in the browser, shown once with copy and download,
-// set only after "I saved it" and a step-up, never sent or shown again; the home leads there until one is set.
+// set only after "I saved it" and a step-up, never sent or shown again; Account always offers it to the owner.
 import { readFile } from "node:fs/promises";
 
 import { axe, confirmStepUp, enrol, expect, go, test } from "./fixtures";
@@ -8,12 +8,9 @@ test("the owner makes the recovery key, saves it, and the gateway gets only the 
   // Every request the page makes, to the gateway or anywhere else (analytics, error reports), with its URL and body.
   const sent: string[] = [];
   page.on("request", (r) => sent.push(`${r.method()} ${r.url()}\n${r.postData() ?? ""}`));
-  // Right after enrolment, the home leads to it: the first of the setup steps.
-  const prompt = page.getByTestId("home-setup").getByTestId("setup-recovery");
-  await expect(prompt).toContainText("Save the gateway's recovery key");
-  await axe(page, "home with the recovery key prompt");
-  await prompt.getByRole("link", { name: "Save the recovery key" }).click();
-  await expect(page).toHaveURL(/\/account#recovery-key$/);
+  // An owner can choose recovery first, even before a connection works and the reminder is offered.
+  await go(page, "/account");
+  await axe(page, "Account before making a recovery key");
 
   const card = page.getByTestId("recovery-key");
   await card.getByRole("button", { name: "Make a recovery key" }).click();

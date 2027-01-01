@@ -615,6 +615,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
         // No answer means no: the connection made below starts read-only.
         await installer.waitFor(/May connections you add in the browser also change[^]*yes or no \[no\]: $/);
         tty.write("\n");
+        await installer.waitFor(/Allow these certificate-trust commands\? \(yes or no\) \[no\]: $/);
+        tty.write("no\n");
       }
       const enrolURL = (await installer.waitFor(copied("Open:")))[1]!;
       expect(enrolURL).toBe(`${origin}/enrol`);
@@ -624,9 +626,9 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       ({ browser, page, errors } = await openAdmin());
       await page.goto(enrolURL);
       await enrol(page, enrolCode);
-      // The recovery key is handed over in the admin, never in the installer's output (ADR-0045): the home leads
-      // there; the key is made in the browser, read from the card, saved after "I saved it" and the passkey.
-      await page.getByTestId("home-recovery-key").getByRole("link", { name: "Save the recovery key" }).click();
+      // Recovery stays available on Account for an owner who chooses it before connecting an account.
+      await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account", exact: true }).click();
       const card = page.getByTestId("recovery-key");
       await card.getByRole("button", { name: "Make a recovery key" }).click();
       recoveryKey = (await card.getByTestId("recovery-key-value").textContent())!.trim();

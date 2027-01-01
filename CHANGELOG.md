@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
+
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
@@ -727,14 +729,20 @@ This will be the first public release. **There is no upgrade path from an instal
   list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
   Agents and apps don't get the names.
 - Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
-- The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
+- A plain local passkey install asks no configuration questions. Its new broker verifies the owner's exact connection
+  record before it can be used; choose its access on the first connection page. Existing installs keep their limits.
+  Local CA trust has a command preview and one explicit consent, with manual commands when declined or unattended.
+  `--trust-ca` supplies consent in advance; `--untrust-ca` previews removal of only this install's recorded additions.
+  The recovery-key reminder starts after a connection works and can be put away; Account always offers the key.
+- With `--interactive`, an address for other computers or sign-in without passkey confirmations, the installer asks
+  whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
-  No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
+  No, no answer and an unattended install in those modes keep them read-only. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
 - The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
   CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
   Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
-- At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
+- With `--interactive` the installer asks who will open kelso: only this computer, or others too, and then under which address.
   `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
   ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
   refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.

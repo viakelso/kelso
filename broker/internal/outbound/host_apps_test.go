@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
@@ -32,9 +33,19 @@ func newHostWorld(t *testing.T) *hostWorld {
 }
 
 func newHostWorldClock(t *testing.T, now func() time.Time) *hostWorld {
+	return newHostWorldSealing(t, now, nil)
+}
+
+func newHostWorldSealing(t *testing.T, now func() time.Time, sealing hpke.Opener, opts ...option) *hostWorld {
 	t.Helper()
+	ms := manifests(t)
+	if sealing != nil {
+		var err error
+		ms, err = state.EmbeddedManifests()
+		must(t, err)
+	}
 	w := &hostWorld{}
-	w.world = newWorldHost(t, manifests(t), now, true, func(kw keywrap.KeyWrapper) oauth.HostApps {
+	w.world = newWorldHostSealing(t, ms, now, true, func(kw keywrap.KeyWrapper) oauth.HostApps {
 		reg, err := pool.OpenRegister(filepath.Join(t.TempDir(), "pool.db"), "brk_pool", true)
 		if err != nil {
 			t.Fatal(err)
@@ -42,7 +53,7 @@ func newHostWorldClock(t *testing.T, now func() time.Time) *hostWorld {
 		t.Cleanup(func() { _ = reg.Close() })
 		w.apps = reg.Apps(kw)
 		return w.apps.Of(managingApp)
-	})
+	}, sealing, opts...)
 	return w
 }
 

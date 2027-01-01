@@ -31,8 +31,10 @@ a broker's key) and already has the step-up ceremony for owner changes.
 
 1. **No recovery key at install.** `kelso-gateway init` no longer creates one, and the installer never prints one.
    Their output says where to make it: the web admin, Account, Recovery key.
-2. **The web admin makes it, once, after enrolment.** The owner's Home leads with "Save the gateway's recovery key"
-   until one is set. On Account, Recovery key, the page:
+2. **The web admin makes it, once, when the owner chooses.** Account, Recovery key is available immediately.
+   After a connection works, Home and the approval inbox offer a reminder until the owner sets the key or dismisses
+   it in that browser. The reminder explains the loss without it and remains if the connection later fails. It is
+   scoped to that owner and workspace; choosing it before connecting an account remains possible. On Account, the page:
    - generates the pair in the browser with WebCrypto (`generateKey({name: "X25519"}, true, ["deriveBits"])`);
    - shows the private half once, as `kelso-recovery-v1-` followed by lowercase unpadded base32 (the format the
      host's commands read), with its fingerprint and **Copy** and **Download**;
@@ -72,7 +74,8 @@ a broker's key) and already has the step-up ceremony for owner changes.
 - The recovery key never appears in install output, logs or the journal. The owner gets it in a place made for
   keeping it (copy, a self-describing file), confirms they saved it, and the gateway knows whether one is set.
 - A gateway has no recovery key until the owner sets one; `keys export --to-recovery-key` refuses until then and says
-  where to set it. The installer and the Home page say so, so the gap is short in practice.
+  where to set it. The installer names Account, and the reminder is offered after a connection works; the owner can
+  defer it, with the backup limitation stated.
 - Replacing a key is a host operation (`recovery-key new --replace`) on purpose: the web can set the first key only,
   so a stolen session plus a passkey prompt can't swap in an attacker's key without host access.
 - The admin depends on WebCrypto X25519 here as it already does for sealing credentials; old browsers use the host

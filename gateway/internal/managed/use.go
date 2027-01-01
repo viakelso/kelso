@@ -21,6 +21,7 @@ type Kind string
 const (
 	KindClient    Kind = "client"
 	KindAssertion Kind = "assertion"
+	KindDecision  Kind = "decision"
 )
 
 // Limit is an hourly limit, as the refusal's detail names it.
@@ -139,6 +140,8 @@ func (r *Registry) spend(ctx context.Context, then func(*identitydb.Queries) (*c
 		return then(q)
 	})
 	switch {
+	case errors.Is(err, errUsed) && used == KindDecision:
+		return kelso.New(problem.ClientDecisionInvalid, "replayed")
 	case errors.Is(err, errUsed) && used == KindAssertion:
 		return kelso.New(problem.AssertionInvalid, "jti")
 	case errors.Is(err, errUsed):

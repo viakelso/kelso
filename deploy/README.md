@@ -124,8 +124,10 @@ the installer prints a warning. Use it to try kelso, not on a host that holds re
 
 `kelso-gateway init` mints the first broker join token on the host (16 Install, step 4); the installer reads it, and
 the enrol code, from `init --json`. It prints no recovery key: after enrolling, the owner makes and saves it in the
-web admin (Account, Recovery key; [ADR-0045](../docs/adr/0045-recovery-key-handover-in-the-web-admin.md)), and
-`kelso-gateway recovery-key new` does it on the host, printing the key only to a terminal. The installer joins the
+web admin (Account, Recovery key; [ADR-0045](../docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). Account
+always offers it; Home and the inbox remind the owner after a connection works. Without it, a lost gateway host
+cannot be restored from backup. The reminder stays until the key is saved or the owner puts it away in this browser.
+`kelso-gateway recovery-key new` makes one on the host, printing the key only to a terminal. The installer joins the
 broker with init's token (for a gateway set up before, with a new one from `kelso-gateway admin join-token`), after
 checking that it names this gateway's identity and origin; the token reaches the broker as a file
 (`KELSO_JOIN_TOKEN_FILE`, mounted for the join alone in compose), never a command line. Once the owner has enrolled, the
@@ -137,21 +139,28 @@ trusted by the broker through the identity-signed TLS binding (`kelso-broker joi
 the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
 is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
 
-At a terminal a new install asks two things, both before it prints the enrol code.
+A plain install keeps `https://localhost:8443`, listening on loopback, and asks no configuration questions.
+For passkey sign-in, its new local broker requires a passkey-confirmed connection record. Choose the connection's
+access on its first page, with the account in view: Read only and Ask for changes are available there. Existing
+brokers keep their limits and confirmation mode. The installer's end says what it chose. Later, the broker host's
+operator can change new-connection limits with `kelso-broker settings apply`, a connection's limit with
+`kelso-broker ceiling apply`, and the broker's confirmation mode with `kelso-broker manage set`.
 
-**Who will open kelso?** Only this computer (the default: `https://localhost:8443`, listening on loopback), or others too.
-For others it asks for the address they open it at, such as `https://kelso.example.org:8443`. Passkeys belong to that
-address, which is kept for good. It must be a full DNS name: browsers give no passkeys to an IP address.
-Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation.
-`--origin` answers the question without asking. An install without a terminal isn't asked and serves only this computer
-unless `--origin` is given.
+Use `--interactive` for the configuration questions on a new install. **Who will open kelso?** Only this computer
+(the default), or others too, then the full DNS address they open it at. Passkeys belong to that address, which is
+kept for good. `--origin` supplies it directly. Others need an address of kelso's own, chosen at installation;
+today moving an existing installation needs a fresh installation. Invites remain available at localhost.
 
-**May connections added in the browser also change things?** Yes lets new connections write, upload files, send requests
-kelso doesn't recognise and use the services' own tools; your permission settings still decide, but a gateway that is
-broken into is no longer held to reading on them. Without a yes typed at the terminal, so also with
-`--answers-from-stdin`, they are read-only. On another host, `kelso-broker join --allow-changes` is that yes. Later,
-`kelso-broker settings apply` changes the limit for new connections, and `kelso-broker ceiling apply --connection con_…
---allow-changes` opens one connection; connect its account first.
+Interactive setup, an address for other computers, and sign-in without passkey confirmations keep the host's
+question: **May connections added in the browser also change things?** Yes raises the broker's creation limit for
+writes, uploads, direct requests and service tools; permission settings still decide. No or no answer keeps that
+limit read-only. With `--no-prompts`, or without a terminal, only this question's read-only default applies to those
+modes. On another host, `kelso-broker join --allow-changes` supplies the host's permission. The plain local passkey
+installation instead has the broker verify the owner's exact record before allowing each connection.
+
+The local CA has one separate consent: the installer shows the exact trust commands and asks once before running
+them. `--no-prompts` asks nothing and changes no trust; no terminal does the same. `--trust-ca` supplies consent in
+advance. `--no-prompts` cannot be combined with `--interactive` or `--trust-ca`.
 
 Every run, an upgrade too, ends with the address to open and the CLI's sign-in line. The first connection is added in the
 browser. If an earlier run left a connection on this host without an account, the installer names it and says how to go on.
@@ -224,7 +233,32 @@ host before you trust a copy you didn't take from the host yourself.
 The installer's tests check the CA's structure (CA, path length 0, certificate signing, `serverAuth` only, the name
 constraints, the key's mode, or that it is gone without root) and that the certificate verifies under it with
 OpenSSL's and Go's verifiers, and that a code-signing, S/MIME or other-name certificate signed with its key doesn't.
-The import steps above aren't run by the tests; NSS's `certutil` isn't part of the test environment.
+The installer tests exercise consent, preservation of existing databases and certificates, and retryable removal
+with isolated command doubles. A local NSS check also exercises a real temporary database; the automated suite does
+not change the machine's system trust store or macOS keychain.
+
+**Assisted trust.** On macOS the commands add this CA to the system keychain for TLS only. On Linux they import into
+the installing user's NSS database and the system store. If needed, the preview includes installing `libnss3-tools`
+with apt or `nss-tools` with dnf. A database is initialized only when no current or legacy database files exist;
+an existing or password-protected database is never reset. With sudo, NSS is read and changed as the invoking user.
+Only system tools ask for administrator or database passwords. One private copy under `$DIR/ca/review.*/` supplies
+all commands and receipts for a review. Completed assistance removes that copy; when assistance is declined or
+incomplete it stays so the printed manual commands still work, even after the original CA is renewed. These copies
+contain only public certificates and can be removed after the manual work is finished. Refuse the question to use
+the printed commands manually. Firefox, other users and other computers may still need the manual import above.
+
+**Removing assisted trust.** Before deleting the install folder, use the same installer, mode and folder, for example:
+
+```sh
+sh deploy/install.sh --untrust-ca --mode compose --dir "$HOME/kelso"
+```
+
+This downloads no release and removes no application data. It previews removal from all stores recorded by this
+installation and asks once; `--no-prompts` or no terminal prints the commands without removing trust. Run it as the
+same user who added NSS trust. Keep the folder until removal succeeds: `$DIR/ca/trusted/` holds public certificates
+and receipts for attempted additions, including partially failed imports or store refreshes. Retry the command after
+fixing a failure. Certificates that were already trusted before assistance are left alone; manually imported copies
+need manual removal from their store or browser. Installed NSS tools are kept. Never remove the whole NSS database.
 
 **Renewal.** Running the installer again keeps the certificate until it has less than 30 days left, then signs a new
 one with the same CA and restarts the gateway: nothing has to be trusted again, and brokers need nothing (the

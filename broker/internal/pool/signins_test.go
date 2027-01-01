@@ -226,3 +226,46 @@ func TestSignInOffersDoNotNeedUnrelatedConnectionSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t *testing.T) {
+	s, _, _ := newApps(t)
+	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifests []manifest.Manifest
+	for _, id := range []string{"telegram", "mail", "mattermost"} {
+		m, ok := ms.Get(id, 1)
+		if !ok {
+			t.Fatalf("missing %s manifest", id)
+		}
+		manifests = append(manifests, m.Manifest)
+	}
+	for _, product := range []string{app1, app2} {
+		offers, err := s.Of(product).SignIns(manifests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(offers.Offers) != 1 {
+			t.Fatalf("unimplemented methods offered: %s", offers)
+		}
+		row := offers.Offers[0]
+		if row.Connector != "telegram" || row.Authorization != "bot_token" || row.Method != "sealed" || row.App != "" || (row.Reason == "") != (product == app1) {
+			t.Fatalf("sealed offer: %s", row)
+		}
+		if product == app2 && row.Reason != "staging_unsupported" {
+			t.Fatalf("unlisted product: %s", row)
+		}
+	}
+	manifests[0].Config = []manifest.ConfigField{{Name: "host"}}
+	offers, err := s.Of(app1).SignIns(manifests[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offers.Offers[0].Reason != "staging_unsupported" {
+		t.Fatal("an unsupported configurable method was promised")
+	}
+}

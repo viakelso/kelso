@@ -165,7 +165,10 @@ split exists for. Here is what the design does and doesn't deliver against it.
 6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
    signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
    one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
-   cap's ceiling: read-only by default. Where the host allowed changes for new connections (the installer's question,
+   cap's ceiling: read-only by the broker command's default. A fresh local passkey installation permits changes in
+   the creation cap but selects confirmed mode: each new connection requires the owner's exact record, checked by
+   the broker before it exists. Existing installs are not changed. Where the host allowed changes for new connections
+   without confirmed mode (the interactive installer's host choice,
    `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
    call the service's own tools, whatever the permission settings say.
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
@@ -296,8 +299,8 @@ of the design.
 ### An app that runs managed workspaces
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
-workspaces for customers who have no kelso account. Management and the user assertion grant work; connecting accounts and
-client-signed approvals are not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
+workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
+work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state. Before serving outside products again, the
@@ -310,6 +313,12 @@ product's durable ledger supply that boundary. Independent audit-pin admission e
 Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
 only a request to recheck readiness: activation still verifies the committed pool store and every background job.
 Periodic discovery recovers a lost wake after a gateway stops.
+
+Managed client approvals use the same statement and decision checks as ordinary client approvals
+([35](35-client-approvals.md#in-a-managed-workspace)). The operator's approval scope and live act keys replace a
+workspace registration's setting and keys. Global replay is spent before the workspace commit, which also keeps its
+own replay check: failure can require a fresh signature, but cannot approve a call twice. No transaction or role spans
+the identity and workspace sides. A stop or narrowing continues to invalidate held calls before execution.
 
 | Attacker | Can | Can't |
 |---|---|---|
@@ -726,3 +735,13 @@ broker: losing its in-memory state requires a new attempt, never an uncertain se
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
 generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+
+Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
+closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
+identity probe, a durable claim reserves one of five service-reaching tries in the original thirty-minute session.
+An uncertain send is not replayed; a proven pre-send failure costs no try. Restart destroys unspent numbers but lets
+the same durable session prepare another. TLS/transport/refusal codes contain no service text; account metadata
+remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
+and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
+sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
+guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.

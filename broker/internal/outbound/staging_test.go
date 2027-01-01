@@ -58,7 +58,7 @@ func (w *world) stagingCall(a *brokerv1.CredentialAction, mutate ...func(*grant.
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid, Iat: now, Exp: now + 60, Call: "call_staging", Con: a.Staging.Connection,
 		Act: grant.Action{K: grant.ActionCredential, Op: a.Op, Slot: a.Staging.Slot, Gen: a.Staging.Generation, StagingHash: hash},
 		Cls: grant.Class{Kind: "write", Eff: []grant.Effect{}}, Chain: grant.Chain{Root: a.StagingBegin.Owner, Leaf: a.StagingBegin.Owner, H: ch}, Dec: grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}
-	if a.Op == grant.OpStagingStage {
+	if a.Op == grant.OpStagingStage && a.StagingInput == nil {
 		sh := sha256.Sum256([]byte(a.OauthState))
 		g.Act.SH = sh[:]
 	}
@@ -269,7 +269,7 @@ func TestStagingDeadlineAndAppWithdrawal(t *testing.T) {
 func stagingUnsigned(a *brokerv1.CredentialAction) grant.Grant {
 	hash, _ := stagingwire.Hash(a)
 	g := grant.Grant{Con: a.Staging.Connection, Chain: grant.Chain{Root: a.StagingBegin.Owner}, Act: grant.Action{K: grant.ActionCredential, Op: a.Op, Slot: a.Staging.Slot, Gen: a.Staging.Generation, StagingHash: hash}}
-	if a.Op == grant.OpStagingStage {
+	if a.Op == grant.OpStagingStage && a.StagingInput == nil {
 		sh := sha256.Sum256([]byte(a.OauthState))
 		g.Act.SH = sh[:]
 	}

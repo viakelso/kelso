@@ -13,7 +13,7 @@
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals and work keys are not built yet.
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals are built; work keys are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -721,7 +721,7 @@ stranger's browser. kelso itself:
 | State | Next | When |
 |---|---|---|
 | `created` | `started`, `expired`, `cancelled` | the link is valid for 10 minutes. In a workspace still `creating` the page waits; the person can go on once it is `active` |
-| `started` | `awaiting_completion`, `failed`, `expired`, `cancelled` | the person clicked; the provider's answer is awaited for 10 minutes |
+| `started` | `awaiting_completion`, `failed`, `expired`, `cancelled` | the person clicked; OAuth waits 10 minutes, a typed-secret attempt 30 minutes |
 | `awaiting_completion` | `completing`, `failed`, `expired`, `cancelled` | the credential is staged at the broker; the code is valid for 5 minutes |
 | `completing` | `completed`, `expired`, `failed`, `cancelled` | the gateway recorded the completion; the broker's answer decides which |
 | `completed`, `failed`, `expired`, `cancelled` | — | final; readable for 7 days, or until the workspace's rows are removed |
@@ -922,6 +922,68 @@ was lost. It never says `begun` without a usable URL. A crash after an exchange 
 fails closed and requires a new attempt; the broker never repeats an uncertain single-use exchange. Provider and probe
 failures carry only a bounded class (`configuration`, `unavailable`, `rejected`), never provider text. Completion codes
 and browser cookies have no place at the broker. The public Connect routes stay closed until the complete flow is built.
+
+#### Typed secrets on the staged path
+
+A managed pool store with its sealing key also advertises `Hello.sealed_staging_protocol = 1`. It takes the same four
+orders for sealed input, separately from ordinary `put`/`rotate`, which stay refused in a pool. Session binding,
+generation ordering, retirement, ownership, account limits, canonical reconnection and activation/drop transactions
+do not change. Telegram's `bot_token` is the first implemented method. Its `getMe` probe identifies the bot, not the
+human who controls it, and sends no message, webhook or subscription. Other typed methods are not enabled here.
+
+`CredentialAction.staging_input` is `{try_id, config, number, sealed}`. Begin carries try_id/config without number or
+ciphertext, with reference generation zero. Later prepares keep the session's generation and deadline. Stage repeats
+try_id/config and carries number/ciphertext instead of OAuth state/code/issuer; activate/drop carry no input.
+Unknown/mixed fields are refused. `stagingwire.Hash` binds the input in the `kelso.staging.sealed.v1` domain, hashing
+ciphertext before canonical encoding. Empty config maps are omitted, so protobuf normalization does not change the
+signature. Existing OAuth hashes keep their encoding; `sh` is absent on a sealed stage and still required for OAuth.
+
+Begin returns `StagingResult.input`, not `oauth`: `{method: sealed, try_id, config, destination, number,
+number_deadline_ms, tries_left, authorization, same_account_unverified}`. The existing per-store signed sealing key,
+broker identity and HPKE suite supply the rest of the seal target. The client verifies the identity and shows the
+destination before secret entry, fetches again just before sealing, and seals only if configuration/destination are
+still as shown. Reuse `SealEntry`; no new encryption scheme. Numbers have a separate staged namespace bound to the
+attempt/owner/connection/slot, try and exact destination. They are random, in memory only, limited to 16,384 current
+preparations per store and valid for at most ten minutes, ending earlier with the attempt. A newer prepared try ends
+the unspent older number. Ordinary entry handlers never accept them. Restart loses the number but preserves an
+unspent attempt: prepare gives it a new number within its original thirty minutes, without a new generation or try cost.
+
+Configuration is fixed per try, not per session, so correcting a server need not start a new session. Telegram has no
+configuration; nonempty configuration is refused here. Configurable-service implementation must admit the address
+before secret entry, seal each try for precisely that configuration and keep candidate configuration private until
+activation. Explicit reconnect retains its server/account pin. The host chooses either any manifest-valid public
+address, or a list that may include explicitly trusted private addresses. Existing DNS/all-address/connect-time,
+forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
+`destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
+the same password, and the form says that separate SMTP credentials are not yet supported. These services follow later.
+
+Five tries may reach the service within thirty minutes from first begin. A form, binding or seal refusal before
+sending costs none. A durable per-try ciphertext/number digest claims the external boundary before the probe;
+confirmed pre-send failures release the reservation, uncertain sends consume it. A duplicate reads its receipt without
+probing again. After a crash an unresolved claim becomes `submission_lost`, consuming one try; a new try can proceed
+in the same session. Only five charged receipts and the current uncharged preparation are kept with the pending
+attempt; they go when it ends. Permanent outcomes keep the same compact form and cost as above.
+
+A failed try returns `status: retry`, fixed `code`, `failure_class` and `input.tries_left`, with no account or usable
+number. The gateway keeps the session `started` and prepares a fresh try after correction. The fifth charged failure
+ends `failed`/`tries_exhausted`. Probe waits are bounded to twenty seconds. TLS verification failure is
+`certificate_invalid`/`configuration`; no service request means no charged try. A transport failure is
+`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text.
+Unusable identity answers are `probe_failed`; an unavailable service has class `unavailable`. The added `failure_part`
+is empty for Telegram, reserved for `reading`/`sending` in mail. Success stages the secret with the usual five-minute
+completion deadline; the old live credential keeps working until activation.
+
+The token records the managed product's consent without an OAuth app, encrypted with its identity and secret;
+activation renews it only for the bound generation. It creates no guest product's consent and changes no ordinary
+pasted entry. The gateway only relays ciphertext. Browser sealing does not protect against malicious gateway-served
+JavaScript: a stronger guarantee needs a separately trusted client/origin and broker identity. This broker
+implementation opens no public Connect route or browser form.
+
+Sign-in offers use the existing optional `ConsentReport.sign_ins`. `SignInOffer.method` is `oauth2` or `sealed`;
+an empty method from an older broker means OAuth. A supported sealed row has no OAuth `app` and an empty `reason`;
+`staging_unsupported` means that method is unavailable for this store. The first such row is Telegram `bot_token`,
+only for the immutable enrolment's known product. The gateway also requires the sealed-staging Hello capability.
+OAuth's product/shared app and `no_oauth_app`/`app_needs_servers` reasons retain their meanings.
 
 #### An account the operator has limited
 
@@ -1650,8 +1712,9 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
 ## Approvals in the product
 
 [Client approvals](35-client-approvals.md) work without a kelso account. A token from an assertion is the app's own
-token for a person, which is what they require. The first assertion grant creates the app's local record. Client-signed
-approvals are not implemented yet; they will use the approval scopes that the operator allows for the app.
+token for a person, which is what they require. The first assertion grant creates the app's local record. The operator
+allows signed decisions through `approvals:decide` in the app's ceiling, without a separate workspace setting. The
+ordinary statement and decision routes use the caller's workspace. `approvals:read_all` is not offered here.
 
 - Each approval is a request of its own: the app fetches kelso's statement with the user's token and sends the signed
   decision. The log names the user as the decider and the app it came through
@@ -1664,6 +1727,14 @@ approvals are not implemented yet; they will use the approval scopes that the op
   ([35](35-client-approvals.md#what-may-end-an-approval)).
 - The rules of 35 stay: fresh statement, one use, no self-approval, a reported step-up for floor actions. The step-up a
   product reports is its own word. It never proves who someone is and never gives powers the app doesn't have.
+
+**Replay across workspaces** is the managed exception in [35](35-client-approvals.md#in-a-managed-workspace). After
+signature and eligibility checks kelso spends the `jti` on the identity side, then keeps the workspace's replay check
+and consumes the statement with the decision in the workspace transaction. This preserves the separation of database
+roles: neither transaction opens the other. A failed last step leaves the global signature spent and approves
+nothing. After a lost answer or failed last step, the product reads the approval and, if it is still pending, signs
+anew with a fresh `jti` (and obtains a new statement if needed). A repeated spent signature is
+`client_decision_invalid` / `replayed`; it never records another decision.
 
 ## A later take-over
 
