@@ -100,7 +100,7 @@ func newDelivEnv(t *testing.T, delimit bool, hooks ...func(*pipeline.Config)) *d
 			Session: "ses_1"},
 		def: core.OpDef{Connection: core.ConnectionRef{ID: "con_docs", Label: "docs", Connector: "demo"},
 			Op: core.OpRef{ID: "demo.file.download", Version: 1}}}
-	cfg := pipeline.Config{Catalog: stubCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
+	cfg := pipeline.Config{Consents: fakes.NoConsents, Catalog: stubCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
 		Approvals: stubApprovals{}, Filter: &taint.Filter{Inner: filter.New()}, FieldMaps: fileMap{},
 		Taints: e.taints, Audit: &fakes.AuditLog{},
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }}

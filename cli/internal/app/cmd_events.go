@@ -148,12 +148,16 @@ func runEventsList(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	for _, h := range page.HeldBack {
-		inv.note("events of %s are held back: %s", output.Clean(h.Source), output.Clean(h.Detail))
+		inv.heldBack(h.Source, h.Detail)
 	}
 	if page.Cursor != "" {
 		inv.note("cursor %s%s; acknowledge with `kelso events ack %s %s`", page.Cursor, moreNote(page.More), id, page.Cursor)
 	}
 	return nil
+}
+
+func (inv *invocation) heldBack(source, why string) {
+	inv.note("events of %s are held back: %s", output.Clean(source), output.Clean(why))
 }
 
 func moreNote(more bool) string {
@@ -214,6 +218,11 @@ func runEventsTail(ctx context.Context, inv *invocation) error {
 	opt := kevents.Options{Mode: kevents.LongPoll, NoAck: !ack, Max: count, Sleep: inv.env.Sleep,
 		OnRetry: func(err error, d time.Duration) {
 			inv.note("events tail: %s; reconnecting in %s", retryReason(err), d.Round(time.Millisecond))
+		},
+		OnHeldBack: func(held []kevents.HeldBack) {
+			for _, h := range held {
+				inv.heldBack(h.Source, h.Detail)
+			}
 		}}
 	if inv.flag("stream") || ack && !inv.flag("pull") {
 		opt.Mode = kevents.Stream

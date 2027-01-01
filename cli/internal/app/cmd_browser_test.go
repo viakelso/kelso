@@ -1,8 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,11 +41,28 @@ func TestBrowserOpenRunsACommand(t *testing.T) {
 	h.g.Browser.NotYet = 1 // it can change between the two requests
 	h.environ = func() []string { return append(os.Environ(), "KELSO_BROWSER_URL=an older one") }
 	r := h.runIn("typed", "browser", "open", "shop", "--purpose", "check the invoices", "--length", "1h", "--",
-		"sh", "-c", `[ "$KELSO_BROWSER_URL" = "$1" ] && [ "$PLAYWRIGHT_MCP_CDP_ENDPOINT" = "$1" ] && echo "same $(cat)"; exit 7`, "sh", h.g.Browser.URL)
+		"sh", "-c", `[ -n "$KELSO_BROWSER_URL" ] && [ "$PLAYWRIGHT_MCP_CDP_ENDPOINT" = "$KELSO_BROWSER_URL" ] && echo "same $(cat)"; exit 7`)
 	if r.code != 7 || r.out != "same typed\n" {
 		t.Errorf("exit %d, %q, %s", r.code, r.out, r.err)
 	}
-	if strings.Count(r.err, "apr_one") != 1 || !strings.Contains(r.err, "its turn") {
+	golden(t, "browser-open-wait", []byte(strings.ReplaceAll(r.err, h.g.URL(), "https://kelso.example")))
+	canary.AssertAbsent(t, "command output", []byte(r.out+r.err))
+	if err := filepath.WalkDir(h.dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err == nil && bytes.Contains(data, []byte(h.g.Browser.URL)) {
+			t.Error("stored the browser address")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(r.err, "apr_one") != 1 || !strings.Contains(r.err, "/approve/apr_one") || !strings.Contains(r.err, "its turn") {
 		t.Errorf("it says: %s", r.err)
 	}
 	b := h.g.Browser
@@ -112,7 +134,7 @@ func TestBrowserOpenWithoutABrowser(t *testing.T) {
 		exit  int
 		says  string
 	}{
-		"nobody has decided":     {shop(gen.BrowserSessionStateAsked), clierr.ExitApprovalPending, "run the same command again"},
+		"nobody has decided":     {shop(gen.BrowserSessionStateAsked), clierr.ExitApprovalPending, "waiting for your user's decision"},
 		"a person has it":        {shop(gen.BrowserSessionStatePerson), clierr.ExitApprovalPending, "gives it back"},
 		"the approval is denied": {ended("approval_denied"), clierr.ExitDenied, "approval denied"},
 		"it broke down":          {ended("browser_failed"), clierr.ExitOther, "browser failed"},
@@ -123,6 +145,9 @@ func TestBrowserOpenWithoutABrowser(t *testing.T) {
 			r := h.run("browser", "open", "shop", "--purpose", "look", "--timeout", "10s", "--", "echo", "it ran")
 			if r.code != c.exit || r.out != "" || !strings.Contains(r.err, c.says) {
 				t.Errorf("exit %d, %q, %s", r.code, r.out, r.err)
+			}
+			if c.exit == clierr.ExitApprovalPending && !strings.Contains(r.err, "run the same command again") {
+				t.Error("no way to resume the request was given")
 			}
 			if b := h.g.Browser; b.Addresses+len(b.Closed) != 0 {
 				t.Errorf("%d addresses, closed: %v", b.Addresses, b.Closed)
@@ -162,3 +187,151 @@ func TestBrowserOpenInterrupted(t *testing.T) {
 type started struct{ cancel context.CancelFunc }
 
 func (s *started) Write(p []byte) (int, error) { s.cancel(); return len(p), nil }
+
+// Redirecting an address to a shared file must refuse before creating a browser or asking a person.
+func TestBrowserAddressNeedsPrivateOutput(t *testing.T) {
+	for _, mode := range []os.FileMode{0600, 0644} {
+		t.Run(mode.String(), func(t *testing.T) {
+			h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+			path := filepath.Join(t.TempDir(), "address")
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.Close() })
+			if err := f.Chmod(mode); err != nil {
+				t.Fatal(err)
+			}
+			h.stdout = f
+			r := h.run("browser", "open", "--purpose", "look")
+			if mode == 0644 {
+				if r.code != clierr.ExitUsage || len(h.g.Browser.Asked) != 0 || !strings.Contains(r.err, "private file") {
+					t.Errorf("exit %d, %s", r.code, r.err)
+				}
+				golden(t, "browser-open-shared-output", []byte(r.err))
+				if data, err := os.ReadFile(path); err != nil || len(data) != 0 {
+					t.Error("wrote a browser address to shared output")
+				}
+			} else if r.code != 0 {
+				t.Errorf("private output: exit %d, %s", r.code, r.err)
+			}
+		})
+	}
+}
+
+// Interrupting the wait must withdraw its request too, including a request whose approval has not been decided.
+func TestBrowserOpenInterruptedWhileWaiting(t *testing.T) {
+	h := browserHarness(t, shop(gen.BrowserSessionStateAsked))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	env, out := h.env(), &bytes.Buffer{}
+	code := Run(ctx, Env{Args: []string{"browser", "open", "--purpose", "look", "--", "true"}, Stdout: out, Stderr: out,
+		Getenv: func(k string) string { return env[k] }, Environ: os.Environ, HTTPClient: h.httpClient(),
+		Sleep: func(context.Context, time.Duration) error { cancel(); return ctx.Err() }})
+	if code == 0 || len(h.g.Browser.Closed) != 1 || h.g.Browser.Addresses != 0 {
+		t.Errorf("exit %d, closed %v, addresses %d", code, h.g.Browser.Closed, h.g.Browser.Addresses)
+	}
+	canary.AssertAbsent(t, "interrupted command output", out.Bytes())
+}
+
+// A missing profile and a paused profile tell a new caller what their user needs to do, without sending a command.
+func TestBrowserOpenExplainsUnavailableProfiles(t *testing.T) {
+	for _, c := range []struct {
+		code         string
+		status       int
+		detail, hint string
+	}{
+		{"not_found", 404, "browser profile", "set up a browser worker and a profile"},
+		{"conflict", 409, "the browser profile is off", "resume the browser profile and its worker"},
+		{"invalid_input", 400, "name one of the browser profiles: bank, shop", "bank, shop"},
+	} {
+		t.Run(c.code, func(t *testing.T) {
+			h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+			h.g.Browser.OpenProblem = &gen.Problem{Code: gen.ErrorCode(c.code), Status: c.status, Title: c.code, Detail: &c.detail}
+			r := h.run("browser", "open", "--purpose", "look", "--", "true")
+			if r.code == 0 || !strings.Contains(r.err, c.hint) || r.out != "" {
+				t.Errorf("exit %d, %s", r.code, r.err)
+			}
+			golden(t, "browser-open-"+c.code, []byte(r.err))
+			if h.g.Browser.Addresses != 0 || len(h.g.Browser.Closed) != 0 {
+				t.Error("used a browser after its opening was refused")
+			}
+		})
+	}
+}
+
+// A tool's diagnostics must not turn its endpoint into a logged credential, including across write boundaries.
+func TestBrowserCommandMasksEndpointInDiagnostics(t *testing.T) {
+	h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+	r := h.run("browser", "open", "--purpose", "look", "--", "sh", "-c", `printf 'connecting to %s\n' "$KELSO_BROWSER_URL" >&2; echo done`)
+	if r.code != 0 || r.out != "done\n" || !strings.Contains(r.err, "connecting to ***") {
+		t.Errorf("exit %d, output %q", r.code, r.out)
+	}
+	canary.AssertAbsent(t, "child diagnostics", []byte(r.err))
+	secret := []byte(h.g.Browser.URL)
+	for split := 0; split <= len(secret); split++ {
+		var out bytes.Buffer
+		w := &browserLog{out: &out, secret: secret}
+		if _, err := w.Write(secret[:split]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(append(bytes.Clone(secret[split:]), '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.flush(); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != "***\n" {
+			t.Fatalf("split %d: endpoint was not masked", split)
+		}
+	}
+}
+
+// Requested private output must preserve the capability, even when its token looks like a JWT.
+func TestBrowserPrintedEndpointKeepsItsToken(t *testing.T) {
+	h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+	h.g.Browser.URL = "wss://kelso.example/x?token=eyJ" + canary.New("header") + "." + canary.New("payload") + "." + canary.New("signature")
+	out, err := os.CreateTemp(t.TempDir(), "endpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	h.stdout = out
+	r := h.run("browser", "open", "--purpose", "look")
+	if r.code != 0 {
+		t.Fatalf("exit %d, %s", r.code, r.err)
+	}
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["url"] != h.g.Browser.URL {
+		t.Error("changed the requested endpoint")
+	}
+	canary.AssertAbsent(t, "diagnostics", []byte(r.err))
+}
+
+// A failed result write leaves nobody with the address, so it must not leave the browser open.
+func TestBrowserOpenClosesWhenAddressOutputFails(t *testing.T) {
+	h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+	h.stdout = writer(func([]byte) (int, error) { return 0, errors.New("output closed") })
+	r := h.run("browser", "open", "--purpose", "look")
+	if r.code == 0 || len(h.g.Browser.Closed) != 1 {
+		t.Errorf("exit %d, closed %v", r.code, h.g.Browser.Closed)
+	}
+	canary.AssertAbsent(t, "output failure", []byte(r.err))
+}
+
+// The command is optional and its flags follow --, so a new caller must not be told it is a required argument.
+func TestBrowserOpenHelp(t *testing.T) {
+	h := newHarness(t)
+	r := h.run("browser", "open", "--help")
+	if r.code != 0 {
+		t.Fatal(r.err)
+	}
+	golden(t, "browser-open-help", []byte(r.out))
+}

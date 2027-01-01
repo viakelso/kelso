@@ -2,7 +2,7 @@
 // checkpoint must open under the pinned audit log keys and extend the checkpoint verified before, by the gateway's
 // consistency proof (lib/audit, the CLI's checks). A rollback or fork is an alarm; the anchors stay as they were.
 
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Field, Input, PlainText, Select } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Field, Input, PlainText, Select, WithheldNote } from "@kelso/ui";
 import { type Schemas, tlog } from "@kelso/sdk-ts";
 import { useMemo, useState } from "react";
 
@@ -28,7 +28,8 @@ export function auditScope(v: { principal?: string; roles: readonly string[] }):
   return v.roles.some((r) => r === "owner" || r === "admin" || r === "auditor") ? "all" : "own";
 }
 
-/** isRedacted: the gateway gave the entry as metadata only (a member's personal connection, for anyone else). */
+/** isRedacted: the gateway left something of the entry out: all but the metadata on a member's personal connection, for anyone else, or
+ * the content that nobody may have now (withheld). */
 export function isRedacted(entry: Record<string, unknown> | undefined): boolean {
   return entry?.redacted === true;
 }
@@ -163,7 +164,7 @@ function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number;
               </span>
               {e.seq > size ? <Badge variant="warning">{t.afterCheckpoint}</Badge> : null}
             </div>
-            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} t={t} lang={lang} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
+            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} withheld={e.withheld} t={t} lang={lang} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
           </li>
         ))}
       </ol>
@@ -207,7 +208,7 @@ export function decidedOf(entry: Record<string, unknown>, me: { principal: strin
   return decided({ layer: r.layer, rule: "rule" in r ? r.rule : undefined, connection, app, own, caller: own, policy: mayRead(me?.scopes, "policy") }, lang);
 }
 
-function EntryBody({ entry, t, lang }: { entry: Record<string, unknown>; t: AuditText; lang: Lang }) {
+function EntryBody({ entry, withheld, t, lang }: { entry: Record<string, unknown>; withheld?: Schemas["Withheld"]; t: AuditText; lang: Lang }) {
   const by = decidedOf(entry, useSession().me, lang);
   const event = typeof entry.event === "string" ? entry.event : undefined;
   return (
@@ -215,13 +216,14 @@ function EntryBody({ entry, t, lang }: { entry: Record<string, unknown>; t: Audi
       {event || isRedacted(entry) ? (
         <span className="flex flex-wrap items-center gap-2">
           {event ? <PlainText text={event} mono className="text-xs font-medium" /> : null}
-          {isRedacted(entry) ? (
+          {isRedacted(entry) && !withheld ? (
             <Badge variant="outline" title={t.redactedHint} data-testid="redacted">
               {t.redacted}
             </Badge>
           ) : null}
         </span>
       ) : null}
+      {withheld ? <WithheldNote withheld={withheld} /> : null}
       {by ? (
         <p data-testid="decided-by">
           {by.text}

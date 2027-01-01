@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +84,113 @@ func TestAConfirmationCountsAtOneConnection(t *testing.T) {
 	}
 }
 
+// hears is what the store hears before it is used.
+func (c *poolClient) hears(ref *brokerv1.StoreRef) *brokerv1.StoreWord {
+	c.t.Helper()
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	return c.word()
+}
+
+func (c *poolClient) word() *brokerv1.StoreWord {
+	c.t.Helper()
+	w := c.next().GetWord()
+	if w == nil {
+		c.t.Fatal("no word")
+	}
+	return w
+}
+
+func (c *poolClient) did(ref *brokerv1.StoreRef, w *brokerv1.StoreWord) {
+	c.t.Helper()
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_CaughtUp{CaughtUp: &brokerv1.StoreCaughtUp{Store: ref, Digest: w.GetDigest()}}})
+}
+
+func (c *poolClient) permitted() {
+	c.t.Helper()
+	if f := c.next(); f.GetPermit() == nil {
+		c.t.Fatalf("%v, want a permit", f)
+	}
+}
+
+func connectionsOf(w *brokerv1.StoreWord) string {
+	var out []string
+	for _, r := range w.GetOrders() {
+		out = append(out, r.GetConnectionId())
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// A pool that connects while an order waits for scheduled drafts would destroy the credential that deletes them if it heard of the
+// order. It hears the others, and this one counts as unconfirmed until the drafts are done. The first confirmation is kept.
+func TestAnOrderThatWaitsForDraftsIsNotHeard(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, _, wsp, brk := p.inUse(true)
+	ref := refOf(wsp, brk)
+	now := time.Now()
+	p.qIn(wsp, func(q *store.Queries) error {
+		if err := q.KeptPut(p.ctx, store.KeptPutParams{WorkspaceID: string(wsp), ConnectionID: conA, Op: "slack.draft.renew", Item: "Q1", Input: json.RawMessage(`{}`),
+			RenewAt: now.Add(24 * time.Hour), CallID: "call_x", Chain: []string{"usr_x"}, Now: now}); err != nil {
+			return err
+		}
+		_, err := q.ConnectionEnd(p.ctx, now, string(wsp), conA)
+		return err
+	})
+	p.order(wsp, conA)
+	p.order(wsp, conB)
+	draft := func(code string) {
+		t.Helper()
+		if err := storetest.TryAdmin(t, p.db, `UPDATE kept_items SET left_code = `+code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := conA + " " + conB
+	if conB < conA {
+		both = conB + " " + conA
+	}
+
+	c := p.connectPool(pool)
+	w := c.hears(ref)
+	if got := connectionsOf(w); got != conB {
+		t.Fatalf("heard of %q, want the order that waits for nothing", got)
+	}
+	c.did(ref, w)
+	c.permitted()
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].Connection != conA {
+		t.Errorf("open: %+v, want the order that waits", o)
+	}
+
+	c = p.connectPool(pool)
+	w = c.hears(ref)
+	draft(`'timeout'`) // given up between the word and the answer
+	c.did(ref, w)
+	if w = c.word(); connectionsOf(w) != both {
+		t.Fatalf("heard of %q once the draft is done, want both", connectionsOf(w))
+	}
+	c.did(ref, w)
+	c.permitted()
+	first, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || len(p.open(string(wsp))) != 0 || len(first.Destroyed) != 1 || first.Destroyed[conA].IsZero() || !first.Behind.IsZero() {
+		t.Fatalf("%+v %v, want both confirmed, and the ended connection noted", first, err)
+	}
+
+	draft(`NULL`) // whatever comes after a confirmation, the store may be from before it
+	c = p.connectPool(pool)
+	if of, err := p.hub.Orders(p.ctx, wsp); err != nil || of.Behind.IsZero() || !of.Destroyed[conA].Equal(first.Destroyed[conA]) {
+		t.Errorf("before it caught up: %+v %v", of, err)
+	}
+	if w = c.hears(ref); connectionsOf(w) != both {
+		t.Errorf("heard of %q, want the confirmed order again", connectionsOf(w))
+	}
+	c.did(ref, w)
+	c.permitted()
+	p.order(wsp, conA)
+	of, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || !of.Destroyed[conA].Equal(first.Destroyed[conA]) {
+		t.Errorf("after a repeat: %+v %v, want the first time", of, err)
+	}
+}
+
 // inUse is a workspace with a store that has its permit.
 func (p *poolWorld) inUse(managed bool) (pool *fakeBroker, c *poolClient, workspace core.WorkspaceID, brk core.BrokerID) {
 	p.t.Helper()
@@ -120,7 +229,12 @@ func (p *poolWorld) connectionAs(wsp core.WorkspaceID, brk core.BrokerID, id, st
 func (p *poolWorld) order(wsp core.WorkspaceID, connection string) {
 	p.t.Helper()
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		return p.hub.OrderDestroyed(ctx, q, wsp, connection, []string{"default"})
+		st, err := q.StoreStandingGet(ctx, string(wsp))
+		if err != nil || len(st) != 1 {
+			return fmt.Errorf("%d stores %w", len(st), err)
+		}
+		_, err = p.hub.OrderDestroyed(ctx, q, wsp, core.BrokerID(st[0].BrokerID), connection, []string{"default"})
+		return err
 	}); err != nil {
 		p.t.Fatal(err)
 	}
@@ -139,6 +253,7 @@ func (p *poolWorld) qIn(wsp core.WorkspaceID, fn func(q *store.Queries) error) {
 
 const (
 	conA = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	conC = "con_cccccccccccccccccccccccccc"
 	conB = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
@@ -582,7 +697,8 @@ func TestASignInKeepsThePlaceOfItsOrder(t *testing.T) {
 	}
 	p.order(wsp, conA)
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		return p.hub.OrderDestroyed(ctx, q, wsp, conB, []string{"default"})
+		_, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conB, []string{"default"})
+		return err
 	}); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("an order for a slot nobody signed in to takes another's place: %v", err)
 	}
@@ -599,16 +715,17 @@ func TestOnlyAManagedStoreTakesOrders(t *testing.T) {
 	if err := p.hub.SignInNumbered(p.ctx, p.wsp, b.id, conA, "default", nil, 0); err != nil {
 		t.Errorf("an ordinary broker's sign-in without a number: %v", err)
 	}
-	order := func(wsp core.WorkspaceID) error {
+	order := func(wsp core.WorkspaceID, brk core.BrokerID) error {
 		return p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-			return p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"})
+			_, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"})
+			return err
 		})
 	}
-	if err := order(p.wsp); !errors.Is(err, brokerpools.ErrUnknown) {
+	if err := order(p.wsp, b.id); !errors.Is(err, brokerpools.ErrUnknown) {
 		t.Errorf("an order without a store in a pool: %v", err)
 	}
-	_, _, wsp, _ := p.inUse(false)
-	if err := order(wsp); kelso.CodeOf(err) != problem.Conflict {
+	_, _, wsp, brk := p.inUse(false)
+	if err := order(wsp, brk); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("an order for an ordinary workspace's store: %v", err)
 	}
 }
@@ -646,7 +763,7 @@ func TestASignInWaitsForTheEndOfItsConnection(t *testing.T) {
 	_, _, wsp, brk := p.inUse(true)
 	began := make(chan error, 1)
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		if err := p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"}); err != nil {
+		if _, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"}); err != nil {
 			return err
 		}
 		go func() {
@@ -722,6 +839,28 @@ func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
 		was = rows[0]
 		return err
 	})
+	// The app repeats its order for an account of the old store. The new one would confirm it, and the credential is still in the old.
+	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+		if _, err := q.ConnectionEnd(ctx, time.Now(), string(wsp), conA); err != nil {
+			return err
+		}
+		if ordered, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"}); err != nil || ordered {
+			return fmt.Errorf("ordered %t %w", ordered, err)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("an order for what the old store held: %v", err)
+	}
+	c = p.connectPool(other)
+	c.catchUp(ref)
+	if all, err := p.hub.Orders(p.ctx, wsp); err != nil || len(all.Orders) != 0 || len(all.Destroyed) != 0 {
+		t.Errorf("%+v %v: the new store confirmed what it never had", all, err)
+	}
+	p.connection(wsp, s.id, conC)
+	p.order(wsp, conC)
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].Connection != conC {
+		t.Errorf("open: %+v, want the order for an account of the new store", o)
+	}
 	if was.Status != "revoked" {
 		t.Errorf("the old store is a broker of the workspace still: %s", was.Status)
 	}
@@ -940,7 +1079,7 @@ func TestTheEndOfAStore(t *testing.T) {
 	// The same after the deletion has recorded that the credentials are destroyed, and has sealed the workspace.
 	word := ""
 	note := func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }
-	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, note)); err != nil || word != "destroyed" {
+	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, note)); err != nil || word != "destroyed" {
 		t.Fatalf("the record says %q, %v", word, err)
 	}
 	fix := team.New(t, p.db)

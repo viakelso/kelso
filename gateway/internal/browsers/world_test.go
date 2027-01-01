@@ -335,8 +335,8 @@ func (w *world) enrol() *webauthntest.Key {
 	return key
 }
 
-// approve has the owner approve with the passkey, and runs what was approved.
-func (w *world) approve(key *webauthntest.Key, id core.ApprovalID) error {
+// approveOnly has the owner approve with the passkey, without running the request.
+func (w *world) approveOnly(key *webauthntest.Key, id core.ApprovalID) {
 	w.Helper()
 	sts, err := w.apr.Statement(w.ctx, w.owner, []core.ApprovalID{id})
 	if err != nil {
@@ -356,7 +356,13 @@ func (w *world) approve(key *webauthntest.Key, id core.ApprovalID) error {
 		ChallengeID: sts.ChallengeID, Evidence: ev, PreviewSeen: true, PreviewMS: 1500}); err != nil {
 		w.Fatal(err)
 	}
-	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.cfg.Policy, Approvals: w.apr,
+}
+
+// approve has the owner approve with the passkey, and runs what was approved.
+func (w *world) approve(key *webauthntest.Key, id core.ApprovalID) error {
+	w.Helper()
+	w.approveOnly(key, id)
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.cfg.Policy, Approvals: w.apr,
 		Filter: filter.New(), Audit: w.audit, Tx: w.st.WithWorkspace, Clock: w.clock, InternalOps: w.s().Ops()})
 	if err != nil {
 		w.Fatal(err)

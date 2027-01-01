@@ -91,6 +91,28 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 	return c.Client.Do(req)
 }
 
+// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *Client) PreviewAgentRules(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAgentRulesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListApps Registered apps (scope admin:apps).
 //
 // Corresponds with GET /v1/admin/apps (the `ListApps` operationId).
@@ -866,6 +888,36 @@ func (c *Client) InviteRegisterWithBody(ctx context.Context, contentType string,
 	return c.Client.Do(req)
 }
 
+// DeleteManagedConnection Disconnect an account and destroy its credential.
+//
+// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+//   - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+//   - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+//     weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+//   - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+//
+// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+// after the waiting, is in scheduled_left, here, in a repeat and in the list.
+//
+// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+func (c *Client) DeleteManagedConnection(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedConnectionRequest(c.Server, ws, connection, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // AddMyAppConnection Let an app the caller connected use one more connection.
 //
 // Only the user themselves, through kelso (as revokeMyApp). The connection is one the consent page would offer. It joins the consent and the tokens the app holds at once, within the scopes the user consented to; the app's own subscriptions get connection.granted. One the app may use already changes nothing.
@@ -1148,6 +1200,28 @@ func NewOauthDeviceAuthorizationRequestWithBody(server string, contentType strin
 	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
+}
+
+// NewCreateWorkspaceAgentRequest calls the generic CreateWorkspaceAgent builder with application/json body
+func NewCreateWorkspaceAgentRequest(server string, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateWorkspaceAgentRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPreviewAgentRulesRequest calls the generic PreviewAgentRules builder with application/json body
+func NewPreviewAgentRulesRequest(server string, body PreviewAgentRulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewAgentRulesRequestWithBody(server, "application/json", bodyReader)
 }
 
 // NewRegisterAppRequest calls the generic RegisterApp builder with application/json body
@@ -2667,6 +2741,50 @@ func (r GetReadinessResponse) GetBody() []byte {
 	return r.Body
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWorkspaceAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListWorkspaceAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateWorkspaceAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentLogin
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type PreviewAgentRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentRules
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResetWorkspaceAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetWorkspaceAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListAppsResponse) GetJSON200() *AppPage {
 	return r.JSON200
@@ -3682,6 +3800,22 @@ func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
 	return r.JSON200
 }
 
+// Status returns HTTPResponse.Status
+func (r ListManagedConnectionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteManagedConnectionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type RestoreManagedWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4137,6 +4271,19 @@ func (c *ClientWithResponses) UpstreamEventWithBodyWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseUpstreamEventResponse(rsp)
+}
+
+// ListWorkspaceAgentsWithResponse The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/agents (the `ListWorkspaceAgents` operationId).
+func (c *ClientWithResponses) ListWorkspaceAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWorkspaceAgentsResponse, error) {
+	rsp, err := c.ListWorkspaceAgents(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWorkspaceAgentsResponse(rsp)
 }
 
 // DisableAppWithResponse Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
@@ -5018,6 +5165,39 @@ func ParseUpstreamEventResponse(rsp *http.Response) (*UpstreamEventResponse, err
 	switch {
 	case rsp.StatusCode == 202:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListWorkspaceAgentsResponse parses an HTTP response from a ListWorkspaceAgentsWithResponse call
+func ParseListWorkspaceAgentsResponse(rsp *http.Response) (*ListWorkspaceAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWorkspaceAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WorkspaceAgentList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

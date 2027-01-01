@@ -160,6 +160,7 @@
     ],
     "mcp": [
       "https://drivemcp.googleapis.com/mcp/v1",
+      "https://gmailmcp.googleapis.com/mcp/v1",
       "https://openidconnect.googleapis.com/v1/userinfo"
     ],
     "oauth": [
@@ -191,6 +192,21 @@
       },
       "id": "drive",
       "url": "https://drivemcp.googleapis.com/mcp/v1"
+    },
+    {
+      "client": "own",
+      "daily": {
+        "calls": 5000,
+        "time_zone": "America/Los_Angeles",
+        "url": "https://developers.google.com/workspace/guides/quota-usage-tiers",
+        "weights": {
+          "list_drafts": 10,
+          "search_threads": 10
+        }
+      },
+      "id": "gmail",
+      "tools": "filtered",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1"
     }
   ],
   "ops": [
@@ -231,6 +247,7 @@
             "date",
             "labels"
           ],
+          "no_headers": "headers_missing",
           "path": "items[*]",
           "sender": "from.address",
           "subject": "subject"
@@ -272,6 +289,43 @@
           "method": "GET",
           "path": "/users/me/messages/{id}",
           "rate_cost": 10
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/search_threads",
+            "returns": {
+              "nextPageToken": "string",
+              "threads[*].id": "string",
+              "threads[*].messageCount": "integer",
+              "threads[*].messages[*].date": "string",
+              "threads[*].messages[*].id": "string",
+              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].sender": "string",
+              "threads[*].messages[*].snippet": "string",
+              "threads[*].messages[*].subject": "string",
+              "threads[*].messages[*].toRecipients": "array"
+            }
+          }
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/list_labels",
+            "returns": {
+              "labels[*].labelId": "string",
+              "labels[*].labelType": "string",
+              "labels[*].name": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -318,6 +372,7 @@
             "date",
             "labels"
           ],
+          "no_headers": "headers_missing",
           "path": "items[*]",
           "sender": "from.address",
           "subject": "subject"
@@ -359,6 +414,28 @@
           "method": "GET",
           "path": "/users/me/messages/{id}",
           "rate_cost": 10
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/search_threads",
+            "returns": {
+              "nextPageToken": "string",
+              "threads[*].id": "string",
+              "threads[*].messageCount": "integer",
+              "threads[*].messages[*].date": "string",
+              "threads[*].messages[*].id": "string",
+              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].sender": "string",
+              "threads[*].messages[*].snippet": "string",
+              "threads[*].messages[*].subject": "string",
+              "threads[*].messages[*].toRecipients": "array"
+            }
+          }
         }
       ],
       "scopes": [
@@ -416,6 +493,7 @@
             "date",
             "labels"
           ],
+          "no_headers": "headers_missing",
           "path": "",
           "sender": "from.address",
           "subject": "subject"
@@ -448,6 +526,31 @@
         {
           "method": "GET",
           "path": "/users/me/messages/{id}"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/get_message",
+            "returns": {
+              "attachments[*].filename": "string",
+              "attachments[*].partId": "string",
+              "date": "string",
+              "htmlBody": "string",
+              "id": "string",
+              "labelIds": "array",
+              "plaintextBody": "string",
+              "raw": "string",
+              "sender": "string",
+              "snippet": "string",
+              "subject": "string",
+              "threadId": "string",
+              "toRecipients": "array"
+            }
+          }
         }
       ],
       "scopes": [
@@ -455,7 +558,7 @@
         "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
-      "wire": "single"
+      "wire": "multi"
     },
     {
       "bind": [
@@ -584,6 +687,7 @@
             "date",
             "labels"
           ],
+          "no_headers": "headers_missing",
           "path": "items[*]",
           "sender": "from.address",
           "subject": "subject"
@@ -621,6 +725,26 @@
           "method": "GET",
           "path": "/users/me/threads/{id}",
           "raw_rate_cost": 60
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/get_thread",
+            "returns": {
+              "id": "string",
+              "messages[*].date": "string",
+              "messages[*].id": "string",
+              "messages[*].labelIds": "array",
+              "messages[*].sender": "string",
+              "messages[*].snippet": "string",
+              "messages[*].subject": "string",
+              "messages[*].toRecipients": "array"
+            }
+          }
         }
       ],
       "scopes": [
@@ -654,6 +778,21 @@
         {
           "method": "GET",
           "path": "/users/me/labels"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/list_labels",
+            "returns": {
+              "labels[*].labelId": "string",
+              "labels[*].labelType": "string",
+              "labels[*].name": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -664,6 +803,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1208,6 +1354,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1235,6 +1388,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1912,6 +2072,13 @@
       "poll_share": 0.5,
       "rps": 25,
       "sources_at_cap": 50
+    },
+    "gmail_tools": {
+      "assumption": "about 35 calls of tools within a minute, 20 of them searches, reached the limit of one user (tried 2026-12); kelso sends 30 at most",
+      "burst": 15,
+      "poll_share": 0.5,
+      "rps": 0.25,
+      "sources_at_cap": 1
     }
   },
   "raw": {
@@ -2062,7 +2229,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.22.0",
+  "version": "1.24.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

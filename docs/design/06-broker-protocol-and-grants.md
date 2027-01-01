@@ -383,6 +383,7 @@ message StateReport {
   repeated ChangeOutcome changes = 3;
   int64 record_revision = 8;            // writes to connection records so far; orders the reports (below), 0 = no order
   string install_mode = 9;              // "hosted" or "standalone", set on the broker host (40); empty = before the field
+  ConsentReport consents = 10;          // for whom people agreed to each slot, and who withdrew (40); absent = nothing new
 }
 
 message GatewayFrame {
@@ -796,7 +797,7 @@ An order for a connection or slot the pool's store doesn't know is carried out l
 `connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
 pool's, or is an ordinary workspace's in a pool, announces `destroy_protocol` 0 and refuses with `local_only`. A store
 with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). Only a
-[pool](37-managed-workspaces.md#the-pools-host) opens such a store, and no gateway sends the order yet. The account limit is built there too. It changes the [account
+[pool](37-managed-workspaces.md#the-pools-host) opens such a store. The account limit is built there too. It changes the [account
 index](#account-pin-and-the-account-index) in a pool's store only: a connection without a credential doesn't hold its
 account any more, because the limit now does what holding it was for. The rest of the table is planned.
 
@@ -1546,7 +1547,10 @@ so again after a renewal, and also for a file host's link and an upload that car
 for the consumers of their sources. If the answer is no, nothing is sent: `use_not_permitted`, and `refusal_detail` is
 the reason. Two things refuse today: a withdrawn consent, and on a hosted install a credential that somebody made for
 another consumer. If the host's list can't be read and the use would be refused, the answer is `store_unavailable`.
-An account check, a renewal and a revocation don't ask.
+An account check, a renewal and a revocation don't ask. The consents are in every state report (`ConsentReport`), with
+a number that orders those of one run, so the gateway can decide about [what it has
+already](40-oauth-app-use.md#where-it-is-decided). For that the result of an MCP action names the `credential_slot` that
+the session used.
 
 **Planned:** whether the app that made the credential may be used for this at all, for the services that tie a use to it.
 Later the limit that a ceiling sets belongs to the account, so that [several connections to one

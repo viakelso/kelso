@@ -598,6 +598,14 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "page_id",
+          "database",
+          "changed"
+        ],
+        "op": "notion.page.get"
+      },
       "bind": [
         "page"
       ],
@@ -896,7 +904,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

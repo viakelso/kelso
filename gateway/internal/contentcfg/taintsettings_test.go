@@ -132,7 +132,7 @@ connections: { `+string(mailID)+`: { shortcut: read-only } }
 `)
 	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
 		Effects: []string{}, Wire: "multi"}, Title: "List messages"}
-	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{Defs: []core.OpDef{def}}, Runtime: &fakes.OpRuntime{},
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{Defs: []core.OpDef{def}}, Runtime: &fakes.OpRuntime{},
 		Policy: &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},
 		Filter: taint.Hooks{Settings: contentcfg.NewTaintSettings(perWorkspace{wsp: trusting, other: strict})}.Filter(filter.New()),
 		Tx:     func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})

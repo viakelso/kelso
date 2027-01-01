@@ -81,6 +81,21 @@ func (c *Client) UpstreamEventWithBody(ctx context.Context, idp string, contentT
 	return c.Client.Do(req)
 }
 
+// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+//
+// Corresponds with GET /v1/admin/agents (the `ListWorkspaceAgents` operationId).
+func (c *Client) ListWorkspaceAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWorkspaceAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 //
 // Corresponds with DELETE /v1/admin/apps/{app} (the `DisableApp` operationId).
@@ -2585,6 +2600,36 @@ func (r GetReadinessResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWorkspaceAgentsResponse) GetJSON200() *WorkspaceAgentList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListWorkspaceAgentsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+type EndWorkspaceAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ResetWorkspaceAgentKeyResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetWorkspaceAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBody returns the raw response body bytes
 func (r DisableAppResponse) GetBody() []byte {
 	return r.Body
@@ -3568,6 +3613,22 @@ func (r UpdateManagedWorkspaceResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagedConnectionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedConnectionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetManagedOutcomeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4042,6 +4103,40 @@ func (c *ClientWithResponses) GetReadinessWithResponse(ctx context.Context, reqE
 		return nil, err
 	}
 	return ParseGetReadinessResponse(rsp)
+}
+
+// PreviewAgentRulesWithBodyWithResponse The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *ClientWithResponses) PreviewAgentRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error) {
+	rsp, err := c.PreviewAgentRulesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAgentRulesResponse(rsp)
+}
+
+// ResetWorkspaceAgentKeyWithResponse resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+//
+// An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+// rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
+func (c *ClientWithResponses) ResetWorkspaceAgentKeyWithResponse(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetWorkspaceAgentKeyResponse, error) {
+	rsp, err := c.ResetWorkspaceAgentKey(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetWorkspaceAgentKeyResponse(rsp)
 }
 
 // RegisterAppWithBodyWithResponse Register an app as a confidential client acting for users (admin:apps, step-up).
@@ -4756,6 +4851,39 @@ func ParseGetReadinessResponse(rsp *http.Response) (*GetReadinessResponse, error
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetWorkspaceAgentKeyResponse parses an HTTP response from a ResetWorkspaceAgentKeyWithResponse call
+func ParseResetWorkspaceAgentKeyResponse(rsp *http.Response) (*ResetWorkspaceAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetWorkspaceAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

@@ -386,9 +386,10 @@ type WorkSession struct {
 
 // EndingAccess is an access whose end is near, with the name of who holds it: a device, an agent or an app.
 type EndingAccess struct {
-	Holder string
-	Name   string
-	End    AccessEnd
+	Holder      string
+	Name        string
+	End         AccessEnd
+	OfWorkspace bool // of an agent of the workspace, which its owners and admins look after
 }
 
 // NearEnd is an end that a person is told of through their own channel, once.
@@ -405,6 +406,8 @@ type EndedAccess struct {
 	Name   string
 	At     time.Time
 	Reason problem.Code // authorization_inactive or authorization_expired
+	// OfWorkspace is as for EndingAccess.
+	OfWorkspace bool
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -560,6 +563,65 @@ type SignedInDevice struct {
 	LimitsUnreadable bool
 	// AwaitsKey: the agent was reset, and nothing of it works before its machine has entered the code (BindAgentKey).
 	AwaitsKey bool
+}
+
+// WorkspaceAgentAdmin is for the agents that belong to the workspace and have no person behind them (05 Agents of the workspace). The
+// caller is an owner or admin, and the HTTP layer has verified the step-up of whatever gives one of them more.
+type WorkspaceAgentAdmin interface {
+	ListWorkspaceAgents(ctx context.Context, p Principal) ([]WorkspaceAgent, error)
+	// CreateWorkspaceAgent makes the agent with its access, in one step. The caller is who is responsible for it.
+	CreateWorkspaceAgent(ctx context.Context, p Principal, req WorkspaceAgentRequest) (AgentLogin, error)
+	// SetWorkspaceAgentChoice replaces the connections it was given. It holds from the agent's next use on. A choice that gives it
+	// anything more needs a step-up (stepped); one that only takes away doesn't.
+	SetWorkspaceAgentChoice(ctx context.Context, p Principal, agent AgentID, c ConnectionChoice, stepped bool) (WorkspaceAgent, error)
+	// ResetWorkspaceAgentKey is ResetAgentKey for one of them. One whose access has ended gets a new access with the new key.
+	ResetWorkspaceAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
+	// EndWorkspaceAgent needs no step-up: stopping an agent mustn't wait for a passkey.
+	EndWorkspaceAgent(ctx context.Context, p Principal, agent AgentID) error
+}
+
+// ConnectionChoice is what an agent of the workspace is given: the shared connections named (each by its id), or every shared one,
+// also those made later. Neither is a mistake of the caller, and never every one.
+type ConnectionChoice struct {
+	EveryShared bool
+	Connections []string
+	May         map[string][]string // as Constraints.May, by an id in Connections; not with EveryShared
+}
+
+// WorkspaceAgentRequest asks for an agent of the workspace. Login's Connections and May stay empty: its choice is what limits it.
+type WorkspaceAgentRequest struct {
+	Name, JKT string
+	Choice    ConnectionChoice
+	Login     AgentLoginRequest
+}
+
+// WorkspaceAgentAct is what somebody confirms about an agent of the workspace.
+type WorkspaceAgentAct int
+
+const (
+	MakeWorkspaceAgent WorkspaceAgentAct = iota + 1
+	ChooseForWorkspaceAgent
+	ResetWorkspaceAgent
+)
+
+// WorkspaceAgent is one of them as an owner or admin sees it. The device part has no Connections: what it was given is below.
+type WorkspaceAgent struct {
+	SignedInDevice
+	Responsible UserID
+	EveryShared bool
+	Given       []GivenConnection // without EveryShared
+	// LeftOut are the shared connections, given or not, that list who may use them without this agent.
+	LeftOut []ConnectionID
+}
+
+// GivenConnection is a connection an agent of the workspace was given. Usable is false while the connection is off, or has a list of
+// members without the agent.
+type GivenConnection struct {
+	ID        ConnectionID
+	Label     string
+	Connector string
+	May       []string // nil: no limit of its own
+	Usable    bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -186,7 +187,9 @@ type controllerKey struct{}
 
 // Handler serves browser hosts. Whoever mounts it checks their certificates (Config.Host).
 func (s *Service) Handler() (path string, h http.Handler) {
-	path, inner := browserhostv1connect.NewLinkHandler(linkService{s}, connect.WithReadMaxBytes(maxFrame))
+	// By default Connect compresses every frame for the host. That costs the gateway more time than it saves on the way: most
+	// commands are small, and an uploaded file is often compressed already. A host may still compress what it sends.
+	path, inner := browserhostv1connect.NewLinkHandler(linkService{s}, connect.WithReadMaxBytes(maxFrame), connect.WithCompressMinBytes(math.MaxInt))
 	return path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), controllerKey{}, http.NewResponseController(w))))
 	})
@@ -371,9 +374,15 @@ func (s *Service) stillAllowed(ctx context.Context, l *line, c *conn) {
 			if p.cur == nil {
 				return nil
 			}
-			lost, err := p.lost(p.cur)
-			if err != nil || lost == "" {
-				return err
+			lost := p.over(0)
+			if lost == "" {
+				var err error
+				if lost, err = p.lost(p.cur); err != nil {
+					return err
+				}
+			}
+			if lost == "" {
+				return nil
 			}
 			return p.end(p.cur, lost)
 		})

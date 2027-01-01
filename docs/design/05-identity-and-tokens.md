@@ -399,14 +399,14 @@ Delegation is how a user hands work to devices and agents. Rules:
    that ([14](14-team-mode.md#shared-and-personal-connections)).
 
 <a id="agents-of-the-workspace"></a>**Agents of the workspace.** A chain starts at a person, or at an agent that belongs to
-the workspace (`agt_…`) and has no person behind it. Nothing makes such an agent yet; what follows is how the gateway treats
+the workspace (`agt_…`) and has no person behind it. It is for automation that has to outlast a person. How the gateway treats
 one:
 
 - It is the root by itself. Its access names it as principal and as root, and a chain in which an agent has another owner than
   the root is refused. A helper that it registers belongs to the workspace too, ends with it and has it as root.
 - It has no role. In place of the bound by roles, its scopes never exceed a fixed list: reading the catalog, reads and writes on
   connections, `http:raw`, `graphql:raw`, `content:release`, and `approvals:read` and `approvals:wait` for its own requests. It
-  decides nothing, administers nothing, and has no watches or subscriptions.
+  decides nothing, administers nothing, and has no watches or subscriptions yet; the refusal says so.
 - It reaches the shared connections that it was given, each by its id or all of them, those added later included. A list that is
   empty gives none. Where a connection lists its members, the list has to name the agent as well. It never reaches a personal
   connection. All of this is read at each use, so a token that exists already loses a connection at once.
@@ -416,6 +416,42 @@ one:
   ask about it, at first who made it; it gives that person no right.
 - Policy rules can name it with `principal.of`, and rules about roles treat it with care
   ([07](07-policy-model.md#no-role)).
+
+**Who looks after them.** An owner or admin, with `admin:users` and `admin:connections`, on the Team page, with `kelso team
+agent` or with the API (`/v1/admin/agents`). Nobody else sees them there. What gives an agent more takes a confirmation, with
+its name and what it gets; what only takes away holds at once, so that stopping an agent never waits for a passkey. Both are
+in the audit log.
+
+- **Making one:** a name, the agent's key, its scopes, when its login ends, and the shared connections: some, each by its id
+  and with a limit if wanted (`may`), or every shared one. Naming none is refused, so no agent gets everything because
+  somebody forgot to choose. The login is shown once, as for a person's agent.
+- **Changing its connections** replaces the choice. It holds from the next use on, for logins that exist too. The confirmation
+  names the connections that come and go, and before and after where the agent may do more or less. Taking connections away or
+  limiting them more needs none.
+- **A new key,** as for [a person's agent](#resetting-an-agents-credentials): what it has stops at once, and a code gives a
+  new key to the agent's machine. It always takes a confirmation. An agent whose access has ended by itself gets a new access
+  with it, with the same rights and the same rules for its end, counted from now. Its id, its choice, the member lists and the
+  rules that name it stay, and so does everything that it has read ([10](10-content-pipeline.md#taint)).
+- **Ending it** is for good: the agent, its logins and helpers, and what waits for an approval. It needs no confirmation, and
+  no new key brings it back.
+
+Making one and changing its connections also say which of the chosen connections it can't use yet, because their list of who
+may use them doesn't name it. Each of these changes reads again, in the transaction that stores it, that the person is active
+and still has both rights, and that a CLI's login still holds, and keeps that from changing until it is stored: such an agent
+outlasts whoever made it, so a right lost a moment before must not reach it. It compares the confirmation again there too,
+while the connections that it names are held as they are.
+
+A person's [access bundle](#access-bundles) can't be followed by such an agent, and [the limits of a
+login](#limits-on-one-connection) aren't changed for it: its choice is what limits it.
+
+**Its access ends like any other** ([The clock](#the-clock)): by lack of use, unless an end is chosen or it is kept until somebody
+ends it, and at every maximum. The notices of an end that is near and of one that has come go to each owner and admin, marked
+`of_workspace`. Any of them can keep the access, and a notice that one has dismissed is gone for all. The preview of a stricter limit
+counts these agents apart from the members' (`workspace_agents`).
+
+**Where a person makes an agent of their own** and somebody else is active in the workspace too (`with_others` in `GET /v1/me`), the page and
+`kelso agent token` say in one sentence that it ends with them, and where an agent is made that doesn't. It is no question and stops
+nothing. For somebody alone in a workspace the web admin shows none of this until there is such an agent; the API and the CLI always have it.
 
 Minting an agent token from a CLI session. The device first starts a work session for the agent
 (`POST /v1/sessions {"ttl":"1h"}` → `ws_…`), then exchanges once per resource, each family joining that session:
@@ -460,8 +496,13 @@ other what its person may.
 - It is the login's own, also beside [bundles it follows](#access-bundles): a connection it names stays limited when a bundle
   holds it too. One that only a bundle holds can't be limited for a single login, since no entry would keep the limit; that is
   refused.
-- `read` has to be among the categories today: most changes find their target with a read of the caller's own. `may`
-  without a list, or for a connection outside it, is refused.
+- **Without `read`** the login changes things and gets only the [outcome](07-policy-model.md#covered-ops) of each. What kelso
+  reads for the change is the change's: the lookup of its target, if the login may make the change at all, and what its approver
+  sees. From the outcome it can tell whether what it names exists, its state, and whether a value it gives is already there. It
+  still gets the definitions of the remote tools it may call. An operation that covers a read, such as sending a mail draft, needs
+  `read`, and so does deciding an approval. So does a change that reads something else than its target, such as linking another page
+  in Notion; its refusal says so, and nothing is sent.
+- `may` without a list, with an empty list of categories, or for a connection outside the list, is refused.
 
 A person gives it on the page that makes an agent's login, beside each connection, or with
 `kelso agent token --connections slack-a:read,slack-b:read+write`; what they confirm names each connection that has a limit. Both look
@@ -477,7 +518,8 @@ is for an agent with a login of its own, whose key and login stay; what was [len
 - Only its person, on the web or after `kelso login --admin`. An agent can't change its own limits today.
 - The request carries the whole: the list, the rights on each connection, whether it only reads, and the version it was made from
   (`If-Match`). It names connections by their ids, since a name can lead to another one by the time the change is made; the CLI
-  takes names and looks them up. Of two windows the second gets a conflict. Operations, addresses and the end of the login aren't touched.
+  takes names and looks them up. `--add` and `--remove` there name single connections: the CLI reads the list, changes it and sends the
+  whole with that version. Of two windows the second gets a conflict. Operations, addresses and the end of the login aren't touched.
 - The gateway compares every login of the agent before and after. **If each loses or keeps, it holds at once,** without a confirmation: whoever
   takes something away shouldn't be held up. **If any gains anything,** also when the same change takes something else away, it needs a
   [confirmation](#confirmations) that shows before and after, and it can't give more than the person's own login has: its scopes, the raw doors'
@@ -599,16 +641,18 @@ For a login that follows bundles:
   itself all that is added isn't named, and alone is no reason to ask. Putting back is adding. A login that began to follow meanwhile
   has the person asked again. A connection that is disabled and enabled was never out; one that is removed and connected again is a new one.
 - A connection named beside the bundle, for a limit on it say, is the login's own: it stays when the bundle loses it.
-- One login can lose a connection that its bundle holds. It stays away from that login, whatever is done with the bundle. The
-  gateway keeps to that already; the route by which a person does it comes with the one that changes a login's limits.
+- One login can lose a connection that its bundle holds. It stays away from that login, whatever is done with the bundle. Its
+  person takes it away where they [change the agent's limits](#limits-on-one-connection).
 - An [agent of the workspace](#agents-of-the-workspace) has no person, so it follows no bundle: it can't ask for one, and a login that followed one
   while the agent was a person's has at most the connections in its own list left.
 - With nothing left it reaches nothing and goes on, since something may be put back: its principal then carries a list that allows
   no connection, never an empty one.
 - A login never reaches more than the one it was made from. One of an agent's own, which outlives the login that made it, can't
   follow bundles when that login is itself limited to some connections.
-- Deleting a bundle takes its connections from the logins that follow it. `followers` of a bundle says who they are, and
-  `only_this` which of them then reach nothing.
+- What another followed bundle or the login's own list also holds, the login keeps when this bundle loses it or is deleted.
+- Deleting a bundle takes from the logins that follow it what they have from it alone. `followers` of a bundle says who they
+  are, `loses` what each loses, and `only_this` which of them then reach nothing. `DELETE` names the followers that the person was
+  shown, and is refused (`conflict`) when another one follows by then, or one would now reach nothing and wasn't shown so.
 - Each change of a bundle that logins follow is an audit entry with what was added and removed and who follows it
   (`bundle.changed`, `bundle.deleted`).
 - The lists are read in one place, with the chain of the login, so that no reader can see one without the other.

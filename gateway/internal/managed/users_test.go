@@ -24,6 +24,7 @@ func newPeople(t *testing.T) (*making, managed.Workspace) {
 		t.Fatal(err)
 	}
 	m.ws.UsePeople(svc)
+	m.ws.UseConnections(&accounts{})
 	w, _ := m.create("a", managed.Choice{})
 	return m, w
 }

@@ -22,6 +22,7 @@
             "address": "no-reply@id.example.com"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m12codesubject",
           "labels": [
             "INBOX",
@@ -49,6 +50,7 @@
               "value": "auto-generated"
             }
           ],
+          "headers_missing": false,
           "id": "m01signincode",
           "labels": [
             "INBOX",

@@ -608,6 +608,18 @@ func (e Use) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetProtectedResourceMetadataParamsResource.
 const (
 	GetProtectedResourceMetadataParamsResourceMcp GetProtectedResourceMetadataParamsResource = "mcp"
@@ -623,6 +635,11 @@ const (
 const (
 	OauthRevokeFormdataBodyTokenTypeHintAccessToken  OauthRevokeFormdataBodyTokenTypeHint = "access_token"
 	OauthRevokeFormdataBodyTokenTypeHintRefreshToken OauthRevokeFormdataBodyTokenTypeHint = "refresh_token"
+)
+
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
 )
 
 // AccessEnd When an access ends if nothing more happens.
@@ -647,6 +664,24 @@ type AccessEnd struct {
 
 	// UntilEnded The user keeps it until they end it.
 	UntilEnded bool `json:"until_ended"`
+}
+
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections that it is about.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
 }
 
 // ApprovalDecisionInput defines model for ApprovalDecisionInput.
@@ -757,7 +792,7 @@ type AuthorizationConsent struct {
 	} `json:"top_session,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // BrokerGroupUpdateRequiredAssurance defines model for BrokerGroupUpdate.RequiredAssurance.
@@ -1050,6 +1085,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -1065,7 +1103,7 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
@@ -1425,6 +1463,18 @@ type WellKnown struct {
 // WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
 type WithoutAgent = bool
 
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, each by its id.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+}
+
 // HolderPath defines model for HolderPath.
 type HolderPath = string
 
@@ -1448,6 +1498,12 @@ type OauthRevokeFormdataBody struct {
 
 // OauthRevokeFormdataBodyTokenTypeHint defines model for OauthRevokeFormdataBody.TokenTypeHint.
 type OauthRevokeFormdataBodyTokenTypeHint string
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListBrowserHostsParams defines parameters for ListBrowserHosts.
 type ListBrowserHostsParams struct {
@@ -1556,6 +1612,9 @@ type ListConnectionsParams struct {
 	// IncludeRemoved List removed connections too, with state removed. Off by default.
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
 
 // ListTokenFamiliesParams defines parameters for ListTokenFamilies.
 type ListTokenFamiliesParams struct {
@@ -2380,6 +2439,74 @@ func (siw *ServerInterfaceWrapper) GetManagedWorkspace(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListManagedConnections operation middleware
+func (siw *ServerInterfaceWrapper) ListManagedConnections(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListManagedConnectionsParams
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagedConnections(w, r, ws, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SuspendManagedWorkspace operation middleware
 func (siw *ServerInterfaceWrapper) SuspendManagedWorkspace(w http.ResponseWriter, r *http.Request) {
 
@@ -2864,6 +2991,51 @@ func (response OauthRevoke200Response) VisitOauthRevokeResponse(w http.ResponseW
 type OauthToken503JSONResponse OAuthError
 
 type GetReadiness200JSONResponse Health
+
+type ListWorkspaceAgentsResponseObject interface {
+	VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error
+}
+
+func (response CreateWorkspaceAgentdefaultApplicationProblemPlusJSONResponse) VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response PreviewAgentRulesdefaultApplicationProblemPlusJSONResponse) VisitPreviewAgentRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response EndWorkspaceAgent204Response) VisitEndWorkspaceAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+func (response SetWorkspaceAgentConnections200JSONResponse) VisitSetWorkspaceAgentConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 func (response ListAppsdefaultApplicationProblemPlusJSONResponse) VisitListAppsResponse(w http.ResponseWriter) error {
 
@@ -4453,6 +4625,54 @@ type UpdateManagedWorkspaceRequestObject struct {
 	Body *UpdateManagedWorkspaceJSONRequestBody
 }
 
+type ListManagedConnectionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagedConnectionsdefaultApplicationProblemPlusJSONResponse) VisitListManagedConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedConnection202JSONResponse ManagedConnection
+
+func (response DeleteManagedConnection202JSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedConnectiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteManagedConnectiondefaultApplicationProblemPlusJSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 func (response RestoreManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitRestoreManagedWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -5809,6 +6029,33 @@ func (sh *strictHandler) GetManagedWorkspace(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetManagedWorkspaceResponseObject); ok {
 		if err := validResponse.VisitGetManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagedConnections operation middleware
+func (sh *strictHandler) ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams) {
+	var request ListManagedConnectionsRequestObject
+
+	request.Ws = ws
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagedConnections(ctx, request.(ListManagedConnectionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagedConnections")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagedConnectionsResponseObject); ok {
+		if err := validResponse.VisitListManagedConnectionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

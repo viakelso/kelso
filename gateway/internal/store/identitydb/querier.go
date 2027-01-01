@@ -200,6 +200,8 @@ type Querier interface {
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
 	// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
 	ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error)
+	// What the records of the deletions of these workspaces say so far. log_after is until when the audit log stays at least.
+	ManagedRemovals(ctx context.Context, workspaces []string) ([]ManagedRemovalsRow, error)
 	ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	// An app's workspaces that still have rows, by id, after a cursor.
 	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
@@ -308,8 +310,6 @@ type Querier interface {
 	RevokeAccountSessions(ctx context.Context, now time.Time, accountID string, reason string) (int64, error)
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
-	// When the rows of deleted workspaces were removed, of those that are.
-	RowsRemovedAt(ctx context.Context, workspaces []string) ([]RowsRemovedAtRow, error)
 	SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error)
 	// None when the app chose again meanwhile. One that isn't active stays unfinished: it still needs its store, now or after a restore.
 	SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error)

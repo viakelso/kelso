@@ -130,7 +130,7 @@ func dlPipelineApprovals(t *testing.T, pol func(core.Descriptor) core.Decision) 
 			return pl.AuthorizeDownloadRead(ctx, p, con, op, v, in)
 		})})
 	var err error
-	pl, err = pipeline.New(pipeline.Config{Catalog: e.cat, Runtime: e.rt, Planner: e.rt,
+	pl, err = pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: e.cat, Runtime: e.rt, Planner: e.rt,
 		Policy:    &fakes.PolicyEngine{Func: func(d core.Descriptor, _ core.DecisionContext) core.Decision { return pol(d) }},
 		Approvals: as, Filter: &fakes.ContentFilter{}, FieldMaps: e.cat, Audit: &fakes.AuditLog{},
 		Results: pipeline.NewResults(nil, 0, 0),

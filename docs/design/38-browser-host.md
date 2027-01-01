@@ -143,12 +143,18 @@ minutes means no confirmation, and nothing is deleted. It answers the same way w
 From the start of an order to its answer the worker writes nothing to its memory or its journal: a wanted state that
 comes meanwhile, also one that the gateway says again after a new connection, is answered without a browser and without
 being written down, and an event is refused, or the confirmation would leave a record behind. The worker takes them
-again after the answer. Orders are carried out one after the other, and each belongs to its connection: one whose
-connection has ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and
-its answer goes only to the connection that gave it, or to none. The answer names the request, the workspace and the
-number of the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which
-it asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
+again after the answer. The gateway process that has the connection gives one order at a time for a deletion: whoever
+asks for it meanwhile gets the same answer, and the next one goes out only after that answer or the end of the
+connection. Orders are carried out one after the other, and each belongs to its connection: one whose connection has
+ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and its answer
+goes only to the connection that gave it, or to none. The answer names the request, the workspace and the number of
+the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which it
+asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
 own answer.
+The gateway process that gave the order records the confirmation (`browser_hosts.profiles_deleted_at`) before it passes it on, so
+one that comes after the deletion stopped waiting for it counts too, and a worker that has confirmed may be switched off. With it
+ends what the gateway still held of browsers there, also of one of which nobody could tell. The deletion asks every worker with
+profiles that is let in, in every round until it has confirmed, and waits 5 seconds each time.
 What stays is one line in the worker's own log: the workspace, the number of the deletion, the time and how many profiles
 went. No site, label, person or session. Lines the worker's log has from before name profiles and sessions by their ids,
 and nothing more. A worker that was given up for good ("doesn't come back") gets no order, and the deletion doesn't wait
@@ -520,10 +526,16 @@ moved on.
 before each `Connect`, so a machine that slept renews at once. It checks a renewed certificate against the workspace's CA
 and that it ends later, writes it before using it, and sends the next request over a new connection: the gateway reads
 the certificate of the connection on every `Connect` and `Carry` and takes only one in date, and a connection shows the one
-of its handshake. The old connection stays for the streams on it and closes after the last. A renewed certificate that is
-due again at once means that the machine's clock is hours off; the worker says so once and asks again only after an hour.
+of its handshake. The old connection stays for the streams on it and closes after the last. **A limit:** the gateway
+attaches a `Carry` to its `Connect` by the link's id, and only within its own process. With several gateway processes behind
+one address, a renewal can put the `Connect` and its later streams on connections to different processes, and those
+streams are refused until the `Connect` begins anew. Beginning the `Connect` anew on the new connection once no stream is
+open would cure it; it isn't built yet. A renewed certificate that is
+due again at once means that the machine's clock is off, fast by hours or slow by more than the 5 minutes that the gateway
+dates a certificate back; the worker says so once and asks again only after an hour.
 What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
-is gone for good, or that the gateway refuses its certificate, as after the workspace's CA was replaced (enrol again).
+is gone for good, or that the gateway has refused its certificate for 5 minutes, as after the workspace's CA was replaced
+(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in forgets it.
 
 There are two ways in, and each protects somebody else:
 

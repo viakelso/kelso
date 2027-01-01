@@ -1176,6 +1176,55 @@ func NewGetReadinessRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewResetWorkspaceAgentKeyRequest constructs an http.Request for the ResetWorkspaceAgentKey method
+func NewResetWorkspaceAgentKeyRequest(server string, agent string, params *ResetWorkspaceAgentKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0 + "/reset"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewMoveBrokerRequest calls the generic MoveBroker builder with application/json body
 func NewMoveBrokerRequest(server string, broker string, params *MoveBrokerParams, body MoveBrokerJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2337,6 +2386,28 @@ type GetReadinessResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewAgentRulesResponse) GetJSON200() *AgentRules {
+	return r.JSON200
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetWorkspaceAgentConnectionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetWorkspaceAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentKeyCode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
 // Status returns HTTPResponse.Status
 func (r ListAppsResponse) Status() string {
 	if r.HTTPResponse != nil {
@@ -3460,6 +3531,26 @@ func (r UpdateManagedWorkspaceResponse) StatusCode() int {
 		return r.HTTPResponse.StatusCode
 	}
 	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagedConnectionsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagedConnectionsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteManagedConnectionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteManagedConnectionResponse) GetBody() []byte {
+	return r.Body
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

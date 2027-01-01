@@ -16,6 +16,7 @@
             "address": "no-reply@id.example.com"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m12codesubject",
           "labels": [
             "INBOX",
@@ -38,6 +39,7 @@
             "name": "Bob Colleague"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m06forwarded",
           "labels": [
             "INBOX"
@@ -59,6 +61,7 @@
             "name": "Cloud Console"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m05codealnum",
           "labels": [
             "INBOX"
@@ -85,6 +88,7 @@
               "value": "auto-generated"
             }
           ],
+          "headers_missing": false,
           "id": "m04codegerman",
           "labels": [
             "INBOX"
@@ -111,6 +115,7 @@
               "value": "auto-generated"
             }
           ],
+          "headers_missing": false,
           "id": "m01signincode",
           "labels": [
             "INBOX",

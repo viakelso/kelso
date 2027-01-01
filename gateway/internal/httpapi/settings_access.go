@@ -109,7 +109,8 @@ func (s *Server) PreviewAccessLimits(ctx context.Context, req gen.PreviewAccessL
 	if err != nil {
 		return nil, err
 	}
-	out := gen.PreviewAccessLimits200JSONResponse{Loosens: ch.Loosens, Own: []gen.EndingAccess{}, Others: []gen.ReachedMember{}}
+	out := gen.PreviewAccessLimits200JSONResponse{Loosens: ch.Loosens, Own: []gen.EndingAccess{}, Others: []gen.ReachedMember{},
+		WorkspaceAgents: ch.Reached.WorkspaceAgents}
 	for _, e := range ch.Reached.Own {
 		out.Own = append(out.Own, gen.EndingAccess{Holder: e.Holder, Name: displayLine(e.Name), Access: accessEnd(e.End)})
 	}

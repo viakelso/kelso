@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -25,16 +26,22 @@ func TestAReleaseFollowsAProvidersRule(t *testing.T) {
 		vals := w.filtered("the launch plans")
 		w.tx(func(q *store.Queries) error {
 			return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-				Connection: w.con.Ref.ID, Way: way}, vals)
+				Connection: w.con.Ref.ID, Way: way}, core.CameBy(w.con.Ref.ID, grant.ConsumerPrograms), vals)
 		})
 		return core.WithheldID(vals[0].ID)
 	}
 	api, unknown, tool, asked := put(manifest.WayAPI), put(""), put(manifest.WayTool), put(manifest.WayAPI)
-	before, err := w.svc.Request(w.ctx, w.agent, asked)
-	if err != nil {
-		t.Fatal(err)
+	approved := func(id core.WithheldID) core.ApprovalID {
+		t.Helper()
+		a, err := w.svc.Request(w.ctx, w.agent, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.approve(a.ID)
+		return a.ID
 	}
-	w.approve(before.ID)
+	both := put(manifest.WayAPI)
+	before, beforeBoth := approved(asked), approved(both)
 	w.clock.Advance(time.Minute)
 
 	says := func(what string, err error) {
@@ -48,19 +55,33 @@ func TestAReleaseFollowsAProvidersRule(t *testing.T) {
 			}
 		}
 	}
-	_, err = w.p.ExecuteApproved(w.ctx, w.wsp, before.ID)
+	_, err := w.p.ExecuteApproved(w.ctx, w.wsp, before)
 	says("approved before the rule", err)
 	_, err = w.svc.Request(w.ctx, w.agent, api)
 	says("by the API", err)
 	_, err = w.svc.Request(w.ctx, w.agent, unknown)
 	says("the way isn't known", err)
-	if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-		_, err := w.svc.Release(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session}, api)
-		return err
-	}); code(err) != problem.ProviderRule {
+	release := func() error {
+		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			_, err := w.svc.Release(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session}, api)
+			return err
+		})
+	}
+	if err := release(); code(err) != problem.ProviderRule {
 		t.Errorf("to its owner: %v", err)
 	}
-	for _, id := range []core.WithheldID{api, unknown, asked} {
+
+	// With the consent withdrawn as well, that is the reason: what the rule asks for wouldn't help.
+	storetest.SetConsents(t, w.db, string(w.wsp), string(w.con.Ref.ID), "default", storetest.Consents(true, "app_planner"))
+	_, asks := w.svc.Request(w.ctx, w.agent, api)
+	_, executes := w.p.ExecuteApproved(w.ctx, w.wsp, beforeBoth)
+	for what, err := range map[string]error{"asked for": asks, "approved before": executes, "to its owner": release()} {
+		if code(err) != problem.UseNotPermitted || strings.Contains(err.Error(), "Demo's rule") {
+			t.Errorf("withdrawn under the rule, %s: %v", what, err)
+		}
+	}
+	storetest.DropConsents(t, w.db, string(w.con.Ref.ID))
+	for _, id := range []core.WithheldID{api, unknown, asked, both} {
 		if !w.stored(id) {
 			t.Error("a refused value is gone")
 		}
@@ -81,5 +102,33 @@ func TestAReleaseFollowsAProvidersRule(t *testing.T) {
 		if _, err := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID); err != nil || w.stored(c.id) {
 			t.Errorf("%s: %v, still stored %v", name, err, w.stored(c.id))
 		}
+	}
+}
+
+// Without the connector's manifest nobody can say whether a rule keeps the caller off, so nothing is released, also not what was approved
+// already. The person hears why, and the value stays.
+func TestNothingIsReleasedWithoutTheConnector(t *testing.T) {
+	w := newWorld(t)
+	vals := w.filtered("the launch plans")
+	w.tx(func(q *store.Queries) error {
+		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
+			Connection: w.con.Ref.ID, Way: manifest.WayTool}, core.CameBy(w.con.Ref.ID, ""), vals)
+	})
+	id := core.WithheldID(vals[0].ID)
+	a, err := w.svc.Request(w.ctx, w.agent, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.approve(a.ID)
+	w.gone = true
+	_, late := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID)
+	_, anew := w.svc.Request(w.ctx, w.agent, id)
+	for when, err := range map[string]error{"approved before": late, "asked for now": anew} {
+		if code(err) != problem.Conflict || !strings.Contains(err.Error(), "no connector github@1 any more") {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	if !w.stored(id) {
+		t.Error("the value is gone")
 	}
 }

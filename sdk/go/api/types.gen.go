@@ -2633,6 +2633,21 @@ func (e ExplainPrincipalKind) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExplanationOutcome.
 const (
 	ExplanationOutcomeAllow    ExplanationOutcome = "allow"
@@ -3224,6 +3239,27 @@ func (e ManagedOutcomeStatus) Valid() bool {
 	}
 }
 
+// Defines values for ManagedWorkspaceCredentials.
+const (
+	ManagedWorkspaceCredentialsDestroyed    ManagedWorkspaceCredentials = "destroyed"
+	ManagedWorkspaceCredentialsNone         ManagedWorkspaceCredentials = "none"
+	ManagedWorkspaceCredentialsNotConfirmed ManagedWorkspaceCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceCredentials enum.
+func (e ManagedWorkspaceCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceCredentialsNone:
+		return true
+	case ManagedWorkspaceCredentialsNotConfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedWorkspaceDeletedBy.
 const (
 	ManagedWorkspaceDeletedByByApp      ManagedWorkspaceDeletedBy = "by_app"
@@ -3254,6 +3290,27 @@ func (e ManagedWorkspaceSuspendedBy) Valid() bool {
 	case ManagedWorkspaceSuspendedByByApp:
 		return true
 	case ManagedWorkspaceSuspendedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceAnswerCredentials.
+const (
+	ManagedWorkspaceAnswerCredentialsDestroyed    ManagedWorkspaceAnswerCredentials = "destroyed"
+	ManagedWorkspaceAnswerCredentialsNone         ManagedWorkspaceAnswerCredentials = "none"
+	ManagedWorkspaceAnswerCredentialsNotConfirmed ManagedWorkspaceAnswerCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceAnswerCredentials enum.
+func (e ManagedWorkspaceAnswerCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceAnswerCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNone:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNotConfirmed:
 		return true
 	default:
 		return false
@@ -4580,6 +4637,24 @@ func (e WatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for WorkspaceAgentCreateResources.
+const (
+	WorkspaceAgentCreateResourcesApi WorkspaceAgentCreateResources = "api"
+	WorkspaceAgentCreateResourcesMcp WorkspaceAgentCreateResources = "mcp"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceLimitSetting.
 const (
 	JoinersPerApproval           WorkspaceLimitSetting = "joiners_per_approval"
@@ -4796,6 +4871,21 @@ func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -4920,6 +5010,9 @@ type AccessLimitsPreview struct {
 
 	// Own The caller's own, the nearest end first.
 	Own []EndingAccess `json:"own"`
+
+	// WorkspaceAgents How many agents of the workspace, which are no member's.
+	WorkspaceAgents int `json:"workspace_agents"`
 }
 
 // AccessLimitsView defines model for AccessLimitsView.
@@ -4984,7 +5077,7 @@ type AgentLimits struct {
 	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
 	Connections *[]string `json:"connections,omitempty"`
 
-	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.
@@ -5005,7 +5098,7 @@ type AgentLimitsView struct {
 	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
 
-	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.
@@ -5049,6 +5142,41 @@ type AgentPage struct {
 
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
+}
+
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections that it is about.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
+}
+
+// AgentRules defines model for AgentRules.
+type AgentRules struct {
+	Rules []AgentRule `json:"rules"`
+}
+
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
 }
 
 // App defines model for App.
@@ -5200,7 +5328,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
@@ -5266,6 +5394,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalAction defines model for Approval.Action.
@@ -5491,6 +5622,9 @@ type AuditEntry struct {
 	Seq   int              `json:"seq"`
 	State *AuditEntryState `json:"state,omitempty"`
 	Time  Time             `json:"time"`
+
+	// Withheld Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // AuditEntryState defines model for AuditEntry.State.
@@ -5582,7 +5716,7 @@ type AuthorizeParams struct {
 	State        *string `json:"state,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // Broker defines model for Broker.
@@ -5855,6 +5989,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
@@ -5922,7 +6059,7 @@ type CallAccountKind string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
@@ -7081,6 +7218,9 @@ type ConnectionLock struct {
 
 // ConnectionMembers defines model for ConnectionMembers.
 type ConnectionMembers struct {
+	// Agents The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off.
+	Agents *[]string `json:"agents,omitempty"`
+
 	// Everyone Every member of the workspace may use it (the default).
 	Everyone bool     `json:"everyone"`
 	Users    []string `json:"users"`
@@ -7531,6 +7671,9 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
+	// OfWorkspace As for EndingAccess. Seen by one owner or admin, it is seen for all.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
+
 	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
@@ -7548,6 +7691,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -7567,7 +7713,7 @@ type EventPage struct {
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
 
-	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
 	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
 	More     bool              `json:"more"`
 }
@@ -7588,11 +7734,17 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // ExplainPrincipalKind defines model for ExplainPrincipal.Kind.
 type ExplainPrincipalKind string
+
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
 
 // ExplainRequest defines model for ExplainRequest.
 type ExplainRequest struct {
@@ -7616,7 +7768,7 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
@@ -7720,6 +7872,21 @@ type FollowBundle struct {
 
 	// Version The version the user was shown. If the bundle has changed since, conflict.
 	Version int32 `json:"version"`
+}
+
+// GivenConnection defines model for GivenConnection.
+type GivenConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// May What it may do there; absent when it has no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
+
+	// Usable False while the connection is off or has a list of members without the agent.
+	Usable bool `json:"usable"`
 }
 
 // Hash SHA-256, base64url without padding (43 characters).
@@ -8244,7 +8411,7 @@ type ManagedConnection struct {
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
 
-	// DestroyedAt In destroyed.
+	// DestroyedAt In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
@@ -8255,11 +8422,21 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
-	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+	// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+	// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-	// of keys the operator made; for backups see backup_days.
+	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+	// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+	// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+	// gone away by then.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8269,11 +8446,18 @@ type ManagedConnection struct {
 // ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 type ManagedConnectionProviderRevocation string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -8401,14 +8585,17 @@ type ManagedWorkspace struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8437,6 +8624,9 @@ type ManagedWorkspace struct {
 	SuspendedBy *ManagedWorkspaceSuspendedBy `json:"suspended_by,omitempty"`
 }
 
+// ManagedWorkspaceCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+type ManagedWorkspaceCredentials string
+
 // ManagedWorkspaceDeletedBy In deleting and deleted.
 type ManagedWorkspaceDeletedBy string
 
@@ -8448,14 +8638,17 @@ type ManagedWorkspaceAnswer struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceAnswerCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8477,6 +8670,9 @@ type ManagedWorkspaceAnswer struct {
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
 
+	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
 	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
@@ -8486,6 +8682,9 @@ type ManagedWorkspaceAnswer struct {
 	// SuspendedBy In suspended. by_operator also when both did.
 	SuspendedBy *ManagedWorkspaceAnswerSuspendedBy `json:"suspended_by,omitempty"`
 }
+
+// ManagedWorkspaceAnswerCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+type ManagedWorkspaceAnswerCredentials string
 
 // ManagedWorkspaceAnswerDeletedBy In deleting and deleted.
 type ManagedWorkspaceAnswerDeletedBy string
@@ -8593,8 +8792,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -9583,6 +9785,21 @@ type RequestPatternMatchGraphqlType string
 // RequestPatternMatchHttpMethods defines model for RequestPattern.Match.Http.Methods.
 type RequestPatternMatchHttpMethods string
 
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
+// ScheduledLeftItem defines model for ScheduledLeftItem.
+type ScheduledLeftItem struct {
+	// ActsAt Absent when kelso doesn't know it.
+	ActsAt     *Time  `json:"acts_at,omitempty"`
+	Connection string `json:"connection"`
+}
+
 // Screening The screening block (10 The screening block; screen.Screening).
 type Screening struct {
 	EscapedMarkers int              `json:"escaped_markers"`
@@ -10465,6 +10682,15 @@ type WellKnown struct {
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 }
 
+// Withheld Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+type Withheld struct {
+	// Detail What is the matter, and who can change it. Never content.
+	Detail string `json:"detail"`
+
+	// Reason Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+	Reason *string `json:"reason,omitempty"`
+}
+
 // WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
 type WithoutAgent = bool
 
@@ -10476,6 +10702,90 @@ type WorkSession struct {
 	ExpiresAt Time      `json:"expires_at"`
 	Id        string    `json:"id"`
 	Taint     Taint     `json:"taint"`
+}
+
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, each by its id.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, each by its id. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentCreateResources defines model for WorkspaceAgentCreate.Resources.
+type WorkspaceAgentCreateResources string
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
 }
 
 // WorkspaceLimit defines model for WorkspaceLimit.
@@ -10705,6 +11015,24 @@ type OauthRevokeFormdataBodyTokenTypeHint string
 // OauthTokenParams defines parameters for OauthToken.
 type OauthTokenParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
+// CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
+type CreateWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // ListAppsParams defines parameters for ListApps.
@@ -11235,7 +11563,7 @@ type CreateAgentLoginJSONBody struct {
 	// Follow Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this.
 	Follow *[]FollowBundle `json:"follow,omitempty"`
 
-	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
@@ -11565,6 +11893,22 @@ type UpdateManagedWorkspaceJSONBody struct {
 	Policy ManagedPolicy `json:"policy"`
 }
 
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
+}
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
+
 // GetManagedOutcomeParams defines parameters for GetManagedOutcome.
 type GetManagedOutcomeParams struct {
 	// User The user's kelso id.
@@ -11575,6 +11919,15 @@ type GetManagedOutcomeParams struct {
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
+type DeleteAccessBundleParams struct {
+	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+	Followers *[]string `form:"followers,omitempty" json:"followers,omitempty"`
+
+	// OnlyThis Those of them that were shown with `only_this`.
+	OnlyThis *[]string `form:"only_this,omitempty" json:"only_this,omitempty"`
 }
 
 // UpdateAccessBundleParams defines parameters for UpdateAccessBundle.
@@ -11745,6 +12098,15 @@ type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 
 // OauthTokenFormdataRequestBody defines body for OauthToken for application/x-www-form-urlencoded ContentType.
 type OauthTokenFormdataRequestBody = TokenForm
+
+// CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
+type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
+
+// PreviewAgentRulesJSONRequestBody defines body for PreviewAgentRules for application/json ContentType.
+type PreviewAgentRulesJSONRequestBody = AgentRulesQuery
+
+// SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
+type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
 
 // RegisterAppJSONRequestBody defines body for RegisterApp for application/json ContentType.
 type RegisterAppJSONRequestBody = AppRegistration

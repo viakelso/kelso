@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/content"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -68,6 +69,7 @@ type world struct {
 	con       catalog.Connection
 	tokens    *fakes.TokenService
 	manifest  manifest.Manifest // of the connection's connector
+	gone      bool              // the connector is no part of this kelso any more
 
 	ownerKey *webauthntest.Key
 	owner    core.Principal // the owner in the web UI: the approver
@@ -200,7 +202,7 @@ func newWorld(t *testing.T) *world {
 	w.svc = w.service(nil)
 	w.previews.src = w.svc
 	w.results = pipeline.NewResults(clock, 0, 0)
-	if w.p, err = pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: engine,
+	if w.p, err = pipeline.New(pipeline.Config{Consents: consents.New(st.WithWorkspace), Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: engine,
 		Approvals: w.apr, Filter: filter.New(), Audit: w.audit, Tx: st.WithWorkspace, Clock: clock, Results: w.results,
 		Withheld: w.svc, InternalOps: w.svc.Ops()}); err != nil {
 		t.Fatal(err)
@@ -209,7 +211,7 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) manifestOf(connector string, major int) (*manifest.Manifest, bool) {
-	return &w.manifest, connector == "github" && major == 1
+	return &w.manifest, connector == "github" && major == 1 && !w.gone
 }
 
 // service returns a content service over the world, with alter's changes to its configuration.
@@ -299,7 +301,7 @@ func (w *world) withhold(p core.Principal, body string) core.WithheldID {
 	vals := w.filtered(body)
 	w.tx(func(q *store.Queries) error {
 		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: p.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-			Connection: w.con.Ref.ID}, vals)
+			Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), vals)
 	})
 	w.made = append(w.made, core.WithheldID(vals[0].ID))
 	return core.WithheldID(vals[0].ID)

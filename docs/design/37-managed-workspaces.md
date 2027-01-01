@@ -8,12 +8,12 @@
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
-> remove their users, and ask what became of a request.
+> remove their users, list and disconnect their connections, and ask what became of a request.
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too. A deletion doesn't get past its grace period:
 > the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
 > The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
 > period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
-> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace and removing a user. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -974,10 +974,35 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 
 | State | Meaning |
 |---|---|
-| `disabled` | the gateway refuses every use, and an order is recorded |
+| `disabled` | the gateway refuses every use, and an order is recorded. It waits until the scheduled drafts kelso made with the credential are deleted |
 | `destruction_pending` | the broker hasn't confirmed, for example because it is offline or its key store failed; the order is repeated |
 | `destroyed` | the broker confirmed it |
 
+- **"At once" means every use,** in the step that records the order. The credential goes after the scheduled drafts: a service
+  posts those by itself, and only this credential can delete them. That is mostly a matter of seconds, or of some
+  minutes while the broker is there but the service refuses or fails. While the broker is away kelso waits until it is back, or
+  until two days before a draft posts, so that people still hear of it in time. For a draft of next month that can be weeks.
+  When a draft's time isn't known, it is a week after kelso would have moved it on. In a workspace that is suspended or in its
+  grace period they wait until it may be used again, or go with the deletion. Whoever can't wait that long says so (`wait=none`),
+  also later in a repeat: then the credential goes now, and the drafts that are left post by themselves. Ending
+  the access at the service too will come between the two steps.
+- **What is left at the service is recorded** in the step that gives it up, and the connection shows it from then on
+  (`scheduled_left`): in the answer, in a repeat and in the list, for a removed user's connections too. So an app that lost an
+  answer, or whose order ended in the background, can still tell the person. The record has the connection and the time of
+  each, nothing of a message, and goes with the workspace.
+- **If the pool connects anew while an order waits for drafts,** its store doesn't hear of that order yet: it would destroy the
+  credential first, and the drafts would post. The order follows over the store's tunnel once the drafts are deleted or given up.
+  Nothing else can use the credential meanwhile, as before. An order that the store has confirmed once is never left out: the
+  store may have come back from a backup.
+- **What the app reads stays.** Once the pool has confirmed everything of a connection, that is `destroyed` with the time of this first
+  confirmation, from which `backup_days` counts. A pool that is away, connects anew or hears a repeat changes nothing in it. Inside,
+  a confirmation still counts for one connection of the pool only. So the answer goes back to `destruction_pending` when the
+  store's tunnel is up and an order, also a repeated one, is unconfirmed ten minutes after it was given; or when the pool
+  connected anew and the store hadn't caught up ten minutes later, also if the pool is away again by then. The answer to a
+  repeat says with its status code whether this very order is confirmed.
+- **An order goes only to the store that had the credential.** After a pool was revoked, the workspace's next store would confirm an
+  order for an account of the old one too, because it confirms names it doesn't know. So nothing is ordered for such an account.
+  Its access ends, and it stays `disabled`, or `destroyed` if the old store had confirmed it.
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
   The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
   - a call that already runs, which ends with the credential it has read. Other copies in the broker's memory go with the
@@ -1006,7 +1031,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
-  refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
+  refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The slots of OAuth apps can't be named.
 - **Every sign-in is numbered at the gateway before anybody can use it.** Before the broker is sent a credential for a slot, or
   begins a sign-in there, the gateway keeps the place for that slot's order; without one nothing is sent. The number that the
   broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
@@ -1030,7 +1055,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   Others that begin later don't change that. From then on the order is raised over what the slot holds, as above.
 - **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
   them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
-  store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool
+  store that has caught up; any other store hears the orders before it is used. A confirmation that arrives after the pool
   connected again doesn't count. When nobody has ever confirmed an order for an hour, the gateway's log says so. It isn't
   part of the readiness check: a pool that is away must not take the gateway out of service for everybody else.
 - The gateway signs an order also for a workspace that is stopped or being deleted, since it gives nobody access.
@@ -1044,7 +1069,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   changes the key. The broker's change log has one entry, with the number, for what went. Each order has its
   receipt.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
-  the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
+  the API passes it on as `backup_days` (`kelso-gateway serve --backup-days`, `KELSO_BACKUP_DAYS`). It covers backups of the stores, of their keys and of the gateway's database, whichever last longest. It
   stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
@@ -1055,8 +1080,11 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
-  `credentials_destroyed_at` is given only when every credential of the workspace is gone by a pool's word. A store that the operator
-  settled without its pool, one whose pool was revoked, or a broker that people run themselves leaves it absent for good.
+  `credentials_destroyed_at` is given only when everybody who held a credential of the workspace has said that it is gone: its
+  pools, and its browser hosts for the sign-ins in their profiles. It stays absent for good when the operator settled a store
+  without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.
+  The app isn't left to guess: `credentials` says `destroyed`, `not_confirmed` or `none`. With `not_confirmed` the product
+  should have the person end the access at the service.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
@@ -1292,7 +1320,7 @@ binding yet, and names every store that is removed.
 |---|---|---|
 | 1 | The pool opens the store held and reports its highest number and what it has retired | – |
 | 2 | The gateway takes over what it didn't know | at the gateway |
-| 3 | It sends its highest number and every order, confirmed or not, with a digest of all | – |
+| 3 | It sends its highest number and every order, confirmed or not, with a digest of all. Only an order that [waits for scheduled drafts](#destroying-a-credential) is left out | – |
 | 4 | The store catches up, and the pool answers with the digest | in the store and its key backend |
 | 5 | The gateway confirms these orders and makes a random permit for this epoch and store | at the gateway |
 | 6 | The store's tunnel connects and names the permit | – |
@@ -1663,11 +1691,17 @@ allow is refused with that state's code:
   period count for the hourly limit: a repeat that changes nothing, or asks for the proof, is never refused because of it.
   Whether the app, its key and `grace=none` still stand is asked again in the transaction that records a deletion or a restore.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
-  the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
+  the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data
+  (`backups_until`). That is counted from the removal of the rows, or from the end of the audit log if that is later: the log
+  stays for 7 days after the deletion began, also without a grace period.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
   `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
   is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
   kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
+- **What services still do by themselves.** A scheduled draft that couldn't be deleted goes out at its time, when nobody can look into
+  the workspace any more. So the same record says how many there are, and of the first 100 the connection and the time
+  (`scheduled_left`), for the product to tell its user. It says nothing of what they are. The record is kept for good, and these
+  ids and times with it.
 - **What the product keeps** is kelso's id, with every deletion it ordered, and it deletes and repeats a deletion by that id
   only. The answer is the proof, and a newer workspace with the same `external_id` isn't touched. A deletion that searches
   by `external_id` each time would delete the workspace of a customer who has come back. After a
@@ -1691,8 +1725,8 @@ allow is refused with that state's code:
   `limit_exceeded`. Only the operator changes that number, with `kelso-gateway admin managed-workspaces limit`, because the
   app's key must not lift a limit. A lower one removes nobody.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving), which stops their personal connections, and
-  destroys the credentials of those. The destruction isn't built yet. Until it is, removing them again changes nothing and answers the one
-  removed last; afterwards it repeats the destruction. The same `external_id` later makes a new
+  destroys the credentials of those. The order is recorded in the step that ends their access. Removing them
+  again orders it once more and answers the one removed last. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens. So a removal whose answer was lost is
   repeated before the name is added again.
 - **The product's names stay in the workspace.** kelso's logs outside it, the gateway's own and the home workspace's, name a request to

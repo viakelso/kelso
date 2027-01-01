@@ -174,6 +174,92 @@ type ClientInterface interface {
 	// Corresponds with GET /readyz (the `GetReadiness` operationId).
 	GetReadiness(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+	//
+	// Corresponds with GET /v1/admin/agents (the `ListWorkspaceAgents` operationId).
+	ListWorkspaceAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateWorkspaceAgentWithBody Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+	//
+	// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+	// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+	// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+	// workspace has an active agent of that name, and in a workspace that an app manages.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+	CreateWorkspaceAgentWithBody(ctx context.Context, params *CreateWorkspaceAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+	//
+	// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+	// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+	// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+	// workspace has an active agent of that name, and in a workspace that an app manages.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+	CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+	// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+	// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+	// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+	// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRules(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+	//
+	// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
+	EndWorkspaceAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+	//
+	// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+	// them more needs no step-up.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+	SetWorkspaceAgentConnectionsWithBody(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+	//
+	// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+	// them more needs no step-up.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+	SetWorkspaceAgentConnections(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+	//
+	// An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+	// rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
+	//
+	// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
+	ResetWorkspaceAgentKey(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListApps Registered apps (scope admin:apps).
 	//
 	// Corresponds with GET /v1/admin/apps (the `ListApps` operationId).
@@ -2724,6 +2810,33 @@ type ClientInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	//
+	// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+	ListManagedConnections(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	//
+	// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+	// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+	// - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+	// - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+	//   weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+	// - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+	//
+	// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+	// after the waiting, is in scheduled_left, here, in a repeat and in the list.
+	//
+	// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+	// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+	// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+	// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+	DeleteManagedConnection(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	//
 	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
@@ -2765,11 +2878,13 @@ type ClientInterface interface {
 
 	// DeleteManagedUser Remove a user and destroy the credentials of their connections.
 	//
-	// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-	// is, the connections go through the states of ManagedConnection.state.
+	// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+	// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+	// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+	// or after this.
 	//
-	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-	// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+	// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
 	// there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
 	// in which you have already destroyed something within the hour takes no further place. A repeat takes none.
 	//
@@ -2835,10 +2950,14 @@ type ClientInterface interface {
 
 	// DeleteAccessBundle Delete an access bundle.
 	//
-	// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+	// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+	// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+	//
+	// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+	// nothing and wasn't named so: read the bundle again, show it, and ask again.
 	//
 	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-	DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DeleteAccessBundle(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAccessBundle One of the caller's access bundles.
 	//
@@ -4135,6 +4254,40 @@ func (c *Client) ListTokenFamilies(ctx context.Context, params *ListTokenFamilie
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewEndWorkspaceAgentRequest constructs an http.Request for the EndWorkspaceAgent method
+func NewEndWorkspaceAgentRequest(server string, agent string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewListBrokerGroupsRequest constructs an http.Request for the ListBrokerGroups method
@@ -5776,6 +5929,36 @@ func (r GetReadinessResponse) ContentType() string {
 	return ""
 }
 
+// GetBody returns the raw response body bytes
+func (r EndWorkspaceAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndWorkspaceAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type SetWorkspaceAgentConnectionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkspaceAgent
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetWorkspaceAgentKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r DisableAppResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -6777,6 +6960,22 @@ func (r UpdateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Prob
 	return r.ApplicationproblemJSONDefault
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagedConnectionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteManagedConnectionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBody returns the raw response body bytes
 func (r GetManagedOutcomeResponse) GetBody() []byte {
 	return r.Body
@@ -7258,6 +7457,42 @@ func (c *ClientWithResponses) OauthAuthorizeWithResponse(ctx context.Context, pa
 		return nil, err
 	}
 	return ParseOauthAuthorizeResponse(rsp)
+}
+
+// CreateWorkspaceAgentWithBodyWithResponse Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *ClientWithResponses) CreateWorkspaceAgentWithBodyWithResponse(ctx context.Context, params *CreateWorkspaceAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWorkspaceAgentResponse, error) {
+	rsp, err := c.CreateWorkspaceAgentWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWorkspaceAgentResponse(rsp)
+}
+
+// CreateWorkspaceAgentWithResponse Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *ClientWithResponses) CreateWorkspaceAgentWithResponse(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWorkspaceAgentResponse, error) {
+	rsp, err := c.CreateWorkspaceAgent(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWorkspaceAgentResponse(rsp)
 }
 
 // UndoChangeSetWithBodyWithResponse Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
@@ -7747,6 +7982,21 @@ func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseInviteRegisterOptionsResponse(rsp)
+}
+
+// ListManagedConnectionsWithResponse The workspace's connections, the ones being destroyed and destroyed included.
+//
+// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+func (c *ClientWithResponses) ListManagedConnectionsWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*ListManagedConnectionsResponse, error) {
+	rsp, err := c.ListManagedConnections(ctx, ws, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagedConnectionsResponse(rsp)
 }
 
 // GetManagedUserWithResponse A user of the workspace, a disabled one too; user_unknown when there is none under this id.

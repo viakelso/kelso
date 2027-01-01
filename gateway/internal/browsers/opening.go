@@ -327,41 +327,74 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 			FamilyID: b.FamilyID, WorkSessionID: b.WorkSessionID, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: s.now()})
 	}
 	switch dec.Outcome {
-	case core.OutcomeAllow:
-		if err := s.change(ctx, con.ID, func(p *profile) (err error) {
-			if same, err = sameAs(ctx, p.q, b); err != nil || same != "" { // one of the same moment
+	case core.OutcomeAllow, core.OutcomeAsk:
+		var out Opened
+		err = s.tx(ctx, func(q *store.Queries) error {
+			if err := q.ApprovalLock(ctx, string(who.Root()), b.WorkspaceID); err != nil {
 				return err
 			}
-			if err := insert(p.q); err != nil {
+			// Approval reads can expire a request under its row lock. Lock those rows before taking the profile.
+			pending, err := q.BrowserSessionSameAsked(ctx, store.BrowserSessionSameAskedParams{WorkspaceID: b.WorkspaceID,
+				ConnectionID: b.ConnectionID, FamilyID: b.FamilyID, WorkSessionID: b.WorkSessionID,
+				Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS})
+			if err != nil {
 				return err
 			}
-			same = b.ID
-			return p.open(&b, "", who.ID)
-		}); err != nil {
-			return Opened{}, err
-		}
-		return Opened{Session: same}, nil
-	case core.OutcomeAsk:
-		if err := s.tx(ctx, insert); err != nil {
-			return Opened{}, err
-		}
-		d.Principal = who
-		a, err := s.hold(ctx, d, dec, b)
-		if err != nil || a.Bind["session"] != b.ID { // refused, or joined to the same request that waits already
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_ = s.tx(ctx, func(q *store.Queries) error { return q.BrowserSessionForget(ctx, b.WorkspaceID, b.ID) })
-		}
-		if err != nil {
-			return Opened{}, asKelso(err)
-		}
-		// Without it, nothing would tell the session that its approval has ended.
-		if err := s.tx(ctx, func(q *store.Queries) error {
-			return q.BrowserSessionAsked(ctx, string(a.ID), b.WorkspaceID, a.Bind["session"])
-		}); err != nil {
-			return Opened{}, err
-		}
-		return Opened{Session: a.Bind["session"], Approval: &a}, nil
+			var held []core.Approval
+			for _, id := range pending {
+				if _, err := q.ApprovalGetForUpdate(ctx, b.WorkspaceID, deref(id)); err != nil {
+					return err
+				}
+				view, err := s.cfg.Approvals.View(store.Join(ctx, q), who, core.ApprovalID(deref(id)))
+				if err != nil {
+					return asKelso(err)
+				}
+				switch view.Approval.Status {
+				case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
+					held = append(held, view.Approval)
+				}
+			}
+			return s.changeIn(ctx, q, con.ID, func(p *profile) error {
+				if same, err = sameAs(p.ctx, q, b); err != nil || same != "" {
+					out.Session = same
+					return err
+				}
+				for _, a := range held {
+					first, err := p.session(a.Bind["session"])
+					if err != nil {
+						return err
+					}
+					if first.State == stateAsked {
+						out = Opened{Session: first.ID, Approval: &a}
+						return nil
+					}
+				}
+				if err := insert(q); err != nil {
+					return err
+				}
+				if dec.Outcome == core.OutcomeAllow {
+					out.Session = b.ID
+					return p.open(&b, "", who.ID)
+				}
+				d.Principal = who
+				a, err := s.hold(p.ctx, d, dec, b)
+				if err != nil {
+					return asKelso(err)
+				}
+				if a.Bind["session"] != b.ID {
+					if err := q.BrowserSessionForget(ctx, b.WorkspaceID, b.ID); err != nil {
+						return err
+					}
+				}
+				// Without it, nothing would tell the session that its approval has ended.
+				if err := q.BrowserSessionAsked(ctx, string(a.ID), b.WorkspaceID, a.Bind["session"]); err != nil {
+					return err
+				}
+				out = Opened{Session: a.Bind["session"], Approval: &a}
+				return nil
+			})
+		})
+		return out, err
 	default:
 		return Opened{}, core.Denial(dec)
 	}
@@ -389,9 +422,12 @@ func (s *Service) onlyProfile(ctx context.Context, p core.Principal) (string, er
 	var id string
 	var labels []string
 	for _, c := range all {
-		if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(c.ID)); err != nil {
+		if _, err := s.profileFor(ctx, p, c.ID); err != nil {
+			if kelso.CodeOf(err) == problem.NotFound {
+				continue
+			}
 			return "", asKelso(err)
-		} else if ok {
+		} else {
 			id, labels = c.ID, append(labels, c.Label)
 		}
 	}
@@ -418,7 +454,17 @@ func (s *Service) profileFor(ctx context.Context, p core.Principal, ref string) 
 	}); err != nil {
 		return row, err
 	}
-	if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(row.Connection.ID)); err != nil {
+	who := p
+	if p.Family != "" {
+		d := s.descriptor(row.Connection, "", "", 0)
+		if who, err = s.cfg.Tokens.CheckLineage(ctx, s.cfg.Workspace, p.Family, d); err != nil {
+			if code := kelso.CodeOf(err); code == problem.Internal || code == problem.Transient {
+				return row, asKelso(err)
+			}
+			return row, notFound("browser profile")
+		}
+	}
+	if ok, err := s.cfg.Members.Visible(ctx, who, core.ConnectionID(row.Connection.ID)); err != nil {
 		return row, asKelso(err)
 	} else if !ok || row.Connection.Status == "removed" {
 		return row, notFound("browser profile")
@@ -446,7 +492,7 @@ func (s *Service) hold(ctx context.Context, d core.Descriptor, dec core.Decision
 	}
 	return s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, Decision: dec, DH: [32]byte(dh),
 		Bind: map[string]string{"session": b.ID}, N: 1, Summary: "Open a browser session of " + length, Input: in,
-		Preview: kit.Preview{Text: text, RiskNotes: []string{openRisk}}})
+		Preview: kit.Preview{Text: text, RiskNotes: []string{openRisk}}, Origin: core.OfNoService()})
 }
 
 // Execute implements core.InternalOp for kelso.browser.open@1. It puts the approved session in the profile's queue, in
@@ -654,8 +700,13 @@ func (p *profile) agentMay(b *store.BrowserSession) (lost string, err error) {
 	if err := p.agentHas(b); err != nil {
 		return "", err
 	}
-	if lost, err = p.lost(b); err != nil || lost == "" {
-		return "", err
+	if lost = p.over(0); lost == "" {
+		if lost, err = p.lost(b); err != nil {
+			return "", err
+		}
+	}
+	if lost == "" {
+		return "", nil
 	}
 	return lost, p.end(b, lost)
 }

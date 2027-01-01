@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -199,7 +200,8 @@ func optional(s string) *string {
 
 // Put implements core.WithheldStore: it seals each value in q's transaction (the call's or the intake's) and
 // records one content.withheld entry with the ids and reasons, never a value or a path.
-func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner, values []screen.WithheldValue) error {
+func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner, origin core.Origin,
+	values []screen.WithheldValue) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -208,6 +210,13 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 	}
 	if err := checkOwner(owner); err != nil {
 		return err
+	}
+	if origin.Connection != owner.Connection {
+		return kelso.New(problem.Internal, "withheld: what the values came by is missing")
+	}
+	cameBy, err := json.Marshal(origin)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
 	}
 	now := s.cfg.Clock.Now()
 	type logged struct {
@@ -244,7 +253,7 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 			SessionID: optional(string(owner.Session)), CallID: optional(string(owner.Call)),
 			SubscriptionID: optional(string(owner.Subscription)), EventID: optional(owner.Event),
 			Path: v.Path, Reason: v.Reason, ValueEnc: ct, ValueWdek: w.DEK, ValueKref: w.KeyRef, Way: optional(owner.Way),
-			Now: now, ExpiresAt: now.Add(s.ttl(v.TTL)),
+			Now: now, ExpiresAt: now.Add(s.ttl(v.TTL)), Origin: cameBy,
 		})
 		if err != nil {
 			return kelso.Wrap(problem.Internal, fmt.Errorf("content: insert withheld value: %w", err), "")
@@ -261,6 +270,7 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 		return nil
 	}
 	f := map[string]any{"connection": string(owner.Connection), "items": items}
+	audit.AddOrigin(f, origin)
 	if owner.Subscription != "" {
 		f["subscription"], f["event_id"] = string(owner.Subscription), owner.Event
 	} else {

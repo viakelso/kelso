@@ -627,7 +627,11 @@ export interface paths {
         post?: never;
         /**
          * Delete an access bundle.
-         * @description The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+         * @description The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+         *     alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+         *
+         *     Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+         *     nothing and wasn't named so: read the bundle again, show it, and ask again.
          */
         delete: operations["deleteAccessBundle"];
         options?: never;
@@ -3972,6 +3976,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents that belong to the workspace, with what each was given. Needs admin:connections too. */
+        get: operations["listWorkspaceAgents"];
+        put?: never;
+        /**
+         * Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+         * @description For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+         *     (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+         *     connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+         *     workspace has an active agent of that name, and in a workspace that an app manages.
+         */
+        post: operations["createWorkspaceAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+         * @description An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+         *     `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+         *     made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+         *     answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+         */
+        post: operations["previewAgentRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up. */
+        delete: operations["endWorkspaceAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+         * @description It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+         *     them more needs no step-up.
+         */
+        put: operations["setWorkspaceAgentConnections"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+         * @description An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+         *     rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
+         */
+        post: operations["resetWorkspaceAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users": {
         parameters: {
             query?: never;
@@ -4425,11 +4535,13 @@ export interface paths {
         post?: never;
         /**
          * Remove a user and destroy the credentials of their connections.
-         * @description Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-         *     is, the connections go through the states of ManagedConnection.state.
+         * @description Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+         *     The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+         *     services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+         *     or after this.
          *
-         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-         *     changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+         *     destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
          *     there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
          *     in which you have already destroyed something within the hour takes no further place. A repeat takes none.
          */
@@ -4600,10 +4712,20 @@ export interface paths {
         post?: never;
         /**
          * Disconnect an account and destroy its credential.
-         * @description Every use is refused at once. The user's open connect sessions that name this connection, or are signed in to its
-         *     account already, end cancelled with access_ended; a session that isn't signed in yet and names no connection stays
-         *     open. A repeat carries the order out again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the
-         *     token at the service (provider_revocation). Counts for the hourly limit of destructions.
+         * @description Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+         *     kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+         *     - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+         *     - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+         *       weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+         *     - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+         *
+         *     An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+         *     after the waiting, is in scheduled_left, here, in a repeat and in the list.
+         *
+         *     The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+         *     with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+         *     destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+         *     (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
          */
         delete: operations["deleteManagedConnection"];
         options?: never;
@@ -5122,6 +5244,8 @@ export interface components {
              *     after a switch (ADR-0027 §4).
              */
             confirmation_method_changed_at?: components["schemas"]["Time"];
+            /** @description Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages. */
+            with_others?: boolean;
             /**
              * @description The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
              *     right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
@@ -5199,7 +5323,7 @@ export interface components {
         AgentLimits: {
             /** @description The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too. */
             connections?: string[];
-            /** @description What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. */
+            /** @description What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. */
             may?: components["schemas"]["ConnectionRights"];
             /** @description The agent may change nothing, on any connection. */
             read_only: boolean;
@@ -5232,6 +5356,95 @@ export interface components {
                 [key: string]: string;
             };
         };
+        AgentRulesQuery: {
+            /** @description A draft policy document as YAML; the active version without it. */
+            source?: string;
+            /** @description Shared connections, by id or name, that an agent is to get. */
+            connections?: string[];
+            /** @description Every shared connection, in place of connections. */
+            every_shared?: boolean;
+        };
+        AgentRules: {
+            rules: components["schemas"]["AgentRule"][];
+        };
+        AgentRule: {
+            /** @description The rule's id, or the name of a rule about data. */
+            rule: string;
+            /** @description deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask. */
+            outcome: string;
+            /** @description It is a rule about data (masking.rules). */
+            data: boolean;
+            /** @description The names of the connections that it is about. */
+            connections: string[];
+            /** @description The names of the agents it holds for; empty for a choice of connections. */
+            agents: string[];
+        };
+        /** @description What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there. */
+        WorkspaceAgentChoice: {
+            /** @description The shared connections it may use, each by its id. */
+            connections?: string[];
+            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            may?: components["schemas"]["ConnectionRights"];
+            /** @description Every shared connection, also those made later. One with a list of members has to name the agent too. */
+            every_shared?: boolean;
+        };
+        WorkspaceAgentCreate: {
+            /** @description Letters, digits and . _ - */
+            name: string;
+            /** @description RFC 7638 thumbprint of the agent's DPoP key */
+            jkt: string;
+            /** @description The shared connections it may use, each by its id. Either these or every_shared has to be there. */
+            connections?: string[];
+            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            may?: components["schemas"]["ConnectionRights"];
+            /** @description As in WorkspaceAgentChoice. */
+            every_shared?: boolean;
+            /** @description The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
+            ops?: string[];
+            /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. */
+            ttl?: string;
+            /** @description Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent. */
+            until_ended?: boolean;
+            /** @description Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing. */
+            scopes?: string[];
+            /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */
+            resources?: ("api" | "mcp")[];
+        };
+        WorkspaceAgentList: {
+            items: components["schemas"]["WorkspaceAgent"][];
+        };
+        WorkspaceAgent: {
+            id: string;
+            /** @description Display-escaped. */
+            name: string;
+            created_at: components["schemas"]["Time"];
+            /** @description The user to ask about it, at first who made it. It gives them no right, and they may have left. */
+            responsible?: string;
+            every_shared: boolean;
+            /** @description What it was given by name; empty with every_shared. */
+            connections: components["schemas"]["GivenConnection"][];
+            /** @description The scopes of its living logins */
+            scopes: string[];
+            last_used_at?: components["schemas"]["Time"];
+            /** @description The address of its last token refresh. Display-escaped. */
+            last_address?: string;
+            /** @description True while it waits for a new key: nothing of it works until then. */
+            awaits_key?: boolean;
+            /** @description True when its work session was closed: it doesn't work again. */
+            stopped?: boolean;
+            /** @description When its access ends; absent when it has none any more. */
+            access?: components["schemas"]["AccessEnd"];
+        };
+        GivenConnection: {
+            id: string;
+            /** @description Display-escaped. */
+            label: string;
+            connector: string;
+            /** @description What it may do there; absent when it has no limit of its own. */
+            may?: components["schemas"]["ActionCategory"][];
+            /** @description False while the connection is off or has a list of members without the agent. */
+            usable: boolean;
+        };
         AgentKeyCode: {
             /** @description Shown once, as XXXX-XXXX. */
             code: string;
@@ -5243,6 +5456,8 @@ export interface components {
             /** @description Its name. Display-escaped. */
             name: string;
             access: components["schemas"]["AccessEnd"];
+            /** @description It is an agent of the workspace, which the caller looks after as an owner or admin. */
+            of_workspace?: boolean;
         };
         EndedAccess: {
             /** @description Who held it - a device (dev_), an agent (agt_) or an app (app_). */
@@ -5255,6 +5470,8 @@ export interface components {
              * @enum {string}
              */
             reason: "authorization_inactive" | "authorization_expired";
+            /** @description As for EndingAccess. Seen by one owner or admin, it is seen for all. */
+            of_workspace?: boolean;
         };
         /** @description When an access ends if nothing more happens. */
         AccessEnd: {
@@ -5315,6 +5532,8 @@ export interface components {
             own: components["schemas"]["EndingAccess"][];
             /** @description Other members, with how many each. Which ones is only for them to see. */
             others: components["schemas"]["ReachedMember"][];
+            /** @description How many agents of the workspace, which are no member's. */
+            workspace_agents: number;
         };
         ReachedMember: {
             user: string;
@@ -5349,6 +5568,8 @@ export interface components {
             name: string;
             /** @description Without the bundle, its logins that follow it reach nothing. */
             only_this: boolean;
+            /** @description The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list. */
+            loses: string[];
         };
         FollowBundle: {
             /** @description One of the caller's own access bundles (bdl_…). */
@@ -6304,7 +6525,7 @@ export interface components {
             /** @enum {string} */
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             approvers?: components["schemas"]["JSONObject"];
             descriptor_hash?: components["schemas"]["Hash"];
@@ -6533,7 +6754,7 @@ export interface components {
                 escapes?: string[];
             };
             rules?: string[];
-            /** @description The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did. */
             decided_as?: string[];
             quorum?: number;
             status: components["schemas"]["ApprovalStatus"];
@@ -6567,6 +6788,15 @@ export interface components {
             /** @description Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in "ceiling_denied: …"). */
             result_summary?: string;
             file?: components["schemas"]["ApprovalFile"];
+            /** @description Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential. */
+            withheld?: components["schemas"]["Withheld"];
+        };
+        /** @description Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again. */
+        Withheld: {
+            /** @description Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason. */
+            reason?: string;
+            /** @description What is the matter, and who can change it. Never content. */
+            detail: string;
         };
         /** @description Where the inbox shows an approval (30 Approving in bulk): the account (connection), the service (the connector, or the MCP server of a tier-2 tool) and the action (the op without its version, or the tool). key is opaque and equal for approvals of one group; a hint for the UI, never an authorization. */
         ApprovalGroup: {
@@ -7248,13 +7478,18 @@ export interface components {
             /** @description An app id (app_...), never a name. */
             app?: string;
             roles?: string[];
+            /**
+             * @description As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+             * @enum {string}
+             */
+            of?: "workspace";
         };
         Explanation: {
             /** @enum {string} */
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
             reasons?: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             matched: {
                 id: string;
@@ -7643,6 +7878,8 @@ export interface components {
             state?: "present" | "pruned" | "erased";
             /** @description True when `entry` and `content` are only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased. */
             redacted?: boolean;
+            /** @description Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata. */
+            withheld?: components["schemas"]["Withheld"];
             inclusion?: components["schemas"]["Proof"];
         };
         AuditEntryPage: components["schemas"]["PageInfo"] & {
@@ -7864,7 +8101,7 @@ export interface components {
             /** @description Cursor after the last event; absent when there are none. */
             cursor?: string;
             more: boolean;
-            /** @description Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
+            /** @description Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
             held_back?: components["schemas"]["EventsHeldBack"][];
         };
         EventsHeldBack: {
@@ -8429,6 +8666,8 @@ export interface components {
             /** @description Every member of the workspace may use it (the default). */
             everyone: boolean;
             users: string[];
+            /** @description The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off. */
+            agents?: string[];
         };
         PersonalPolicy: {
             /** @description Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow, any and mark. */
@@ -8515,17 +8754,24 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none. */
+            /**
+             * @description In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+             * @enum {string}
+             */
+            credentials?: "destroyed" | "not_confirmed" | "none";
+            /** @description With credentials destroyed: when the last of them were gone. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             /** @description In deleted. */
             rows_removed_at?: components["schemas"]["Time"];
-            /** @description In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing. */
+            /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];
+            /** @description In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out. */
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
         };
         ManagedWorkspacePage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["ManagedWorkspace"][];
@@ -8703,18 +8949,25 @@ export interface components {
             /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
             limited: boolean;
         };
-        /** @description How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept. */
+        /** @description How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept. */
         BackupDays: number;
         ManagedConnection: {
             id: string;
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
             /**
-             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+             *     but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+             *     disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+             *     workspace has another one: nobody can confirm it then, so have the person end the access at the service.
              *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
              *     repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
              *     no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-             *     of keys the operator made; for backups see backup_days.
+             *     of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+             *     while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+             *     may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+             *     minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+             *     gone away by then.
              * @enum {string}
              */
             state: "active" | "disabled" | "destruction_pending" | "destroyed";
@@ -8730,15 +8983,27 @@ export interface components {
             account_label: string;
             limited: boolean;
             created_at: components["schemas"]["Time"];
-            /** @description In destroyed. */
+            /** @description In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it. */
             destroyed_at?: components["schemas"]["Time"];
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
             /**
              * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
              * @enum {string}
              */
             provider_revocation?: "not_attempted";
+        };
+        /** @description Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are. */
+        ScheduledLeft: {
+            count: number;
+            /** @description The first 100, the one that goes out soonest first and those without a time last. */
+            items: components["schemas"]["ScheduledLeftItem"][];
+        };
+        ScheduledLeftItem: {
+            connection: string;
+            /** @description Absent when kelso doesn't know it. */
+            acts_at?: components["schemas"]["Time"];
         };
         ManagingAppKey: {
             kid: string;
@@ -9699,7 +9964,12 @@ export interface operations {
     };
     deleteAccessBundle: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The ids in `followers` of the bundle as the person was shown it. Without it, nobody. */
+                followers?: string[];
+                /** @description Those of them that were shown with `only_this`. */
+                only_this?: string[];
+            };
             header?: never;
             path: {
                 /** @description The id of an access bundle of the caller. */
@@ -10228,7 +10498,7 @@ export interface operations {
                     connections?: string[];
                     /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
                     ops?: string[];
-                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it. */
+                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it. */
                     may?: components["schemas"]["ConnectionRights"];
                     /** @description Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this. */
                     follow?: components["schemas"]["FollowBundle"][];
@@ -14741,6 +15011,157 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listWorkspaceAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgentList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createWorkspaceAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceAgentCreate"];
+            };
+        };
+        responses: {
+            /** @description The login, once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewAgentRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRulesQuery"];
+            };
+        };
+        responses: {
+            /** @description The rules, in the policy's order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRules"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endWorkspaceAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setWorkspaceAgentConnections: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceAgentChoice"];
+            };
+        };
+        responses: {
+            /** @description The agent as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgent"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetWorkspaceAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, once. The agent's machine enters it with bindAgentKey. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKeyCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
@@ -15817,7 +16238,10 @@ export interface operations {
     };
     deleteManagedConnection: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description none: destroy the credential now. Drafts that are left post by themselves (scheduled_left). */
+                wait?: "none";
+            };
             header?: never;
             path: {
                 /** @description The workspace's kelso id. Another app's is workspace_unknown. */
@@ -15828,7 +16252,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Destroyed. */
+            /** @description Destroyed, and the broker has confirmed this order. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15837,7 +16261,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManagedConnection"];
                 };
             };
-            /** @description Ordered; the broker hasn't confirmed yet. */
+            /** @description Ordered; the broker hasn't confirmed this order yet. After a repeat the state can be destroyed all the same, from the first time. */
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -5,8 +5,7 @@ description: Use the kelso CLI to read and act on the user's services (GitHub, G
 
 # kelso
 
-kelso reaches the user's services for you. It holds the credentials; you never see or pass them. Use it for the
-user's own service content. For the project's own git repository, keep to the project's git, gh or glab.
+Use kelso for the user's service content; it holds the credentials. For the project's own repository, use git, gh or glab.
 
 ## First steps
 
@@ -101,8 +100,8 @@ user confirms with a passkey.
 2. `kelso admin propose --dry-run` shows the draft; `kelso admin propose --title "…" --notes "…"` sends it and prints
    the link your user reviews. Follow it with `kelso admin change-sets show <id>`; confirming is your user's.
 
-In setup mode (`kelso admin setup-mode show`) admin commands apply directly. When done:
-`kelso admin setup-mode end`.
+If your user turned on setup mode for you (`kelso admin setup-mode show`), admin commands apply directly until it
+ends; end it with `kelso admin setup-mode end` when done.
 
 ## Never
 

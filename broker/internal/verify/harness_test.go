@@ -82,6 +82,9 @@ func (o *spyOutbound) Do(ctx context.Context, c verify.Call) (*verify.Response, 
 	o.calls++
 	o.mu.Unlock()
 	cred, err := o.st.Credential(ctx, c.Record.ID, c.Slot)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &verify.OutboundError{Code: grant.RefusalCredentialMissing}
+	}
 	if err != nil {
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Err: err}
 	}

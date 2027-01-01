@@ -10,6 +10,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/accessuse"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -328,6 +329,7 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 		held    []int64
 		dead    []store.EventPageRow
 		denied  = map[string]int{} // per source
+		kept    []lost             // withheld from every reader
 		byTaint = map[core.Taint][]core.Ref{}
 	)
 	defer func() { clear(dek) }()
@@ -378,11 +380,15 @@ scanLoop:
 					}
 					return &undecided{sources: s.undecidedIn(p, page[i:], may)}
 				}
-				if v.err != nil {
+				if v.is != Withhold && v.err != nil {
 					return queueInternal("delivery policy", v.err)
 				}
 				switch v.is {
 				case Allow:
+				case Withhold:
+					kept = append(kept, lost{typ: e.Type, src: e.SourceID, at: e.CreatedAt, why: consents.Withheld(v.err)})
+					dropped = append(dropped, e.Position)
+					continue
 				case Refuse:
 					denied[*e.SourceID]++
 					dropped = append(dropped, e.Position)
@@ -439,7 +445,7 @@ scanLoop:
 			}
 			// At the end of the queue: what an earlier read held back comes after it.
 			looked = true
-			free, err := s.releaseHeld(ctx, q, r, from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0, may, denied, more)
+			free, err := s.releaseHeld(ctx, q, r, from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0, may, denied, &kept, more)
 			if err != nil {
 				return err
 			}
@@ -469,6 +475,12 @@ scanLoop:
 		if err := q.EventDeletePositions(ctx, string(wsp), r.ID, dropped); err != nil {
 			return err
 		}
+	}
+	if len(kept) > 0 {
+		if err := s.gap(ctx, q, wsp, r, dek, kept, gapWithheld, now); err != nil {
+			return err
+		}
+		*more = true // the gap
 	}
 	if n := sumCounts(denied); n > 0 {
 		srcs := make([]string, 0, len(denied))
@@ -505,7 +517,8 @@ scanLoop:
 // releaseHeld puts the events that earlier reads held back, and that this reader may have now, at the end of the queue, and drops
 // those that nobody gets any more. It reports whether some may be read now. A source with no verdict yet ends the read, to
 // ask; with later it is left to the next read (more). One whose check fails stays held.
-func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subscription, later bool, may verdicts, denied map[string]int, more *bool) (bool, error) {
+func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subscription, later bool, may verdicts, denied map[string]int, kept *[]lost,
+	more *bool) (bool, error) {
 	rows, err := q.EventHeldSources(ctx, r.WorkspaceID, r.ID)
 	if err != nil {
 		return false, err
@@ -517,6 +530,15 @@ func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subsc
 		switch v, seen := may[core.SourceID(h.SourceID)]; {
 		case !seen:
 			ask = append(ask, core.SourceID(h.SourceID))
+		case v.is == Withhold:
+			gone = append(gone, h.SourceID)
+			for i := range h.N {
+				l := lost{src: &h.SourceID, at: h.FirstAt, why: consents.Withheld(v.err)}
+				if i > 0 {
+					l.at = h.LastAt
+				}
+				*kept = append(*kept, l)
+			}
 		case v.err != nil:
 		case v.is == Allow:
 			free, n = append(free, h.SourceID), n+int(h.N)

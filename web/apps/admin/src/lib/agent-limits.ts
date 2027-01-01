@@ -9,10 +9,10 @@ import { tiers } from "./presets";
 /** Choice is what the person chose for a connection: reading only, or the ticked kinds. Without one it has no limit. */
 export type Choice = "read" | readonly Category[];
 
-/** limitOf is the limit to send for a choice, undefined when it allows everything. Reading has to be in it. */
+/** limitOf is the limit to send for a choice, undefined when it allows everything. The gateway refuses an empty one. */
 export function limitOf(c: Choice | undefined): Category[] | undefined {
   if (c === undefined) return undefined;
-  const limit = c === "read" ? [c] : categories.filter((x) => x === "read" || c.includes(x));
+  const limit = c === "read" ? [c] : categories.filter((x) => c.includes(x));
   return limit.length === categories.length ? undefined : [...limit];
 }
 

@@ -211,7 +211,9 @@ type Deps struct {
 	ManagingApps ManagingApps
 	// Locators finds the workspace of a refresh token. Without it every refresh token belongs to the caller's workspace.
 	Locators Locators
-	Log      *slog.Logger // optional
+	// CatalogChanged, optional, is called after a change of which connections an agent of the workspace may use. It must not block.
+	CatalogChanged func()
+	Log            *slog.Logger // optional
 }
 
 // DefaultDeviceRequests is the default of Config.DeviceRequests.
@@ -246,6 +248,7 @@ type Service struct {
 	managed         core.ManagedStandings
 	managing        ManagingApps
 	locators        Locators
+	catalogChanged  func()
 	clients         map[string]Client
 	issuer          string
 	log             *slog.Logger
@@ -334,10 +337,13 @@ func New(cfg Config, d Deps) (*Service, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	if d.CatalogChanged == nil {
+		d.CatalogChanged = func() {}
+	}
 	s := &Service{
 		log: log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
-		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators,
+		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators, catalogChanged: d.CatalogChanged,
 		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {

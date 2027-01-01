@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -31,9 +35,10 @@ const (
 
 func init() {
 	register(&command{
-		name: "browser open",
+		name:  "browser open",
+		usage: "[profile] [flags] [-- command [args...]]",
 		summary: "Open a browser profile, run a command with the browser's address in " + browserVars[0] + ", and close the browser " +
-			"when it ends. Waits for a person's approval and for its turn",
+			"when it ends. Waits for a person's approval and for its turn. Without a command, prints its private address; close it with kelso browser close",
 		examples: []string{
 			`kelso browser open shop --purpose "check the invoices" -- node invoices.js`,
 			`kelso browser open --purpose "check the invoices" --length 1h -- npx @playwright/mcp`,
@@ -95,6 +100,18 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	if len(command) == 0 {
+		if out, ok := inv.env.Stdout.(*os.File); ok {
+			info, err := out.Stat()
+			if err != nil {
+				return clierr.Usage("cannot check the browser address output")
+			}
+			if info.Mode().IsRegular() && info.Mode().Perm()&0077 != 0 {
+				return clierr.New("usage", clierr.ExitUsage, "the browser address needs a private file (mode 0600), a pipe or a terminal",
+					"make the output file private with chmod 600, or run a command after -- to pass the address through its environment")
+			}
+		}
+	}
 	if len(command) > 0 { // before anybody is asked
 		if _, err := exec.LookPath(command[0]); err != nil {
 			return clierr.Usage("can't run " + command[0] + ": " + err.Error())
@@ -116,20 +133,33 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 	}
 	r, err := s.api().OpenBrowserSessionWithResponse(ctx, body)
 	if err := check(r, err, http.StatusOK); err != nil {
-		return err
+		e := clierr.From(err)
+		if e.Code == string(problem.NotFound) && e.Detail == "browser profile" {
+			e.Hint = "ask your user to set up a browser worker and a profile, or give this login access to an existing profile"
+		} else if e.Code == string(problem.Conflict) && e.Detail == "the browser profile is off" {
+			e.Hint = "ask your user to resume the browser profile and its worker before trying again"
+		}
+		return e
 	}
-	b, url, err := inv.awaitBrowser(ctx, s, *r.JSON200, limit)
+	b, address, err := inv.awaitBrowser(ctx, s, *r.JSON200, limit)
 	if err != nil {
+		if ctx.Err() != nil {
+			inv.leaveBrowser(ctx, s, r.JSON200.Id)
+		}
 		return err
 	}
+	inv.secrets = append(inv.secrets, address)
 	if len(command) == 0 {
 		inv.note("whoever has this address drives the browser: don't pass it on or write it down. A proxy in front of kelso logs it. "+
 			"When you are done: kelso browser close %s", b.Id)
-		return inv.print(openBrowser{Session: b.Id, Profile: b.Profile, EndsBy: b.EndsBy, URL: url}, openBrowserColumns)
+		if err := output.Write(inv.env.Stdout, inv.mode, openBrowser{Session: b.Id, Profile: b.Profile, EndsBy: b.EndsBy, URL: address}, openBrowserColumns, inv.fields); err != nil {
+			inv.leaveBrowser(ctx, s, b.Id)
+			return err
+		}
+		return nil
 	}
-	err = inv.runWithBrowser(ctx, command, url)
-	inv.leaveBrowser(ctx, s, b.Id)
-	return err
+	defer inv.leaveBrowser(ctx, s, b.Id)
+	return inv.runWithBrowser(ctx, command, address)
 }
 
 // awaitBrowser waits until the agent can connect, and returns the address. It says on stderr what it waits for.
@@ -149,7 +179,11 @@ func (inv *invocation) awaitBrowser(ctx context.Context, s *session, b api.Brows
 				return b, "", err
 			}
 		default:
-			if why := waitsFor(b); why != said {
+			why := waitsFor(b)
+			if b.State == api.BrowserSessionStateAsked && b.Approval != nil {
+				why = "waiting for your user's decision: " + s.client.BaseURL() + "/approve/" + url.PathEscape(*b.Approval)
+			}
+			if why != said {
 				inv.note("browser %s (%s): %s", b.Profile, b.Id, why)
 				said = why
 			}
@@ -174,14 +208,14 @@ func (inv *invocation) awaitBrowser(ctx context.Context, s *session, b api.Brows
 
 func waitsFor(b api.BrowserSession) string {
 	switch {
-	case b.State == api.BrowserSessionStateAsked && b.Approval != nil:
-		return "waiting for your user's decision on approval " + *b.Approval
+	case b.State == api.BrowserSessionStateAsked:
+		return "waiting for your user's decision"
 	case b.State == api.BrowserSessionStatePerson:
 		return "waiting until the person who uses it gives it back"
 	case b.WaitsFor != nil:
 		return "waiting: " + *b.WaitsFor
 	}
-	return "waiting for its turn and its start"
+	return "waiting for its turn and for the browser to start; if it stays here, ask your user to check its worker"
 }
 
 // browserEnded is the error for a session that ended before its agent had it.
@@ -203,7 +237,8 @@ func browserEnded(b api.BrowserSession) error {
 // runWithBrowser runs the command. Its exit code is the result.
 func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url string) error {
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // G204: the caller's own command
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inv.env.Stdin, inv.env.Stdout, inv.env.Stderr
+	log := &browserLog{out: inv.env.Stderr, secret: []byte(url)}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inv.env.Stdin, inv.env.Stdout, log
 	if inv.env.Environ != nil {
 		cmd.Env = slices.DeleteFunc(slices.Clone(inv.env.Environ()), func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
@@ -221,6 +256,9 @@ func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url
 	}
 	cmd.WaitDelay = browserStop
 	err := cmd.Run()
+	if flush := log.flush(); err == nil {
+		err = flush
+	}
 	var ex *exec.ExitError
 	switch {
 	case err == nil:
@@ -229,6 +267,55 @@ func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url
 		return exitStatus(ex.ExitCode())
 	}
 	return clierr.New("command_failed", clierr.ExitOther, "the command "+command[0]+" did not end by itself: "+err.Error(), "")
+}
+
+// browserLog keeps an endpoint out of a command's diagnostics, even when it arrives in separate writes.
+// A possible prefix stays buffered so that a later write cannot complete a secret already partly logged.
+type browserLog struct {
+	out             io.Writer
+	secret, pending []byte
+}
+
+func (w *browserLog) Write(p []byte) (int, error) {
+	if w.out == nil {
+		return len(p), nil
+	}
+	if len(w.secret) == 0 {
+		return w.out.Write(p)
+	}
+	data := append(w.pending, p...)
+	w.pending = nil
+	for len(data) > 0 {
+		if at := bytes.Index(data, w.secret); at >= 0 {
+			if _, err := w.out.Write(data[:at]); err != nil {
+				return 0, err
+			}
+			if _, err := io.WriteString(w.out, "***"); err != nil {
+				return 0, err
+			}
+			data = data[at+len(w.secret):]
+			continue
+		}
+		keep := min(len(data), len(w.secret)-1)
+		for keep > 0 && !bytes.Equal(data[len(data)-keep:], w.secret[:keep]) {
+			keep--
+		}
+		if _, err := w.out.Write(data[:len(data)-keep]); err != nil {
+			return 0, err
+		}
+		w.pending = append(w.pending, data[len(data)-keep:]...)
+		break
+	}
+	return len(p), nil
+}
+
+func (w *browserLog) flush() error {
+	if len(w.pending) == 0 {
+		return nil
+	}
+	w.pending = nil
+	_, err := io.WriteString(w.out, "***")
+	return err
 }
 
 // leaveBrowser ends the session once its command has ended, also after Ctrl-C. A person who has taken over keeps the browser.

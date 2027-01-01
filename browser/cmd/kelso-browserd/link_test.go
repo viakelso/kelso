@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -40,7 +41,8 @@ func linked(t *testing.T, first time.Duration, log *slog.Logger) (*browserhost.F
 func carry(ctx context.Context, l *link) error {
 	s := l.linkClient().Carry(ctx)
 	defer func() { _ = s.CloseRequest() }()
-	if err := s.Send(&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{StreamId: 1}}}); err != nil {
+	// A gateway that refuses before it reads ends the send with io.EOF; the refusal comes with Receive.
+	if err := s.Send(&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{StreamId: 1}}}); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	_, err := s.Receive()
@@ -104,7 +106,7 @@ func TestAClockThatSeemsWrongIsSaidOnce(t *testing.T) {
 	if l.certs.Current().Leaf.SerialNumber.Int64() != first.SerialNumber.Int64()+1 {
 		t.Errorf("renewed from %v to %v", first.SerialNumber, l.certs.Current().Leaf.SerialNumber)
 	}
-	if n := strings.Count(said.String(), "clock seems hours wrong"); n != 1 {
+	if n := strings.Count(said.String(), "clock seems wrong"); n != 1 {
 		t.Errorf("said %d times: %s", n, said.String())
 	}
 }
@@ -150,12 +152,86 @@ func TestRefusalsAreSaidOnce(t *testing.T) {
 			t.Errorf("%q said %d times: %s", c.text, n, said.String())
 		}
 	}
+}
+
+// A renewal that the gateway refuses as unauthenticated, as after the workspace's CA was replaced, says to enrol again:
+// a renewal takes an expired certificate too, so nothing else is wrong.
+func TestARenewalAfterANewCAIsSaid(t *testing.T) {
+	was := caAfter
+	caAfter = 0
+	t.Cleanup(func() { caAfter = was })
+	var said syncBuffer
+	g, l, _ := linked(t, time.Hour, slog.New(slog.NewJSONHandler(&said, nil)))
+	if err := carry(t.Context(), l); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("a connection before: %v", err)
+	}
+	g.ReplaceCA()
+	if err := l.renewOnce(t.Context()); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("a renewal: %v", err)
+	}
+	if !strings.Contains(said.String(), saidCA[:40]) {
+		t.Errorf("nothing said: %s", said.String())
+	}
+}
+
+// A refused certificate is said only once it has lasted caAfter, as a gateway whose database is away refuses in the same
+// way for a while, and it is forgotten once a Connect is let in: a later refusal waits its time again.
+func TestARefusedCertificateIsSaidWhenItLasts(t *testing.T) {
+	was := caAfter
+	caAfter = 100 * time.Millisecond
+	t.Cleanup(func() { caAfter = was })
 	var said syncBuffer
 	_, l, _ := linked(t, time.Hour, slog.New(slog.NewJSONHandler(&said, nil)))
-	l.heard(connect.NewError(connect.CodeUnavailable, errors.Join(gatewaydial.ErrCertificateRefused, errors.New("remote error"))))
-	l.heard(gatewaydial.ErrCertificateRefused)
-	if n := strings.Count(said.String(), saidCA[:40]); n != 1 {
-		t.Errorf("a refused certificate said %d times: %s", n, said.String())
+	refused := connect.NewError(connect.CodeUnavailable, errors.Join(gatewaydial.ErrCertificateRefused, errors.New("remote error")))
+	count := func() int { return strings.Count(said.String(), saidCA[:40]) }
+	l.heard(refused, false)
+	if count() != 0 {
+		t.Fatal("said at once")
+	}
+	time.Sleep(caAfter)
+	l.heard(refused, false)
+	l.heard(refused, false)
+	if count() != 1 {
+		t.Fatalf("said %d times once it lasted", count())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := l.linkClient().Connect(ctx)
+	if err := s.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: &v1.Hello{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	l.heard(refused, false)
+	if count() != 1 {
+		t.Fatal("said again at once after a Connect was let in")
+	}
+	time.Sleep(caAfter)
+	l.heard(refused, false)
+	if count() != 2 {
+		t.Errorf("said %d times, want a second time once it lasted again", count())
+	}
+}
+
+// Each kind of error is said once, though the own end of a connection differs with each try.
+func TestAnErrorOfTheOwnPortIsOneKind(t *testing.T) {
+	a := errors.New(`Get "https://127.0.0.1:443/": read tcp 127.0.0.1:41234->127.0.0.1:443: read: connection reset by peer`)
+	b := errors.New(`Get "https://127.0.0.1:443/": read tcp 127.0.0.1:41299->127.0.0.1:443: read: connection reset by peer`)
+	if errorKind(a) != errorKind(b) || errorKind(a) == errorKind(errors.New("another")) {
+		t.Errorf("%q and %q", errorKind(a), errorKind(b))
+	}
+}
+
+// Only a terminal gets the prompt for the token: /dev/null, as in a container without -i, is a character device too.
+func TestDevNullIsNoTerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if terminal(f) {
+		t.Error("/dev/null counts as a terminal")
 	}
 }
 

@@ -191,6 +191,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			resp, err = do()
 		}
 		first = false
+		var oe *OutboundError
+		if err == nil || !errors.As(err, &oe) || oe.Sent || oe.Repeated {
+			frame.CredentialSlot = slot
+		}
 		if r.Call {
 			called += timesSent(resp, err)
 		}

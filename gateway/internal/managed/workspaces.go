@@ -54,7 +54,13 @@ type Workspace struct {
 	DeletedBy       string
 	RestorableUntil *time.Time // while it is in deletion and can be restored
 	RowsRemoved     *time.Time // once it is deleted
-	Delayed         bool       // it is taking longer than it should to become ready
+	LogStays        time.Time  // once it is deleted: until when its audit log is kept, which can be after the rows went
+	// Of a deletion, once it is known: what became of the credentials (destroyed, not_confirmed or none), when everybody who held
+	// some had said that they are gone, and what services still act on by themselves.
+	Credentials     string
+	CredentialsGone *time.Time
+	Scheduled       core.ScheduledLeft
+	Delayed         bool // it is taking longer than it should to become ready
 	Created         time.Time
 	Policy          Loosest  // the permissions as the app set them
 	Store           *Store   // for the operator alone; nil when no broker pool was asked for one
@@ -137,6 +143,7 @@ type Workspaces struct {
 	policies  Policies
 	removals  Removals
 	people    People
+	conns     Connections
 	stores    Stores
 	jobs      Background
 }

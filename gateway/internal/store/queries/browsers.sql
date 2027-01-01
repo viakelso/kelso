@@ -178,6 +178,9 @@ UPDATE browser_hosts SET status = 'gone', connection = connection + 1, withdrawn
 WHERE workspace_id = @workspace_id AND id = @id AND status <> 'gone'
 RETURNING *;
 
+-- name: BrowserHostProfilesDeleted :exec
+UPDATE browser_hosts SET profiles_deleted_at = coalesce(profiles_deleted_at, @now::timestamptz) WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: BrowserHostCertificateIssued :exec
 UPDATE browser_hosts SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
 
@@ -196,6 +199,13 @@ SELECT id FROM browser_sessions
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family_id = @family_id AND work_session_id = @work_session_id
   AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state NOT IN ('asked', 'ending', 'ended')
 ORDER BY created_at DESC LIMIT 1;
+
+-- name: BrowserSessionSameAsked :many
+-- Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+SELECT approval_id FROM browser_sessions
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family_id = @family_id AND work_session_id = @work_session_id
+  AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state = 'asked' AND approval_id IS NOT NULL
+ORDER BY approval_id;
 
 -- name: BrowserSessionsQueued :many
 -- The queue, without the session that has the profile.
@@ -365,11 +375,14 @@ WHERE r.workspace_id = @workspace_id
   AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, @now::timestamptz) ORDER BY r.sent_at, r.id;
 
 -- name: BrowserHostsLeft :many
--- The workers that keep the workspace from being sealed (kelso_seal_browser_profiles), with the profiles that hold it up.
-SELECT h.id, h.name, h.status, string_agg(c.label, ', ' ORDER BY c.label)::text AS profiles
+-- The workers that hold the workspace's deletion up: all of their profiles until they have confirmed that they deleted them, and those
+-- that may have a browser (open), which also keep the workspace from being sealed (kelso_seal_browser_profiles).
+SELECT h.id, h.name, h.status, string_agg(c.label, ', ' ORDER BY c.label)::text AS profiles,
+  coalesce(string_agg(c.label, ', ' ORDER BY c.label) FILTER (WHERE p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL), '')::text AS open
 FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
 JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
-WHERE p.workspace_id = @workspace_id AND (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND h.status <> 'gone'
+WHERE p.workspace_id = @workspace_id AND h.status <> 'gone'
+  AND (h.profiles_deleted_at IS NULL OR p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL)
 GROUP BY h.id, h.name, h.status ORDER BY h.id;
 
 -- name: BrowsersHoldStop :one

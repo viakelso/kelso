@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -65,14 +66,14 @@ func cmdBrowserGone(ctx context.Context, args []string, stdout, stderr io.Writer
 		return err
 	}
 	if len(left) == 0 && len(workers) == 0 {
-		_, err := fmt.Fprintln(stdout, "No browser of this workspace runs at a provider or on a worker, and none may still start.")
+		_, err := fmt.Fprintln(stdout, "No browser of this workspace runs at a provider, and no worker has profiles of it.")
 		return err
 	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	if len(workers) > 0 {
-		_, _ = fmt.Fprintln(w, "WORKER\tSTATE\tNAME\tPROFILES THAT MAY HAVE A BROWSER")
+		_, _ = fmt.Fprintln(w, "WORKER\tSTATE\tNAME\tPROFILES\tMAY HAVE A BROWSER")
 		for _, h := range workers {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.ID, h.Status, safeText(h.Name), safeText(h.Profiles))
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", h.ID, h.Status, safeText(h.Name), safeText(h.Profiles), safeText(cmp.Or(h.Open, "none")))
 		}
 	}
 	if len(left) > 0 {

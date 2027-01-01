@@ -17,6 +17,7 @@
         "name": "Partner"
       },
       "headers": [],
+      "headers_missing": false,
       "id": "m09injection",
       "labels": [
         "INBOX"

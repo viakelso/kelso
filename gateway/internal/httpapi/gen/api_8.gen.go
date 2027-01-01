@@ -343,6 +343,21 @@ func (e ContentExplanationUnit) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IdempotencyOutcomeReachedService.
 const (
 	IdempotencyOutcomeReachedServiceNo      IdempotencyOutcomeReachedService = "no"
@@ -439,6 +454,27 @@ func (e ManagedOutcomeState) Valid() bool {
 	case ManagedOutcomeStateInProgress:
 		return true
 	case ManagedOutcomeStateUnknownOutcome:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceCredentials.
+const (
+	ManagedWorkspaceCredentialsDestroyed    ManagedWorkspaceCredentials = "destroyed"
+	ManagedWorkspaceCredentialsNone         ManagedWorkspaceCredentials = "none"
+	ManagedWorkspaceCredentialsNotConfirmed ManagedWorkspaceCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceCredentials enum.
+func (e ManagedWorkspaceCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceCredentialsNone:
+		return true
+	case ManagedWorkspaceCredentialsNotConfirmed:
 		return true
 	default:
 		return false
@@ -642,6 +678,18 @@ type AckRequest struct {
 	Cursor string `json:"cursor"`
 }
 
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
+}
+
 // AppPage defines model for AppPage.
 type AppPage struct {
 	Complete bool  `json:"complete"`
@@ -779,6 +827,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
@@ -793,7 +844,7 @@ type CLIDownloadOs string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
@@ -977,6 +1028,9 @@ type Event struct {
 	AdditionalProperties map[string]any `json:"-"`
 }
 
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
+
 // FileInfo defines model for FileInfo.
 type FileInfo struct {
 	Author *string `json:"author,omitempty"`
@@ -1025,11 +1079,18 @@ type ItemRef struct {
 // LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
 type LeavingConnectionReason string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedOutcomeState defines model for ManagedOutcome.State.
@@ -1040,14 +1101,17 @@ type ManagedWorkspace struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -1075,6 +1139,9 @@ type ManagedWorkspace struct {
 	// SuspendedBy In suspended. by_operator also when both did.
 	SuspendedBy *ManagedWorkspaceSuspendedBy `json:"suspended_by,omitempty"`
 }
+
+// ManagedWorkspaceCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+type ManagedWorkspaceCredentials string
 
 // ManagedWorkspaceAnswerDeletedBy In deleting and deleted.
 type ManagedWorkspaceAnswerDeletedBy string
@@ -1158,8 +1225,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MembershipEnded defines model for MembershipEnded.
@@ -2887,6 +2957,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm", wrapper.CreateConfirmation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/confirm/{challenge_id}", wrapper.GetConfirmation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm/{challenge_id}/passkey", wrapper.ConfirmWithPasskey)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/agents", wrapper.ListWorkspaceAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents", wrapper.CreateWorkspaceAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents/rules", wrapper.PreviewAgentRules)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/agents/{agent}", wrapper.EndWorkspaceAgent)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/agents/{agent}/connections", wrapper.SetWorkspaceAgentConnections)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents/{agent}/reset", wrapper.ResetWorkspaceAgentKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.RemoveUser)
@@ -2919,6 +2995,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.GetManagedUser)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.PutManagedUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/outcome", wrapper.GetManagedOutcome)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/connections", wrapper.ListManagedConnections)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/connections/{connection}", wrapper.DeleteManagedConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
@@ -2979,6 +3057,14 @@ func (response OauthToken500JSONResponse) VisitOauthTokenResponse(w http.Respons
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type CreateWorkspaceAgentResponseObject interface {
+	VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error
+}
+
+type PreviewAgentRulesResponseObject interface {
+	VisitPreviewAgentRulesResponse(w http.ResponseWriter) error
 }
 
 type RegisterAppResponseObject interface {
@@ -3481,6 +3567,17 @@ type CreateManagedWorkspaceRequestObject struct {
 type UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
+}
+
+type ListManagedConnectionsRequestObject struct {
+	Ws     ManagedWorkspacePath `json:"ws"`
+	Params ListManagedConnectionsParams
+}
+
+type DeleteManagedConnectionRequestObject struct {
+	Ws         ManagedWorkspacePath `json:"ws"`
+	Connection string               `json:"connection"`
+	Params     DeleteManagedConnectionParams
 }
 
 type GetManagedOutcome200JSONResponse ManagedOutcome

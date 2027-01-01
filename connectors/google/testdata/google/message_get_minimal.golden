@@ -25,6 +25,7 @@
           "value": "<https://news.example.com/u>"
         }
       ],
+      "headers_missing": false,
       "id": "m10newsletter",
       "labels": [
         "CATEGORY_PROMOTIONS"

@@ -105,11 +105,16 @@ func (g *Gateway) view(w *workspace) map[string]any {
 			m["restorable_until"] = stamp(w.GraceUntil)
 		}
 		if !w.CredentialsGone.IsZero() {
+			m["credentials"] = "destroyed"
 			m["credentials_destroyed_at"], m["backup_days"] = stamp(w.CredentialsGone), backupDays
 		}
 		if w.State == "deleted" {
 			m["rows_removed_at"] = stamp(w.RowsGone)
-			m["backups_until"] = stamp(w.RowsGone.Add(backupDays * 24 * time.Hour))
+			last := w.RowsGone
+			if w.LogUntil.After(last) {
+				last = w.LogUntil
+			}
+			m["backups_until"] = stamp(last.Add(backupDays * 24 * time.Hour))
 		}
 	}
 	return m
@@ -262,6 +267,7 @@ func (g *Gateway) remove(w *workspace, by string, atOnce bool) {
 	if w.State != "deleting" {
 		g.endWork(w, "")
 		w.Before, w.State, w.DeletedBy, w.GraceUntil = w.State, "deleting", by, g.now().Add(7*24*time.Hour)
+		w.LogUntil = w.GraceUntil
 	}
 	if atOnce {
 		w.GraceUntil = g.now()
@@ -432,8 +438,13 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	if k == nil {
 		return 0, nil, no(problem.NotFound, "connection")
 	}
-	if bad := g.destroys(c); bad != nil {
-		return 0, nil, bad
+	if wait := c.r.URL.Query(); wait.Has("wait") && wait.Get("wait") != "none" {
+		return 0, nil, no(problem.InvalidInput, "wait")
+	}
+	if k.State == "active" { // a repeat isn't counted
+		if bad := g.destroys(c); bad != nil {
+			return 0, nil, bad
+		}
 	}
 	c.e.User = k.User
 	if k.State == "active" { // a repeated order leaves later sessions alone
@@ -441,7 +452,7 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	}
 	g.destroy(k)
 	g.tickDestruction(c.w, g.now())
-	if k.State != "destroyed" {
+	if k.State != "destroyed" || k.Repeated {
 		return http.StatusAccepted, g.viewConnection(k), nil
 	}
 	return http.StatusOK, g.viewConnection(k), nil

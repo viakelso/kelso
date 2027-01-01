@@ -14,6 +14,7 @@ import { customTtl, durationText, inviteState, lifetimeChoices } from "./invites
 import { tokenFromFragment, waysFor, webAddress } from "./invite-accept";
 import { policyAccess } from "./connection-policy";
 import { droppedOnSave, membersWiden } from "./members";
+import { bodyOf, rulesLine } from "./workspace-agents";
 import { allConnections } from "../lib/connection-names";
 import { allUsers, heldOf, isManager, leaveConsequences, restWhileDisabled, roleActions } from "./users";
 import { confirmWords, methodOf } from "../lib/confirm-words";
@@ -156,7 +157,7 @@ describe("invites", () => {
 
 describe("why a request asks", () => {
   it("names the covered action and the rule", () => {
-    expect(askedAs({ rules: ["ask-messages"], decided_as: ["slack.message.list"] })).toBe("This also does what slack.message.list does. Asked by: ask-messages");
+    expect(askedAs({ rules: ["ask-messages"], decided_as: ["slack.message.list"] })).toBe("This counts as slack.message.list too. Asked by: ask-messages");
   });
 });
 
@@ -234,6 +235,9 @@ describe("connection members", () => {
     expect(membersWiden({ everyone: false, users: ["usr_a"] }, { everyone: true, users: [] })).toBe(true);
     expect(membersWiden({ everyone: false, users: ["usr_a"] }, { everyone: false, users: ["usr_a", "usr_b"] })).toBe(true);
     expect(membersWiden({ everyone: false, users: ["usr_a", "usr_b"] }, { everyone: false, users: ["usr_b"] })).toBe(false);
+    // An agent of the workspace counts as a person does.
+    expect(membersWiden({ everyone: false, users: ["usr_a"] }, { everyone: false, users: ["usr_a"], agents: ["agt_a"] })).toBe(true);
+    expect(membersWiden({ everyone: false, users: ["usr_a"], agents: ["agt_a"] }, { everyone: false, users: ["usr_a"], agents: [] })).toBe(false);
   });
 });
 
@@ -322,6 +326,18 @@ describe("the invite page's provider address", () => {
     expect(webAddress("http://idp.example/authorize")).toBeUndefined();
     expect(webAddress("javascript:alert(1)")).toBeUndefined();
     expect(webAddress("not a url")).toBeUndefined();
+  });
+});
+
+describe("agents of the workspace", () => {
+  it("sends a limit only for a connection that is chosen, and none with every shared one", () => {
+    expect(bodyOf({ every: false, ids: ["con_a", "con_b"], readOnly: ["con_b", "con_c"] })).toEqual({ connections: ["con_a", "con_b"], may: { con_b: ["read"] } });
+    expect(bodyOf({ every: false, ids: ["con_a"], readOnly: [] })).toEqual({ connections: ["con_a"] });
+    expect(bodyOf({ every: true, ids: ["con_a"], readOnly: ["con_a"] })).toEqual({ every_shared: true });
+  });
+  it("says what a rule about roles does to them", () => {
+    expect(rulesLine({ rule: "no-merge", outcome: "deny", data: false, connections: ["a", "b"], agents: ["nightly"] })).toBe("no-merge (refuses) on a, b, for nightly");
+    expect(rulesLine({ rule: "hide", outcome: "mask", data: true, connections: ["a"], agents: [] })).toBe("hide (a rule about data: mask) on a");
   });
 });
 

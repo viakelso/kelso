@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
@@ -143,7 +144,8 @@ func TestUseNotPermitted(t *testing.T) {
 	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
 		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
-		says, known := whoChanges[why]
+		want := consents.Withheld(consents.Refusal(why))
+		says, known := want.Detail, want.Reason != ""
 		for kind, err := range map[string]error{"http": refusalOf(r), "mail": mailRefusal(r), "mcp": mcpRefusal(r)} {
 			var ke *kelso.Error
 			if !errors.As(err, &ke) || ke.Code != problem.UseNotPermitted || ke.Status() != 403 || ke.Refusal != grant.RefusalUseNotPermitted {

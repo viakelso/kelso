@@ -49,7 +49,7 @@ func (r *hashReader) ReadHashes(idx []int64) ([]tlog.Hash, error) {
 	for i, x := range idx {
 		h, ok := r.overlay[x]
 		if !ok {
-			return nil, fmt.Errorf("audit: tree hash %d is missing", x)
+			return nil, fmt.Errorf("%w: tree hash %d is missing", ErrCorruptHead, x)
 		}
 		out[i] = h
 	}

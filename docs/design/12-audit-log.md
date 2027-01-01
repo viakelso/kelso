@@ -280,6 +280,10 @@ included, a decision's entry and its evidence leave out the `statement` and what
 `client_decision`), whole, whatever the entry's age; a batch's statement when one of its items is such an approval.
 The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
 about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
+An entry whose content came for somebody who [withdrew from the connection's credential that brought
+it](40-oauth-app-use.md#where-it-is-decided) is shown to nobody with that content, and a decision about such a
+call without its statement and evidence. The entry keeps [what stays](#what-stays) and has `withheld` with the `reason`
+and, in `detail`, who can change it; it is shown whole again once they agree again.
 In each of these cases `verify-approval` reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
 gateway can't look up whose connection an entry is on, the request fails; it never marks such an entry redacted.
 
@@ -445,7 +449,7 @@ execution it wants hidden by listing its grant on another entry, such as an earl
 | `batch_without_receipt` | a `watch.batch` entry names a receipt the broker doesn't have |
 | `summary_mismatch` | a `watch.polls` entry's poll count or receipts hash isn't the broker's receipts in its range, or another summary covers them already |
 | `src_mismatch` | a `watch.batch` entry names another source than its receipt |
-| `redacted_not_personal` | the entry is redacted for you although the receipt's connection is shared or your own: the gateway withholds what it has no reason to. |
+| `redacted_not_personal` | the entry is redacted for you although the receipt's connection is shared or your own: the gateway withholds what it has no reason to. Not for an entry with [`withheld`](#verification) |
 
 **What the entry says ran.** A receipt `v: 2` names the grant's op (`github.issue.get@1`; the tier name `http`,
 `graphql` or `mcp` for raw and MCP calls; the action for credential grants, `put` … `oauth.complete`) and its
@@ -567,7 +571,10 @@ only the gateway says the entry is redacted. Running again doesn't change that; 
 calls are theirs. The CLI compares the connections with those `GET /v1/connections` shows you: one that is shared or
 your own makes the receipt a `redacted_not_personal` finding. That list is the gateway's too, so this only catches a
 gateway that contradicts itself; what it can't change is the connection in the receipt, so check yourself that you
-don't know a listed connection as shared or your own. A `v: 1` receipt names no connection. A receipt without any entry
+don't know a listed connection as shared or your own. An entry with `withheld` is redacted for everybody, so its receipt
+is no such finding, but is listed with the `reason` and leaves the result `incomplete`: that the consent is withdrawn is
+the gateway's word too. On the broker's host `kelso-broker consent list` says whether it is, and an export holds the
+entry whole. A `v: 1` receipt names no connection. A receipt without any entry
 stays a finding.
 
 Whoever runs the broker can run reconciliation, since the broker log stays on their host.
@@ -588,6 +595,24 @@ Whoever runs the broker can run reconciliation, since the broker log stays on th
 - **An export never ends before the record of a pruning or erasure it shows**, because without the record it would look like a
   log somebody removed entries from. It goes on to a checkpoint that covers the record, waits up to two minutes for one, and
   fails if none comes. The gateway's own verification reads on to the record in the same way.
+
+### When the gateway can't sign
+
+Before it signs a checkpoint, the gateway compares the log with its pin: the last checkpoint it signed and the log keys it
+trusts, in its state directory and not in the database. It signs nothing more, and says `audit: ALARM` or what is missing in
+its log, when the stored log is shorter than that checkpoint or doesn't extend it, when no pinned key may sign, or when the
+pin is lost or unreadable. Mostly the database and the state directory came from backups of different times
+([16](16-operations.md)). It can also be that somebody changed the log in the database.
+
+`kelso-gateway admin audit-pin` on the gateway's host says which of these it is and changes nothing. With `--adopt --by NAME`
+an operator takes the log as it is for the true one. The log is first verified in full, against the log keys and checkpoints
+that the database has; one that contradicts itself isn't adopted. That its last entries have no checkpoint yet is no reason
+against it, since none could be signed; the ordinary verification still reports that. Then the pin is made anew from the
+database. That is trust on first use: what the old pin could prove, that the log once was longer or another, is lost with it.
+So an entry says it before the pin changes (`audit.pin_adopted`), in this log and in the home workspace's: who decided, what
+was wrong, how many entries the log has, the size and the root hash of the checkpoint that the old pin had, if it could be
+read, and from which entry on no checkpoint had covered the log (`unsigned_from`), if there is such an entry. A client that
+verified a later checkpoint still reports the rollback.
 
 ### Erasure
 

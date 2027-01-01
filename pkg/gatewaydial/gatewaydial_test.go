@@ -259,7 +259,13 @@ func TestARefusedCertificateIsSaid(t *testing.T) {
 	cert := selfSigned(t)
 	d := g.dialer()
 	d.Certificate = func() *tls.Certificate { return cert }
-	_, err := d.Dial(t.Context())
+	// The gateway's reset after its alert can come first and take the alert with it, so not every dial can tell.
+	var err error
+	for range 10 {
+		if _, err = d.Dial(t.Context()); errors.Is(err, gatewaydial.ErrCertificateRefused) {
+			break
+		}
+	}
 	if !errors.Is(err, gatewaydial.ErrCertificateRefused) {
 		t.Fatalf("Dial: %v, want ErrCertificateRefused", err)
 	}
@@ -282,4 +288,21 @@ func selfSigned(t *testing.T) *tls.Certificate {
 		t.Fatal(err)
 	}
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// A connection handed to a request just before Fresh stays until that request has run on it: until then nothing is on it,
+// and closing it would fail the request.
+func TestFreshWaitsForARequestAboutToBegin(t *testing.T) {
+	g := newGateway(t)
+	tr := &gatewaydial.Transport{Gateway: g.dialer()}
+	t.Cleanup(func() { _ = tr.Close() })
+	c, err := tr.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Fresh()
+	time.Sleep(100 * time.Millisecond)
+	if err := get(t, c.Client(), g.srv.URL); err != nil {
+		t.Fatalf("the request handed the old connection: %v", err)
+	}
 }

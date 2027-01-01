@@ -793,3 +793,17 @@ func TestTheBrokerIsToldUntilItConfirms(t *testing.T) {
 	asked(8, 5)
 	asked(60, 5)
 }
+
+// Whoever wants the credential gone at once has every item given up: no service is asked, no broker waited for, and each is named.
+func TestEndThatGivesUp(t *testing.T) {
+	w := newEndWorld(t, "Q1", "Q2")
+	lim := limits
+	lim.GiveUp = core.KeptDisconnected
+	if res := w.end(t, lim); left(res) != "Q1 disconnected, Q2 disconnected" || res.Ended != 0 || len(w.r.ended) != 0 {
+		t.Errorf("%s, %d ended", left(res), res.Ended)
+	}
+	w.sweep(t)
+	if len(w.r.ended) != 0 || len(w.s.rows) != 0 {
+		t.Errorf("tried later: %v", w.s.rows)
+	}
+}

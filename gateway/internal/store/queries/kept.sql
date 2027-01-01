@@ -63,12 +63,28 @@ SET attempts = attempts + 1, last_error = @last_error, next_try = @next_try,
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
   AND (ending_since IS NOT NULL) = @ending::boolean AND left_code IS NULL;
 
--- name: KeptLeave :execrows
+-- name: KeptLeave :one
 -- Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
--- moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
-UPDATE kept_items SET left_code = @code::text, acts_at = sqlc.narg(acts_at), attempts = 0, last_error = NULL, next_try = @until
-WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND op = @op AND item = @item
-  AND next_try = @was AND left_code IS NULL;
+-- moved it since it was read (as KeptClaim), so one of several gateways records it: then it returns 1, else 0. acts_at: NULL
+-- when it isn't known. In a managed workspace it is recorded for the app too, which asks later than people are told.
+WITH given AS (
+  UPDATE kept_items k SET left_code = @code::text, acts_at = sqlc.narg(acts_at), attempts = 0, last_error = NULL, next_try = @until
+  WHERE k.workspace_id = @workspace_id AND k.connection_id = @connection_id AND k.op = @op AND k.item = @item
+    AND k.next_try = @was AND k.left_code IS NULL
+  RETURNING k.workspace_id, k.connection_id, k.acts_at
+), recorded AS (
+  INSERT INTO scheduled_left (workspace_id, connection_id, acts_at)
+  SELECT g.workspace_id, g.connection_id, g.acts_at FROM given g JOIN workspace_manager m ON m.workspace_id = g.workspace_id
+)
+SELECT count(*) FROM given;
+
+-- name: ScheduledLeft :many
+-- What these connections left at their services: for each the first @most, the first to act first, and how many there are.
+SELECT connection_id, acts_at, total FROM (
+  SELECT l.connection_id, l.acts_at, count(*) OVER (PARTITION BY l.connection_id) AS total,
+    row_number() OVER (PARTITION BY l.connection_id ORDER BY l.acts_at NULLS LAST, l.id) AS place
+  FROM scheduled_left l WHERE l.workspace_id = @workspace_id AND l.connection_id = ANY(@connection_ids::text[])) s
+WHERE place <= @most::bigint ORDER BY connection_id, place;
 
 -- name: KeptTold :exec
 -- Some of the people who are to hear of a given-up item could not be told: again at next_try, without those in told.
@@ -131,6 +147,14 @@ SELECT EXISTS (SELECT 1 FROM connections c
                               WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
                       OR kelso_browsers_left(c.workspace_id, c.id, now())));
 
+-- name: KeptHolding :many
+-- The workspace's connections for which KeptHoldsStop says so.
+SELECT c.id FROM connections c
+WHERE c.workspace_id = @workspace_id AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+  AND (EXISTS (SELECT 1 FROM kept_items k
+               WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+       OR kelso_browsers_left(c.workspace_id, c.id, now()));
+
 -- name: KeptWaiting :one
 -- How many items of a connection the service holds, and when the first of them acts by itself.
 SELECT count(*)::bigint AS items, coalesce(min(acts_at), 'epoch'::timestamptz)::timestamptz AS first_acts
@@ -161,3 +185,10 @@ ORDER BY 1;
 -- name: KeptCount :one
 -- The items kelso renews, without those of a connection that ends.
 SELECT count(*) FROM kept_items WHERE workspace_id = @workspace_id AND ending_since IS NULL AND left_code IS NULL;
+
+-- name: ScheduledLeftAfter :many
+-- What the workspace's connections left at their services that goes out after @since, or nobody knows when: the first @most, the
+-- first to act first, and how many there are.
+SELECT connection_id, acts_at, count(*) OVER () AS total FROM scheduled_left
+WHERE workspace_id = @workspace_id AND (acts_at IS NULL OR acts_at > @since::timestamptz)
+ORDER BY acts_at NULLS LAST, id LIMIT @most;

@@ -1306,6 +1306,10 @@ empty poll is not reported as `poll_unlogged`.
   refused) reaches every subscription the source feeds, whether or not `system_types` names the type, and the other
   subscriptions of the same owner that do name it. A subscription's own losses (below) always reach it. So every client
   must expect this type, and must ignore a system type it doesn't know.
+- **Events for somebody who withdrew from the connection's credential**
+  ([40](40-oauth-app-use.md#where-it-is-decided)) are dropped when they are read, those held back before included. The
+  reader gets a `subscription.gap` with the reason `use_not_permitted`, whose sources each have `withheld`: the `reason`,
+  and in `detail` who can change it.
 - **Limits per subscription:** 10 000 unacked events or 50 MB; beyond that the oldest events are dropped and one
   `subscription.gap` event says which sources lost what time range. The app then reads the current state through
   ordinary read ops. An overflow that lasts over many batches is one gap: until a reader is given it, later drops
@@ -1414,8 +1418,8 @@ It is not built yet: apps pull, which also works on a private network.
   target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
   now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
   access of the same owner reads. So is one from a service whose [provider's rule](09-connectors.md#a-providers-rule) keeps the
-  reader off what the API gave; then the page names the source and the rule in `held_back`, as long as such events wait. An event
-  stream doesn't say it: there the watch does (`source_reason`), if it is for an agent too. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  reader off what the API gave; then the page that reaches the end of the queue names the source and the rule in `held_back`, as long as such events
+  wait; `kelso events list` and `tail` print it. A page before the end may not name it. An event stream doesn't say it: there the watch does (`source_reason`), if it is for an agent too. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
   the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event

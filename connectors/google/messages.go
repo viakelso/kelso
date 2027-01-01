@@ -46,6 +46,19 @@ func bodyLimit(ctx kit.Ctx, asked int) (int, error) {
 	return min(asked, most), nil
 }
 
+// MailPage is a page of messages, newest first.
+type MailPage struct {
+	kit.Page[MessageSummary]
+	ByConversation bool               `json:"by_conversation,omitempty" doc:"Google searched for conversations, not for single messages: items holds the newest messages of each one found, up to five. A search doesn't say which message matched, and it may be one that isn't here (conversations). Spam is never shown."`
+	Conversations  []ConversationRest `json:"conversations,omitempty" doc:"With by_conversation: the conversations of which messages are missing here. google.thread.get reads them whole."`
+}
+
+// ConversationRest is a conversation of which a page doesn't hold every message.
+type ConversationRest struct {
+	ThreadID string `json:"thread_id" doc:"Gmail thread id."`
+	More     int    `json:"more" doc:"How many of its messages this page leaves out."`
+}
+
 // --- google.message.list ---
 
 // MessageListIn lists messages by label.
@@ -56,10 +69,13 @@ type MessageListIn struct {
 }
 
 // MessageList lists messages by label, newest first.
-var MessageList = kit.Op[MessageListIn, kit.Page[MessageSummary]]{
+var MessageList = kit.Op[MessageListIn, MailPage]{
 	ID: "google.message.list", Version: 1, Title: "List mail",
 	Summary: "List mail in {connection} with labels {labels}",
-	Run: func(ctx kit.Ctx, in MessageListIn) (kit.Page[MessageSummary], error) {
+	Run: func(ctx kit.Ctx, in MessageListIn) (MailPage, error) {
+		if kit.ByTool(ctx) {
+			return listByTool(ctx, in)
+		}
 		q := url.Values{}
 		for _, l := range in.Labels {
 			q.Add("labelIds", l)
@@ -78,12 +94,15 @@ type MessageSearchIn struct {
 }
 
 // MessageSearch lists messages matching a Gmail query, newest first.
-var MessageSearch = kit.Op[MessageSearchIn, kit.Page[MessageSummary]]{
+var MessageSearch = kit.Op[MessageSearchIn, MailPage]{
 	ID: "google.message.search", Version: 1, Title: "Search mail",
 	Summary: `Search mail in {connection} for "{q|trim:60}"`,
-	Run: func(ctx kit.Ctx, in MessageSearchIn) (kit.Page[MessageSummary], error) {
+	Run: func(ctx kit.Ctx, in MessageSearchIn) (MailPage, error) {
 		if strings.TrimSpace(in.Query) == "" {
-			return kit.Page[MessageSummary]{}, invalidInput("input.q: must not be blank")
+			return MailPage{}, invalidInput("input.q: must not be blank")
+		}
+		if kit.ByTool(ctx) {
+			return searchThreads(ctx, in.PageInput, in.Query, in.IncludeSpamTrash, nil)
 		}
 		return listMessages(ctx, in.PageInput, in.IncludeSpamTrash, url.Values{"q": {in.Query}})
 	},
@@ -93,22 +112,22 @@ var MessageSearch = kit.Op[MessageSearchIn, kit.Page[MessageSummary]]{
 // cursor; the kit seals it. A message deleted between the list and its read is skipped; one whose read answers with
 // something that isn't a message (an id that isn't one, a body that doesn't decode) is left out and counted in
 // omitted (incomplete: withheld), so one odd message never fails the page.
-func listMessages(ctx kit.Ctx, page kit.PageInput, spamTrash bool, q url.Values) (kit.Page[MessageSummary], error) {
+func listMessages(ctx kit.Ctx, page kit.PageInput, spamTrash bool, q url.Values) (MailPage, error) {
 	limit, err := pageLimit(ctx, page.Limit, defaultPage, maxPage)
 	if err != nil {
-		return kit.Page[MessageSummary]{}, err
+		return MailPage{}, err
 	}
 	sz, err := summarySizesOf(ctx)
 	if err != nil {
-		return kit.Page[MessageSummary]{}, err
+		return MailPage{}, err
 	}
 	opts := []kit.RequestOption{kit.QueryValues(q), kit.Query("maxResults", limit),
 		kit.QueryIf("pageToken", page.Cursor), kit.QueryIf("includeSpamTrash", spamTrash)}
 	var list gmailList
 	if err := do(ctx, ctx.Request("GET", routeMessages, opts...), &list); err != nil {
-		return kit.Page[MessageSummary]{}, err
+		return MailPage{}, err
 	}
-	out := kit.Page[MessageSummary]{Items: make([]MessageSummary, 0, min(len(list.Messages), limit)), Complete: list.NextPageToken == ""}
+	out := MailPage{Page: kit.Page[MessageSummary]{Items: make([]MessageSummary, 0, min(len(list.Messages), limit)), Complete: list.NextPageToken == ""}}
 	if len(list.Messages) > limit {
 		list.Messages = list.Messages[:limit] // never more requests than the page asked for, whatever the service says
 	}
@@ -126,7 +145,7 @@ func listMessages(ctx kit.Ctx, page kit.PageInput, spamTrash bool, q url.Values)
 				out.Withhold() // one message the service answers oddly for never fails the list
 				continue
 			}
-			return kit.Page[MessageSummary]{}, err
+			return MailPage{}, err
 		}
 		out.Items = append(out.Items, summarize(&m, sz))
 	}
@@ -186,32 +205,40 @@ var MessageGet = kit.Op[MessageGetIn, Message]{
 		if err != nil {
 			return Message{}, err
 		}
+		if kit.ByTool(ctx) {
+			return getMessageByTool(ctx, in, limit, sz)
+		}
 		var m gmailMessage
 		if err := do(ctx, getRequest(ctx, in.ID, format), &m); err != nil {
 			return Message{}, err
 		}
-		s := summarize(&m, sz)
-		out := Message{ID: s.ID, ThreadID: s.ThreadID, From: s.From, To: s.To, Cc: s.Cc, ReplyTo: s.ReplyTo,
-			Subject: s.Subject, Date: s.Date, Labels: s.Labels, Snippet: s.Snippet, Headers: s.Headers,
-			MessageID: s.MessageID, InReplyTo: s.InReplyTo, References: s.References, Truncated: s.Truncated}
-		if format == "full" {
-			b := bodyText(m.Payload)
-			out.Body = cutText(b.Text, limit, "body", &out.Truncated)
-			out.BodyFrom = string(b.From)
-			if b.Hidden != "" {
-				out.HasHiddenText = true
-				out.HiddenText = cutText(b.Hidden, limit, "hidden_text", &out.Truncated)
-			}
-			if out.Links = b.Links; b.LinksTotal > len(b.Links) {
-				out.Truncated.Cut("links", b.LinksTotal)
-			}
-			var total int
-			if out.Attachments, total = attachmentsOf(m.ID, m.Payload); total > len(out.Attachments) { // download.go
-				out.Truncated.Cut("attachments", total)
-			}
-		}
-		return out, nil
+		return messageOf(summarize(&m, sz), &m, format == "full", limit), nil
 	},
+}
+
+// messageOf is the output for a message whose summary is s, with the body and the attachments of m's payload if withBody.
+func messageOf(s MessageSummary, m *gmailMessage, withBody bool, limit int) Message {
+	out := Message{ID: s.ID, ThreadID: s.ThreadID, From: s.From, To: s.To, Cc: s.Cc, ReplyTo: s.ReplyTo,
+		Subject: s.Subject, Date: s.Date, Labels: s.Labels, Snippet: s.Snippet, Headers: s.Headers, HeadersMissing: s.HeadersMissing,
+		MessageID: s.MessageID, InReplyTo: s.InReplyTo, References: s.References, Truncated: s.Truncated}
+	if !withBody {
+		return out
+	}
+	b := bodyText(m.Payload)
+	out.Body = cutText(b.Text, limit, "body", &out.Truncated)
+	out.BodyFrom = string(b.From)
+	if b.Hidden != "" {
+		out.HasHiddenText = true
+		out.HiddenText = cutText(b.Hidden, limit, "hidden_text", &out.Truncated)
+	}
+	if out.Links = b.Links; b.LinksTotal > len(b.Links) {
+		out.Truncated.Cut("links", b.LinksTotal)
+	}
+	var total int
+	if out.Attachments, total = attachmentsOf(m.ID, m.Payload); total > len(out.Attachments) { // download.go
+		out.Truncated.Cut("attachments", total)
+	}
+	return out
 }
 
 // --- google.message.send ---

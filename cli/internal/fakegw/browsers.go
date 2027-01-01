@@ -10,7 +10,8 @@ import (
 // Browser is the one browser session of the fake gateway.
 type Browser struct {
 	// Answers are what opening and reading it answer, in this order. The last one stays.
-	Answers []gen.BrowserSession
+	Answers     []gen.BrowserSession
+	OpenProblem *gen.Problem
 	// URL is its address. The first NotYet requests for it are refused with conflict.
 	URL    string
 	NotYet int
@@ -33,6 +34,9 @@ func (g *Gateway) OpenBrowserSession(_ context.Context, req gen.OpenBrowserSessi
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.Browser.Asked = append(g.Browser.Asked, gen.OpenBrowserSessionJSONBody(*req.Body))
+	if p := g.Browser.OpenProblem; p != nil {
+		return gen.OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse{StatusCode: p.Status, Body: *p}, nil
+	}
 	return gen.OpenBrowserSession200JSONResponse(g.Browser.next()), nil
 }
 

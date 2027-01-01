@@ -351,7 +351,7 @@ func (r *run) connection(ws, id string) map[string]any {
 // gone checks a deleted workspace: its proof, and what it answers. Nothing knows its external_id any more.
 func (r *run) gone(ws, external string) {
 	a := r.is(r.manage(get, "/"+ws, nil), http.StatusOK)
-	r.check(a.text("state") == "deleted" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
+	r.check(a.text("state") == "deleted" && a.text("credentials") == "destroyed" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
 		"a deleted workspace has no proof: %v", a.body)
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "workspace_deleted", "")
 	r.refused(r.manage(get, "/"+ws+"/connections", nil), "workspace_deleted", "")
@@ -948,6 +948,11 @@ func caseBrokerAway(r *run) {
 	r.ended(r.read(ws, id), "failed", "account_busy")
 	r.operator(BrokerOn)
 	r.check(r.connection(ws, con)["state"] == "destroyed", "the destruction isn't carried out once the broker is back")
+	first := r.connection(ws, con)["destroyed_at"]
+	r.operator(BrokerOff)
+	again := r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusAccepted)
+	r.check(again.text("state") == "destroyed" && again.text("destroyed_at") == first, "a repeated order takes the first confirmation back")
+	r.operator(BrokerOn)
 
 	id, back = r.browser().connect(ws, "u1", octocat)
 	r.operator(BrokerOff)
