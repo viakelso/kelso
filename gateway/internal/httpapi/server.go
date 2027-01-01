@@ -75,6 +75,8 @@ type Config struct {
 	Results         *pipeline.Results // optional: wait returns no result without it
 	Discovery       DiscoverySource   // optional: getDiscovery answers internal without it
 	Admin           Admin             // optional: connection and broker administration
+	// ConnectionReads selects the authenticated workspace's read-only connection view. Without it only home reads work.
+	ConnectionReads func(core.WorkspaceID) (ConnectionReader, error)
 	// PinnedBy lists the connected brokers that report a passkey credential id pinned (26 Pinned approvers), for
 	// Passkey.pinned_by; optional.
 	PinnedBy func(cred []byte) []string

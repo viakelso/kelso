@@ -376,3 +376,24 @@ func TestDisconnectRecordsConnectSessionDrops(t *testing.T) {
 		t.Fatal("a repeated disconnect ended a newer attempt")
 	}
 }
+
+// Destroying the local credential does not claim that an individual disconnect revoked access at the service.
+func TestManagedDisconnectStatesServiceAccessWasNotAttempted(t *testing.T) {
+	w := newWorld(t)
+	id := w.ofUser("own", "u1")
+	if c := w.managed(id); c.ServiceAccess != nil {
+		t.Fatal("an active account has a disconnect outcome")
+	}
+	ended, err := w.admin.EndManaged(w.ctx, w.wsp, byDesk, id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(c core.ManagedConnection) {
+		t.Helper()
+		if c.ServiceAccess == nil || c.ServiceAccess.State != "not_attempted" || c.ServiceAccess.Reason != "individual_disconnect_not_supported" || c.ServiceAccess.Page == "" || c.ServiceAccess.Instructions == "" {
+			t.Fatalf("missing individual-disconnect service outcome: %+v", c.ServiceAccess)
+		}
+	}
+	check(ended)
+	check(w.managed(id))
+}

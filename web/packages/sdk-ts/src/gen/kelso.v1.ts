@@ -1208,7 +1208,7 @@ export interface paths {
         };
         /**
          * Visible connections.
-         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
+         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). A managed user's token and its derived agents instead see only that user's own accepted personal connections, within their token constraints and the host's connector ceiling; they need no ordinary app consent and learn nothing about another user's accounts. Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
          */
         get: operations["listConnections"];
         put?: never;
@@ -4971,7 +4971,7 @@ export interface paths {
          *     The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
          *     with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
          *     destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
-         *     (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+         *     (service_access). Counts for the hourly limit of destructions, a repeat doesn't.
          */
         delete: operations["deleteManagedConnection"];
         options?: never;
@@ -9550,11 +9550,21 @@ export interface components {
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             scheduled_left?: components["schemas"]["ScheduledLeft"];
+            /** @description Once destruction is ordered, what this individual disconnect did at the service. kelso has deleted or is deleting its own copy; the service may still list the access until the person removes it there. */
+            service_access?: components["schemas"]["ManagedServiceAccess"];
+        };
+        ManagedServiceAccess: {
             /**
-             * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
+             * @description not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
              * @enum {string}
              */
-            provider_revocation?: "not_attempted";
+            state: "not_attempted" | "ending" | "ended" | "not_ended" | "not_known";
+            /** @description A stable reason code; empty when none is needed. */
+            reason: string;
+            /** @description The connector's manual revocation page, when known. */
+            page?: string;
+            /** @description How the person can end access at the service, when known. */
+            instructions?: string;
         };
         /** @description Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are. */
         ScheduledLeft: {

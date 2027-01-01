@@ -64,11 +64,19 @@ func (g *Gateway) userRoutes() map[string]struct {
 		do     handler
 	}
 	return map[string]route{
-		"listConnections":        {nil, g.userConnections},
+		"listConnections":        {[]string{"catalog:read", "ops:read", "audit:read"}, g.userConnections},
+		"getConnection":          {[]string{"catalog:read", "ops:read", "audit:read"}, g.userConnection},
+		"getMe":                  {nil, g.me},
 		"getCatalog":             {[]string{"catalog:read", "ops:read"}, g.catalog},
 		"listWatchKinds":         {[]string{"events:watch"}, g.watchKinds},
 		"callOp":                 {nil, g.call},
 		"getIdempotencyKey":      {[]string{"ops:read", "ops:write", "events:read"}, g.ownOutcome},
+		"listSubscriptions":      {[]string{"events:read"}, g.subscriptions},
+		"listWatches":            {[]string{"events:watch", "events:read"}, g.watches},
+		"createWatch":            {[]string{"events:watch"}, g.createWatch},
+		"getWatch":               {[]string{"events:watch", "events:read"}, g.watch},
+		"waitApproval":           {[]string{"approvals:wait", "ops:read", "ops:write"}, g.waitApproval},
+		"cancelApproval":         {nil, g.cancelApproval},
 		"createSubscription":     {[]string{"events:read"}, g.subscribe},
 		"getSubscription":        {[]string{"events:read"}, g.subscription},
 		"listSubscriptionEvents": {[]string{"events:read"}, g.events},
@@ -79,15 +87,32 @@ func (g *Gateway) userRoutes() map[string]struct {
 func (g *Gateway) userConnections(c *call) (int, any, *refusal) {
 	items := []any{}
 	for _, k := range c.w.Connections {
-		if k.UserID == c.u.ID && k.State == "active" {
-			m := map[string]any{"id": k.ID, "label": k.Label, "connector": k.Connector, "connector_major": 1,
-				"scope": "personal", "owner": c.u.ID, "status": "active", "health": "ok", "state": "ok", "broker_group": "pool",
-				"origin": "tunnel", "account_id": k.Account, "account_label": k.Label, "created_at": stamp(k.Created)}
-			g.sayIDSteady(m)
+		if k.UserID == c.u.ID && k.State == "active" && slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
+			m := g.connectionView(c, k)
 			items = append(items, m)
 		}
 	}
 	return http.StatusOK, map[string]any{"items": items, "complete": true}, nil
+}
+
+func (g *Gateway) connectionView(c *call, k *connection) map[string]any {
+	m := map[string]any{"id": k.ID, "label": k.Label, "connector": k.Connector, "connector_major": 1,
+		"scope": "personal", "owner": c.u.ID, "status": "active", "health": "ok", "state": "ok", "broker_group": "pool",
+		"origin": "tunnel", "account_id": k.Account, "account_label": k.Label, "created_at": stamp(k.Created)}
+	g.sayIDSteady(m)
+	return m
+}
+
+func (g *Gateway) userConnection(c *call) (int, any, *refusal) {
+	k := c.w.connection(c.params["connection"])
+	if k == nil || k.UserID != c.u.ID || k.State != "active" || !slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
+		return 0, nil, no(problem.NotFound, "")
+	}
+	return http.StatusOK, g.connectionView(c, k), nil
+}
+
+func (g *Gateway) me(c *call) (int, any, *refusal) {
+	return http.StatusOK, map[string]any{"principal": c.u.ID, "workspace": c.w.ID, "kind": "user", "level": "standard", "use": "agent", "roles": []any{}, "scopes": c.t.Scopes}, nil
 }
 
 // catalog shows the operations the user can call on a connection, each with what policy and ceiling make of it.
@@ -125,8 +150,8 @@ func (g *Gateway) watchKinds(c *call) (int, any, *refusal) {
 	if k == nil || k.UserID != c.u.ID || k.State != "active" {
 		return 0, nil, no(problem.NotFound, "")
 	}
-	return http.StatusOK, map[string]any{"items": []any{map[string]any{"kind": "github.issue.changed", "op": "github.issue.get@1",
-		"events": map[string]any{}, "cadence": map[string]any{"min_s": 60, "max_s": 900}}}}, nil
+	return http.StatusOK, map[string]any{"items": []any{map[string]any{"kind": "github.issue.changed", "op": "github.issue.list@1",
+		"events": map[string]any{"issue.updated": map[string]any{"class": "comment", "cap_s": 300}}, "cadence": map[string]any{"min_s": 60, "max_s": 900}}}}, nil
 }
 
 func (g *Gateway) permission(c *call, category string) string {

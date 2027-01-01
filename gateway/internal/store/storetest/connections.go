@@ -10,12 +10,21 @@ import (
 
 // AddConnection adds an active GitHub connection and returns its id: owner's personal one, or a shared one without an owner.
 func AddConnection(t testing.TB, db *testkit.DB, wsp, label, owner string) string {
+	return addConnection(t, db, wsp, label, owner, "active")
+}
+
+// AddPendingConnection adds a proposal whose account has not been accepted yet.
+func AddPendingConnection(t testing.TB, db *testkit.DB, wsp, label, owner string) string {
+	return addConnection(t, db, wsp, label, owner, "pending")
+}
+
+func addConnection(t testing.TB, db *testkit.DB, wsp, label, owner, status string) string {
 	t.Helper()
 	id, group := ids.New(ids.PrefixConnection), "bgr_"+strings.Repeat("t", 26)
 	exec(t, db, `INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, 'connections of a test') ON CONFLICT DO NOTHING`, wsp, group)
 	exec(t, db, `INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
-		VALUES ($1, $2, $3, 'github', 1, $4, 'active', 'tunnel', CASE WHEN $5 = '' THEN 'shared' ELSE 'personal' END, nullif($5, ''))`,
-		wsp, id, label, group, owner)
+		VALUES ($1, $2, $3, 'github', 1, $4, $6, 'tunnel', CASE WHEN $5 = '' THEN 'shared' ELSE 'personal' END, nullif($5, ''))`,
+		wsp, id, label, group, owner, status)
 	return id
 }
 

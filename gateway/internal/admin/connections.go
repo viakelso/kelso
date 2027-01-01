@@ -414,16 +414,29 @@ func (a *Admin) connectionByID(ctx context.Context, q *store.Queries, id string)
 
 // viewer is what a caller sees of the connections: tokens.Seen and, for an app chain (ADR-0031), only what its root user
 // left ticked on the app's consent page (none without a consent, or for a disabled app, whose consents are gone).
+// A managed user's verified identity instead limits the view to their own accepted personal accounts.
 type viewer struct {
-	seen    tokens.Seen
-	app     bool
-	consent []string
+	seen       tokens.Seen
+	app        bool
+	consent    []string
+	managed    core.UserID
+	connectors []string
 }
 
 // viewerOf reads what p sees of ids, or of every connection with nil.
 func (a *Admin) viewerOf(ctx context.Context, q *store.Queries, p core.Principal, ids []string) (v viewer, err error) {
-	if v.seen, err = tokens.SeenBy(ctx, q, p, ids); err != nil || p.App == "" {
+	if v.seen, err = tokens.SeenBy(ctx, q, p, ids); err != nil {
 		return v, err
+	}
+	if p.ActingUser != nil {
+		if p.App == "" || string(p.ActingUser.StatedBy) != p.App || core.PrincipalID(p.ActingUser.ID) != p.Root() || p.Ceiling == nil {
+			return v, kelso.New(problem.Unauthenticated, "")
+		}
+		v.managed, v.connectors = p.ActingUser.ID, p.Ceiling.Connectors
+		return v, nil
+	}
+	if p.App == "" {
+		return v, nil
 	}
 	v.app = true
 	c, err := q.AppGetConsent(ctx, string(a.cfg.Workspace), string(p.Root()), p.App)
@@ -436,6 +449,10 @@ func (a *Admin) viewerOf(ctx context.Context, q *store.Queries, p core.Principal
 
 // sees reports whether the caller may know of c. One they may not know of is answered as one that isn't there.
 func (v viewer) sees(c store.Connection) bool {
+	if v.managed != "" && (c.Scope != "personal" || c.OwnerUserID == nil || *c.OwnerUserID != string(v.managed) ||
+		(c.Status == "pending" || c.Status == "removed" && c.Label == c.ID) || !slices.Contains(v.connectors, c.Connector)) {
+		return false
+	}
 	return v.seen.Has(c.ID, c.Scope) && (!v.app || slices.Contains(v.consent, c.ID))
 }
 

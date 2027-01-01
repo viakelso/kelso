@@ -452,21 +452,6 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
-// Defines values for ManagedConnectionProviderRevocation.
-const (
-	NotAttempted ManagedConnectionProviderRevocation = "not_attempted"
-)
-
-// Valid indicates whether the value is a known member of the ManagedConnectionProviderRevocation enum.
-func (e ManagedConnectionProviderRevocation) Valid() bool {
-	switch e {
-	case NotAttempted:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ManagedConnectorOauthApp.
 const (
 	ManagedConnectorOauthAppHost ManagedConnectorOauthApp = "host"
@@ -1085,14 +1070,26 @@ type LimitUsage struct {
 	Principal string `json:"principal"`
 }
 
-// ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
-type ManagedConnectionProviderRevocation string
-
 // ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
 type ManagedConnectorOauthApp string
 
 // ManagedOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.
 type ManagedOutcomeReachedService string
+
+// ManagedServiceAccess defines model for ManagedServiceAccess.
+type ManagedServiceAccess struct {
+	// Instructions How the person can end access at the service, when known.
+	Instructions *string `json:"instructions,omitempty"`
+
+	// Page The connector's manual revocation page, when known.
+	Page *string `json:"page,omitempty"`
+
+	// Reason A stable reason code; empty when none is needed.
+	Reason string `json:"reason"`
+
+	// State not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+	State ManagedServiceAccessState `json:"state"`
+}
 
 // NotificationSettings defines model for NotificationSettings.
 type NotificationSettings struct {

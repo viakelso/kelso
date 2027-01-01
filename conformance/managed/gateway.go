@@ -53,7 +53,7 @@ var GatewayCases = []Case{
 	{"assertion", caseAssertion}, {"token expiry", caseExpiry}, {"ownership", caseOwnership}, {"stop", caseStop},
 	{"no live check", caseBlind}, {"creating", caseCreating}, {"suspending", caseSuspending}, {"deleting", caseDeleting},
 	{"deleting at once", caseWithoutGrace}, {"users", caseUsers}, {"ceiling", caseCeiling}, {"policy", casePolicy},
-	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting},
+	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting}, {"own accounts and identity", caseAccountReads},
 	{"the link", caseLink}, {"a stranger's browser", caseStranger}, {"another person completes", caseOtherPerson},
 	{"the code's deadline", caseCodeDeadline}, {"a sign-in that fails", caseSignInFails}, {"reconnecting", caseReconnecting},
 	{"an account the operator limits", caseLimitedAccount},
@@ -205,6 +205,13 @@ func caseAssertion(r *run) {
 	a = r.is(r.exchange(r.App, ws, "u1", "ops:read"), http.StatusOK)
 	r.check(a.body["refresh_token"] == nil && a.text("token_type") == "DPoP" && a.text("history") != "" && a.text("scope") == "ops:read",
 		"the token answer isn't a DPoP token with this scope, a history and no refresh token")
+	act := a.text("access_token")
+	me := r.is(r.api(act, get, "/v1/me", nil), http.StatusOK)
+	user := r.is(r.manage(get, "/"+ws+"/users/u1", nil), http.StatusOK).text("id")
+	r.check(me.text("workspace") == ws && me.text("principal") == user, "the user token describes another identity")
+	r.check(len(r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK).items()) == 0, "an unconnected user sees accounts")
+	r.refused(r.api(act, get, "/v1/connections/con_"+strings.Repeat("a", 26), nil), "not_found", "")
+
 }
 
 func caseExpiry(r *run) {
@@ -242,7 +249,7 @@ func caseOwnership(r *run) {
 func caseStop(r *run) {
 	ws := r.workspace()
 	manage, act := r.managing(r.App), r.acting(ws, "u1")
-	// Probe a workspace-scoped route: connection administration is still home-only.
+	// A stopped app cannot read its workspace, and a short stop does not end the token permanently.
 	r.is(r.api(act, get, "/v1/catalog", nil), http.StatusOK)
 	r.operator(Stop)
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "app_stopped", "")
@@ -458,6 +465,14 @@ func casePolicy(r *run) {
 	a := r.is(op("github.issue.create"), http.StatusAccepted)
 	r.check(r.ran("github.issue.create") == 0, "an action that asks was sent before anybody decided")
 	id, _ := a.object("approval")["id"].(string)
+	wait := "/v1/approvals/" + id + "/wait?timeout=0"
+	r.check(r.is(r.api(act, get, wait, nil), http.StatusOK).object("approval")["status"] == "pending", "the requester cannot wait for its approval")
+	stranger := r.acting(ws, "u2")
+	r.refused(r.api(stranger, get, wait, nil), "not_found", "")
+	r.refused(r.api(stranger, post, "/v1/approvals/"+id+"/cancel", nil), "not_found", "")
+	cancelled := r.is(r.api(act, post, "/v1/connections/"+con+"/ops/github.issue.create", object{"owner": "octocat", "name": "hello", "title": "cancel this request"}), http.StatusAccepted).object("approval")["id"].(string)
+	r.check(r.is(r.api(act, post, "/v1/approvals/"+cancelled+"/cancel", nil), http.StatusOK).text("status") == "cancelled", "the requester cannot cancel its approval")
+	r.check(r.is(r.api(act, get, "/v1/approvals/"+cancelled+"/wait?timeout=0", nil), http.StatusOK).object("approval")["status"] == "cancelled", "the cancelled approval remains pending")
 	r.order(Order{Do: Decide, Approval: id})
 	r.check(r.ran("github.issue.create") == 1, "an approved action wasn't sent once")
 	r.is(r.manage("PATCH", "/"+ws, object{"policy": object{"shortcut": "read-only"}}), http.StatusOK)
@@ -506,6 +521,11 @@ func caseCall(r *run) {
 	// A new token of the same user: the key belongs to the user and the app.
 	r.is(call(key, object{"title": "a"}), http.StatusOK)
 	r.check(r.ran("github.issue.update") == 1, "a repeated Idempotency-Key ran the call again, or never")
+	lookupOwn := func(user string) answer {
+		return r.api(r.acting(ws, user), get, "/v1/idempotency-key", nil, "Idempotency-Key", key)
+	}
+	r.check(r.is(lookupOwn("u1"), http.StatusOK).text("state") == "done", "the user cannot find its request outcome")
+	r.refused(lookupOwn("u2"), "not_found", "")
 	other := call(key, object{"title": "b"})
 	r.check(other.status == http.StatusConflict, "the key with another request: status %d", other.status)
 
@@ -525,6 +545,11 @@ func caseEvents(r *run) {
 	ws := r.workspace()
 	act := r.acting(ws, "u1")
 	q := "/v1/subscriptions/" + r.is(r.api(act, post, "/v1/subscriptions", object{"name": "suite"}), http.StatusCreated).text("id")
+	r.is(r.api(act, get, q, nil), http.StatusOK)
+	r.check(len(r.is(r.api(act, get, "/v1/subscriptions", nil), http.StatusOK).items()) == 1, "the user cannot list its subscription")
+	second := r.acting(ws, "u2")
+	r.check(len(r.is(r.api(second, get, "/v1/subscriptions", nil), http.StatusOK).items()) == 0, "another user sees the subscription")
+	r.refused(r.api(second, get, q, nil), "not_found", "")
 	for _, n := range []string{"one", "two"} {
 		r.order(Order{Do: Deliver, Workspace: ws, User: "u1", Event: object{"type": "issue.updated", "n": n}})
 	}
@@ -577,7 +602,7 @@ func caseConnecting(r *run) {
 	r.is(r.api(r.acting(ws, "u1"), post, "/v1/connections/"+con+"/ops/github.issue.get", object{}), http.StatusOK)
 
 	gone := r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusOK)
-	r.check(gone.text("state") == "destroyed" && gone.text("provider_revocation") == "not_attempted", "disconnecting answers with %v", gone.body)
+	r.check(gone.text("state") == "destroyed" && gone.object("service_access")["state"] == "not_attempted" && gone.object("service_access")["reason"] == "individual_disconnect_not_supported", "disconnecting answers with %v", gone.body)
 	r.refused(r.api(r.acting(ws, "u1"), post, "/v1/connections/"+con+"/ops/github.issue.get", object{}), "not_found", "")
 
 	bad := r.manage(post, "/"+ws+"/connect-sessions", object{"user": "u1", "connector": "github", "return_url": r.ReturnURL + "/x", "state": sessionState})
@@ -1049,4 +1074,60 @@ func caseRestored(r *run) {
 	after := r.is(r.manage(get, "/"+kept, nil), http.StatusOK).text("history")
 	r.check(after != before, "the history is the same after a restore")
 	r.check(r.refused(r.exchange(r.App, lost, "u1", "ops:read"), "workspace_unknown", "").text("history") == after, "a refusal carries another history")
+}
+
+// Reads and a product's disconnect keep each customer's accounts separate; ending one account must leave the others usable.
+func caseAccountReads(r *run) {
+	ws := r.workspace()
+	own := r.connected(ws, "u1", octocat)
+	keep := r.connected(ws, "u1", SignIn{Result: "ok", Account: "480938", Label: "hubot"})
+	other := r.connected(ws, "u2", SignIn{Result: "ok", Account: "100001", Label: "another"})
+	act, second := r.acting(ws, "u1"), r.acting(ws, "u2")
+	user := r.is(r.manage(get, "/"+ws+"/users/u1", nil), http.StatusOK).text("id")
+	me := r.is(r.api(act, get, "/v1/me", nil), http.StatusOK)
+	r.check(me.text("workspace") == ws && me.text("principal") == user, "the caller has another identity")
+	roles, _ := me.body["roles"].([]any)
+	r.check(len(roles) == 0 && me.body["with_others"] == nil && me.body["install"] == nil, "a product learns workspace administration metadata")
+	list := r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK)
+	r.check(len(list.items()) == 2, "the user does not see exactly their own two accounts")
+	for _, c := range list.items() {
+		r.check(c["owner"] == user && (c["id"] == own || c["id"] == keep), "the list names another person's account")
+	}
+	kinds := r.is(r.api(act, get, "/v1/connections/"+own+"/watch-kinds", nil), http.StatusOK)
+	r.check(len(kinds.items()) > 0, "the user's account has no watch kinds")
+	r.refused(r.api(second, get, "/v1/connections/"+own+"/watch-kinds", nil), "not_found", "")
+	sub := r.is(r.api(act, post, "/v1/subscriptions", object{"name": "own-watch"}), http.StatusCreated).text("id")
+	watchBody := object{"connection": own, "kind": "github.issue.changed", "args": object{"owner": "octocat", "name": "hello"}, "events": []string{"issue.updated"}, "subscription": sub}
+	watch := r.is(r.api(act, post, "/v1/watches", watchBody), http.StatusCreated).text("id")
+	r.is(r.api(act, get, "/v1/watches/"+watch, nil), http.StatusOK)
+	r.check(len(r.is(r.api(act, get, "/v1/watches", nil), http.StatusOK).items()) == 1, "the user cannot list its watch")
+	r.check(len(r.is(r.api(second, get, "/v1/watches", nil), http.StatusOK).items()) == 0, "another user sees the watch")
+	r.refused(r.api(second, get, "/v1/watches/"+watch, nil), "not_found", "")
+	r.refused(r.api(second, post, "/v1/watches", watchBody), "not_found", "")
+	account := r.is(r.api(act, get, "/v1/connections/"+own, nil), http.StatusOK)
+	r.check(account.text("account_id") == octocat.Account && account.text("owner") == user && account.text("state") != "", "the account has no owner, identity or state")
+	r.refused(r.api(act, get, "/v1/connections/"+other, nil), "not_found", "")
+	r.refused(r.api(second, get, "/v1/connections/"+own, nil), "not_found", "")
+	foreign := r.acting(r.workspace(), "u1")
+	r.refused(r.api(foreign, get, "/v1/connections/"+own, nil), "not_found", "")
+	narrow := r.is(r.exchange(r.App, ws, "u1", "events:read"), http.StatusOK).text("access_token")
+	for _, path := range []string{"/v1/connections", "/v1/connections/" + own} {
+		r.refused(r.api(narrow, get, path, nil), "insufficient_scope", "")
+	}
+	c := ceiling()
+	c.Connectors = nil
+	r.order(Order{Do: SetCeiling, Ceiling: c})
+	r.check(len(r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK).items()) == 0, "the connector ceiling does not narrow account reads")
+	r.refused(r.api(act, get, "/v1/connections/"+own, nil), "not_found", "")
+	r.order(Order{Do: SetCeiling, Ceiling: ceiling()})
+	gone := r.is(r.manage(del, "/"+ws+"/connections/"+own, nil), http.StatusOK)
+	r.check(gone.text("state") == "destroyed", "the product did not disconnect the account")
+	r.check(gone.object("service_access")["state"] == "not_attempted" && gone.object("service_access")["reason"] == "individual_disconnect_not_supported", "the disconnect does not state its service outcome")
+	r.check(gone.object("service_access")["page"] != nil && gone.object("service_access")["instructions"] != nil, "the connector gives no manual service-ending guidance")
+	list = r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK)
+	r.check(len(list.items()) == 1 && list.items()[0]["id"] == keep, "disconnecting one account changed the user's other accounts")
+	r.refused(r.api(act, post, "/v1/connections/"+own+"/ops/github.issue.get", object{"owner": "octocat", "name": "hello", "number": 7}), "not_found", "")
+	for who, id := range map[string]string{act: keep, second: other} {
+		r.is(r.api(who, post, "/v1/connections/"+id+"/ops/github.issue.get", object{"owner": "octocat", "name": "hello", "number": 7}), http.StatusOK)
+	}
 }

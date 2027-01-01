@@ -489,18 +489,40 @@ func (s *Server) ListConnectors(ctx context.Context, req gen.ListConnectorsReque
 	return list, nil
 }
 
+// ConnectionReader reads visible connections inside one authenticated workspace.
+type ConnectionReader interface {
+	ListConnections(context.Context, gen.ListConnectionsRequestObject) (gen.ListConnectionsResponseObject, error)
+	GetConnection(context.Context, gen.GetConnectionRequestObject) (gen.GetConnectionResponseObject, error)
+}
+
+func (s *Server) connectionReader(ctx context.Context) (ConnectionReader, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.ConnectionReads != nil {
+		return s.cfg.ConnectionReads(p.Workspace)
+	}
+	if s.cfg.Admin == nil || p.Workspace != s.cfg.Workspace {
+		return nil, unavailable("connection reads")
+	}
+	return s.cfg.Admin, nil
+}
+
 // ListConnections delegates to Admin.
 func (s *Server) ListConnections(ctx context.Context, req gen.ListConnectionsRequestObject) (gen.ListConnectionsResponseObject, error) {
-	if s.cfg.Admin == nil {
-		return nil, unavailable("administration")
+	reader, err := s.connectionReader(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return s.cfg.Admin.ListConnections(ctx, req)
+	return reader.ListConnections(ctx, req)
 }
 
 // GetConnection delegates to Admin.
 func (s *Server) GetConnection(ctx context.Context, req gen.GetConnectionRequestObject) (gen.GetConnectionResponseObject, error) {
-	if s.cfg.Admin == nil {
-		return nil, unavailable("administration")
+	reader, err := s.connectionReader(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return s.cfg.Admin.GetConnection(ctx, req)
+	return reader.GetConnection(ctx, req)
 }

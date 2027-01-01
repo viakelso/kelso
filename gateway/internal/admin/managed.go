@@ -177,6 +177,12 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 					v.State = core.ManagedDisabled
 				}
 			}
+			if v.Ordered {
+				v.ServiceAccess = &core.ManagedServiceAccess{State: "not_attempted", Reason: "individual_disconnect_not_supported"}
+				if m, ok := a.cfg.Registry.Manifest(r.Connection.Connector, int(r.Connection.ConnectorMajor)); ok && m.EndAccess != nil {
+					v.ServiceAccess.Page, v.ServiceAccess.Instructions = m.EndAccess.Page, m.EndAccess.Instructions
+				}
+			}
 			out = append(out, v)
 		}
 		return nil

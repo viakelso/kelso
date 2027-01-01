@@ -1155,11 +1155,11 @@ type ManagedConnection struct {
 	Id      string           `json:"id"`
 	Limited bool             `json:"limited"`
 
-	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
-	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
-
 	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// ServiceAccess Once destruction is ordered, what this individual disconnect did at the service. kelso has deleted or is deleting its own copy; the service may still list the access until the person removes it there.
+	ServiceAccess *ManagedServiceAccess `json:"service_access,omitempty"`
 
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
 	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also

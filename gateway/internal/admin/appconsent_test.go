@@ -1,9 +1,11 @@
 package admin_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -107,4 +109,55 @@ func TestConnectionsFollowTokenConstraints(t *testing.T) {
 			t.Fatalf("%s: get constrained out: %v", name, err)
 		}
 	}
+}
+
+// A verified managed user sees their own completed accounts without an ordinary app consent, also through a derived
+// agent. Neither a shared account nor another person's account becomes visible, even with owner roles in the token.
+func TestManagedUserSeesOnlyOwnConnections(t *testing.T) {
+	w := newWorld(t)
+	own := storetest.AddConnection(t, w.db, string(w.wsp), "own", string(w.owner))
+	other := storetest.AddConnection(t, w.db, string(w.wsp), "other", string(w.join("other")))
+	shared := storetest.AddConnection(t, w.db, string(w.wsp), "shared", "")
+	pending := storetest.AddPendingConnection(t, w.db, string(w.wsp), "pending", string(w.owner))
+	abandoned := storetest.AddPendingConnection(t, w.db, string(w.wsp), "abandoned", string(w.owner))
+	if err := storetest.Exec(t, w.db, `UPDATE connections SET status='removed', label=id WHERE workspace_id=$1 AND id=$2`, string(w.wsp), abandoned); err != nil {
+		t.Fatal(err)
+	}
+	p := core.Principal{Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, App: "app_product", Roles: []string{"owner"},
+		Scopes: []string{core.ScopeOpsRead}, Chain: core.Chain{IDs: []core.PrincipalID{w.owner}},
+		ActingUser: &core.ActingUser{ID: core.UserID(w.owner), ExternalID: "customer", StatedBy: "app_product"},
+		Ceiling:    &core.AppCeiling{Connectors: []string{"github"}}}
+	check := func(ctx context.Context, want []string) {
+		t.Helper()
+		res, err := w.admin.ListConnections(ctx, gen.ListConnectionsRequestObject{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, c := range res.(gen.ListConnections200JSONResponse).Items {
+			got = append(got, c.Id)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("own accounts: got %v, want %v", got, want)
+		}
+		for _, id := range []string{own, other, shared, pending, abandoned} {
+			_, err := w.admin.GetConnection(ctx, gen.GetConnectionRequestObject{Connection: id})
+			if slices.Contains(want, id) {
+				if err != nil {
+					t.Errorf("own get: %v", err)
+				}
+			} else if kelso.CodeOf(err) != problem.NotFound {
+				t.Errorf("unavailable account: %v", err)
+			}
+		}
+	}
+	check(core.WithPrincipal(w.ctx, p), []string{own})
+	p.ID, p.Kind = core.PrincipalID(ids.New(ids.PrefixAgent)), ids.KindAgent
+	p.Chain.IDs = append(p.Chain.IDs, p.ID)
+	check(core.WithPrincipal(w.ctx, p), []string{own})
+	p.Constraints.Connections = []string{other}
+	check(core.WithPrincipal(w.ctx, p), nil)
+	p.Constraints.Connections = nil
+	p.Ceiling.Connectors = nil
+	check(core.WithPrincipal(w.ctx, p), nil)
 }

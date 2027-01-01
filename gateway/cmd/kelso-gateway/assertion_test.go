@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -437,4 +438,57 @@ func TestAssertionAutomationChangesApplyToExistingTokens(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Managed reads must use the authenticated workspace and user, rather than the gateway's home workspace or the
+// ordinary app-consent registry. These are HTTP requests with real assertion tokens and live checks.
+func TestManagedUserReadsOwnAccountAndIdentity(t *testing.T) {
+	p, wsp, user := assertingProduct(t)
+	own := storetest.AddConnection(t, p.db, wsp, "own", user)
+	other := storetest.AddConnection(t, p.db, wsp, "shared", "")
+	home := storetest.AddConnection(t, p.db, string(p.cfg.Workspace), "home", "")
+	nonce, err := p.tokens.DPoPNonce(t.Context(), core.WorkspaceID(wsp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(token, method, path, body string) answer {
+		r := p.signed(token, method, path, body)
+		r.Header.Set("DPoP", p.dpop.proof(t, method, gwOrigin+path, nonce, token))
+		return p.serve(r)
+	}
+	token := p.asserted(wsp, "u1").Access
+	a := send(token, http.MethodGet, "/v1/me", "")
+	a.is(t, "managed identity", http.StatusOK, "")
+	var me struct {
+		Principal, Workspace string
+		Roles                []string
+	}
+	if err := json.Unmarshal(a.body, &me); err != nil {
+		t.Fatal(err)
+	}
+	if me.Principal != user || me.Workspace != wsp || len(me.Roles) != 0 {
+		t.Errorf("wrong identity: %s", a.body)
+	}
+	a = send(token, http.MethodGet, "/v1/connections", "")
+	a.is(t, "own connections", http.StatusOK, "")
+	var list struct{ Items []struct{ ID, Owner string } }
+	if err := json.Unmarshal(a.body, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0].ID != own || list.Items[0].Owner != user {
+		t.Fatalf("own connections: %s", a.body)
+	}
+	send(token, http.MethodGet, "/v1/connections/"+own, "").is(t, "own account", http.StatusOK, "")
+	for _, id := range []string{other, home} {
+		send(token, http.MethodGet, "/v1/connections/"+id, "").is(t, "foreign account", http.StatusNotFound, "not_found")
+	}
+	second := p.asserted(wsp, "u2").Access
+	send(second, http.MethodGet, "/v1/connections/"+own, "").is(t, "another person's account", http.StatusNotFound, "not_found")
+	a = p.form(p.dpop, "/oauth2/token", p.assertionForm(p.auth("a1", nil), p.assertion(wsp, "u1", "a1", map[string]any{"scope": "agents:mint"})))
+	a.is(t, "narrow assertion", http.StatusOK, "")
+	var narrow assertedToken
+	if err := json.Unmarshal(a.body, &narrow); err != nil {
+		t.Fatal(err)
+	}
+	send(narrow.Access, http.MethodGet, "/v1/connections", "").is(t, "scope required", http.StatusForbidden, "insufficient_scope")
 }

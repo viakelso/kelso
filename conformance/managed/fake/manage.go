@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/managed"
 )
@@ -417,7 +418,21 @@ func (g *Gateway) viewConnection(k *connection) map[string]any {
 		}
 		fallthrough
 	default:
-		m["provider_revocation"] = "not_attempted"
+		access := map[string]any{"state": "not_attempted", "reason": "individual_disconnect_not_supported"}
+		if raw, err := manifests.Get(k.Connector, 1); err == nil {
+			var guide struct {
+				EndAccess struct{ Page, Instructions string } `json:"end_access"`
+			}
+			if json.Unmarshal(raw.JSON, &guide) == nil {
+				if guide.EndAccess.Page != "" {
+					access["page"] = guide.EndAccess.Page
+				}
+				if guide.EndAccess.Instructions != "" {
+					access["instructions"] = guide.EndAccess.Instructions
+				}
+			}
+		}
+		m["service_access"] = access
 	}
 	return m
 }
