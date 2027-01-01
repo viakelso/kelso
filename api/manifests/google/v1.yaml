@@ -71,9 +71,13 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.26.0
+version: 1.27.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
+end_access:
+  page: https://myaccount.google.com/connections
+  instructions: "In your Google Account, open connections and remove the app; this ends everything you allowed it, including in other products using the same app."
+
 auth:
   variants:
     - id: oauth_app

@@ -27,6 +27,8 @@ type Manifest struct {
 	Contract int    `json:"contract"` // manifest schema version (ContractVersion)
 	Title    string `json:"title,omitempty"`
 
+	EndAccess *EndAccess `json:"end_access,omitempty"`
+
 	Auth    Auth     `json:"auth"`
 	Account *Account `json:"account,omitempty"` // identity probe; required for OAuth and token connectors
 

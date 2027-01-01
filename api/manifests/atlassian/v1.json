@@ -42,6 +42,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "Revoke Cloud API tokens in Atlassian account security, Data Center tokens on your server under Personal access tokens, or MCP authorization under Connected apps.",
+    "page": "https://id.atlassian.com/manage-profile/security/api-tokens"
+  },
   "fence": {
     "default": [
       "https://{config.host}/rest/api/2/",
@@ -1830,7 +1834,7 @@
     }
   ],
   "title": "Atlassian",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

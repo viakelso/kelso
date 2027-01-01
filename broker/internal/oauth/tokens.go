@@ -12,9 +12,11 @@ import (
 // issued one, the refresh token it renews it with. It is stored dCBOR-encoded as the credential's secret, so the
 // store's envelope encryption covers both tokens and its version check covers a rotated refresh token.
 type Tokens struct {
-	Access  []byte `cbor:"at"`
-	Refresh []byte `cbor:"rt,omitempty"`
-	Type    string `cbor:"tt,omitempty"` // token_type as the server named it; display only
+	// IssuedHere is written only after this broker exchanged the code for this connection; older and pasted tokens lack it.
+	IssuedHere bool   `cbor:"issued_here,omitempty"`
+	Access     []byte `cbor:"at"`
+	Refresh    []byte `cbor:"rt,omitempty"`
+	Type       string `cbor:"tt,omitempty"` // token_type as the server named it; display only
 	// Client is set for an MCP server's own sign-in (mcp.go): the client and token endpoint the tokens renew at.
 	// Such tokens are injected only into the MCP server's requests.
 	Client *Client `cbor:"cl,omitempty"`

@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/poolwire"
 )
 
 // This file is the pool's register (pool.db): what its host decided, and every enrolment. A place in it is taken before a
@@ -58,14 +59,15 @@ const (
 
 // Entry is an enrolment. Everything but Broker and State is fixed when its place is taken, and Broker is written once.
 type Entry struct {
-	V         uint   `cbor:"v"`
-	Workspace string `cbor:"workspace"`
-	ID        string `cbor:"id"`
-	App       string `cbor:"app"`
-	Ordinary  bool   `cbor:"ordinary"`
-	Broker    string `cbor:"broker"`
-	KeySpace  string `cbor:"key_space"`
-	State     State  `cbor:"state"`
+	V         uint            `cbor:"v"`
+	Workspace string          `cbor:"workspace"`
+	ID        string          `cbor:"id"`
+	App       string          `cbor:"app"`
+	Ordinary  bool            `cbor:"ordinary"`
+	Broker    string          `cbor:"broker"`
+	KeySpace  string          `cbor:"key_space"`
+	State     State           `cbor:"state"`
+	Endings   *RemovalEndings `cbor:"endings,omitempty"`
 }
 
 // Limits are the host's.
@@ -590,6 +592,22 @@ func (r *Register) Removed(workspace string) error {
 			return ErrConflict
 		}
 		e.State = Removed
+		return nil
+	})
+}
+
+// RemovalEndings is the terminal metadata returned with an already removed store; never a secret or a pending job.
+type RemovalEndings struct {
+	Items []ConnectionEnding `cbor:"items"`
+}
+type ConnectionEnding = poolwire.AccessEnding
+
+func (r *Register) RecordEndings(workspace string, items []ConnectionEnding) error {
+	return r.change(workspace, func(e *Entry) error {
+		if e.State != Removing {
+			return ErrConflict
+		}
+		e.Endings = &RemovalEndings{Items: slices.Clone(items)}
 		return nil
 	})
 }

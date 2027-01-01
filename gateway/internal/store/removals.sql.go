@@ -73,6 +73,39 @@ func (q *Queries) FenceSealedAt(ctx context.Context, workspaceID string, generat
 	return exists, err
 }
 
+const removalAccessInventory = `-- name: RemovalAccessInventory :many
+SELECT id, connector, coalesce(broker_id,'')::text AS broker_id FROM connections
+WHERE workspace_id = $1 AND broker_id IS NOT NULL AND NOT(status='removed' AND label=id)
+ORDER BY id
+`
+
+type RemovalAccessInventoryRow struct {
+	ID        string
+	Connector string
+	BrokerID  string
+}
+
+// Used only until the outside snapshot is reduced to service counts.
+func (q *Queries) RemovalAccessInventory(ctx context.Context, workspaceID string) ([]RemovalAccessInventoryRow, error) {
+	rows, err := q.db.Query(ctx, removalAccessInventory, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovalAccessInventoryRow{}
+	for rows.Next() {
+		var i RemovalAccessInventoryRow
+		if err := rows.Scan(&i.ID, &i.Connector, &i.BrokerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removalBrowserHosts = `-- name: RemovalBrowserHosts :many
 SELECT h.id, h.status, count(*)::bigint AS profiles FROM browser_profiles p
 JOIN connections o ON o.workspace_id = p.workspace_id AND o.id = p.connection_id
@@ -228,6 +261,39 @@ func (q *Queries) RemovalRevokePATs(ctx context.Context, now time.Time, workspac
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const removalServiceAccess = `-- name: RemovalServiceAccess :many
+SELECT connector AS service, count(*)::bigint AS not_ended FROM connections
+WHERE workspace_id = $1 AND broker_id IS NOT NULL
+  AND NOT (status = 'removed' AND label = id)
+GROUP BY connector ORDER BY connector
+`
+
+type RemovalServiceAccessRow struct {
+	Service  string
+	NotEnded int64
+}
+
+// The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+func (q *Queries) RemovalServiceAccess(ctx context.Context, workspaceID string) ([]RemovalServiceAccessRow, error) {
+	rows, err := q.db.Query(ctx, removalServiceAccess, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovalServiceAccessRow{}
+	for rows.Next() {
+		var i RemovalServiceAccessRow
+		if err := rows.Scan(&i.Service, &i.NotEnded); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removalStopConnections = `-- name: RemovalStopConnections :many

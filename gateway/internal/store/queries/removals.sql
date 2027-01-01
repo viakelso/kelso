@@ -61,6 +61,13 @@ JOIN connections o ON o.workspace_id = p.workspace_id AND o.id = p.connection_id
 JOIN browser_hosts h ON h.workspace_id = o.workspace_id AND h.id = o.browser_host_id
 WHERE p.workspace_id = @workspace_id;
 
+-- name: RemovalServiceAccess :many
+-- The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+SELECT connector AS service, count(*)::bigint AS not_ended FROM connections
+WHERE workspace_id = @workspace_id AND broker_id IS NOT NULL
+  AND NOT (status = 'removed' AND label = id)
+GROUP BY connector ORDER BY connector;
+
 -- name: RemovalHostsConfirmed :many
 -- When the last browser host confirmed that it deleted the workspace's profiles, no row if none did.
 SELECT profiles_deleted_at FROM browser_hosts WHERE workspace_id = @workspace_id AND profiles_deleted_at IS NOT NULL
@@ -73,3 +80,9 @@ JOIN connections o ON o.workspace_id = p.workspace_id AND o.id = p.connection_id
 JOIN browser_hosts h ON h.workspace_id = o.workspace_id AND h.id = o.browser_host_id
 WHERE p.workspace_id = @workspace_id AND h.status <> 'gone' AND h.profiles_deleted_at IS NULL
 GROUP BY h.id, h.status ORDER BY h.id;
+
+-- name: RemovalAccessInventory :many
+-- Used only until the outside snapshot is reduced to service counts.
+SELECT id, connector, coalesce(broker_id,'')::text AS broker_id FROM connections
+WHERE workspace_id = @workspace_id AND broker_id IS NOT NULL AND NOT(status='removed' AND label=id)
+ORDER BY id;

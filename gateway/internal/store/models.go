@@ -979,16 +979,17 @@ type FileStageChunk struct {
 }
 
 type FormerPoolStore struct {
-	EnrolmentID string
-	WorkspaceID string
-	PoolID      string
-	AppID       string
-	BrokerID    string
-	State       string
-	ReplacedAt  time.Time
-	GoneEpoch   *int64
-	GoneAt      *time.Time
-	SettledAt   *time.Time
+	EnrolmentID    string
+	WorkspaceID    string
+	PoolID         string
+	AppID          string
+	BrokerID       string
+	State          string
+	ReplacedAt     time.Time
+	GoneEpoch      *int64
+	GoneAt         *time.Time
+	SettledAt      *time.Time
+	ServiceEndings json.RawMessage
 }
 
 type GatewayInstance struct {
@@ -1378,21 +1379,22 @@ type PolicyVersion struct {
 }
 
 type PoolStore struct {
-	WorkspaceID  string
-	PoolID       string
-	AppID        string
-	State        string
-	EnrolmentID  *string
-	BrokerID     *string
-	SealingPub   []byte
-	CreatedAt    time.Time
-	ChangedAt    time.Time
-	Follows      *string
-	GoneEpoch    *int64
-	GoneAt       *time.Time
-	MissingEpoch *int64
-	MissingAt    *time.Time
-	SettledAt    *time.Time
+	WorkspaceID    string
+	PoolID         string
+	AppID          string
+	State          string
+	EnrolmentID    *string
+	BrokerID       *string
+	SealingPub     []byte
+	CreatedAt      time.Time
+	ChangedAt      time.Time
+	Follows        *string
+	GoneEpoch      *int64
+	GoneAt         *time.Time
+	MissingEpoch   *int64
+	MissingAt      *time.Time
+	SettledAt      *time.Time
+	ServiceEndings json.RawMessage
 }
 
 type ReadTaint struct {
@@ -1888,6 +1890,7 @@ type WorkspaceRemoval struct {
 	UnsignedFrom           *int64
 	ScheduledLeft          *int32
 	ScheduledItems         json.RawMessage
+	ServiceAccess          json.RawMessage
 }
 
 type WriteMark struct {

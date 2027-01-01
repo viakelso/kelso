@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
+	"viakelso.com/kelso/pkg/poolwire"
 	"viakelso.com/kelso/pkg/sas"
 )
 
@@ -458,8 +459,10 @@ func (r *Records) Former(ctx context.Context, wsp core.WorkspaceID, enrolment st
 }
 
 // FormerGone notes that nothing is left of a former store. epoch is that of the connection at which its pool said it.
-func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
-	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, epoch, enrolment) })
+func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64, endings []poolwire.AccessEnding) error {
+	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error {
+		return q.FormerPoolStoreGone(ctx, epoch, encodeEndings(endings), enrolment)
+	})
 }
 
 // FormerBack notes that a former store is there, although its pool called it gone before. epoch is as for FormerGone.
@@ -788,6 +791,33 @@ func (r *Records) Settle(ctx context.Context, wsp core.WorkspaceID, now time.Tim
 
 // Gone notes that nothing is left of the workspace's store, if is says that it is the one meant. It returns what is said. epoch is that
 // of the connection at which the pool said it.
-func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool) (bool, error) {
-	return r.ifStill(ctx, wsp, is, func(q *identitydb.Queries, _ Store) error { return q.PoolStoreGone(ctx, epoch, now, string(wsp)) })
+func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool, endings []poolwire.AccessEnding) (bool, error) {
+	return r.ifStill(ctx, wsp, is, func(q *identitydb.Queries, _ Store) error {
+		return q.PoolStoreGone(ctx, encodeEndings(endings), epoch, now, string(wsp))
+	})
+}
+
+// WorkspaceDeletion permits service ending only once the workspace's deletion cannot be restored.
+func (r *Records) WorkspaceDeletion(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+	final := false
+	err := r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		row, err := q.GetWorkspaceRemoval(ctx, string(wsp))
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		final = row.State != "open" && row.FinalAt != nil
+		return nil
+	})
+	return final, err
+}
+
+func encodeEndings(items []poolwire.AccessEnding) json.RawMessage {
+	if items == nil {
+		return nil
+	}
+	b, _ := json.Marshal(items)
+	return b
 }

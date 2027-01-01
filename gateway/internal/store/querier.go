@@ -1516,6 +1516,8 @@ type Querier interface {
 	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
 	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	// Used only until the outside snapshot is reduced to service counts.
+	RemovalAccessInventory(ctx context.Context, workspaceID string) ([]RemovalAccessInventoryRow, error)
 	// The browser hosts that still have to delete the workspace's profiles, with how many.
 	RemovalBrowserHosts(ctx context.Context, workspaceID string) ([]RemovalBrowserHostsRow, error)
 	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
@@ -1529,6 +1531,8 @@ type Querier interface {
 	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+	RemovalServiceAccess(ctx context.Context, workspaceID string) ([]RemovalServiceAccessRow, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
 	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
 	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)

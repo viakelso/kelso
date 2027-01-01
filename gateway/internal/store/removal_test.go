@@ -109,6 +109,8 @@ var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.
 // identityOthers are all other columns there that could hold a name, by the reason why a deletion needn't look at them.
 var identityOthers = map[string]string{
 	"host settings name return addresses, connectors and branding, never a workspace": `managing_app_connect.settings`,
+	"service ids, counts and release text, never workspace references":                `workspace_removals.service_access`,
+	"connection ids and service outcomes, cleared at the seal":                        `pool_stores.service_endings former_pool_stores.service_endings`,
 	"the account, its sign-ins and its passkeys are the person's": `accounts.id accounts.display_name accounts.status account_emails.account_id
 		account_emails.address account_passkeys.id account_passkeys.account_id account_passkeys.credential_id account_passkeys.public_key
 		account_passkeys.transports account_passkeys.aaguid account_passkeys.name account_passkeys.provenance account_sessions.id

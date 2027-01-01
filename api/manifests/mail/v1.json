@@ -164,6 +164,10 @@
       }
     ]
   },
+  "end_access": {
+    "instructions": "Revoke the password in your mail provider account security or app passwords page, or change the mailbox password in Proton Mail Bridge.",
+    "page": "https://github.com/viakelso/kelso/blob/main/docs/design/32-mail.md#ending-access"
+  },
   "fence": {
     "default": [
       "imap://{config.imap_host}:{config.imap_port}",
@@ -1204,7 +1208,7 @@
     }
   },
   "title": "Mail (IMAP and SMTP)",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "watches": {
     "mail.message.received": {
       "cadence": {

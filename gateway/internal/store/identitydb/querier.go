@@ -100,7 +100,7 @@ type Querier interface {
 	// A return takes back the pool's word and the operator's settlement until the workspace is sealed. After it, the record is history.
 	FormerPoolStoreBack(ctx context.Context, enrolmentID string, epoch int64) error
 	// Only the present connection's word counts; a repeat at that epoch keeps its time.
-	FormerPoolStoreGone(ctx context.Context, epoch int64, enrolmentID string) error
+	FormerPoolStoreGone(ctx context.Context, epoch int64, serviceEndings json.RawMessage, enrolmentID string) error
 	FormerPoolStoreLock(ctx context.Context, enrolmentID string) ([]FormerPoolStore, error)
 	FormerPoolStoreSettle(ctx context.Context, now time.Time, enrolmentID string) error
 	FormerPoolStores(ctx context.Context, workspaceID string) ([]FormerPoolStore, error)
@@ -252,7 +252,7 @@ type Querier interface {
 	PoolStoreForget(ctx context.Context, workspaceID string) error
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
 	// The pool said it at this epoch. Said again there, it keeps its time.
-	PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	PoolStoreGone(ctx context.Context, serviceEndings json.RawMessage, epoch int64, now time.Time, workspaceID string) error
 	// Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
 	// knows what became of it. Its settlement is kept separately from the pool's confirmation.
 	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
@@ -284,6 +284,8 @@ type Querier interface {
 	RecordAccountPasskeyUse(ctx context.Context, signCount int64, backupState bool, now time.Time, iD string) (string, error)
 	// A delivery that failed; it is tried again later.
 	RecordAuditOutboxFailure(ctx context.Context, lastError *string, iD int64) error
+	// NoteOutside already holds the store rows and pool epochs through the outside note.
+	RemovalAccessProofs(ctx context.Context, workspaceID string) ([]RemovalAccessProofsRow, error)
 	// Whether the workspace is closed at the generation. After RemovalHold it stays so until the transaction ends.
 	RemovalClosedAt(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and

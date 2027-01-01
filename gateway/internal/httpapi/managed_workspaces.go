@@ -211,6 +211,13 @@ func (s *Server) managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 		is := gen.ManagedWorkspaceCredentials(w.Credentials)
 		out.Credentials = &is
 	}
+	if w.ServiceAccess != nil {
+		services := make([]gen.ServiceAccess, len(w.ServiceAccess))
+		for i, access := range w.ServiceAccess {
+			services[i] = gen.ServiceAccess{Service: access.Service, NotEnded: access.NotEnded, Ended: access.Ended, NotKnown: access.NotKnown, Page: access.Page, Instructions: access.Instructions}
+		}
+		out.ServiceAccess = &services
+	}
 	if w.CredentialsGone != nil {
 		out.CredentialsDestroyedAt, out.BackupDays = w.CredentialsGone, s.cfg.BackupDays
 	}
@@ -230,7 +237,7 @@ func (s *Server) managedAnswer(w managed.Workspace, history string) gen.ManagedW
 	out := gen.ManagedWorkspaceAnswer{Id: m.Id, ExternalId: m.ExternalId, State: m.State, CreatedAt: m.CreatedAt,
 		RestorableUntil: m.RestorableUntil, RowsRemovedAt: m.RowsRemovedAt, Policy: m.Policy, CreationDelayed: m.CreationDelayed, History: history,
 		SuspendedBy: (*gen.ManagedWorkspaceAnswerSuspendedBy)(m.SuspendedBy), DeletedBy: (*gen.ManagedWorkspaceAnswerDeletedBy)(m.DeletedBy),
-		Credentials: (*gen.ManagedWorkspaceAnswerCredentials)(m.Credentials), CredentialsDestroyedAt: m.CredentialsDestroyedAt, BackupDays: m.BackupDays, BackupsUntil: m.BackupsUntil}
+		Credentials: (*gen.ManagedWorkspaceAnswerCredentials)(m.Credentials), CredentialsDestroyedAt: m.CredentialsDestroyedAt, ServiceAccess: m.ServiceAccess, BackupDays: m.BackupDays, BackupsUntil: m.BackupsUntil}
 	out.ScheduledLeft = scheduledLeft(w.Scheduled)
 	return out
 }

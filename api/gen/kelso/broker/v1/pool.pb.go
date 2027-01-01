@@ -34,6 +34,101 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type RemoveStore_Purpose int32
+
+const (
+	RemoveStore_PURPOSE_REMOVE_ONLY        RemoveStore_Purpose = 0
+	RemoveStore_PURPOSE_WORKSPACE_DELETION RemoveStore_Purpose = 1
+)
+
+// Enum value maps for RemoveStore_Purpose.
+var (
+	RemoveStore_Purpose_name = map[int32]string{
+		0: "PURPOSE_REMOVE_ONLY",
+		1: "PURPOSE_WORKSPACE_DELETION",
+	}
+	RemoveStore_Purpose_value = map[string]int32{
+		"PURPOSE_REMOVE_ONLY":        0,
+		"PURPOSE_WORKSPACE_DELETION": 1,
+	}
+)
+
+func (x RemoveStore_Purpose) Enum() *RemoveStore_Purpose {
+	p := new(RemoveStore_Purpose)
+	*p = x
+	return p
+}
+
+func (x RemoveStore_Purpose) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RemoveStore_Purpose) Descriptor() protoreflect.EnumDescriptor {
+	return file_kelso_broker_v1_pool_proto_enumTypes[0].Descriptor()
+}
+
+func (RemoveStore_Purpose) Type() protoreflect.EnumType {
+	return &file_kelso_broker_v1_pool_proto_enumTypes[0]
+}
+
+func (x RemoveStore_Purpose) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RemoveStore_Purpose.Descriptor instead.
+func (RemoveStore_Purpose) EnumDescriptor() ([]byte, []int) {
+	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{13, 0}
+}
+
+type AccessEnding_Result int32
+
+const (
+	AccessEnding_RESULT_NOT_KNOWN AccessEnding_Result = 0
+	AccessEnding_RESULT_ENDED     AccessEnding_Result = 1
+	AccessEnding_RESULT_NOT_ENDED AccessEnding_Result = 2
+)
+
+// Enum value maps for AccessEnding_Result.
+var (
+	AccessEnding_Result_name = map[int32]string{
+		0: "RESULT_NOT_KNOWN",
+		1: "RESULT_ENDED",
+		2: "RESULT_NOT_ENDED",
+	}
+	AccessEnding_Result_value = map[string]int32{
+		"RESULT_NOT_KNOWN": 0,
+		"RESULT_ENDED":     1,
+		"RESULT_NOT_ENDED": 2,
+	}
+)
+
+func (x AccessEnding_Result) Enum() *AccessEnding_Result {
+	p := new(AccessEnding_Result)
+	*p = x
+	return p
+}
+
+func (x AccessEnding_Result) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AccessEnding_Result) Descriptor() protoreflect.EnumDescriptor {
+	return file_kelso_broker_v1_pool_proto_enumTypes[1].Descriptor()
+}
+
+func (AccessEnding_Result) Type() protoreflect.EnumType {
+	return &file_kelso_broker_v1_pool_proto_enumTypes[1]
+}
+
+func (x AccessEnding_Result) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AccessEnding_Result.Descriptor instead.
+func (AccessEnding_Result) EnumDescriptor() ([]byte, []int) {
+	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{15, 0}
+}
+
 type StoreRefusal_Code int32
 
 const (
@@ -116,11 +211,11 @@ func (x StoreRefusal_Code) String() string {
 }
 
 func (StoreRefusal_Code) Descriptor() protoreflect.EnumDescriptor {
-	return file_kelso_broker_v1_pool_proto_enumTypes[0].Descriptor()
+	return file_kelso_broker_v1_pool_proto_enumTypes[2].Descriptor()
 }
 
 func (StoreRefusal_Code) Type() protoreflect.EnumType {
-	return &file_kelso_broker_v1_pool_proto_enumTypes[0]
+	return &file_kelso_broker_v1_pool_proto_enumTypes[2]
 }
 
 func (x StoreRefusal_Code) Number() protoreflect.EnumNumber {
@@ -129,7 +224,7 @@ func (x StoreRefusal_Code) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StoreRefusal_Code.Descriptor instead.
 func (StoreRefusal_Code) EnumDescriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{15, 0}
+	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{16, 0}
 }
 
 type PoolFrame struct {
@@ -1213,8 +1308,10 @@ func (x *StorePermit) GetPermit() []byte {
 
 // RemoveStore orders a managed workspace's store, its credentials and its keys removed for good.
 type RemoveStore struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Store         *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Store *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
+	// Missing and unknown purposes remove the store without ending service access.
+	Purpose       RemoveStore_Purpose `protobuf:"varint,2,opt,name=purpose,proto3,enum=kelso.broker.v1.RemoveStore_Purpose" json:"purpose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1256,11 +1353,19 @@ func (x *RemoveStore) GetStore() *StoreRef {
 	return nil
 }
 
+func (x *RemoveStore) GetPurpose() RemoveStore_Purpose {
+	if x != nil {
+		return x.Purpose
+	}
+	return RemoveStore_PURPOSE_REMOVE_ONLY
+}
+
 // StoreRemoved: the store and its keys are gone, now or since long ago. It wins over every older frame about the store. The
 // pool also sends it instead of StoreStanding, and about a store that the workspace had before its present one.
 type StoreRemoved struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Store         *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`
+	Accesses      []*AccessEnding        `protobuf:"bytes,2,rep,name=accesses,proto3" json:"accesses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1302,6 +1407,74 @@ func (x *StoreRemoved) GetStore() *StoreRef {
 	return nil
 }
 
+func (x *StoreRemoved) GetAccesses() []*AccessEnding {
+	if x != nil {
+		return x.Accesses
+	}
+	return nil
+}
+
+// AccessEnding names no account or credential. The gateway retains only service counts after deletion.
+type AccessEnding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    string                 `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	Service       string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	Result        AccessEnding_Result    `protobuf:"varint,3,opt,name=result,proto3,enum=kelso.broker.v1.AccessEnding_Result" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccessEnding) Reset() {
+	*x = AccessEnding{}
+	mi := &file_kelso_broker_v1_pool_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccessEnding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccessEnding) ProtoMessage() {}
+
+func (x *AccessEnding) ProtoReflect() protoreflect.Message {
+	mi := &file_kelso_broker_v1_pool_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccessEnding.ProtoReflect.Descriptor instead.
+func (*AccessEnding) Descriptor() ([]byte, []int) {
+	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *AccessEnding) GetConnection() string {
+	if x != nil {
+		return x.Connection
+	}
+	return ""
+}
+
+func (x *AccessEnding) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *AccessEnding) GetResult() AccessEnding_Result {
+	if x != nil {
+		return x.Result
+	}
+	return AccessEnding_RESULT_NOT_KNOWN
+}
+
 // StoreRefusal answers a frame about a store that isn't carried out. It holds no secret and no content.
 type StoreRefusal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1314,7 +1487,7 @@ type StoreRefusal struct {
 
 func (x *StoreRefusal) Reset() {
 	*x = StoreRefusal{}
-	mi := &file_kelso_broker_v1_pool_proto_msgTypes[15]
+	mi := &file_kelso_broker_v1_pool_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1326,7 +1499,7 @@ func (x *StoreRefusal) String() string {
 func (*StoreRefusal) ProtoMessage() {}
 
 func (x *StoreRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_pool_proto_msgTypes[15]
+	mi := &file_kelso_broker_v1_pool_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1339,7 +1512,7 @@ func (x *StoreRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreRefusal.ProtoReflect.Descriptor instead.
 func (*StoreRefusal) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{15}
+	return file_kelso_broker_v1_pool_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StoreRefusal) GetStore() *StoreRef {
@@ -1435,11 +1608,26 @@ const file_kelso_broker_v1_pool_proto_rawDesc = "" +
 	"\x06digest\x18\x02 \x01(\fR\x06digest\"V\n" +
 	"\vStorePermit\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x12\x16\n" +
-	"\x06permit\x18\x02 \x01(\fR\x06permit\">\n" +
+	"\x06permit\x18\x02 \x01(\fR\x06permit\"\xc2\x01\n" +
 	"\vRemoveStore\x12/\n" +
-	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"?\n" +
+	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x12>\n" +
+	"\apurpose\x18\x02 \x01(\x0e2$.kelso.broker.v1.RemoveStore.PurposeR\apurpose\"B\n" +
+	"\aPurpose\x12\x17\n" +
+	"\x13PURPOSE_REMOVE_ONLY\x10\x00\x12\x1e\n" +
+	"\x1aPURPOSE_WORKSPACE_DELETION\x10\x01\"z\n" +
 	"\fStoreRemoved\x12/\n" +
-	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\"\x98\x03\n" +
+	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x129\n" +
+	"\baccesses\x18\x02 \x03(\v2\x1d.kelso.broker.v1.AccessEndingR\baccesses\"\xce\x01\n" +
+	"\fAccessEnding\x12\x1e\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\tR\n" +
+	"connection\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12<\n" +
+	"\x06result\x18\x03 \x01(\x0e2$.kelso.broker.v1.AccessEnding.ResultR\x06result\"F\n" +
+	"\x06Result\x12\x14\n" +
+	"\x10RESULT_NOT_KNOWN\x10\x00\x12\x10\n" +
+	"\fRESULT_ENDED\x10\x01\x12\x14\n" +
+	"\x10RESULT_NOT_ENDED\x10\x02\"\x98\x03\n" +
 	"\fStoreRefusal\x12/\n" +
 	"\x05store\x18\x01 \x01(\v2\x19.kelso.broker.v1.StoreRefR\x05store\x126\n" +
 	"\x04code\x18\x02 \x01(\x0e2\".kelso.broker.v1.StoreRefusal.CodeR\x04code\"\x9e\x02\n" +
@@ -1475,64 +1663,70 @@ func file_kelso_broker_v1_pool_proto_rawDescGZIP() []byte {
 	return file_kelso_broker_v1_pool_proto_rawDescData
 }
 
-var file_kelso_broker_v1_pool_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_kelso_broker_v1_pool_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_kelso_broker_v1_pool_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_kelso_broker_v1_pool_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_kelso_broker_v1_pool_proto_goTypes = []any{
-	(StoreRefusal_Code)(0),          // 0: kelso.broker.v1.StoreRefusal.Code
-	(*PoolFrame)(nil),               // 1: kelso.broker.v1.PoolFrame
-	(*PoolGatewayFrame)(nil),        // 2: kelso.broker.v1.PoolGatewayFrame
-	(*PoolHello)(nil),               // 3: kelso.broker.v1.PoolHello
-	(*PoolWelcome)(nil),             // 4: kelso.broker.v1.PoolWelcome
-	(*StoreRef)(nil),                // 5: kelso.broker.v1.StoreRef
-	(*EnrolStore)(nil),              // 6: kelso.broker.v1.EnrolStore
-	(*StoreOffer)(nil),              // 7: kelso.broker.v1.StoreOffer
-	(*StoreBinding)(nil),            // 8: kelso.broker.v1.StoreBinding
-	(*Retirement)(nil),              // 9: kelso.broker.v1.Retirement
-	(*StoreStanding)(nil),           // 10: kelso.broker.v1.StoreStanding
-	(*StoreWord)(nil),               // 11: kelso.broker.v1.StoreWord
-	(*StoreCaughtUp)(nil),           // 12: kelso.broker.v1.StoreCaughtUp
-	(*StorePermit)(nil),             // 13: kelso.broker.v1.StorePermit
-	(*RemoveStore)(nil),             // 14: kelso.broker.v1.RemoveStore
-	(*StoreRemoved)(nil),            // 15: kelso.broker.v1.StoreRemoved
-	(*StoreRefusal)(nil),            // 16: kelso.broker.v1.StoreRefusal
-	(*RenewCertificateRequest)(nil), // 17: kelso.broker.v1.RenewCertificateRequest
-	(*RenewCertificateResult)(nil),  // 18: kelso.broker.v1.RenewCertificateResult
+	(RemoveStore_Purpose)(0),        // 0: kelso.broker.v1.RemoveStore.Purpose
+	(AccessEnding_Result)(0),        // 1: kelso.broker.v1.AccessEnding.Result
+	(StoreRefusal_Code)(0),          // 2: kelso.broker.v1.StoreRefusal.Code
+	(*PoolFrame)(nil),               // 3: kelso.broker.v1.PoolFrame
+	(*PoolGatewayFrame)(nil),        // 4: kelso.broker.v1.PoolGatewayFrame
+	(*PoolHello)(nil),               // 5: kelso.broker.v1.PoolHello
+	(*PoolWelcome)(nil),             // 6: kelso.broker.v1.PoolWelcome
+	(*StoreRef)(nil),                // 7: kelso.broker.v1.StoreRef
+	(*EnrolStore)(nil),              // 8: kelso.broker.v1.EnrolStore
+	(*StoreOffer)(nil),              // 9: kelso.broker.v1.StoreOffer
+	(*StoreBinding)(nil),            // 10: kelso.broker.v1.StoreBinding
+	(*Retirement)(nil),              // 11: kelso.broker.v1.Retirement
+	(*StoreStanding)(nil),           // 12: kelso.broker.v1.StoreStanding
+	(*StoreWord)(nil),               // 13: kelso.broker.v1.StoreWord
+	(*StoreCaughtUp)(nil),           // 14: kelso.broker.v1.StoreCaughtUp
+	(*StorePermit)(nil),             // 15: kelso.broker.v1.StorePermit
+	(*RemoveStore)(nil),             // 16: kelso.broker.v1.RemoveStore
+	(*StoreRemoved)(nil),            // 17: kelso.broker.v1.StoreRemoved
+	(*AccessEnding)(nil),            // 18: kelso.broker.v1.AccessEnding
+	(*StoreRefusal)(nil),            // 19: kelso.broker.v1.StoreRefusal
+	(*RenewCertificateRequest)(nil), // 20: kelso.broker.v1.RenewCertificateRequest
+	(*RenewCertificateResult)(nil),  // 21: kelso.broker.v1.RenewCertificateResult
 }
 var file_kelso_broker_v1_pool_proto_depIdxs = []int32{
-	3,  // 0: kelso.broker.v1.PoolFrame.hello:type_name -> kelso.broker.v1.PoolHello
-	7,  // 1: kelso.broker.v1.PoolFrame.offer:type_name -> kelso.broker.v1.StoreOffer
-	10, // 2: kelso.broker.v1.PoolFrame.standing:type_name -> kelso.broker.v1.StoreStanding
-	12, // 3: kelso.broker.v1.PoolFrame.caught_up:type_name -> kelso.broker.v1.StoreCaughtUp
-	15, // 4: kelso.broker.v1.PoolFrame.removed:type_name -> kelso.broker.v1.StoreRemoved
-	16, // 5: kelso.broker.v1.PoolFrame.refusal:type_name -> kelso.broker.v1.StoreRefusal
-	4,  // 6: kelso.broker.v1.PoolGatewayFrame.welcome:type_name -> kelso.broker.v1.PoolWelcome
-	6,  // 7: kelso.broker.v1.PoolGatewayFrame.enrol:type_name -> kelso.broker.v1.EnrolStore
-	8,  // 8: kelso.broker.v1.PoolGatewayFrame.binding:type_name -> kelso.broker.v1.StoreBinding
-	11, // 9: kelso.broker.v1.PoolGatewayFrame.word:type_name -> kelso.broker.v1.StoreWord
-	13, // 10: kelso.broker.v1.PoolGatewayFrame.permit:type_name -> kelso.broker.v1.StorePermit
-	14, // 11: kelso.broker.v1.PoolGatewayFrame.remove:type_name -> kelso.broker.v1.RemoveStore
-	16, // 12: kelso.broker.v1.PoolGatewayFrame.refusal:type_name -> kelso.broker.v1.StoreRefusal
-	5,  // 13: kelso.broker.v1.StoreOffer.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 14: kelso.broker.v1.StoreBinding.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 15: kelso.broker.v1.StoreStanding.store:type_name -> kelso.broker.v1.StoreRef
-	9,  // 16: kelso.broker.v1.StoreStanding.retired:type_name -> kelso.broker.v1.Retirement
-	5,  // 17: kelso.broker.v1.StoreWord.store:type_name -> kelso.broker.v1.StoreRef
-	9,  // 18: kelso.broker.v1.StoreWord.orders:type_name -> kelso.broker.v1.Retirement
-	5,  // 19: kelso.broker.v1.StoreCaughtUp.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 20: kelso.broker.v1.StorePermit.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 21: kelso.broker.v1.RemoveStore.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 22: kelso.broker.v1.StoreRemoved.store:type_name -> kelso.broker.v1.StoreRef
-	5,  // 23: kelso.broker.v1.StoreRefusal.store:type_name -> kelso.broker.v1.StoreRef
-	0,  // 24: kelso.broker.v1.StoreRefusal.code:type_name -> kelso.broker.v1.StoreRefusal.Code
-	1,  // 25: kelso.broker.v1.Pool.Connect:input_type -> kelso.broker.v1.PoolFrame
-	17, // 26: kelso.broker.v1.Pool.RenewCertificate:input_type -> kelso.broker.v1.RenewCertificateRequest
-	2,  // 27: kelso.broker.v1.Pool.Connect:output_type -> kelso.broker.v1.PoolGatewayFrame
-	18, // 28: kelso.broker.v1.Pool.RenewCertificate:output_type -> kelso.broker.v1.RenewCertificateResult
-	27, // [27:29] is the sub-list for method output_type
-	25, // [25:27] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	5,  // 0: kelso.broker.v1.PoolFrame.hello:type_name -> kelso.broker.v1.PoolHello
+	9,  // 1: kelso.broker.v1.PoolFrame.offer:type_name -> kelso.broker.v1.StoreOffer
+	12, // 2: kelso.broker.v1.PoolFrame.standing:type_name -> kelso.broker.v1.StoreStanding
+	14, // 3: kelso.broker.v1.PoolFrame.caught_up:type_name -> kelso.broker.v1.StoreCaughtUp
+	17, // 4: kelso.broker.v1.PoolFrame.removed:type_name -> kelso.broker.v1.StoreRemoved
+	19, // 5: kelso.broker.v1.PoolFrame.refusal:type_name -> kelso.broker.v1.StoreRefusal
+	6,  // 6: kelso.broker.v1.PoolGatewayFrame.welcome:type_name -> kelso.broker.v1.PoolWelcome
+	8,  // 7: kelso.broker.v1.PoolGatewayFrame.enrol:type_name -> kelso.broker.v1.EnrolStore
+	10, // 8: kelso.broker.v1.PoolGatewayFrame.binding:type_name -> kelso.broker.v1.StoreBinding
+	13, // 9: kelso.broker.v1.PoolGatewayFrame.word:type_name -> kelso.broker.v1.StoreWord
+	15, // 10: kelso.broker.v1.PoolGatewayFrame.permit:type_name -> kelso.broker.v1.StorePermit
+	16, // 11: kelso.broker.v1.PoolGatewayFrame.remove:type_name -> kelso.broker.v1.RemoveStore
+	19, // 12: kelso.broker.v1.PoolGatewayFrame.refusal:type_name -> kelso.broker.v1.StoreRefusal
+	7,  // 13: kelso.broker.v1.StoreOffer.store:type_name -> kelso.broker.v1.StoreRef
+	7,  // 14: kelso.broker.v1.StoreBinding.store:type_name -> kelso.broker.v1.StoreRef
+	7,  // 15: kelso.broker.v1.StoreStanding.store:type_name -> kelso.broker.v1.StoreRef
+	11, // 16: kelso.broker.v1.StoreStanding.retired:type_name -> kelso.broker.v1.Retirement
+	7,  // 17: kelso.broker.v1.StoreWord.store:type_name -> kelso.broker.v1.StoreRef
+	11, // 18: kelso.broker.v1.StoreWord.orders:type_name -> kelso.broker.v1.Retirement
+	7,  // 19: kelso.broker.v1.StoreCaughtUp.store:type_name -> kelso.broker.v1.StoreRef
+	7,  // 20: kelso.broker.v1.StorePermit.store:type_name -> kelso.broker.v1.StoreRef
+	7,  // 21: kelso.broker.v1.RemoveStore.store:type_name -> kelso.broker.v1.StoreRef
+	0,  // 22: kelso.broker.v1.RemoveStore.purpose:type_name -> kelso.broker.v1.RemoveStore.Purpose
+	7,  // 23: kelso.broker.v1.StoreRemoved.store:type_name -> kelso.broker.v1.StoreRef
+	18, // 24: kelso.broker.v1.StoreRemoved.accesses:type_name -> kelso.broker.v1.AccessEnding
+	1,  // 25: kelso.broker.v1.AccessEnding.result:type_name -> kelso.broker.v1.AccessEnding.Result
+	7,  // 26: kelso.broker.v1.StoreRefusal.store:type_name -> kelso.broker.v1.StoreRef
+	2,  // 27: kelso.broker.v1.StoreRefusal.code:type_name -> kelso.broker.v1.StoreRefusal.Code
+	3,  // 28: kelso.broker.v1.Pool.Connect:input_type -> kelso.broker.v1.PoolFrame
+	20, // 29: kelso.broker.v1.Pool.RenewCertificate:input_type -> kelso.broker.v1.RenewCertificateRequest
+	4,  // 30: kelso.broker.v1.Pool.Connect:output_type -> kelso.broker.v1.PoolGatewayFrame
+	21, // 31: kelso.broker.v1.Pool.RenewCertificate:output_type -> kelso.broker.v1.RenewCertificateResult
+	30, // [30:32] is the sub-list for method output_type
+	28, // [28:30] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_kelso_broker_v1_pool_proto_init() }
@@ -1563,8 +1757,8 @@ func file_kelso_broker_v1_pool_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kelso_broker_v1_pool_proto_rawDesc), len(file_kelso_broker_v1_pool_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   16,
+			NumEnums:      3,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

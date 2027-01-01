@@ -58,9 +58,13 @@
 #   1.3.0  Rate groups of calls: calls and polls share one bucket. The gateway and the broker upgrade together.
 #   1.2.0  File downloads (25 Files): linear.issue.uploads and linear.upload.download.
 id: linear
-version: 1.21.0
+version: 1.22.0
 contract: 1
 title: Linear
+
+end_access:
+  page: https://linear.app/docs/security-and-access
+  instructions: "In Linear settings open Security & Access and revoke the authorized application or personal API key."
 
 auth:
   variants:

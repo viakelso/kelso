@@ -728,7 +728,6 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
 
-
 ### Pool sign-in offers
 
 A pool's existing consent report can describe OAuth sign-in availability even without a credential. App choice follows
@@ -758,3 +757,16 @@ remains with the encrypted credential. Staged product consent without an OAuth a
 and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+
+## Service revocation after workspace deletion
+
+Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can
+substitute it. See [37 Access not ended at services](37-managed-workspaces.md) for the retained inventory.
+Only a GitHub token obtained by this broker's exchange for this connection, without a refresh pair, is attempted.
+Its request uses the release recipe, the original connection fence, the ordinary outbound guard and the OAuth app
+secret's stored destination pins. Missing or unknown removal purposes send no request. A marked store is unavailable
+for every ordinary use, and its own fixed deadline bounds retention and retries; a restore from before that mark
+can retain the unused credential for another window. An error or lost answer never establishes success. Other
+services name their manual page, without revealing other uses of the app. Standalone brokers receive no such order.
+See [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service) for this step's scope and the separate
+rules that apply to whole-authorization ending later.
