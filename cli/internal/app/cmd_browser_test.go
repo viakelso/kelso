@@ -434,7 +434,7 @@ func TestBrowserSetupEnrolsTheWorker(t *testing.T) {
 	for _, target := range []string{"browser", "worker"} {
 		b, _ := m.call(t, func(c []string) bool { return c[0] == "buildx" && value(c, "--target") == target })
 		if b == nil || b[1] != "build" || value(b, "--builder") != "default" || !slices.Contains(b, "--load") ||
-			value(b, "-f") != filepath.Join(src, "browser", "image", "Dockerfile") || b[len(b)-1] != src {
+			value(b, "-f") != filepath.Join(src, "browser", "image", "Dockerfile") || value(b, "--build-arg") != "" || b[len(b)-1] != src {
 			t.Errorf("the build of %s: %v", target, b)
 		}
 	}

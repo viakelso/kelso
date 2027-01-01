@@ -309,7 +309,7 @@ func (t *Tx) EndStage(session string, generation uint64, code string) (StageOutc
 		code = "cancelled"
 	}
 	switch code {
-	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "oauth_failed", "probe_failed", "oauth_failed:configuration", "oauth_failed:unavailable", "oauth_failed:rejected", "probe_failed:configuration", "probe_failed:unavailable", "probe_failed:rejected", "tries_exhausted":
+	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "refresh_required", "oauth_failed", "probe_failed", "oauth_failed:configuration", "oauth_failed:unavailable", "oauth_failed:rejected", "probe_failed:configuration", "probe_failed:unavailable", "probe_failed:rejected", "tries_exhausted":
 	default:
 		return out, ErrInvalid
 	}

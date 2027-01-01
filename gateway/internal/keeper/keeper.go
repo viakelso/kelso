@@ -149,6 +149,8 @@ type Config struct {
 	TellBroker func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool
 	// Connected are the workspace's brokers connected to this gateway: the ones TellBroker can reach.
 	Connected func(wsp core.WorkspaceID) []core.BrokerID
+	// ReconcilePolicies removes unpublished abandoned accounts from the policy. Failure leaves durable cleanup work.
+	ReconcilePolicies func(context.Context, core.WorkspaceID) error
 }
 
 // Keeper renews kept items.
@@ -177,7 +179,10 @@ func New(cfg Config) (*Keeper, error) {
 }
 
 // Sweep runs one pass over the items to end (end.go) and those due in wsp, and returns how many it renewed.
-func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (renewed int, err error) {
+	if k.cfg.ReconcilePolicies != nil {
+		defer func() { err = errors.Join(err, k.cfg.ReconcilePolicies(ctx, wsp)) }()
+	}
 	if err := k.sweepEndings(ctx, wsp); err != nil {
 		return 0, err
 	}
@@ -192,7 +197,7 @@ func (k *Keeper) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	renewed := 0
+	renewed = 0
 	for _, it := range due {
 		if ctx.Err() != nil {
 			return renewed, ctx.Err()

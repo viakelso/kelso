@@ -14,6 +14,9 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
+// errRefreshRequired ends a staged sign-in whose service gave no refresh token although it was asked for one.
+var errRefreshRequired = errors.New("oauth: the service gave access that can't be renewed")
+
 type stagingAttempt struct {
 	binding    store.StageBinding
 	generation uint64
@@ -220,6 +223,9 @@ func (m *Manager) stage(ctx context.Context, binding store.StageBinding, generat
 	}
 	attempt := &stagingAttempt{binding: binding, generation: generation}
 	_, err = m.completeFlow(ctx, binding.Connection, binding.Slot, st, a.GetOauthCode(), a.GetOauthIss(), attempt)
+	if errors.Is(err, errRefreshRequired) {
+		return m.failStaging(ctx, binding, generation, "refresh_required", grant.OpStagingStage)
+	}
 	if err != nil {
 		family := "oauth_failed"
 		if code := state.Code(err); code == brokerlocal.CodeAccountProbeFailed || code == brokerlocal.CodeEndpointUnreachable {
