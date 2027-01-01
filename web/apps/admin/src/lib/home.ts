@@ -321,7 +321,7 @@ export function duration(ms: number, lang: Lang = "en"): string {
 
 /** One step of the first run, with where it is done. */
 export interface SetupStep {
-  id: "recovery" | "broker" | "connection" | "credential" | "permissions" | "agent";
+  id: "broker" | "connection" | "credential" | "permissions" | "agent";
   state: "done" | "waiting" | "todo";
   to: string;
 }
@@ -338,8 +338,6 @@ export const waitingForAdoption = (r: Pick<Report, "issues">): boolean => r.issu
 
 /** What else the first run reads, each left out when the session can't read it (the step is then left out too). */
 export interface SetupExtra {
-  /** Whether the gateway has a recovery key (owner only, ADR-0045). */
-  recoveryKey?: boolean;
   /** How many CLIs, agents and apps are signed in or registered. */
   clients?: number;
   /** Whether somebody chose what agents may do: the workspace has a policy version. */
@@ -347,7 +345,7 @@ export interface SetupExtra {
 }
 
 /**
- * setupSteps is the first run as the home shows it, until it is behind the owner: the recovery key saved, a broker
+ * setupSteps is the first run as the home shows it, until it is behind the owner: a broker
  * approved, what agents may do chosen, a connection on it, a credential given to one, and a first agent, CLI or
  * app signed in. The choice comes before the connection, which would complete it on the way past. A broker that
  * registered and waits for its code to be compared is "waiting".
@@ -367,7 +365,6 @@ export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra:
   const credential: SetupStep = { id: "credential", state: given ? "done" : "todo", to: next ? `/connections/${encodeURIComponent(next.connection)}` : "/connections" };
   const core = [broker, connection, credential];
   const steps: SetupStep[] = [];
-  if (extra.recoveryKey !== undefined) steps.push({ id: "recovery", state: extra.recoveryKey ? "done" : "todo", to: "/account#recovery-key" });
   steps.push(broker, { id: "permissions", state: live.length || extra.chosen ? "done" : "todo", to: "/settings/permissions" }, connection, credential);
   if (extra.clients !== undefined) steps.push({ id: "agent", state: extra.clients ? "done" : "todo", to: "/connect" });
   return { steps, done: steps.every((s) => s.state === "done"), core: core.every((s) => s.state === "done") };

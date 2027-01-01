@@ -208,25 +208,22 @@ describe("setupSteps", () => {
     ]);
     expect(s.core).toBe(false);
   });
-  it("adds the recovery key first and a first client last, when the session can read them", () => {
-    const s = setupSteps(brokerSummary([]), [], { recoveryKey: false, clients: 0 });
+  it("keeps recovery outside the first-run steps, so an empty install starts with its broker", () => {
+    const s = setupSteps(brokerSummary([]), [], { clients: 0 });
     expect(s.steps.map((x) => [x.id, x.state, x.to])).toEqual([
-      ["recovery", "todo", "/account#recovery-key"],
       ["broker", "todo", "/brokers"],
       ["permissions", "todo", "/settings/permissions"],
       ["connection", "todo", "/connections/new"],
       ["credential", "todo", "/connections"],
       ["agent", "todo", "/connect"],
     ]);
-    const all = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { recoveryKey: true, clients: 1 });
-    expect(all.steps.every((x) => x.state === "done")).toBe(true);
+    const all = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { clients: 1 });
     expect(all.done).toBe(true);
   });
-  it("the core steps can be done while the recovery key or a client is still missing", () => {
-    const s = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { recoveryKey: false, clients: 0 });
-    expect(s.core).toBe(true);
-    expect(s.done).toBe(false);
-    expect(s.steps.filter((x) => x.state !== "done").map((x) => x.id)).toEqual(["recovery", "agent"]);
+  it("the core steps can be done while a first client is still missing", () => {
+    const missingClient = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { clients: 0 });
+    expect(missingClient.core).toBe(true);
+    expect(missingClient.steps.filter((x) => x.state !== "done").map((x) => x.id)).toEqual(["agent"]);
   });
   it("what agents may do counts once a connection is active, not while every connection is disabled", () => {
     const off = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("off", "ok", "inactive")]);

@@ -28,9 +28,10 @@
 #      (`kelso-gateway admin approve-broker`). Then starts the broker.
 #   6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line.
 #
-# At a terminal a new install asks two things, both before it needs the browser: who will open kelso (only this
-# computer, or others too: then under which address; --origin answers it), and whether connections added in the browser
-# may also change things. Without a terminal it asks neither: only this computer, and read-only.
+# A plain local install asks no configuration questions: it stays on this computer and lets the owner choose each
+# connection's access in the browser, confirmed by its broker. --interactive asks the address and host-limit questions;
+# an address for other computers also asks the host-limit question. Trusting the local CA is a separate, previewed
+# consent: one yes at a terminal, --trust-ca in advance, or manual commands with --no-prompts or no terminal.
 #
 # Running it again on an installed host upgrades: it installs the new release, runs init (the migrations), keeps
 # the identity, the secrets and the broker's enrolment, the origin, the listen
@@ -121,6 +122,11 @@ LISTEN=
 SYSTEMD=
 WANT_VERSION=
 ANSWERS_STDIN=0
+INTERACTIVE=0
+NO_PROMPTS=0
+TRUST_CA=0
+UNTRUST_CA=0
+CA_PUBLIC_TEMP=
 SKIP_VERIFY=0
 VERIFY_ONLY=0
 ALLOWED_SIGNERS=
@@ -147,8 +153,13 @@ Usage: install.sh [options]
   --mode compose|binary       compose (default): gateway, broker and Postgres with Docker Compose;
                               binary: the binaries and systemd units, with an existing Postgres
   --origin URL                the address people open kelso at, for example https://kelso.example.org:8443. Passkeys
-                              belong to it. Asked for at a terminal; else https://localhost:8443, which only this
-                              computer can open. A re-run keeps the installed address; another is refused
+                              belong to it. Default: https://localhost:8443, which only this computer can open.
+                              A re-run keeps the installed address; another is refused
+  --interactive               ask the address and host-limit questions (a new installation only)
+  --no-prompts                ask nothing; show CA commands without changing trust
+  --trust-ca                  consent in advance to the previewed CA trust commands; not with --no-prompts
+  --untrust-ca                remove only recorded CA trust, after preview and consent, then exit;
+                              use the original --mode and --dir, before removing the installation
   --dir DIR                   where state, configuration and secrets go
                               (default: ~/kelso for compose; /var/lib/kelso as root, else ~/.local/share/kelso)
   --prefix DIR                binary: where the binaries go (default /usr/local/bin as root, else ~/.local/bin)
@@ -271,6 +282,7 @@ cleanup() {
 		stty echo <"$ECHO_OFF" 2>/dev/null || true
 	fi
 	[ -z "$TMP" ] || rm -rf "$TMP"
+	[ -z "${CA_PUBLIC_TEMP:-}" ] || rm -f "$CA_PUBLIC_TEMP"
 	# The provider's client secret, should the installer stop while the host command has it.
 	[ -z "${SECRET_FILE:-}" ] || rm -f "$SECRET_FILE"
 	if [ -n "$GW_STOPPED" ]; then
@@ -283,6 +295,7 @@ cleanup() {
 
 # ask VAR "question" [default]: one line from the terminal (or stdin with --answers-from-stdin).
 ask() {
+	[ "${NO_PROMPTS:-0}" != 1 ] || die "--no-prompts: supply the required settings with options or environment variables"
 	printf '%s%s: ' "$2" "${3:+ [$3]}" >&2
 	_a=
 	if [ "$ANSWERS_STDIN" = 1 ] || [ -t 0 ]; then
@@ -298,7 +311,7 @@ ask() {
 }
 
 # at_terminal: somebody can be asked.
-at_terminal() { [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; }
+at_terminal() { [ "${NO_PROMPTS:-0}" != 1 ] && [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; }
 
 # ask_secret VAR "question": like ask, without echoing what is typed on a terminal.
 ask_secret() {
@@ -824,7 +837,7 @@ choose_origin() {
 	ORIGIN=${INSTALLED_ORIGIN:-$DEFAULT_ORIGIN}
 	if [ -n "$INSTALLED_ORIGIN" ]; then
 		say "Keeping the installed origin $ORIGIN"
-	elif [ "$VERIFY_ONLY" = 0 ] && at_terminal; then
+	elif [ "${INTERACTIVE:-0}" = 1 ] && [ "$VERIFY_ONLY" = 0 ] && at_terminal; then
 		ask_origin
 	fi
 }
@@ -1578,6 +1591,8 @@ broker_join() { if [ "$MODE" = binary ]; then bin_broker_join "$@"; else dc_brok
 gw_join_token() { if [ "$MODE" = binary ]; then bin_gw_join_token; else dc_gw_join_token; fi; }
 join_token_file() { if [ "$MODE" = binary ]; then bin_join_token_file "$1"; else dc_join_token_file "$1"; fi; }
 broker() { if [ "$MODE" = binary ]; then bin_broker "$@"; else dc_broker "$@"; fi; }
+# Host commands also work before the broker starts, using its local state and control socket if present.
+broker_host() { if [ "$MODE" = binary ]; then bin_broker "$@"; else dc run --rm -T broker "$@"; fi; }
 start() { if [ "$MODE" = binary ]; then bin_start "$1"; else dc_start "$1"; fi; }
 stop() { if [ "$MODE" = binary ]; then bin_stop "$1"; else dc_stop "$1"; fi; }
 
@@ -1844,19 +1859,397 @@ join_broker() {
 	state_set broker joined
 }
 
+# ca_hash reads only the public certificate, never its key. Receipts and store names use the full fingerprint.
+ca_hash() {
+	if [ "$#" = 0 ]; then openssl x509 -noout -fingerprint -sha256; else openssl x509 -in "$1" -noout -fingerprint -sha256; fi |
+		sed 's/.*=//; s/://g; y/abcdef/ABCDEF/'
+}
+
+# The preview records which mutations were shown. A changed store may need another review, never extra commands.
+ca_plan_reset() {
+	rm -rf "$ct_plan_dir"
+	mkdir -p "$ct_plan_dir"
+}
+ca_allow() {
+	if [ "$CT_EXEC" = 0 ]; then
+		: >"$ct_plan_dir/$1"
+	elif [ ! -f "$ct_plan_dir/$1" ]; then
+		warn "Certificate trust changed after the preview; review the commands again."
+		return 1
+	fi
+}
+
+# ca_cmd previews exactly the argv it will execute. Passwords belong to the system tools, not installer prompts.
+ca_print() {
+	printf '    '
+	for ct_arg in "$@"; do quoted "$ct_arg"; printf ' '; done
+	printf '\n'
+}
+ca_cmd() {
+	ct_cmd_hash=$(printf '%s\000' "$@" | openssl dgst -sha256 | sed 's/.*=//; s/ //g; y/abcdef/ABCDEF/')
+	matches '^[A-F0-9]{64}$' "$ct_cmd_hash" || return 1
+	if [ "$CT_EXEC" = 0 ]; then
+		: >"$ct_plan_dir/cmd-$ct_cmd_hash"
+	elif [ ! -f "$ct_plan_dir/cmd-$ct_cmd_hash" ]; then
+		warn "A command changed after the preview; review the commands again."
+		return 1
+	fi
+	ca_print "$@"
+	[ "$CT_EXEC" = 1 ] || return 0
+	if at_terminal; then "$@" </dev/tty; else "$@" </dev/null; fi
+}
+ca_priv() {
+	if [ "$ROOT" = 1 ]; then ca_cmd "$@"; else ca_cmd sudo -- "$@"; fi
+}
+
+# Mark an attempted mutation before running it: a failed store refresh must remain removable and retryable.
+ca_mark() {
+	[ "$CT_EXEC" = 1 ] || return 0
+	mkdir -p "$ct_receipt" || return 1
+	if [ -e "$ct_receipt/cert.pem" ]; then
+		[ "$(ca_hash "$ct_receipt/cert.pem")" = "$ct_fp" ] || return 1
+	else
+		cp "$ct_cert" "$ct_receipt/cert.pem" || return 1
+	fi
+	printf '%s\n' "${2:-}" >"$ct_receipt/$1"
+}
+ca_clear() { [ "$CT_EXEC" != 1 ] || rm -f "$ct_receipt/$1"; }
+
+# NSS is read and changed as its user, including when sudo started the installer.
+ca_nss_context() {
+	ct_nss_home=$HOME
+	ct_nss_user=
+	if [ "$ROOT" = 1 ]; then
+		if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+			ct_nss_uid=$(id -u "$SUDO_USER") || return 1
+			matches '^[0-9]+$' "$ct_nss_uid" && [ "$ct_nss_uid" != 0 ] || return 1
+			ct_nss_home=$(getent passwd "$ct_nss_uid" | cut -d: -f6)
+			case $ct_nss_home in /*) ;; *) return 1 ;; esac
+			ct_nss_user=$SUDO_USER
+		else
+			for ct_nss_path in "$HOME" "$HOME/.pki" "$HOME/.pki/nssdb" "$HOME/.pki/nssdb/"*.db; do
+				if [ -L "$ct_nss_path" ] || { [ -e "$ct_nss_path" ] && [ "$(stat -c %u "$ct_nss_path")" != 0 ]; }; then
+					warn "NSS belongs to another user; run its import as that user."
+					return 1
+				fi
+			done
+		fi
+	fi
+	ct_nss_db=$ct_nss_home/.pki/nssdb
+	if [ "$ct_action" = add ] && [ -n "$ct_nss_user" ]; then
+		# The public certificate must be readable without opening the installation's private directories. Include the
+		# copy command in the preview so the manual instructions still work after the temporary copy is removed.
+		[ -n "${CA_PUBLIC_TEMP:-}" ] || CA_PUBLIC_TEMP=$(mktemp)
+		ca_allow nss-public-copy || return 1
+		ca_cmd install -m 0644 "$ct_cert" "$CA_PUBLIC_TEMP" || return 1
+	fi
+}
+ca_nss_read() {
+	if [ -n "$ct_nss_user" ]; then sudo -u "$ct_nss_user" -- certutil "$@" </dev/null; else certutil "$@" </dev/null; fi
+}
+ca_nss_cmd() {
+	if [ -n "$ct_nss_user" ]; then ca_cmd sudo -u "$ct_nss_user" -- "$@"; else ca_cmd "$@"; fi
+}
+ca_public_clear() {
+	if [ -n "${CA_PUBLIC_TEMP:-}" ]; then rm -f "$CA_PUBLIC_TEMP"; CA_PUBLIC_TEMP=; fi
+}
+
+# Return 0 for this certificate, 1 for its absence, 2 when the database cannot safely be inspected. A nickname with
+# whitespace or quotes is still an argument, never shell text; an unparseable listing leaves the database alone.
+ca_nss_contains() {
+	ct_nss_list=$(ca_nss_read -d "sql:$ct_nss_db" -L 2>/dev/null) || return 2
+	ct_nss_names=$(printf '%s\n' "$ct_nss_list" | awk '
+		/^[[:space:]]*$/ || /^[[:space:]]*Certificate Nickname[[:space:]]+Trust Attributes[[:space:]]*$/ || /^[[:space:]]*SSL,S\/MIME,JAR\/XPI[[:space:]]*$/ { next }
+		/[[:space:]]+[[:alpha:]]*,[[:alpha:]]*,[[:alpha:]]*[[:space:]]*$/ { sub(/[[:space:]]+[[:alpha:]]*,[[:alpha:]]*,[[:alpha:]]*[[:space:]]*$/, ""); print; next }
+		{ exit 2 }') || return 2
+	while IFS= read -r ct_nss_name; do
+		[ -n "$ct_nss_name" ] || continue
+		ct_nss_pem=$(ca_nss_read -d "sql:$ct_nss_db" -L -n "$ct_nss_name" -a 2>/dev/null) || return 2
+		ct_nss_hash=$(printf '%s\n' "$ct_nss_pem" | ca_hash 2>/dev/null) || return 2
+		matches '^[A-F0-9]{64}$' "$ct_nss_hash" || return 2
+		[ "$ct_nss_hash" != "$ct_fp" ] || return 0
+	done <<EOF_NSS_NAMES
+$ct_nss_names
+EOF_NSS_NAMES
+	return 1
+}
+
+ca_nss() {
+	ca_nss_context || { warn "Cannot choose the NSS user safely; use the manual import."; return 1; }
+	ct_nss_nickname="kelso local CA $ct_fp"
+	if [ "$ct_action" = remove ]; then
+		[ -f "$ct_receipt/nss" ] || return 0
+		ct_nss_saved_home=$(cat "$ct_receipt/nss")
+		if [ "$ct_nss_saved_home" != "$ct_nss_home" ]; then
+			warn "NSS trust was added for another home; run removal as that user."
+			return 1
+		fi
+	fi
+	ct_nss_missing=0
+	if ! command -v certutil >/dev/null 2>&1; then
+		ct_nss_missing=1
+		if [ "$ct_action" = remove ]; then
+			warn "Install libnss3-tools or nss-tools to remove this CA from NSS."
+			return 1
+		elif command -v apt-get >/dev/null 2>&1; then
+			ca_allow nss-package-apt || return 1
+			ca_priv apt-get install --yes libnss3-tools || return 1
+		elif command -v dnf >/dev/null 2>&1; then
+			ca_allow nss-package-dnf || return 1
+			ca_priv dnf install --assumeyes nss-tools || return 1
+		else
+			warn "NSS needs certutil (libnss3-tools or nss-tools); use the manual browser import."
+			return 1
+		fi
+	fi
+	ct_nss_exists=0
+	for ct_nss_file in cert9.db key4.db cert8.db key3.db; do
+		[ ! -e "$ct_nss_db/$ct_nss_file" ] || ct_nss_exists=1
+	done
+	if [ "$ct_nss_exists" = 0 ]; then
+		if [ "$ct_action" = remove ]; then ca_clear nss; return 0; fi
+		ca_allow nss-initialize || return 1
+		ca_nss_cmd mkdir -p "$ct_nss_db" || return 1
+		ca_nss_cmd certutil -N -d "sql:$ct_nss_db" --empty-password || return 1
+	elif [ ! -e "$ct_nss_db/cert9.db" ]; then
+		warn "The existing NSS database needs manual attention; it will not be reset or migrated."
+		return 1
+	fi
+	if [ "$ct_action" = add ]; then
+		if [ "$ct_nss_exists" = 1 ]; then
+			ct_nss_result=0
+			if [ "$CT_EXEC:$ct_nss_missing" = 0:1 ]; then
+				say "After certutil is installed, import only if this CA is absent from NSS:"
+				ct_nss_result=1
+			else
+				ca_nss_contains || ct_nss_result=$?
+			fi
+			case $ct_nss_result in
+			0) say "This CA is already in NSS; its existing trust settings are kept."; return 0 ;;
+			1) ;;
+			*) warn "Cannot inspect NSS safely; its existing certificates are kept. Use the manual import."; return 1 ;;
+			esac
+		fi
+		if [ "$ct_nss_exists" = 1 ] && [ "$CT_EXEC:$ct_nss_missing" != 0:1 ] &&
+			ca_nss_read -d "sql:$ct_nss_db" -L -n "$ct_nss_nickname" -a >/dev/null 2>&1; then
+			warn "The NSS nickname already holds another certificate; it is kept. Use the manual import."
+			return 1
+		fi
+		ca_allow nss-add || return 1
+		ca_mark nss "$ct_nss_home" || return 1
+		ca_nss_cmd certutil -d "sql:$ct_nss_db" -A -t C,, -n "$ct_nss_nickname" -i "${CA_PUBLIC_TEMP:-$ct_cert}"
+	else
+		ct_nss_pem=$(ca_nss_read -d "sql:$ct_nss_db" -L -n "$ct_nss_nickname" -a 2>/dev/null) || {
+			ct_nss_result=0
+			ca_nss_contains || ct_nss_result=$?
+			if [ "$ct_nss_result" = 1 ]; then ca_clear nss; return 0; fi
+			warn "The recorded NSS entry cannot be identified; it is kept for manual removal."
+			return 1
+		}
+		[ "$(printf '%s\n' "$ct_nss_pem" | ca_hash)" = "$ct_fp" ] || {
+			warn "The recorded NSS nickname now holds another certificate; it is kept."
+			return 1
+		}
+		ca_allow nss-remove || return 1
+		ca_nss_cmd certutil -d "sql:$ct_nss_db" -D -n "$ct_nss_nickname" || return 1
+		ca_clear nss
+	fi
+}
+
+ca_store_dir() {
+	case $1 in
+	debian) printf '%s' /usr/local/share/ca-certificates ;;
+	fedora) printf '%s' /etc/pki/ca-trust/source/anchors ;;
+	*) return 1 ;;
+	esac
+}
+ca_linux_store() {
+	ct_store=$1
+	ct_store_dir=$(ca_store_dir "$ct_store") || return 1
+	ct_store_file=$ct_store_dir/kelso-$ct_fp.crt
+	if [ "$ct_action" = remove ]; then
+		[ -f "$ct_receipt/$ct_store" ] || return 0
+		if [ -e "$ct_store_file" ]; then
+			[ "$(ca_hash "$ct_store_file")" = "$ct_fp" ] || { warn "The system CA file was replaced; it is kept."; return 1; }
+			ca_allow "$ct_store-remove" || return 1
+			ca_priv rm -f -- "$ct_store_file" || return 1
+		fi
+	else
+		if [ -e "$ct_store_file" ]; then
+			[ "$(ca_hash "$ct_store_file")" = "$ct_fp" ] || { warn "The system CA file holds another certificate; it is kept."; return 1; }
+			if [ ! -f "$ct_receipt/$ct_store" ]; then say "This system CA file already exists; it is kept as it was."; return 0; fi
+		else
+			ca_allow "$ct_store-install" || return 1
+			ca_mark "$ct_store" || return 1
+			ca_priv install -m 0644 "$ct_cert" "$ct_store_file" || return 1
+		fi
+	fi
+	ca_allow "$ct_store-refresh" || return 1
+	case $ct_store in
+	debian) ca_priv update-ca-certificates || return 1 ;;
+	fedora) ca_priv update-ca-trust extract || return 1 ;;
+	esac
+	[ "$ct_action" != remove ] || ca_clear "$ct_store"
+}
+
+ca_mac() {
+	ct_keychain=/Library/Keychains/System.keychain
+	ct_mac_rc=0
+	ct_mac_listing=$(security find-certificate -a -Z "$ct_keychain" 2>/dev/null) || ct_mac_rc=$?
+	case $ct_mac_rc in
+	0 | 44) ;; # errSecItemNotFound: an empty keychain has no pre-existing certificate to preserve
+	*) warn "Cannot inspect the system keychain; use the manual certificate commands."; return 1 ;;
+	esac
+	ct_mac_exists=0
+	if printf '%s\n' "$ct_mac_listing" | grep -Eq "^SHA-256 hash: $ct_fp$"; then ct_mac_exists=1; fi
+	if [ "$ct_action" = remove ]; then
+		[ -f "$ct_receipt/mac" ] || return 0
+		if [ "$ct_mac_exists" = 0 ]; then ca_clear mac; return 0; fi
+		ca_allow mac-remove || return 1
+		ct_mac_rc=0
+		ca_priv security remove-trusted-cert -d "$ct_cert" || ct_mac_rc=$?
+		case $ct_mac_rc in 0 | 44) ;; *) return 1 ;; esac
+		ca_priv security delete-certificate -Z "$ct_fp" "$ct_keychain" || return 1
+		ca_clear mac
+	elif [ "$ct_mac_exists" = 1 ]; then
+		say "This CA already exists in the keychain; its trust settings are kept."
+	else
+		ca_allow mac-add || return 1
+		ca_mark mac || return 1
+		ca_priv security add-trusted-cert -d -r trustRoot -p ssl -k "$ct_keychain" "$ct_cert"
+	fi
+}
+
+ca_apply() {
+	if [ "$CT_EXEC" = 1 ] && [ "$(ca_hash "$ct_cert")" != "$ct_fp" ]; then
+		warn "The certificate changed after the preview; review it again."
+		return 1
+	fi
+	ct_failed=0
+	case $OS in
+	darwin) ca_mac || ct_failed=1 ;;
+	linux)
+		ca_nss || { [ "$CT_EXEC" != 1 ] || return 1; ct_failed=1; }
+		if [ "$ct_action" = remove ]; then
+			for ct_backend in debian fedora; do ca_linux_store "$ct_backend" || ct_failed=1; done
+		elif command -v update-ca-certificates >/dev/null 2>&1 && [ -d "$(ca_store_dir debian)" ]; then
+			ca_linux_store debian || ct_failed=1
+		elif command -v update-ca-trust >/dev/null 2>&1 && [ -d "$(ca_store_dir fedora)" ]; then
+			ca_linux_store fedora || ct_failed=1
+		else
+			warn "No supported system CA tool was found; use the manual system-store instructions."
+			ct_failed=1
+		fi
+		;;
+	esac
+	return "$ct_failed"
+}
+
+ca_prepare() {
+	ct_action=$1 ct_cert=$2
+	ct_fp=$(ca_hash "$ct_cert")
+	matches '^[A-F0-9]{64}$' "$ct_fp" || die "cannot identify the public CA certificate"
+	ct_receipt=$DIR/ca/trusted/$ct_fp
+	ct_plan_dir=$TMP/ca-plan/$ct_fp
+	section "Certificate trust: $ct_action"
+	say "CA SHA-256: $ct_fp"
+}
+
+ca_consent() {
+	ct_yes=
+	if [ "$ct_action" = add ] && [ "$TRUST_CA" = 1 ]; then
+		ct_yes=yes
+	elif at_terminal; then
+		ask ct_yes "Allow these certificate-trust commands? (yes or no)" no
+	fi
+	case $ct_yes in
+	y | Y | yes | Yes | YES) return 0 ;;
+	*) say "No certificate trust changed. Run the commands above manually when you choose."; return 1 ;;
+	esac
+}
+
+ca_operation() {
+	ca_prepare "$1" "$2"
+	say "Review the commands for this user's NSS database and the system trust store:"
+	CT_EXEC=0
+	ca_plan_reset
+	if ! ca_apply; then
+		say "Automatic trust is unavailable; use the manual commands and import guide."
+		ca_public_clear
+		return 0
+	fi
+	if ca_consent; then
+		CT_EXEC=1
+		if ! ca_apply; then warn "Certificate trust did not finish. Use the commands above manually; completed changes are recorded for removal."; fi
+	fi
+	ca_public_clear
+}
+
+untrust_ca() {
+	ct_any=0
+	ct_preview_failed=0
+	CT_EXEC=0
+	for ct_saved in "$DIR"/ca/trusted/*/cert.pem; do
+		[ -f "$ct_saved" ] || continue
+		ct_has_receipt=0
+		for ct_kind in nss debian fedora mac; do [ ! -f "${ct_saved%/cert.pem}/$ct_kind" ] || ct_has_receipt=1; done
+		[ "$ct_has_receipt" = 1 ] || continue
+		ct_saved_fp=$(ca_hash "$ct_saved")
+		matches '^[A-F0-9]{64}$' "$ct_saved_fp" || die "cannot identify a recorded CA"
+		[ "$ct_saved" = "$DIR/ca/trusted/$ct_saved_fp/cert.pem" ] || die "recorded CA fingerprint differs; nothing removed"
+		ct_any=1
+		ca_prepare remove "$ct_saved"
+		ca_plan_reset
+		ca_apply || ct_preview_failed=1
+	done
+	if [ "$ct_any" = 0 ]; then
+		say "No certificate trust is recorded for removal. Manually imported certificates need manual removal."
+		return 0
+	fi
+	if [ "$ct_preview_failed" = 1 ]; then
+		say "Automatic removal is unavailable; use the manual commands and import guide."
+		return 1
+	fi
+	ca_consent || return 0
+	CT_EXEC=1
+	ct_remove_failed=0
+	for ct_saved in "$DIR"/ca/trusted/*/cert.pem; do
+		[ -f "$ct_saved" ] || continue
+		ca_prepare remove "$ct_saved"
+		[ "$ct_saved" = "$DIR/ca/trusted/$ct_fp/cert.pem" ] || die "recorded CA changed after preview; nothing further removed"
+		if ! ca_apply; then
+			warn "CA removal did not finish; its receipt is kept. Use the commands above, or retry."
+			ct_remove_failed=1
+		fi
+	done
+	return "$ct_remove_failed"
+}
+
 # trust_ca says what to do with the local CA, before the enrol code: a browser that doesn't trust it refuses passkeys.
 trust_ca() {
 	section "Trust this gateway's certificate"
 	say "The certificate is signed by a CA made on this computer, for ${HOST#[} alone. Browsers warn about it and refuse passkeys"
 	say "until they trust that CA. Import it as an authority on each computer whose browser opens kelso, this one first:"
 	copy_block "How, for each system: https://github.com/viakelso/kelso/blob/main/deploy/README.md#trusting-the-local-ca" "$DIR/ca/kelso-ca.pem"
+	ca_operation add "$DIR/ca/kelso-ca.pem"
 }
 
-# choose_changes asks whether connections added in the browser may also change things, and sets ALLOW_CHANGES to the
-# join's flag for it. Only a yes typed at a terminal raises the limit: an empty or other answer, --answers-from-stdin
-# (which leaves standard input to the other prompts) and no terminal all keep it read-only.
+# choose_changes keeps an interactive host choice when requested, or for an address other computers open.
+# A new local broker permits the connection form's choices and verifies the owner's exact connection record itself.
+
 choose_changes() {
 	ALLOW_CHANGES=
+	CONFIRM_NEW_CONNECTIONS=0
+	if [ "${INTERACTIVE:-0}" != 1 ] && [ "${CONFIRM:-passkey}" = passkey ]; then
+		case $HOST in
+		localhost | *.localhost | 127.* | \[::1\])
+			ALLOW_CHANGES=--allow-changes
+			CONFIRM_NEW_CONNECTIONS=1
+			note "Choose what each connection may do on its first page, before connecting the account."
+			return 0
+			;;
+		esac
+	fi
 	section "Connections you add in the browser"
 	_c=
 	if at_terminal; then
@@ -1874,6 +2267,13 @@ choose_changes() {
 		;;
 	*) note "They can only read. You can allow more on this host: per connection with kelso-broker ceiling apply, for new ones with kelso-broker settings apply." ;;
 	esac
+}
+
+# A pending marker survives a stop after join: the broker must enforce the owner's confirmation before it starts.
+complete_local_defaults() {
+	[ "$(state_get new_connections)" = pending ] || return 0
+	broker_host manage set confirmed </dev/null || die "broker confirmation setup did not finish; rerun the installer before starting this broker"
+	state_set new_connections confirmed
 }
 
 # join_with TOKENFILE FLAGS...: kelso-broker join against this gateway.
@@ -1933,6 +2333,10 @@ main() {
 		--allow-downgrade) ALLOW_DOWNGRADE=1 ;;
 		--min-version) MIN_VERSION=${2:?--min-version needs a value}; shift ;;
 		--answers-from-stdin) ANSWERS_STDIN=1 ;;
+		--interactive) INTERACTIVE=1 ;;
+		--no-prompts) NO_PROMPTS=1 ;;
+		--trust-ca) TRUST_CA=1 ;;
+		--untrust-ca) UNTRUST_CA=1 ;;
 		--insecure-skip-verify) SKIP_VERIFY=1 ;;
 		--verify-only) VERIFY_ONLY=1 ;;
 		--allowed-signers) ALLOWED_SIGNERS=${2:?--allowed-signers needs a value}; shift ;;
@@ -1958,7 +2362,25 @@ main() {
 		shift
 	done
 
+	if [ "$NO_PROMPTS" = 1 ] && { [ "$INTERACTIVE" = 1 ] || [ "$TRUST_CA" = 1 ]; }; then
+		die "--no-prompts cannot be combined with --interactive or --trust-ca"
+	fi
 	case $MODE in compose | binary) ;; *) die "--mode is compose or binary" ;; esac
+	if [ "$UNTRUST_CA" = 1 ]; then
+		[ "$TRUST_CA" = 0 ] || die "--trust-ca and --untrust-ca contradict each other"
+		case $(uname -s) in Linux) OS=linux ;; Darwin) OS=darwin ;; *) die "unsupported OS for certificate trust" ;; esac
+		ROOT=0
+		if [ "$(id -u)" = 0 ]; then ROOT=1; fi
+		default_dir
+		umask 077
+		TMP=$(mktemp -d)
+		trap cleanup EXIT
+		trap 'exit 130' INT
+		trap 'exit 143' TERM
+		trap 'exit 129' HUP
+		untrust_ca
+		return 0
+	fi
 	check_signin_options
 	if [ -n "$WANT_VERSION" ]; then
 		valid_version "$WANT_VERSION" || die "--version is a release like v1.2.3"
@@ -2056,7 +2478,7 @@ main() {
 	if [ "$SIGN_IN" = upstream ]; then setup_upstream; fi
 	setup_confirmations
 	if [ "$TLS" = self-signed ]; then
-		if [ -n "$CODE$NEW_CA" ] || ! gw_admin enrol-code --check >/dev/null 2>&1; then trust_ca; fi
+		if [ "$TRUST_CA" = 1 ] || [ -n "$CODE$NEW_CA" ] || ! gw_admin enrol-code --check >/dev/null 2>&1; then trust_ca; fi
 	fi
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
@@ -2074,7 +2496,7 @@ main() {
 			copy_block "Open:" "$ORIGIN/enrol"
 			copy_block "Enrol code (single use${CODE_UNTIL:+, valid until $CODE_UNTIL}):" "$CODE"
 		fi
-		note "Then the web admin asks you to save the recovery key: it opens keyring backups, and is shown only there."
+		note "Account always offers the recovery key. The browser reminds you once a connection works; without it a lost gateway host cannot be restored from backup."
 	fi
 	state_set gateway "$GID"
 	state_set tls "$TLS"
@@ -2085,7 +2507,8 @@ main() {
 	GW_STOPPED=
 
 	if [ "$UPGRADE" = 1 ]; then
-		# The broker joined before: an upgrade keeps its enrolment and restarts it on the new release.
+		# A previous run may have joined but stopped before configuring the local broker's confirmation requirement.
+		complete_local_defaults
 		start kelso-broker
 		say "Waiting for the broker…"
 		wait_until 300 "the broker to run kelso $VERSION" broker_running
@@ -2103,7 +2526,9 @@ main() {
 	fi
 
 	# --- 5. join the broker on this host ---
+	if [ "${CONFIRM_NEW_CONNECTIONS:-0}" = 1 ]; then state_set new_connections pending; fi
 	join_broker
+	complete_local_defaults
 	start kelso-broker
 	say "Waiting for the broker…"
 	wait_until 300 "the broker to run kelso $VERSION" broker_running
@@ -2111,14 +2536,14 @@ main() {
 
 	# --- 6. what comes next ---
 	finish
-	# The owner may have linked or enrolled while the install ran: then only the recovery key is left to say.
+	# The owner may have linked or enrolled while the install ran.
 	if [ -n "$CODE" ] && gw_admin enrol-code --check >/dev/null 2>&1; then
-		note "Not done yet in the browser: save the recovery key ($ORIGIN/account)."
+		note "Next, connect an account in the browser. Account always offers the recovery key ($ORIGIN/account)."
 	elif [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
-			note "Not done yet in the browser: link the owner's sign-in ($ORIGIN/enrol), then save the recovery key there."
+			note "Not done yet in the browser: link the owner's sign-in ($ORIGIN/enrol), then connect an account there."
 		else
-			note "Not done yet in the browser: enrol the owner's passkey ($ORIGIN/enrol), then save the recovery key there."
+			note "Not done yet in the browser: enrol the owner's passkey ($ORIGIN/enrol), then connect an account there."
 		fi
 	fi
 	print_invites
@@ -2138,6 +2563,13 @@ finish() {
 	copy_block "Sign in with the CLI:" "$_login"
 	half_made
 	[ "$UPGRADE" = 1 ] || say "Add your first connection in the browser: $ORIGIN/connections/new"
+	if [ "$(state_get new_connections)" = confirmed ]; then
+		note "Choose each connection's access on its first page; this broker checks your passkey confirmation of its exact record."
+		note "Read only and Ask for changes are choices there. For host-only connection setup, the operator can run: $(br_host_command) manage set local."
+		note "The operator can inspect the mode with $(br_host_command) manage show, and change new-connection limits with $(br_host_command) settings apply."
+	fi
+	note "For configuration questions on a new install, use --interactive. Account always offers the recovery key."
+	[ "$TLS" != self-signed ] || note "Before removing this install, rerun the installer with --untrust-ca --mode $MODE --dir $(quoted "$DIR") to review CA trust removal."
 	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation." ;; esac
 	[ "$MODE" != compose ] || note "Commands for this host: $DIR/kelso-gateway and $DIR/kelso-broker. Where a page or a message names kelso-gateway or kelso-broker, run these."
 }

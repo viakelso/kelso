@@ -624,6 +624,9 @@ case "$*" in
 	exit 0 ;;
 *' stop -t 60 gateway') [ -z "${FAKE_STOP_FAILS:-}" ] || exit 1; : >"$log.stopped"; exit 0 ;;
 *' up -d gateway') rm -f "$log.stopped"; exit 0 ;;
+*' run --rm -T broker manage set confirmed')
+	[ -z "${FAKE_MANAGE_FAILS:-}" ] || exit 1
+	: >"$log.confirmed"; exit 0 ;;
 *' up -d broker') : >"$log.asked"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso connection list') printf '%s\n' "${FAKE_CONNECTIONS:-[]}"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso status')
@@ -729,7 +732,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		}
 		calls := readLog(t, log)
 		if !strings.Contains(calls, "broker join --gateway "+origin+" --gateway-identity "+fakeGID+
-			" --trust-bundle-hash sha256:0123abcd --ca-file /run/secrets/kelso_ca\n") {
+			" --trust-bundle-hash sha256:0123abcd --ca-file /run/secrets/kelso_ca --allow-changes\n") {
 			t.Fatalf("the broker wasn't joined with the CA mounted in its container:\n%s", calls)
 		}
 		// It waited for the broker it installed: a status without a running broker (the first answer) isn't enough, nor

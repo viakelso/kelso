@@ -51,16 +51,26 @@ The script is short and readable, and is published with its own signature. It:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
 
-   At a terminal a new install asks two questions, both before the enrol code sends the person to the browser. Who will
-   open kelso: only this computer (the default), or others too, and then under which address? Passkeys belong to the
-   address, chosen when kelso is installed and kept for good. The installer takes a full DNS name there, not an IP address. `--origin` answers it; without a terminal the
-   answer is the default. And: may connections added in the browser also change things? Yes joins with
-   `--allow-changes`, which raises the broker's creation cap
-   ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
-   empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
-   requests and the services' own tools shut. An upgrade asks neither and changes nothing.
-5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
-   **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
+   A plain local passkey installation asks no configuration questions: it keeps loopback and uses a creation cap
+   that permits the connection form's access choices. Before starting that new broker it selects `confirmed` mode,
+   so the broker verifies the owner's exact connection record, including its limit. A pending marker survives an
+   interrupted join; the next run completes that mode before starting the broker. Existing brokers keep their caps
+   and modes. `--interactive` asks the address and host-limit questions; an explicit address for other computers
+   also asks the host-limit question. Without passkey confirmations the existing host-choice path remains.
+   An empty host-limit answer keeps it read-only. `--origin` is chosen at installation and cannot move an existing
+   installation; passkeys belong to that address.
+
+   Local CA trust is a separate consent: preview the exact commands, then one yes at a terminal. `--no-prompts`
+   and no terminal print manual commands and change no trust; `--trust-ca` supplies consent in advance. System tools
+   ask for any administrator password themselves. Linux can install NSS tools with apt or dnf as part of the
+   previewed commands. Existing databases and pre-existing certificates are preserved. Receipts identify only the
+   attempted trust additions; a failed refresh stays retryable and removable. NSS is read and changed as its user,
+   including under sudo, and the macOS keychain trust is restricted to TLS. The root fingerprint and all mutation
+   commands are shown before consent; a store change needing commands absent from that preview requires another
+   review. `--untrust-ca` previews removal of
+   those additions and asks once, without downloading a release or removing application state.
+5. Prints the URL to finish setup in the browser: enrol a passkey. **Account, Recovery key** is available immediately;
+   Home and the inbox offer an owner-dismissible reminder after a connection works. The page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
    saved it" and a passkey step-up sends its public half (`PUT /v1/admin/recovery-key`, once, owner only, audited
    `recovery_key.set`). Only that public half stays on the host (`recovery.pub`); nobody can show the key again

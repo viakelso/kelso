@@ -345,7 +345,7 @@ const en = {
   create: {
     title: "New connection",
     description:
-      "Pick a service and the policy its agents' calls start under; next, its page takes the credential (a sign-in or a token). The broker lets a new connection only read, unless changes were allowed on its computer.",
+      "Pick a service and choose what its agents may do: read only, ask before changes, or make changes too, within the broker's limits. Next, connect your account with a sign-in or a token.",
     loading: "the services your brokers offer",
     brokerGroup: "Broker group",
     brokerGroupHint: "The brokers that will hold this connection's credential.",

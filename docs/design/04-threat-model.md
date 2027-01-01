@@ -164,7 +164,10 @@ split exists for. Here is what the design does and doesn't deliver against it.
 6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
    signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
    one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
-   cap's ceiling: read-only by default. Where the host allowed changes for new connections (the installer's question,
+   cap's ceiling: read-only by the broker command's default. A fresh local passkey installation permits changes in
+   the creation cap but selects confirmed mode: each new connection requires the owner's exact record, checked by
+   the broker before it exists. Existing installs are not changed. Where the host allowed changes for new connections
+   without confirmed mode (the interactive installer's host choice,
    `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
    call the service's own tools, whatever the permission settings say.
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
