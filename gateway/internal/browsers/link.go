@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -47,6 +48,7 @@ type conn struct {
 	out   chan *v1.GatewayFrame
 	ctx   context.Context // of its streams too
 	end   func()          // ends the connection, also while a frame is being sent
+	asks  atomic.Bool     // somebody asks whether its agents still have access
 	again chan struct{}   // look at once whether the host is still let in on it
 	link  []byte          // names it in an Attach
 
@@ -354,6 +356,34 @@ func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) er
 	return nil
 }
 
+// stillAllowed ends the sessions with a stream on c whose access was taken away: a login that was revoked, a member who was
+// removed, a connection that was disabled. Who does that tells nobody here, and the host asks only when its lease is due. It
+// waits for the profiles' locks, so the look at the connection doesn't wait for it, and one of them at a time is enough. If
+// nobody can tell, nothing changes until the next look.
+func (s *Service) stillAllowed(ctx context.Context, l *line, c *conn) {
+	if !c.asks.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.asks.Store(false)
+	for con := range l.streaming(c) {
+		one, cancel := context.WithTimeout(ctx, s.lookLimit)
+		err := s.change(one, con, func(p *profile) error {
+			if p.cur == nil {
+				return nil
+			}
+			lost, err := p.lost(p.cur)
+			if err != nil || lost == "" {
+				return err
+			}
+			return p.end(p.cur, lost)
+		})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			s.cfg.Log.WarnContext(ctx, "browser session: nobody can tell whether it still has access", "connection", con, "err", err.Error())
+		}
+	}
+}
+
 // watch ends c once it can't confirm that its host is still let in on it: at once when the store says it isn't, and
 // confirmWithin after the start of the last look that confirmed it when the store can't say. A look runs beside the
 // timer, so a look that hangs doesn't hold up the end, and an answer that comes after the end counts for nothing. After a
@@ -378,7 +408,13 @@ func (s *Service) watch(ctx context.Context, l *line, host string, c *conn) {
 		}
 		looking, again = true, false
 		began := time.Now()
-		go func() { looked <- look{began, s.stillIn(ctx, l, host, c)} }()
+		go func() {
+			err := s.stillIn(ctx, l, host, c)
+			looked <- look{began, err}
+			if err == nil {
+				s.stillAllowed(ctx, l, c)
+			}
+		}()
 	}
 	for {
 		select {

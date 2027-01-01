@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,10 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/openapi"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/ratelimit"
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/stall"
@@ -87,8 +91,11 @@ func (r *remote) agent(url string, h http.Header) (*websocket.Conn, *carried, in
 func bearer(token string) http.Header { return http.Header{"Authorization": {"Bearer " + token}} }
 
 // working is an agent that is connected to its browser.
-func working(t *testing.T) (r *remote, p core.Principal, session string, agent *websocket.Conn, host *carried) {
+func working(t *testing.T, set ...func(*Service)) (r *remote, p core.Principal, session string, agent *websocket.Conn, host *carried) {
 	w := testWorld(t)
+	for _, f := range set {
+		f(w.s())
+	}
 	con := w.profile("shop")
 	p = w.agent(w.owner.ID)
 	session = w.ran(p, con)
@@ -206,7 +213,13 @@ func TestAgentWithoutItsToken(t *testing.T) {
 	no("a guess in the address", url+"?token=x", nil, http.StatusUnauthorized)
 	no("a replaced token", url, bearer(old), http.StatusUnauthorized)
 	no("another scheme", url, http.Header{"Authorization": {"Basic " + tok}}, http.StatusUnauthorized)
-	no("another session", w.agents("brs_none"), bearer(tok), http.StatusUnauthorized)
+	no("another session", w.agents(ids.New(ids.PrefixBrowserSession)), bearer(tok), http.StatusUnauthorized)
+	for _, id := range []string{"brs_none", "%00", "%ff"} { // Postgres takes no such text
+		no("no id: "+id, w.agents(id), bearer(tok), http.StatusUnauthorized)
+	}
+	if strings.Contains(w.logs.String(), "level=ERROR") {
+		t.Error("anybody can fill the log of errors")
+	}
 	no("another origin", url, foreign, http.StatusForbidden)
 	no("another origin beside the gateway's", url, two, http.StatusForbidden)
 	resp, err := http.Get(url + "?token=" + tok)
@@ -230,22 +243,38 @@ func TestAgentWithoutItsToken(t *testing.T) {
 	}
 }
 
-// An agent that has lost control is cut off at once and told why, and nothing it sends after that reaches the browser.
+// An agent that has lost control is cut off at once, and nothing it sends after that reaches the browser. It is told what
+// happened, or it can't know whether to wait for the person, to connect again or to open another session.
 func TestAgentLosesControl(t *testing.T) {
-	for name, do := range map[string]func(r *remote, p core.Principal, session string) error{
-		"a person takes over": func(r *remote, p core.Principal, session string) error {
+	ends := func(reason string) func(r *remote, p core.Principal, session string) error {
+		return func(r *remote, _ core.Principal, _ string) error {
+			return r.s().change(r.ctx, r.con, func(p *profile) error { return p.end(p.cur, reason) })
+		}
+	}
+	for name, c := range map[string]struct {
+		do   func(r *remote, p core.Principal, session string) error
+		says string
+	}{
+		"a person takes over": {func(r *remote, p core.Principal, session string) error {
 			return r.s().control(r.ctx, p, session, "viewer")
-		},
-		"the session ends": func(r *remote, p core.Principal, session string) error { return r.s().Close(r.ctx, p, session) },
+		}, "a person took over"},
+		"a person took over and gave back": {func(r *remote, _ core.Principal, _ string) error {
+			return r.s().change(r.ctx, r.con, func(p *profile) error { return errors.Join(p.want("viewer"), p.want("")) })
+		}, "control of the browser changed"},
+		"the session is closed": {func(r *remote, p core.Principal, session string) error { return r.s().Close(r.ctx, p, session) }, "was closed"},
+		"its time is up":        {ends("time_up"), "time is up"},
+		"nobody used it":        {ends("idle"), "nobody used it"},
+		"its access is gone":    {ends("access_ended"), "access to the browser was taken away"},
+		"something else":        {ends("lease_ended"), "the session ended"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, p, session, agent, host := working(t)
-			if err := do(r, p, session); err != nil {
+			if err := c.do(r, p, session); err != nil {
 				t.Fatal(err)
 			}
 			_ = agent.Write(r.ctx, websocket.MessageText, []byte("late"))
-			if _, _, err := agent.Read(r.ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-				t.Errorf("the agent hears %v", err)
+			if _, _, err := agent.Read(r.ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("the agent hears %v, want: %s", err, c.says)
 			}
 			for {
 				f, err := host.Receive()
@@ -330,5 +359,196 @@ func TestMessagesThatAreNoCDP(t *testing.T) {
 				t.Errorf("the agent hears %v", err)
 			}
 		})
+	}
+}
+
+// Whoever takes access away tells no gateway about the open connection, and the host hangs. The agent must not click on.
+func TestAccessTakenFromAnAgentAtWork(t *testing.T) {
+	quick := func(s *Service) { s.recheck = 50 * time.Millisecond }
+	for name, c := range map[string]struct {
+		do     func(r *remote, p core.Principal)
+		reason string
+	}{
+		"its login is revoked": {func(r *remote, p core.Principal) { r.revoke(p) }, "access_ended"},
+		"the connection is disabled": {func(r *remote, _ core.Principal) {
+			r.exec(`UPDATE connections SET status = 'disabled' WHERE id = '%s'`, r.con)
+		}, "profile_off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, p, session, agent, host := working(t, quick)
+			time.Sleep(500 * time.Millisecond) // looks that find nothing end nothing
+			if b := r.row(session); b.State != stateActive {
+				t.Fatalf("the session is %s", b.State)
+			}
+			c.do(r, p)
+			if _, _, err := agent.Read(r.ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation || !strings.Contains(err.Error(), "taken away") {
+				t.Errorf("the agent hears %v", err)
+			}
+			if why := r.closed(host); why != v1.Closed_REASON_NUMBER {
+				t.Errorf("closed because of %v", why)
+			}
+			if b := r.row(session); deref(b.EndReason) != c.reason {
+				t.Errorf("the session ended because of %q", deref(b.EndReason))
+			}
+		})
+	}
+	t.Run("while the host opens the stream", func(t *testing.T) {
+		w := testWorld(t)
+		quick(w.s())
+		con := w.profile("shop")
+		p := w.agent(w.owner.ID)
+		w.ran(p, con)
+		_, got := w.remote(con, nil).ask(t.Context())
+		w.revoke(p)
+		w.refused((<-got).err, problem.Conflict)
+	})
+}
+
+// A request that only looks like a handshake starts no agent's time, and the log has no agent that never came.
+func TestAFailedHandshakeIsNoUse(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	session := w.ran(p, con)
+	r := w.remote(con, nil)
+	tok, err := w.s().Token(w.ctx, p, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, w.agents(session), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = bearer(tok)
+	req.Header.Set("Upgrade", "websocket") // and no Connection, no key
+	status := make(chan int, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			status <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	o := r.hear().GetOpen()
+	if o == nil {
+		t.Fatal("the host isn't asked")
+	}
+	r.closed(r.attach(o.GetStreamId(), o.GetLink()))
+	if got := <-status; got < 400 || got >= 500 {
+		t.Errorf("answered %d", got)
+	}
+	if b := w.row(session); b.State != stateReady || b.ActiveAt != nil || w.logged(EventAgentConnected)+w.logged(EventAgentDisconnected) != 0 {
+		t.Errorf("the session is %s, and the log has %d and %d", b.State, w.logged(EventAgentConnected), w.logged(EventAgentDisconnected))
+	}
+}
+
+// A tool that connects in a loop is refused before it takes a connection of the database from everybody else.
+func TestAgentRequestsAreLimited(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	session := w.ran(p, con)
+	r := w.remote(con, nil)
+	tok, err := w.s().Token(w.ctx, p, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(url string) (int, string) {
+		c, resp, _ := websocket.Dial(r.ctx, url, &websocket.DialOptions{HTTPHeader: bearer(tok)}) //nolint:bodyclose // the library closes it
+		if c != nil {
+			_ = c.CloseNow()
+		}
+		if resp == nil {
+			return 0, ""
+		}
+		return resp.StatusCode, resp.Header.Get("Retry-After")
+	}
+	url := w.agents(session)
+	for range maxAttempts { // the host answers none of them
+		go func() { _, _ = get(url) }()
+		if r.hear().GetOpen() == nil {
+			t.Fatal("the host isn't asked")
+		}
+	}
+	if status, after := get(url); status != http.StatusTooManyRequests || after != "1" {
+		t.Errorf("one more at once: %d, Retry-After %q", status, after)
+	}
+	other := w.agents(ids.New(ids.PrefixBrowserSession))
+	if status, _ := get(other); status != http.StatusUnauthorized {
+		t.Errorf("another session meanwhile: %d", status)
+	}
+	w.s().requests = ratelimit.New[netip.Addr](ratelimit.Limit{Burst: 1, Every: time.Hour})
+	_, _ = get(other)
+	if status, after := get(other); status != http.StatusTooManyRequests || after != "3600" {
+		t.Errorf("too many of one address: %d, Retry-After %q", status, after)
+	}
+}
+
+// A quiet connection says something now and then, or a proxy in between cuts it while the agent thinks. A tool that doesn't
+// answer keeps its browser.
+func TestAQuietConnectionStays(t *testing.T) {
+	w := testWorld(t)
+	w.s().ping = 50 * time.Millisecond
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	session := w.ran(p, con)
+	r := w.remote(con, nil)
+	tok, err := w.s().Token(w.ctx, p, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := w.agents(session)
+	pings := make(chan struct{}, 100)
+	conn := make(chan *websocket.Conn, 1)
+	go func() {
+		c, _, _ := websocket.Dial(r.ctx, url, &websocket.DialOptions{HTTPHeader: bearer(tok), //nolint:bodyclose // the library closes it
+			OnPingReceived: func(context.Context, []byte) bool { pings <- struct{}{}; return false }})
+		conn <- c
+	}()
+	o := r.hear().GetOpen()
+	host := r.attach(o.GetStreamId(), o.GetLink())
+	agent := <-conn
+	if agent == nil {
+		t.Fatal("not connected")
+	}
+	defer func() { _ = agent.CloseNow() }()
+	go func() { _, _, _ = agent.Read(r.ctx) }()
+	for range 3 {
+		select {
+		case <-pings:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no ping")
+		}
+	}
+	if err := agent.Write(r.ctx, websocket.MessageText, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := message(t, host); string(got) != "{}" {
+		t.Errorf("the host got %q", got)
+	}
+}
+
+// A gateway that stops tells its agents, and the log has their end. Nobody is let in any more.
+func TestAgentsAtShutdown(t *testing.T) {
+	r, p, session, agent, _ := working(t)
+	heard := make(chan error, 1)
+	go func() { _, _, err := agent.Read(r.ctx); heard <- err }()
+	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+	defer cancel()
+	r.s().StopAgents(ctx)
+	if r.logged(EventAgentDisconnected) != 1 {
+		t.Error("the log hasn't the agent's end")
+	}
+	if err := <-heard; websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Errorf("the agent hears %v", err)
+	}
+	tok, err := r.s().Token(r.ctx, p, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, status := r.agent(r.agents(session), bearer(tok)); c != nil || status != http.StatusServiceUnavailable {
+		t.Errorf("afterwards: %d", status)
 	}
 }
