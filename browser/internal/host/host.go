@@ -65,8 +65,9 @@ type Host struct {
 	stuck context.Context // ends when the memory takes no change any more, with memory.ErrStuck
 	jam   context.CancelCauseFunc
 
-	turn  sync.Mutex // held while a frame is handled, also while the disk is written. Taken before mu
-	order sync.Mutex // held from numbering an event until it is on its way, so that none overtakes another. Before mu
+	turn   sync.Mutex // held while a frame is handled, also while the disk is written. Taken before mu
+	ending sync.Mutex // held while the profiles of the workspace are deleted (deleteProfiles). Taken before mu
+	order  sync.Mutex // held from numbering an event until it is on its way, so that none overtakes another. Before mu
 
 	mu       sync.Mutex // never held while anything is waited for: a lease must end on time whatever hangs
 	profiles map[string]*profile
@@ -75,6 +76,7 @@ type Host struct {
 	held     []*v1.Want                         // what wants a session while the gateway hasn't confirmed the memory yet, in its order
 	reported time.Duration                      // when the gateway was last asked for that
 	stopping bool                               // Stop was called: nothing starts any more
+	closing  int                                // the end of the workspace is under way: nothing starts meanwhile
 	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
 	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
 	viewers  map[string]*viewer
@@ -479,7 +481,7 @@ func (h *Host) step(p *profile) bool {
 			p.run = nil
 		}
 	case r == nil && p.next != nil:
-		if h.stopping {
+		if h.stopping || h.closing > 0 {
 			h.lose(p, v1.Failure_FAILURE_GONE)
 			return true
 		}

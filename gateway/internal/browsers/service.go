@@ -127,9 +127,10 @@ type Config struct {
 type Service struct {
 	cfg Config
 
-	mu    sync.Mutex
-	lines map[string]*line         // by host
-	cuts  map[string]chan<- string // the cuts that wait for word, by request
+	mu      sync.Mutex
+	lines   map[string]*line         // by host
+	cuts    map[string]chan<- string // the cuts that wait for word, by request
+	deletes map[string]chan<- string // the ends of the workspace on a host that wait for its answer, by request
 
 	conns map[*conn]bool // every connection of a host to this process, also before its Hello
 
@@ -157,8 +158,9 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, conns: map[*conn]bool{},
-		recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit, searched: map[string]time.Time{}}, nil
+	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]chan<- string{},
+		conns: map[*conn]bool{}, recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit,
+		searched: map[string]time.Time{}}, nil
 }
 
 // Ops are the internal operations of the package.

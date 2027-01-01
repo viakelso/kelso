@@ -382,7 +382,9 @@ can't, so a pool's store doesn't open with it.
        deletion of a workspace that a broker pool was ever asked for a store of stops here with that reason: it is neither
        sealed nor recorded as complete.
     6. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
-       this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
+       this step). A browser host takes the order and confirms it ([38, annex](38-browser-host.md#setting-up), The end of
+       a workspace); the deletion doesn't give it yet. An operator can go on without them; the record then has no time at
+       which the credentials were destroyed.
        Nor has it one for a workspace on a broker that people run themselves: such a broker takes no order to destroy, and
        whoever runs it does that there.
        The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.

@@ -128,6 +128,21 @@ have that message yet.
 A worker that hears that its workspace is gone says so in its log and in `kelso browser status`, with the command that
 removes its data. It deletes nothing by itself.
 
+**The end of a workspace.** In the final step of a workspace's deletion ([11](11-data-model-and-keys.md), Outside), and only there,
+the gateway gives each of its workers the order to delete its profiles (`DeleteProfiles`). The gateway process that has
+the worker's connection passes it on. The worker ends every browser, each after its moment to write its profile, and starts
+none meanwhile. Then it deletes the data of every profile, also of one its memory doesn't know any more (with containers:
+every volume with its label), what sessions left behind when their removal failed (containers, networks, folders), the
+wanted states, the sessions it started and the events that wait, and the whole journal, also the lines of sessions that
+ended long ago: it is kept as long as the audit log, and that log goes with the workspace. Nothing else deletes the journal
+early, and disconnecting one profile leaves it as it is. The worker confirms (`ProfilesDeleted`) only when all of it is
+gone; otherwise it names what is left, and does it all again at the next order. A browser that doesn't end within 2
+minutes means no confirmation, and nothing is deleted. It answers the same way when it had nothing, or is asked again.
+What stays is one line in the worker's own log: the workspace, the number of the deletion, the time and how many profiles
+went. No site, label, person or session. Lines the worker's log has from before name profiles and sessions by their ids,
+and nothing more. A worker that was given up for good ("doesn't come back") gets no order, and the deletion doesn't wait
+for it: the record says that the data may still be on that machine.
+
 ## A person takes over
 
 The profile's owner, and for a shared profile the workspace's owners and admins, may watch and take over. Somebody else
@@ -724,6 +739,10 @@ or the container socket has every sign-in in every profile. Files belong to one 
 recommends disk encryption and leaving profiles out of backups. With containers, a profile is a volume of Docker, so
 `kelso-browserd` needs no right over the files of the browser's user. Deleting a profile deletes its volume; it doesn't
 sign out at the services.
+
+**The worker has no key of its own for a profile.** A volume is as safe as the disk it is on, and a deleted volume is a
+deleted file, no more: what the disk, a backup or a snapshot kept of it may still be there, and kelso doesn't promise to
+erase it. The memory is a bbolt file, which keeps what it frees until it is written over.
 
 ## Browser machines and cloud providers
 

@@ -151,6 +151,61 @@ func (Presence) EnumDescriptor() ([]byte, []int) {
 	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{1}
 }
 
+type ProfilesDeleted_Part int32
+
+const (
+	ProfilesDeleted_PART_UNSPECIFIED ProfilesDeleted_Part = 0
+	ProfilesDeleted_PART_BROWSER     ProfilesDeleted_Part = 1 // a browser doesn't end, so nothing was deleted
+	ProfilesDeleted_PART_DATA        ProfilesDeleted_Part = 2 // the data of a profile
+	ProfilesDeleted_PART_RECORD      ProfilesDeleted_Part = 3 // the wanted states
+	ProfilesDeleted_PART_JOURNAL     ProfilesDeleted_Part = 4
+)
+
+// Enum value maps for ProfilesDeleted_Part.
+var (
+	ProfilesDeleted_Part_name = map[int32]string{
+		0: "PART_UNSPECIFIED",
+		1: "PART_BROWSER",
+		2: "PART_DATA",
+		3: "PART_RECORD",
+		4: "PART_JOURNAL",
+	}
+	ProfilesDeleted_Part_value = map[string]int32{
+		"PART_UNSPECIFIED": 0,
+		"PART_BROWSER":     1,
+		"PART_DATA":        2,
+		"PART_RECORD":      3,
+		"PART_JOURNAL":     4,
+	}
+)
+
+func (x ProfilesDeleted_Part) Enum() *ProfilesDeleted_Part {
+	p := new(ProfilesDeleted_Part)
+	*p = x
+	return p
+}
+
+func (x ProfilesDeleted_Part) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProfilesDeleted_Part) Descriptor() protoreflect.EnumDescriptor {
+	return file_kelso_browserhost_v1_link_proto_enumTypes[2].Descriptor()
+}
+
+func (ProfilesDeleted_Part) Type() protoreflect.EnumType {
+	return &file_kelso_browserhost_v1_link_proto_enumTypes[2]
+}
+
+func (x ProfilesDeleted_Part) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProfilesDeleted_Part.Descriptor instead.
+func (ProfilesDeleted_Part) EnumDescriptor() ([]byte, []int) {
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{10, 0}
+}
+
 type FileMoved_Direction int32
 
 const (
@@ -184,11 +239,11 @@ func (x FileMoved_Direction) String() string {
 }
 
 func (FileMoved_Direction) Descriptor() protoreflect.EnumDescriptor {
-	return file_kelso_browserhost_v1_link_proto_enumTypes[2].Descriptor()
+	return file_kelso_browserhost_v1_link_proto_enumTypes[3].Descriptor()
 }
 
 func (FileMoved_Direction) Type() protoreflect.EnumType {
-	return &file_kelso_browserhost_v1_link_proto_enumTypes[2]
+	return &file_kelso_browserhost_v1_link_proto_enumTypes[3]
 }
 
 func (x FileMoved_Direction) Number() protoreflect.EnumNumber {
@@ -197,7 +252,7 @@ func (x FileMoved_Direction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileMoved_Direction.Descriptor instead.
 func (FileMoved_Direction) EnumDescriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{22, 0}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{24, 0}
 }
 
 type Open_Kind int32
@@ -233,11 +288,11 @@ func (x Open_Kind) String() string {
 }
 
 func (Open_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_kelso_browserhost_v1_link_proto_enumTypes[3].Descriptor()
+	return file_kelso_browserhost_v1_link_proto_enumTypes[4].Descriptor()
 }
 
 func (Open_Kind) Type() protoreflect.EnumType {
-	return &file_kelso_browserhost_v1_link_proto_enumTypes[3]
+	return &file_kelso_browserhost_v1_link_proto_enumTypes[4]
 }
 
 func (x Open_Kind) Number() protoreflect.EnumNumber {
@@ -246,7 +301,7 @@ func (x Open_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Open_Kind.Descriptor instead.
 func (Open_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{28, 0}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{30, 0}
 }
 
 type Closed_Reason int32
@@ -294,11 +349,11 @@ func (x Closed_Reason) String() string {
 }
 
 func (Closed_Reason) Descriptor() protoreflect.EnumDescriptor {
-	return file_kelso_browserhost_v1_link_proto_enumTypes[4].Descriptor()
+	return file_kelso_browserhost_v1_link_proto_enumTypes[5].Descriptor()
 }
 
 func (Closed_Reason) Type() protoreflect.EnumType {
-	return &file_kelso_browserhost_v1_link_proto_enumTypes[4]
+	return &file_kelso_browserhost_v1_link_proto_enumTypes[5]
 }
 
 func (x Closed_Reason) Number() protoreflect.EnumNumber {
@@ -307,7 +362,7 @@ func (x Closed_Reason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Closed_Reason.Descriptor instead.
 func (Closed_Reason) EnumDescriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37, 0}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{39, 0}
 }
 
 type RenewCertificateRequest struct {
@@ -411,6 +466,7 @@ type HostFrame struct {
 	//	*HostFrame_View
 	//	*HostFrame_Events
 	//	*HostFrame_Refused
+	//	*HostFrame_ProfilesDeleted
 	Frame         isHostFrame_Frame `protobuf_oneof:"frame"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -516,6 +572,15 @@ func (x *HostFrame) GetRefused() *Refused {
 	return nil
 }
 
+func (x *HostFrame) GetProfilesDeleted() *ProfilesDeleted {
+	if x != nil {
+		if x, ok := x.Frame.(*HostFrame_ProfilesDeleted); ok {
+			return x.ProfilesDeleted
+		}
+	}
+	return nil
+}
+
 type isHostFrame_Frame interface {
 	isHostFrame_Frame()
 }
@@ -548,6 +613,10 @@ type HostFrame_Refused struct {
 	Refused *Refused `protobuf:"bytes,7,opt,name=refused,proto3,oneof"`
 }
 
+type HostFrame_ProfilesDeleted struct {
+	ProfilesDeleted *ProfilesDeleted `protobuf:"bytes,8,opt,name=profiles_deleted,json=profilesDeleted,proto3,oneof"`
+}
+
 func (*HostFrame_Hello) isHostFrame_Frame() {}
 
 func (*HostFrame_Reached) isHostFrame_Frame() {}
@@ -562,6 +631,8 @@ func (*HostFrame_Events) isHostFrame_Frame() {}
 
 func (*HostFrame_Refused) isHostFrame_Frame() {}
 
+func (*HostFrame_ProfilesDeleted) isHostFrame_Frame() {}
+
 type GatewayFrame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Frame:
@@ -574,6 +645,7 @@ type GatewayFrame struct {
 	//	*GatewayFrame_EventsStored
 	//	*GatewayFrame_Open
 	//	*GatewayFrame_Settings
+	//	*GatewayFrame_DeleteProfiles
 	Frame         isGatewayFrame_Frame `protobuf_oneof:"frame"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -688,6 +760,15 @@ func (x *GatewayFrame) GetSettings() *Settings {
 	return nil
 }
 
+func (x *GatewayFrame) GetDeleteProfiles() *DeleteProfiles {
+	if x != nil {
+		if x, ok := x.Frame.(*GatewayFrame_DeleteProfiles); ok {
+			return x.DeleteProfiles
+		}
+	}
+	return nil
+}
+
 type isGatewayFrame_Frame interface {
 	isGatewayFrame_Frame()
 }
@@ -724,6 +805,10 @@ type GatewayFrame_Settings struct {
 	Settings *Settings `protobuf:"bytes,8,opt,name=settings,proto3,oneof"` // the answer to Hello: the first frame, and only the first
 }
 
+type GatewayFrame_DeleteProfiles struct {
+	DeleteProfiles *DeleteProfiles `protobuf:"bytes,9,opt,name=delete_profiles,json=deleteProfiles,proto3,oneof"`
+}
+
 func (*GatewayFrame_Want) isGatewayFrame_Frame() {}
 
 func (*GatewayFrame_Renewed) isGatewayFrame_Frame() {}
@@ -739,6 +824,8 @@ func (*GatewayFrame_EventsStored) isGatewayFrame_Frame() {}
 func (*GatewayFrame_Open) isGatewayFrame_Frame() {}
 
 func (*GatewayFrame_Settings) isGatewayFrame_Frame() {}
+
+func (*GatewayFrame_DeleteProfiles) isGatewayFrame_Frame() {}
 
 // Want is the wanted state of one profile. The gateway sends it when it changes and, for every profile, after a Hello:
 // also where the host has the same number, because after a restore from a backup that number can stand for something else.
@@ -1116,6 +1203,136 @@ func (x *Reached) GetFailure() Failure {
 	return Failure_FAILURE_UNSPECIFIED
 }
 
+// DeleteProfiles is the order, in the final step of the deletion of the worker's workspace, to delete everything the
+// worker has of it: every browser ends, then the profiles' data, their wanted states and the journal, also the lines of
+// sessions that ended long ago, go. Nothing else deletes the journal early. The worker keeps one line of its own: the
+// workspace, the order, the time and how many profiles went. It answers with ProfilesDeleted, also when it had nothing,
+// and does it all again when the order comes again.
+type DeleteProfiles struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Names the order on this connection; the answer carries it.
+	RequestId uint64 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// For the line that the worker keeps: the workspace and the number of its deletion.
+	WorkspaceId   string `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Deletion      uint64 `protobuf:"varint,3,opt,name=deletion,proto3" json:"deletion,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteProfiles) Reset() {
+	*x = DeleteProfiles{}
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteProfiles) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteProfiles) ProtoMessage() {}
+
+func (x *DeleteProfiles) ProtoReflect() protoreflect.Message {
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteProfiles.ProtoReflect.Descriptor instead.
+func (*DeleteProfiles) Descriptor() ([]byte, []int) {
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DeleteProfiles) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+func (x *DeleteProfiles) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *DeleteProfiles) GetDeletion() uint64 {
+	if x != nil {
+		return x.Deletion
+	}
+	return 0
+}
+
+// ProfilesDeleted answers DeleteProfiles. Without failed, nothing of the workspace is left on the worker but its line.
+// Otherwise the parts in failed may still be there, and the gateway gives the order again.
+type ProfilesDeleted struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// How many profiles went: those the worker knew and those whose data it found.
+	Profiles      uint32                 `protobuf:"varint,2,opt,name=profiles,proto3" json:"profiles,omitempty"`
+	Failed        []ProfilesDeleted_Part `protobuf:"varint,3,rep,packed,name=failed,proto3,enum=kelso.browserhost.v1.ProfilesDeleted_Part" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProfilesDeleted) Reset() {
+	*x = ProfilesDeleted{}
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProfilesDeleted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProfilesDeleted) ProtoMessage() {}
+
+func (x *ProfilesDeleted) ProtoReflect() protoreflect.Message {
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProfilesDeleted.ProtoReflect.Descriptor instead.
+func (*ProfilesDeleted) Descriptor() ([]byte, []int) {
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ProfilesDeleted) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+func (x *ProfilesDeleted) GetProfiles() uint32 {
+	if x != nil {
+		return x.Profiles
+	}
+	return 0
+}
+
+func (x *ProfilesDeleted) GetFailed() []ProfilesDeleted_Part {
+	if x != nil {
+		return x.Failed
+	}
+	return nil
+}
+
 // Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings), or of
 // the last grant if that was shorter. A browser gets no way out before the first answer. If none comes within one lease, the session ends (FAILURE_START). The
 // host forgets a question after one lease, when no answer could give any time now, and when the number rises or the browser
@@ -1139,7 +1356,7 @@ type Renew struct {
 
 func (x *Renew) Reset() {
 	*x = Renew{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[9]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1151,7 +1368,7 @@ func (x *Renew) String() string {
 func (*Renew) ProtoMessage() {}
 
 func (x *Renew) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[9]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1164,7 +1381,7 @@ func (x *Renew) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Renew.ProtoReflect.Descriptor instead.
 func (*Renew) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{9}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Renew) GetRequestId() uint64 {
@@ -1240,7 +1457,7 @@ type Held struct {
 
 func (x *Held) Reset() {
 	*x = Held{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[10]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1252,7 +1469,7 @@ func (x *Held) String() string {
 func (*Held) ProtoMessage() {}
 
 func (x *Held) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[10]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1265,7 +1482,7 @@ func (x *Held) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Held.ProtoReflect.Descriptor instead.
 func (*Held) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{10}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Held) GetProfileId() string {
@@ -1297,7 +1514,7 @@ type RenewResult struct {
 
 func (x *RenewResult) Reset() {
 	*x = RenewResult{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[11]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1309,7 +1526,7 @@ func (x *RenewResult) String() string {
 func (*RenewResult) ProtoMessage() {}
 
 func (x *RenewResult) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[11]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1322,7 +1539,7 @@ func (x *RenewResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewResult.ProtoReflect.Descriptor instead.
 func (*RenewResult) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{11}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RenewResult) GetRequestId() uint64 {
@@ -1354,7 +1571,7 @@ type TokenRequest struct {
 
 func (x *TokenRequest) Reset() {
 	*x = TokenRequest{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[12]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1583,7 @@ func (x *TokenRequest) String() string {
 func (*TokenRequest) ProtoMessage() {}
 
 func (x *TokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[12]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1596,7 @@ func (x *TokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenRequest.ProtoReflect.Descriptor instead.
 func (*TokenRequest) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{12}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TokenRequest) GetRequestId() uint64 {
@@ -1410,7 +1627,7 @@ type TokenResult struct {
 
 func (x *TokenResult) Reset() {
 	*x = TokenResult{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[13]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +1639,7 @@ func (x *TokenResult) String() string {
 func (*TokenResult) ProtoMessage() {}
 
 func (x *TokenResult) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[13]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +1652,7 @@ func (x *TokenResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenResult.ProtoReflect.Descriptor instead.
 func (*TokenResult) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{13}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TokenResult) GetRequestId() uint64 {
@@ -1501,7 +1718,7 @@ type ViewRequest struct {
 
 func (x *ViewRequest) Reset() {
 	*x = ViewRequest{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[14]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1513,7 +1730,7 @@ func (x *ViewRequest) String() string {
 func (*ViewRequest) ProtoMessage() {}
 
 func (x *ViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[14]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1526,7 +1743,7 @@ func (x *ViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewRequest.ProtoReflect.Descriptor instead.
 func (*ViewRequest) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{14}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ViewRequest) GetRequestId() uint64 {
@@ -1564,7 +1781,7 @@ type ViewResult struct {
 
 func (x *ViewResult) Reset() {
 	*x = ViewResult{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[15]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1576,7 +1793,7 @@ func (x *ViewResult) String() string {
 func (*ViewResult) ProtoMessage() {}
 
 func (x *ViewResult) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[15]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1589,7 +1806,7 @@ func (x *ViewResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewResult.ProtoReflect.Descriptor instead.
 func (*ViewResult) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{15}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ViewResult) GetRequestId() uint64 {
@@ -1651,7 +1868,7 @@ type EndView struct {
 
 func (x *EndView) Reset() {
 	*x = EndView{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[16]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1663,7 +1880,7 @@ func (x *EndView) String() string {
 func (*EndView) ProtoMessage() {}
 
 func (x *EndView) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[16]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1676,7 +1893,7 @@ func (x *EndView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndView.ProtoReflect.Descriptor instead.
 func (*EndView) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{16}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EndView) GetViewerId() string {
@@ -1697,7 +1914,7 @@ type Events struct {
 
 func (x *Events) Reset() {
 	*x = Events{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[17]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1709,7 +1926,7 @@ func (x *Events) String() string {
 func (*Events) ProtoMessage() {}
 
 func (x *Events) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[17]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1722,7 +1939,7 @@ func (x *Events) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Events.ProtoReflect.Descriptor instead.
 func (*Events) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{17}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Events) GetEvents() []*Event {
@@ -1751,7 +1968,7 @@ type EventsStored struct {
 
 func (x *EventsStored) Reset() {
 	*x = EventsStored{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[18]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1763,7 +1980,7 @@ func (x *EventsStored) String() string {
 func (*EventsStored) ProtoMessage() {}
 
 func (x *EventsStored) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[18]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1776,7 +1993,7 @@ func (x *EventsStored) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsStored.ProtoReflect.Descriptor instead.
 func (*EventsStored) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{18}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EventsStored) GetSequence() uint64 {
@@ -1806,7 +2023,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[19]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1818,7 +2035,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[19]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1831,7 +2048,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{19}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Event) GetSequence() uint64 {
@@ -1941,7 +2158,7 @@ type AgentConnected struct {
 
 func (x *AgentConnected) Reset() {
 	*x = AgentConnected{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[20]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1953,7 +2170,7 @@ func (x *AgentConnected) String() string {
 func (*AgentConnected) ProtoMessage() {}
 
 func (x *AgentConnected) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[20]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1966,7 +2183,7 @@ func (x *AgentConnected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentConnected.ProtoReflect.Descriptor instead.
 func (*AgentConnected) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{20}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{22}
 }
 
 type AgentDisconnected struct {
@@ -1977,7 +2194,7 @@ type AgentDisconnected struct {
 
 func (x *AgentDisconnected) Reset() {
 	*x = AgentDisconnected{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[21]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1989,7 +2206,7 @@ func (x *AgentDisconnected) String() string {
 func (*AgentDisconnected) ProtoMessage() {}
 
 func (x *AgentDisconnected) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[21]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2002,7 +2219,7 @@ func (x *AgentDisconnected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentDisconnected.ProtoReflect.Descriptor instead.
 func (*AgentDisconnected) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{21}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{23}
 }
 
 type FileMoved struct {
@@ -2020,7 +2237,7 @@ type FileMoved struct {
 
 func (x *FileMoved) Reset() {
 	*x = FileMoved{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[22]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2032,7 +2249,7 @@ func (x *FileMoved) String() string {
 func (*FileMoved) ProtoMessage() {}
 
 func (x *FileMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[22]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2045,7 +2262,7 @@ func (x *FileMoved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileMoved.ProtoReflect.Descriptor instead.
 func (*FileMoved) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{22}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FileMoved) GetDirection() FileMoved_Direction {
@@ -2092,7 +2309,7 @@ type ViewerGone struct {
 
 func (x *ViewerGone) Reset() {
 	*x = ViewerGone{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[23]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2104,7 +2321,7 @@ func (x *ViewerGone) String() string {
 func (*ViewerGone) ProtoMessage() {}
 
 func (x *ViewerGone) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[23]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2117,7 +2334,7 @@ func (x *ViewerGone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ViewerGone.ProtoReflect.Descriptor instead.
 func (*ViewerGone) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{23}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ViewerGone) GetViewerId() string {
@@ -2146,7 +2363,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[24]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2158,7 +2375,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[24]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2171,7 +2388,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{24}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Hello) GetVersion() string {
@@ -2219,7 +2436,7 @@ type ProfileState struct {
 
 func (x *ProfileState) Reset() {
 	*x = ProfileState{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[25]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2231,7 +2448,7 @@ func (x *ProfileState) String() string {
 func (*ProfileState) ProtoMessage() {}
 
 func (x *ProfileState) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[25]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2244,7 +2461,7 @@ func (x *ProfileState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileState.ProtoReflect.Descriptor instead.
 func (*ProfileState) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{25}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ProfileState) GetProfileId() string {
@@ -2288,7 +2505,7 @@ type Settings struct {
 
 func (x *Settings) Reset() {
 	*x = Settings{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[26]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2300,7 +2517,7 @@ func (x *Settings) String() string {
 func (*Settings) ProtoMessage() {}
 
 func (x *Settings) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[26]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2313,7 +2530,7 @@ func (x *Settings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Settings.ProtoReflect.Descriptor instead.
 func (*Settings) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{26}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Settings) GetLease() *durationpb.Duration {
@@ -2356,7 +2573,7 @@ type Limits struct {
 
 func (x *Limits) Reset() {
 	*x = Limits{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[27]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2368,7 +2585,7 @@ func (x *Limits) String() string {
 func (*Limits) ProtoMessage() {}
 
 func (x *Limits) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[27]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2381,7 +2598,7 @@ func (x *Limits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limits.ProtoReflect.Descriptor instead.
 func (*Limits) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{27}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Limits) GetStreams() uint32 {
@@ -2436,7 +2653,7 @@ type Open struct {
 
 func (x *Open) Reset() {
 	*x = Open{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[28]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2448,7 +2665,7 @@ func (x *Open) String() string {
 func (*Open) ProtoMessage() {}
 
 func (x *Open) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[28]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2461,7 +2678,7 @@ func (x *Open) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Open.ProtoReflect.Descriptor instead.
 func (*Open) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{28}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Open) GetStreamId() uint64 {
@@ -2517,7 +2734,7 @@ type Refused struct {
 
 func (x *Refused) Reset() {
 	*x = Refused{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[29]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2529,7 +2746,7 @@ func (x *Refused) String() string {
 func (*Refused) ProtoMessage() {}
 
 func (x *Refused) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[29]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2542,7 +2759,7 @@ func (x *Refused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Refused.ProtoReflect.Descriptor instead.
 func (*Refused) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{29}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Refused) GetStreamId() uint64 {
@@ -2575,7 +2792,7 @@ type CarryUp struct {
 
 func (x *CarryUp) Reset() {
 	*x = CarryUp{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[30]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2587,7 +2804,7 @@ func (x *CarryUp) String() string {
 func (*CarryUp) ProtoMessage() {}
 
 func (x *CarryUp) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[30]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2600,7 +2817,7 @@ func (x *CarryUp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarryUp.ProtoReflect.Descriptor instead.
 func (*CarryUp) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{30}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CarryUp) GetFrame() isCarryUp_Frame {
@@ -2690,7 +2907,7 @@ type CarryDown struct {
 
 func (x *CarryDown) Reset() {
 	*x = CarryDown{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[31]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2702,7 +2919,7 @@ func (x *CarryDown) String() string {
 func (*CarryDown) ProtoMessage() {}
 
 func (x *CarryDown) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[31]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2715,7 +2932,7 @@ func (x *CarryDown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CarryDown.ProtoReflect.Descriptor instead.
 func (*CarryDown) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{31}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CarryDown) GetFrame() isCarryDown_Frame {
@@ -2800,7 +3017,7 @@ type Attach struct {
 
 func (x *Attach) Reset() {
 	*x = Attach{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[32]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2812,7 +3029,7 @@ func (x *Attach) String() string {
 func (*Attach) ProtoMessage() {}
 
 func (x *Attach) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[32]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2825,7 +3042,7 @@ func (x *Attach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attach.ProtoReflect.Descriptor instead.
 func (*Attach) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{32}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Attach) GetStreamId() uint64 {
@@ -2853,7 +3070,7 @@ type Piece struct {
 
 func (x *Piece) Reset() {
 	*x = Piece{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[33]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2865,7 +3082,7 @@ func (x *Piece) String() string {
 func (*Piece) ProtoMessage() {}
 
 func (x *Piece) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[33]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2878,7 +3095,7 @@ func (x *Piece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Piece.ProtoReflect.Descriptor instead.
 func (*Piece) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{33}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Piece) GetData() []byte {
@@ -2910,7 +3127,7 @@ type Picture struct {
 
 func (x *Picture) Reset() {
 	*x = Picture{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[34]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2922,7 +3139,7 @@ func (x *Picture) String() string {
 func (*Picture) ProtoMessage() {}
 
 func (x *Picture) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[34]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2935,7 +3152,7 @@ func (x *Picture) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Picture.ProtoReflect.Descriptor instead.
 func (*Picture) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{34}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Picture) GetJpeg() []byte {
@@ -2982,7 +3199,7 @@ type Input struct {
 
 func (x *Input) Reset() {
 	*x = Input{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[35]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2994,7 +3211,7 @@ func (x *Input) String() string {
 func (*Input) ProtoMessage() {}
 
 func (x *Input) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[35]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3007,7 +3224,7 @@ func (x *Input) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input.ProtoReflect.Descriptor instead.
 func (*Input) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{35}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *Input) GetEvent() isInput_Event {
@@ -3076,7 +3293,7 @@ type Pace struct {
 
 func (x *Pace) Reset() {
 	*x = Pace{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[36]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3088,7 +3305,7 @@ func (x *Pace) String() string {
 func (*Pace) ProtoMessage() {}
 
 func (x *Pace) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[36]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3101,7 +3318,7 @@ func (x *Pace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pace.ProtoReflect.Descriptor instead.
 func (*Pace) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{36}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Pace) GetRate() uint32 {
@@ -3121,7 +3338,7 @@ type Closed struct {
 
 func (x *Closed) Reset() {
 	*x = Closed{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[37]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3133,7 +3350,7 @@ func (x *Closed) String() string {
 func (*Closed) ProtoMessage() {}
 
 func (x *Closed) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[37]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3146,7 +3363,7 @@ func (x *Closed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Closed.ProtoReflect.Descriptor instead.
 func (*Closed) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Closed) GetReason() Closed_Reason {
@@ -3166,7 +3383,7 @@ type Input_Key struct {
 
 func (x *Input_Key) Reset() {
 	*x = Input_Key{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[38]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3178,7 +3395,7 @@ func (x *Input_Key) String() string {
 func (*Input_Key) ProtoMessage() {}
 
 func (x *Input_Key) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[38]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3191,7 +3408,7 @@ func (x *Input_Key) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input_Key.ProtoReflect.Descriptor instead.
 func (*Input_Key) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{35, 0}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37, 0}
 }
 
 func (x *Input_Key) GetKeysym() uint32 {
@@ -3222,7 +3439,7 @@ type Input_Pointer struct {
 
 func (x *Input_Pointer) Reset() {
 	*x = Input_Pointer{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[39]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3234,7 +3451,7 @@ func (x *Input_Pointer) String() string {
 func (*Input_Pointer) ProtoMessage() {}
 
 func (x *Input_Pointer) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[39]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3247,7 +3464,7 @@ func (x *Input_Pointer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input_Pointer.ProtoReflect.Descriptor instead.
 func (*Input_Pointer) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{35, 1}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37, 1}
 }
 
 func (x *Input_Pointer) GetX() uint32 {
@@ -3288,7 +3505,7 @@ type Input_Wheel struct {
 
 func (x *Input_Wheel) Reset() {
 	*x = Input_Wheel{}
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[40]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3300,7 +3517,7 @@ func (x *Input_Wheel) String() string {
 func (*Input_Wheel) ProtoMessage() {}
 
 func (x *Input_Wheel) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[40]
+	mi := &file_kelso_browserhost_v1_link_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3313,7 +3530,7 @@ func (x *Input_Wheel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input_Wheel.ProtoReflect.Descriptor instead.
 func (*Input_Wheel) Descriptor() ([]byte, []int) {
-	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{35, 2}
+	return file_kelso_browserhost_v1_link_proto_rawDescGZIP(), []int{37, 2}
 }
 
 func (x *Input_Wheel) GetDx() int32 {
@@ -3338,7 +3555,7 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\x17RenewCertificateRequest\x12\x10\n" +
 	"\x03csr\x18\x01 \x01(\fR\x03csr\":\n" +
 	"\x16RenewCertificateResult\x12 \n" +
-	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\x9f\x03\n" +
+	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\xf3\x03\n" +
 	"\tHostFrame\x123\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1b.kelso.browserhost.v1.HelloH\x00R\x05hello\x129\n" +
 	"\areached\x18\x02 \x01(\v2\x1d.kelso.browserhost.v1.ReachedH\x00R\areached\x123\n" +
@@ -3346,8 +3563,9 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\x05token\x18\x04 \x01(\v2!.kelso.browserhost.v1.TokenResultH\x00R\x05token\x126\n" +
 	"\x04view\x18\x05 \x01(\v2 .kelso.browserhost.v1.ViewResultH\x00R\x04view\x126\n" +
 	"\x06events\x18\x06 \x01(\v2\x1c.kelso.browserhost.v1.EventsH\x00R\x06events\x129\n" +
-	"\arefused\x18\a \x01(\v2\x1d.kelso.browserhost.v1.RefusedH\x00R\arefusedB\a\n" +
-	"\x05frame\"\xf4\x03\n" +
+	"\arefused\x18\a \x01(\v2\x1d.kelso.browserhost.v1.RefusedH\x00R\arefused\x12R\n" +
+	"\x10profiles_deleted\x18\b \x01(\v2%.kelso.browserhost.v1.ProfilesDeletedH\x00R\x0fprofilesDeletedB\a\n" +
+	"\x05frame\"\xc5\x04\n" +
 	"\fGatewayFrame\x120\n" +
 	"\x04want\x18\x01 \x01(\v2\x1a.kelso.browserhost.v1.WantH\x00R\x04want\x12=\n" +
 	"\arenewed\x18\x02 \x01(\v2!.kelso.browserhost.v1.RenewResultH\x00R\arenewed\x12:\n" +
@@ -3356,7 +3574,8 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\bend_view\x18\x05 \x01(\v2\x1d.kelso.browserhost.v1.EndViewH\x00R\aendView\x12I\n" +
 	"\revents_stored\x18\x06 \x01(\v2\".kelso.browserhost.v1.EventsStoredH\x00R\feventsStored\x120\n" +
 	"\x04open\x18\a \x01(\v2\x1a.kelso.browserhost.v1.OpenH\x00R\x04open\x12<\n" +
-	"\bsettings\x18\b \x01(\v2\x1e.kelso.browserhost.v1.SettingsH\x00R\bsettingsB\a\n" +
+	"\bsettings\x18\b \x01(\v2\x1e.kelso.browserhost.v1.SettingsH\x00R\bsettings\x12O\n" +
+	"\x0fdelete_profiles\x18\t \x01(\v2$.kelso.browserhost.v1.DeleteProfilesH\x00R\x0edeleteProfilesB\a\n" +
 	"\x05frame\"\xbc\x01\n" +
 	"\x04Want\x12\x1d\n" +
 	"\n" +
@@ -3381,7 +3600,23 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x04R\x06number\x127\n" +
-	"\afailure\x18\x03 \x01(\x0e2\x1d.kelso.browserhost.v1.FailureR\afailure\"\xcf\x01\n" +
+	"\afailure\x18\x03 \x01(\x0e2\x1d.kelso.browserhost.v1.FailureR\afailure\"n\n" +
+	"\x0eDeleteProfiles\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\x04R\trequestId\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1a\n" +
+	"\bdeletion\x18\x03 \x01(\x04R\bdeletion\"\xf2\x01\n" +
+	"\x0fProfilesDeleted\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x1a\n" +
+	"\bprofiles\x18\x02 \x01(\rR\bprofiles\x12B\n" +
+	"\x06failed\x18\x03 \x03(\x0e2*.kelso.browserhost.v1.ProfilesDeleted.PartR\x06failed\"`\n" +
+	"\x04Part\x12\x14\n" +
+	"\x10PART_UNSPECIFIED\x10\x00\x12\x10\n" +
+	"\fPART_BROWSER\x10\x01\x12\r\n" +
+	"\tPART_DATA\x10\x02\x12\x0f\n" +
+	"\vPART_RECORD\x10\x03\x12\x10\n" +
+	"\fPART_JOURNAL\x10\x04\"\xcf\x01\n" +
 	"\x05Renew\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x126\n" +
@@ -3572,122 +3807,128 @@ func file_kelso_browserhost_v1_link_proto_rawDescGZIP() []byte {
 	return file_kelso_browserhost_v1_link_proto_rawDescData
 }
 
-var file_kelso_browserhost_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_kelso_browserhost_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_kelso_browserhost_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_kelso_browserhost_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_kelso_browserhost_v1_link_proto_goTypes = []any{
 	(Failure)(0),                    // 0: kelso.browserhost.v1.Failure
 	(Presence)(0),                   // 1: kelso.browserhost.v1.Presence
-	(FileMoved_Direction)(0),        // 2: kelso.browserhost.v1.FileMoved.Direction
-	(Open_Kind)(0),                  // 3: kelso.browserhost.v1.Open.Kind
-	(Closed_Reason)(0),              // 4: kelso.browserhost.v1.Closed.Reason
-	(*RenewCertificateRequest)(nil), // 5: kelso.browserhost.v1.RenewCertificateRequest
-	(*RenewCertificateResult)(nil),  // 6: kelso.browserhost.v1.RenewCertificateResult
-	(*HostFrame)(nil),               // 7: kelso.browserhost.v1.HostFrame
-	(*GatewayFrame)(nil),            // 8: kelso.browserhost.v1.GatewayFrame
-	(*Want)(nil),                    // 9: kelso.browserhost.v1.Want
-	(*Stopped)(nil),                 // 10: kelso.browserhost.v1.Stopped
-	(*Running)(nil),                 // 11: kelso.browserhost.v1.Running
-	(*Agent)(nil),                   // 12: kelso.browserhost.v1.Agent
-	(*Reached)(nil),                 // 13: kelso.browserhost.v1.Reached
-	(*Renew)(nil),                   // 14: kelso.browserhost.v1.Renew
-	(*Held)(nil),                    // 15: kelso.browserhost.v1.Held
-	(*RenewResult)(nil),             // 16: kelso.browserhost.v1.RenewResult
-	(*TokenRequest)(nil),            // 17: kelso.browserhost.v1.TokenRequest
-	(*TokenResult)(nil),             // 18: kelso.browserhost.v1.TokenResult
-	(*ViewRequest)(nil),             // 19: kelso.browserhost.v1.ViewRequest
-	(*ViewResult)(nil),              // 20: kelso.browserhost.v1.ViewResult
-	(*EndView)(nil),                 // 21: kelso.browserhost.v1.EndView
-	(*Events)(nil),                  // 22: kelso.browserhost.v1.Events
-	(*EventsStored)(nil),            // 23: kelso.browserhost.v1.EventsStored
-	(*Event)(nil),                   // 24: kelso.browserhost.v1.Event
-	(*AgentConnected)(nil),          // 25: kelso.browserhost.v1.AgentConnected
-	(*AgentDisconnected)(nil),       // 26: kelso.browserhost.v1.AgentDisconnected
-	(*FileMoved)(nil),               // 27: kelso.browserhost.v1.FileMoved
-	(*ViewerGone)(nil),              // 28: kelso.browserhost.v1.ViewerGone
-	(*Hello)(nil),                   // 29: kelso.browserhost.v1.Hello
-	(*ProfileState)(nil),            // 30: kelso.browserhost.v1.ProfileState
-	(*Settings)(nil),                // 31: kelso.browserhost.v1.Settings
-	(*Limits)(nil),                  // 32: kelso.browserhost.v1.Limits
-	(*Open)(nil),                    // 33: kelso.browserhost.v1.Open
-	(*Refused)(nil),                 // 34: kelso.browserhost.v1.Refused
-	(*CarryUp)(nil),                 // 35: kelso.browserhost.v1.CarryUp
-	(*CarryDown)(nil),               // 36: kelso.browserhost.v1.CarryDown
-	(*Attach)(nil),                  // 37: kelso.browserhost.v1.Attach
-	(*Piece)(nil),                   // 38: kelso.browserhost.v1.Piece
-	(*Picture)(nil),                 // 39: kelso.browserhost.v1.Picture
-	(*Input)(nil),                   // 40: kelso.browserhost.v1.Input
-	(*Pace)(nil),                    // 41: kelso.browserhost.v1.Pace
-	(*Closed)(nil),                  // 42: kelso.browserhost.v1.Closed
-	(*Input_Key)(nil),               // 43: kelso.browserhost.v1.Input.Key
-	(*Input_Pointer)(nil),           // 44: kelso.browserhost.v1.Input.Pointer
-	(*Input_Wheel)(nil),             // 45: kelso.browserhost.v1.Input.Wheel
-	(*durationpb.Duration)(nil),     // 46: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),   // 47: google.protobuf.Timestamp
+	(ProfilesDeleted_Part)(0),       // 2: kelso.browserhost.v1.ProfilesDeleted.Part
+	(FileMoved_Direction)(0),        // 3: kelso.browserhost.v1.FileMoved.Direction
+	(Open_Kind)(0),                  // 4: kelso.browserhost.v1.Open.Kind
+	(Closed_Reason)(0),              // 5: kelso.browserhost.v1.Closed.Reason
+	(*RenewCertificateRequest)(nil), // 6: kelso.browserhost.v1.RenewCertificateRequest
+	(*RenewCertificateResult)(nil),  // 7: kelso.browserhost.v1.RenewCertificateResult
+	(*HostFrame)(nil),               // 8: kelso.browserhost.v1.HostFrame
+	(*GatewayFrame)(nil),            // 9: kelso.browserhost.v1.GatewayFrame
+	(*Want)(nil),                    // 10: kelso.browserhost.v1.Want
+	(*Stopped)(nil),                 // 11: kelso.browserhost.v1.Stopped
+	(*Running)(nil),                 // 12: kelso.browserhost.v1.Running
+	(*Agent)(nil),                   // 13: kelso.browserhost.v1.Agent
+	(*Reached)(nil),                 // 14: kelso.browserhost.v1.Reached
+	(*DeleteProfiles)(nil),          // 15: kelso.browserhost.v1.DeleteProfiles
+	(*ProfilesDeleted)(nil),         // 16: kelso.browserhost.v1.ProfilesDeleted
+	(*Renew)(nil),                   // 17: kelso.browserhost.v1.Renew
+	(*Held)(nil),                    // 18: kelso.browserhost.v1.Held
+	(*RenewResult)(nil),             // 19: kelso.browserhost.v1.RenewResult
+	(*TokenRequest)(nil),            // 20: kelso.browserhost.v1.TokenRequest
+	(*TokenResult)(nil),             // 21: kelso.browserhost.v1.TokenResult
+	(*ViewRequest)(nil),             // 22: kelso.browserhost.v1.ViewRequest
+	(*ViewResult)(nil),              // 23: kelso.browserhost.v1.ViewResult
+	(*EndView)(nil),                 // 24: kelso.browserhost.v1.EndView
+	(*Events)(nil),                  // 25: kelso.browserhost.v1.Events
+	(*EventsStored)(nil),            // 26: kelso.browserhost.v1.EventsStored
+	(*Event)(nil),                   // 27: kelso.browserhost.v1.Event
+	(*AgentConnected)(nil),          // 28: kelso.browserhost.v1.AgentConnected
+	(*AgentDisconnected)(nil),       // 29: kelso.browserhost.v1.AgentDisconnected
+	(*FileMoved)(nil),               // 30: kelso.browserhost.v1.FileMoved
+	(*ViewerGone)(nil),              // 31: kelso.browserhost.v1.ViewerGone
+	(*Hello)(nil),                   // 32: kelso.browserhost.v1.Hello
+	(*ProfileState)(nil),            // 33: kelso.browserhost.v1.ProfileState
+	(*Settings)(nil),                // 34: kelso.browserhost.v1.Settings
+	(*Limits)(nil),                  // 35: kelso.browserhost.v1.Limits
+	(*Open)(nil),                    // 36: kelso.browserhost.v1.Open
+	(*Refused)(nil),                 // 37: kelso.browserhost.v1.Refused
+	(*CarryUp)(nil),                 // 38: kelso.browserhost.v1.CarryUp
+	(*CarryDown)(nil),               // 39: kelso.browserhost.v1.CarryDown
+	(*Attach)(nil),                  // 40: kelso.browserhost.v1.Attach
+	(*Piece)(nil),                   // 41: kelso.browserhost.v1.Piece
+	(*Picture)(nil),                 // 42: kelso.browserhost.v1.Picture
+	(*Input)(nil),                   // 43: kelso.browserhost.v1.Input
+	(*Pace)(nil),                    // 44: kelso.browserhost.v1.Pace
+	(*Closed)(nil),                  // 45: kelso.browserhost.v1.Closed
+	(*Input_Key)(nil),               // 46: kelso.browserhost.v1.Input.Key
+	(*Input_Pointer)(nil),           // 47: kelso.browserhost.v1.Input.Pointer
+	(*Input_Wheel)(nil),             // 48: kelso.browserhost.v1.Input.Wheel
+	(*durationpb.Duration)(nil),     // 49: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),   // 50: google.protobuf.Timestamp
 }
 var file_kelso_browserhost_v1_link_proto_depIdxs = []int32{
-	29, // 0: kelso.browserhost.v1.HostFrame.hello:type_name -> kelso.browserhost.v1.Hello
-	13, // 1: kelso.browserhost.v1.HostFrame.reached:type_name -> kelso.browserhost.v1.Reached
-	14, // 2: kelso.browserhost.v1.HostFrame.renew:type_name -> kelso.browserhost.v1.Renew
-	18, // 3: kelso.browserhost.v1.HostFrame.token:type_name -> kelso.browserhost.v1.TokenResult
-	20, // 4: kelso.browserhost.v1.HostFrame.view:type_name -> kelso.browserhost.v1.ViewResult
-	22, // 5: kelso.browserhost.v1.HostFrame.events:type_name -> kelso.browserhost.v1.Events
-	34, // 6: kelso.browserhost.v1.HostFrame.refused:type_name -> kelso.browserhost.v1.Refused
-	9,  // 7: kelso.browserhost.v1.GatewayFrame.want:type_name -> kelso.browserhost.v1.Want
-	16, // 8: kelso.browserhost.v1.GatewayFrame.renewed:type_name -> kelso.browserhost.v1.RenewResult
-	17, // 9: kelso.browserhost.v1.GatewayFrame.token:type_name -> kelso.browserhost.v1.TokenRequest
-	19, // 10: kelso.browserhost.v1.GatewayFrame.view:type_name -> kelso.browserhost.v1.ViewRequest
-	21, // 11: kelso.browserhost.v1.GatewayFrame.end_view:type_name -> kelso.browserhost.v1.EndView
-	23, // 12: kelso.browserhost.v1.GatewayFrame.events_stored:type_name -> kelso.browserhost.v1.EventsStored
-	33, // 13: kelso.browserhost.v1.GatewayFrame.open:type_name -> kelso.browserhost.v1.Open
-	31, // 14: kelso.browserhost.v1.GatewayFrame.settings:type_name -> kelso.browserhost.v1.Settings
-	10, // 15: kelso.browserhost.v1.Want.stopped:type_name -> kelso.browserhost.v1.Stopped
-	11, // 16: kelso.browserhost.v1.Want.running:type_name -> kelso.browserhost.v1.Running
-	12, // 17: kelso.browserhost.v1.Running.agent:type_name -> kelso.browserhost.v1.Agent
-	0,  // 18: kelso.browserhost.v1.Reached.failure:type_name -> kelso.browserhost.v1.Failure
-	15, // 19: kelso.browserhost.v1.Renew.profile:type_name -> kelso.browserhost.v1.Held
-	46, // 20: kelso.browserhost.v1.Renew.idle:type_name -> google.protobuf.Duration
-	46, // 21: kelso.browserhost.v1.RenewResult.lease:type_name -> google.protobuf.Duration
-	15, // 22: kelso.browserhost.v1.TokenRequest.profile:type_name -> kelso.browserhost.v1.Held
-	0,  // 23: kelso.browserhost.v1.TokenResult.failure:type_name -> kelso.browserhost.v1.Failure
-	0,  // 24: kelso.browserhost.v1.ViewResult.failure:type_name -> kelso.browserhost.v1.Failure
-	24, // 25: kelso.browserhost.v1.Events.events:type_name -> kelso.browserhost.v1.Event
-	47, // 26: kelso.browserhost.v1.Event.time:type_name -> google.protobuf.Timestamp
-	25, // 27: kelso.browserhost.v1.Event.agent_connected:type_name -> kelso.browserhost.v1.AgentConnected
-	26, // 28: kelso.browserhost.v1.Event.agent_disconnected:type_name -> kelso.browserhost.v1.AgentDisconnected
-	27, // 29: kelso.browserhost.v1.Event.file_moved:type_name -> kelso.browserhost.v1.FileMoved
-	28, // 30: kelso.browserhost.v1.Event.viewer_gone:type_name -> kelso.browserhost.v1.ViewerGone
-	2,  // 31: kelso.browserhost.v1.FileMoved.direction:type_name -> kelso.browserhost.v1.FileMoved.Direction
-	30, // 32: kelso.browserhost.v1.Hello.profiles:type_name -> kelso.browserhost.v1.ProfileState
-	32, // 33: kelso.browserhost.v1.Hello.limits:type_name -> kelso.browserhost.v1.Limits
-	1,  // 34: kelso.browserhost.v1.ProfileState.presence:type_name -> kelso.browserhost.v1.Presence
-	46, // 35: kelso.browserhost.v1.Settings.lease:type_name -> google.protobuf.Duration
-	32, // 36: kelso.browserhost.v1.Settings.limits:type_name -> kelso.browserhost.v1.Limits
-	15, // 37: kelso.browserhost.v1.Open.profile:type_name -> kelso.browserhost.v1.Held
-	3,  // 38: kelso.browserhost.v1.Open.kind:type_name -> kelso.browserhost.v1.Open.Kind
-	4,  // 39: kelso.browserhost.v1.Refused.reason:type_name -> kelso.browserhost.v1.Closed.Reason
-	37, // 40: kelso.browserhost.v1.CarryUp.attach:type_name -> kelso.browserhost.v1.Attach
-	38, // 41: kelso.browserhost.v1.CarryUp.cdp:type_name -> kelso.browserhost.v1.Piece
-	39, // 42: kelso.browserhost.v1.CarryUp.picture:type_name -> kelso.browserhost.v1.Picture
-	42, // 43: kelso.browserhost.v1.CarryUp.closed:type_name -> kelso.browserhost.v1.Closed
-	38, // 44: kelso.browserhost.v1.CarryDown.cdp:type_name -> kelso.browserhost.v1.Piece
-	40, // 45: kelso.browserhost.v1.CarryDown.input:type_name -> kelso.browserhost.v1.Input
-	41, // 46: kelso.browserhost.v1.CarryDown.pace:type_name -> kelso.browserhost.v1.Pace
-	42, // 47: kelso.browserhost.v1.CarryDown.closed:type_name -> kelso.browserhost.v1.Closed
-	43, // 48: kelso.browserhost.v1.Input.key:type_name -> kelso.browserhost.v1.Input.Key
-	44, // 49: kelso.browserhost.v1.Input.pointer:type_name -> kelso.browserhost.v1.Input.Pointer
-	45, // 50: kelso.browserhost.v1.Input.wheel:type_name -> kelso.browserhost.v1.Input.Wheel
-	4,  // 51: kelso.browserhost.v1.Closed.reason:type_name -> kelso.browserhost.v1.Closed.Reason
-	7,  // 52: kelso.browserhost.v1.Link.Connect:input_type -> kelso.browserhost.v1.HostFrame
-	35, // 53: kelso.browserhost.v1.Link.Carry:input_type -> kelso.browserhost.v1.CarryUp
-	5,  // 54: kelso.browserhost.v1.Link.RenewCertificate:input_type -> kelso.browserhost.v1.RenewCertificateRequest
-	8,  // 55: kelso.browserhost.v1.Link.Connect:output_type -> kelso.browserhost.v1.GatewayFrame
-	36, // 56: kelso.browserhost.v1.Link.Carry:output_type -> kelso.browserhost.v1.CarryDown
-	6,  // 57: kelso.browserhost.v1.Link.RenewCertificate:output_type -> kelso.browserhost.v1.RenewCertificateResult
-	55, // [55:58] is the sub-list for method output_type
-	52, // [52:55] is the sub-list for method input_type
-	52, // [52:52] is the sub-list for extension type_name
-	52, // [52:52] is the sub-list for extension extendee
-	0,  // [0:52] is the sub-list for field type_name
+	32, // 0: kelso.browserhost.v1.HostFrame.hello:type_name -> kelso.browserhost.v1.Hello
+	14, // 1: kelso.browserhost.v1.HostFrame.reached:type_name -> kelso.browserhost.v1.Reached
+	17, // 2: kelso.browserhost.v1.HostFrame.renew:type_name -> kelso.browserhost.v1.Renew
+	21, // 3: kelso.browserhost.v1.HostFrame.token:type_name -> kelso.browserhost.v1.TokenResult
+	23, // 4: kelso.browserhost.v1.HostFrame.view:type_name -> kelso.browserhost.v1.ViewResult
+	25, // 5: kelso.browserhost.v1.HostFrame.events:type_name -> kelso.browserhost.v1.Events
+	37, // 6: kelso.browserhost.v1.HostFrame.refused:type_name -> kelso.browserhost.v1.Refused
+	16, // 7: kelso.browserhost.v1.HostFrame.profiles_deleted:type_name -> kelso.browserhost.v1.ProfilesDeleted
+	10, // 8: kelso.browserhost.v1.GatewayFrame.want:type_name -> kelso.browserhost.v1.Want
+	19, // 9: kelso.browserhost.v1.GatewayFrame.renewed:type_name -> kelso.browserhost.v1.RenewResult
+	20, // 10: kelso.browserhost.v1.GatewayFrame.token:type_name -> kelso.browserhost.v1.TokenRequest
+	22, // 11: kelso.browserhost.v1.GatewayFrame.view:type_name -> kelso.browserhost.v1.ViewRequest
+	24, // 12: kelso.browserhost.v1.GatewayFrame.end_view:type_name -> kelso.browserhost.v1.EndView
+	26, // 13: kelso.browserhost.v1.GatewayFrame.events_stored:type_name -> kelso.browserhost.v1.EventsStored
+	36, // 14: kelso.browserhost.v1.GatewayFrame.open:type_name -> kelso.browserhost.v1.Open
+	34, // 15: kelso.browserhost.v1.GatewayFrame.settings:type_name -> kelso.browserhost.v1.Settings
+	15, // 16: kelso.browserhost.v1.GatewayFrame.delete_profiles:type_name -> kelso.browserhost.v1.DeleteProfiles
+	11, // 17: kelso.browserhost.v1.Want.stopped:type_name -> kelso.browserhost.v1.Stopped
+	12, // 18: kelso.browserhost.v1.Want.running:type_name -> kelso.browserhost.v1.Running
+	13, // 19: kelso.browserhost.v1.Running.agent:type_name -> kelso.browserhost.v1.Agent
+	0,  // 20: kelso.browserhost.v1.Reached.failure:type_name -> kelso.browserhost.v1.Failure
+	2,  // 21: kelso.browserhost.v1.ProfilesDeleted.failed:type_name -> kelso.browserhost.v1.ProfilesDeleted.Part
+	18, // 22: kelso.browserhost.v1.Renew.profile:type_name -> kelso.browserhost.v1.Held
+	49, // 23: kelso.browserhost.v1.Renew.idle:type_name -> google.protobuf.Duration
+	49, // 24: kelso.browserhost.v1.RenewResult.lease:type_name -> google.protobuf.Duration
+	18, // 25: kelso.browserhost.v1.TokenRequest.profile:type_name -> kelso.browserhost.v1.Held
+	0,  // 26: kelso.browserhost.v1.TokenResult.failure:type_name -> kelso.browserhost.v1.Failure
+	0,  // 27: kelso.browserhost.v1.ViewResult.failure:type_name -> kelso.browserhost.v1.Failure
+	27, // 28: kelso.browserhost.v1.Events.events:type_name -> kelso.browserhost.v1.Event
+	50, // 29: kelso.browserhost.v1.Event.time:type_name -> google.protobuf.Timestamp
+	28, // 30: kelso.browserhost.v1.Event.agent_connected:type_name -> kelso.browserhost.v1.AgentConnected
+	29, // 31: kelso.browserhost.v1.Event.agent_disconnected:type_name -> kelso.browserhost.v1.AgentDisconnected
+	30, // 32: kelso.browserhost.v1.Event.file_moved:type_name -> kelso.browserhost.v1.FileMoved
+	31, // 33: kelso.browserhost.v1.Event.viewer_gone:type_name -> kelso.browserhost.v1.ViewerGone
+	3,  // 34: kelso.browserhost.v1.FileMoved.direction:type_name -> kelso.browserhost.v1.FileMoved.Direction
+	33, // 35: kelso.browserhost.v1.Hello.profiles:type_name -> kelso.browserhost.v1.ProfileState
+	35, // 36: kelso.browserhost.v1.Hello.limits:type_name -> kelso.browserhost.v1.Limits
+	1,  // 37: kelso.browserhost.v1.ProfileState.presence:type_name -> kelso.browserhost.v1.Presence
+	49, // 38: kelso.browserhost.v1.Settings.lease:type_name -> google.protobuf.Duration
+	35, // 39: kelso.browserhost.v1.Settings.limits:type_name -> kelso.browserhost.v1.Limits
+	18, // 40: kelso.browserhost.v1.Open.profile:type_name -> kelso.browserhost.v1.Held
+	4,  // 41: kelso.browserhost.v1.Open.kind:type_name -> kelso.browserhost.v1.Open.Kind
+	5,  // 42: kelso.browserhost.v1.Refused.reason:type_name -> kelso.browserhost.v1.Closed.Reason
+	40, // 43: kelso.browserhost.v1.CarryUp.attach:type_name -> kelso.browserhost.v1.Attach
+	41, // 44: kelso.browserhost.v1.CarryUp.cdp:type_name -> kelso.browserhost.v1.Piece
+	42, // 45: kelso.browserhost.v1.CarryUp.picture:type_name -> kelso.browserhost.v1.Picture
+	45, // 46: kelso.browserhost.v1.CarryUp.closed:type_name -> kelso.browserhost.v1.Closed
+	41, // 47: kelso.browserhost.v1.CarryDown.cdp:type_name -> kelso.browserhost.v1.Piece
+	43, // 48: kelso.browserhost.v1.CarryDown.input:type_name -> kelso.browserhost.v1.Input
+	44, // 49: kelso.browserhost.v1.CarryDown.pace:type_name -> kelso.browserhost.v1.Pace
+	45, // 50: kelso.browserhost.v1.CarryDown.closed:type_name -> kelso.browserhost.v1.Closed
+	46, // 51: kelso.browserhost.v1.Input.key:type_name -> kelso.browserhost.v1.Input.Key
+	47, // 52: kelso.browserhost.v1.Input.pointer:type_name -> kelso.browserhost.v1.Input.Pointer
+	48, // 53: kelso.browserhost.v1.Input.wheel:type_name -> kelso.browserhost.v1.Input.Wheel
+	5,  // 54: kelso.browserhost.v1.Closed.reason:type_name -> kelso.browserhost.v1.Closed.Reason
+	8,  // 55: kelso.browserhost.v1.Link.Connect:input_type -> kelso.browserhost.v1.HostFrame
+	38, // 56: kelso.browserhost.v1.Link.Carry:input_type -> kelso.browserhost.v1.CarryUp
+	6,  // 57: kelso.browserhost.v1.Link.RenewCertificate:input_type -> kelso.browserhost.v1.RenewCertificateRequest
+	9,  // 58: kelso.browserhost.v1.Link.Connect:output_type -> kelso.browserhost.v1.GatewayFrame
+	39, // 59: kelso.browserhost.v1.Link.Carry:output_type -> kelso.browserhost.v1.CarryDown
+	7,  // 60: kelso.browserhost.v1.Link.RenewCertificate:output_type -> kelso.browserhost.v1.RenewCertificateResult
+	58, // [58:61] is the sub-list for method output_type
+	55, // [55:58] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_kelso_browserhost_v1_link_proto_init() }
@@ -3703,6 +3944,7 @@ func file_kelso_browserhost_v1_link_proto_init() {
 		(*HostFrame_View)(nil),
 		(*HostFrame_Events)(nil),
 		(*HostFrame_Refused)(nil),
+		(*HostFrame_ProfilesDeleted)(nil),
 	}
 	file_kelso_browserhost_v1_link_proto_msgTypes[3].OneofWrappers = []any{
 		(*GatewayFrame_Want)(nil),
@@ -3713,6 +3955,7 @@ func file_kelso_browserhost_v1_link_proto_init() {
 		(*GatewayFrame_EventsStored)(nil),
 		(*GatewayFrame_Open)(nil),
 		(*GatewayFrame_Settings)(nil),
+		(*GatewayFrame_DeleteProfiles)(nil),
 	}
 	file_kelso_browserhost_v1_link_proto_msgTypes[4].OneofWrappers = []any{
 		(*Want_Stopped)(nil),
@@ -3722,37 +3965,37 @@ func file_kelso_browserhost_v1_link_proto_init() {
 		(*Running_Agent)(nil),
 		(*Running_ViewerId)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[9].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[11].OneofWrappers = []any{
 		(*Renew_Profile)(nil),
 		(*Renew_ViewerId)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[13].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[15].OneofWrappers = []any{
 		(*TokenResult_Token)(nil),
 		(*TokenResult_Failure)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[15].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[17].OneofWrappers = []any{
 		(*ViewResult_Link)(nil),
 		(*ViewResult_Failure)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[19].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[21].OneofWrappers = []any{
 		(*Event_AgentConnected)(nil),
 		(*Event_AgentDisconnected)(nil),
 		(*Event_FileMoved)(nil),
 		(*Event_ViewerGone)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[30].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[32].OneofWrappers = []any{
 		(*CarryUp_Attach)(nil),
 		(*CarryUp_Cdp)(nil),
 		(*CarryUp_Picture)(nil),
 		(*CarryUp_Closed)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[31].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[33].OneofWrappers = []any{
 		(*CarryDown_Cdp)(nil),
 		(*CarryDown_Input)(nil),
 		(*CarryDown_Pace)(nil),
 		(*CarryDown_Closed)(nil),
 	}
-	file_kelso_browserhost_v1_link_proto_msgTypes[35].OneofWrappers = []any{
+	file_kelso_browserhost_v1_link_proto_msgTypes[37].OneofWrappers = []any{
 		(*Input_Key_)(nil),
 		(*Input_Pointer_)(nil),
 		(*Input_Wheel_)(nil),
@@ -3762,8 +4005,8 @@ func file_kelso_browserhost_v1_link_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kelso_browserhost_v1_link_proto_rawDesc), len(file_kelso_browserhost_v1_link_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   41,
+			NumEnums:      6,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

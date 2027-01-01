@@ -245,6 +245,10 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 		h.open(c, f.Open)
 	case *v1.GatewayFrame_Settings:
 		return h.settings(c, f.Settings)
+	case *v1.GatewayFrame_DeleteProfiles:
+		if c.first(f.DeleteProfiles.GetRequestId()) {
+			h.work.Go(func() { h.deleteProfiles(f.DeleteProfiles) })
+		}
 	}
 	return nil
 }

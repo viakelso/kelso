@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func Run(t *testing.T, setup Setup) {
 	t.Run("MoveAndStop", s.moveAndStop)
 	t.Run("Profile", s.profile)
 	t.Run("Files", s.files)
+	t.Run("DeleteAll", s.deleteAll)
 	t.Run("Restart", s.restart) // last: it replaces the backend
 }
 
@@ -210,6 +212,37 @@ func (s *suite) profile(t *testing.T) {
 	if signedIn(t, "p2", "") {
 		t.Error("signed in after the profile was deleted")
 	}
+}
+
+// deleteAll is the end of a workspace: nothing while a browser runs, then every profile's data, and the second time
+// nothing is left.
+func (s *suite) deleteAll(t *testing.T) {
+	b := s.start(t, "p4", s.Site)
+	p := open(t, b)
+	if !p.Go("http://" + s.Site + "/") {
+		t.Fatal("no way to the site")
+	}
+	p.JS(nil, "document.cookie = 'in=yes; max-age=3600'")
+	if _, err := s.b.DeleteAll(t.Context()); err == nil {
+		t.Error("deleted while a browser runs")
+	}
+	stop(t, b)
+	if gone, err := s.b.DeleteAll(t.Context()); err != nil || !slices.Contains(gone, "p4") {
+		t.Errorf("deleted %v: %v", gone, err)
+	}
+	if gone, err := s.b.DeleteAll(t.Context()); err != nil || len(gone) != 0 {
+		t.Errorf("deleted again %v: %v", gone, err)
+	}
+	b = s.start(t, "p4", s.Site)
+	p = open(t, b)
+	if !p.Go("http://" + s.Site + "/") {
+		t.Fatal("no way to the site")
+	}
+	var in bool
+	if p.JS(&in, "document.cookie.includes('in=yes')"); in {
+		t.Error("signed in after every profile was deleted")
+	}
+	stop(t, b)
 }
 
 func (s *suite) restart(t *testing.T) {

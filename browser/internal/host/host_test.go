@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -41,14 +42,17 @@ type machine struct {
 	browsers map[string]*browser // by profile
 	started  int
 	deleted  []string
-	fail     error                              // of the next start
-	starting chan struct{}                      // if set, a start says here that it has begun, and waits until it is closed
-	stopping chan struct{}                      // if set, a stop waits for it
-	hung     bool                               // a stop fails, and the browser stays until gone
-	cdp      *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
-	journal  func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
-	neko     *screentest.Neko                   // what every browser answers at its View door; nil: nothing
-	real     *real                              // the host on a connection, in connected
+	data     map[string]bool // the profiles that have data on the disk
+	// deleteFails, if set, is what DeleteAll says after it has deleted everything.
+	deleteFails error
+	fail        error                              // of the next start
+	starting    chan struct{}                      // if set, a start says here that it has begun, and waits until it is closed
+	stopping    chan struct{}                      // if set, a stop waits for it
+	hung        bool                               // a stop fails, and the browser stays until gone
+	cdp         *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
+	journal     func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
+	neko        *screentest.Neko                   // what every browser answers at its View door; nil: nothing
+	real        *real                              // the host on a connection, in connected
 }
 
 type browser struct {
@@ -60,7 +64,7 @@ type browser struct {
 }
 
 func newMachine(t *testing.T, c *clock.Fake) *machine {
-	m := &machine{T: t, clock: c, zero: c.Now().Add(-time.Hour), dir: t.TempDir(), slots: 2, browsers: map[string]*browser{}}
+	m := &machine{T: t, clock: c, zero: c.Now().Add(-time.Hour), dir: t.TempDir(), slots: 2, browsers: map[string]*browser{}, data: map[string]bool{}}
 	if err := memory.Create(filepath.Join(m.dir, "memory")); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +97,7 @@ func (m *machine) Start(_ context.Context, s backend.Spec) (backend.Browser, err
 		return nil, err
 	}
 	m.started++
+	m.data[s.Profile] = true
 	b := &browser{m: m, profile: s.Profile, done: make(chan struct{}), until: s.Until}
 	m.browsers[s.Profile] = b
 	return b, nil
@@ -102,8 +107,21 @@ func (m *machine) DeleteProfile(_ context.Context, profile string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.deleted = append(m.deleted, profile)
+	delete(m.data, profile)
 	return nil
 }
+func (m *machine) DeleteAll(context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.browsers) > 0 {
+		m.Error("profiles deleted while a browser runs")
+	}
+	gone := slices.Sorted(maps.Keys(m.data))
+	m.deleted = append(m.deleted, gone...)
+	clear(m.data)
+	return gone, m.deleteFails
+}
+
 func (m *machine) Sandbox() bool { return true }
 
 func (b *browser) Move(until time.Duration) error {
