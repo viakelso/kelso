@@ -4326,7 +4326,7 @@ type SignInOffer struct {
 	Major         uint32                 `protobuf:"varint,2,opt,name=major,proto3" json:"major,omitempty"`
 	Authorization string                 `protobuf:"bytes,3,opt,name=authorization,proto3" json:"authorization,omitempty"` // manifest OAuth authorization variant id
 	App           string                 `protobuf:"bytes,4,opt,name=app,proto3" json:"app,omitempty"`                     // "product" or "shared" when offered; no client id or product name
-	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`               // empty when offered, otherwise "no_oauth_app"
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`               // empty when offered, otherwise "no_oauth_app" or "app_needs_servers"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

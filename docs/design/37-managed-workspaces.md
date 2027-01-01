@@ -1561,7 +1561,10 @@ The pool reports these offers through the existing `StateReport.consents`, also 
 Its optional `sign_ins` message contains `SignInOffers.offers`: one `SignInOffer` per installed connector OAuth
 authorization with an identity probe, with `connector`, `major`, `authorization` (the manifest variant id), `app` and
 `reason`. An offered row has `app: product` or `shared` and no reason; otherwise `app` is empty and `reason` is
-`no_oauth_app`. There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
+`no_oauth_app`. When the selected app was entered before the connector gained another token server, the entire app
+is unavailable with `app_needs_servers`: the host re-enters it for the present servers. Offers and sign-in use the same
+metadata-only destination check over the complete resolved OAuth fence, not only the selected authorization's endpoint.
+There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
 be allowed for the immutable enrolment's managing app, which the host's list must name as a product, and entered for
 the listed token server. Connectors whose per-app limits a pool cannot keep apart are not offered.
 

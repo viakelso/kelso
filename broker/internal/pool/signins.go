@@ -4,8 +4,11 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -41,13 +44,16 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			if v.Kind != manifest.AuthOAuth2 || v.OAuth == nil {
 				continue
 			}
+			fence, fenceErr := signInFence(m, v.OAuth.TokenURL)
+			needsServers := fenceErr == nil && app.ClientID != "" && state.CheckServers(manifest.Manifest{}, brokerlocal.ConnectionRecord{Fence: fence}, app.meta()) != nil
 			row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Reason: "no_oauth_app"}
-			target, err := netguard.ParseURL(v.OAuth.TokenURL)
-			usable := known && err == nil && app.ClientID != "" && manifest.TokenURLListed(m, v.OAuth.TokenURL) && slices.Contains(app.Servers, "https://"+target.Authority())
+			usable := known && fenceErr == nil && app.ClientID != "" && manifest.TokenURLListed(m, v.OAuth.TokenURL) && manifest.OAuthInFence(v.OAuth, fence)
 			if m.RateShare != nil && m.RateShare.By == manifest.RateShareApp {
 				usable = false
 			}
-			if usable {
+			if usable && needsServers {
+				row.Reason = "app_needs_servers"
+			} else if usable {
 				row.Reason, row.App = "", "shared"
 				if app.Owner == o.managingApp {
 					row.App = "product"
@@ -57,4 +63,23 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 		}
 	}
 	return out, nil
+}
+
+// Only the app's complete OAuth fence matters here; unrelated required API settings aren't known before a connection exists.
+func signInFence(m manifest.Manifest, tokenURL string) (map[string][]brokerlocal.FenceEntry, error) {
+	app := manifest.Manifest{Fence: map[string][]string{brokerlocal.SlotOAuth: m.Fence[brokerlocal.SlotOAuth]}}
+	target, err := netguard.ParseURL(tokenURL)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]string{}
+	for _, field := range m.Config {
+		if slices.ContainsFunc(app.Fence[brokerlocal.SlotOAuth], func(t string) bool { return strings.Contains(t, "{config."+field.Name+"}") }) {
+			app.Config = append(app.Config, field)
+			if _, exists := manifest.ConfigValue(m, nil, field.Name); !exists && slices.Contains(field.WellKnown, target.Host) {
+				config[field.Name] = target.Host
+			}
+		}
+	}
+	return manifest.ResolveFence(app, config)
 }

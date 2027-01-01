@@ -734,7 +734,7 @@ message SignInOffer {
   uint32 major = 2;
   string authorization = 3; // manifest OAuth authorization variant id
   string app = 4; // "product" or "shared" when offered; no client id or product name
-  string reason = 5; // empty when offered, otherwise "no_oauth_app"
+  string reason = 5; // empty when offered, otherwise "no_oauth_app" or "app_needs_servers"
 }
 
 message SlotConsents {

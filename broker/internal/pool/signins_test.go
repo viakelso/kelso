@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -41,8 +42,12 @@ func TestSignInOffersUseTheSameHostAppChoiceWithoutSecrets(t *testing.T) {
 			if o.Connector != "github" || o.Major != 1 || o.Authorization == "" {
 				t.Fatalf("authorization: %s", o)
 			}
-			if want == "" {
-				if o.App != "" || o.Reason != "no_oauth_app" {
+			if want == "" || want == "app_needs_servers" {
+				reason := "no_oauth_app"
+				if want != "" {
+					reason = want
+				}
+				if o.App != "" || o.Reason != reason {
 					t.Fatalf("unavailable: %s", o)
 				}
 			} else if o.App != want || o.Reason != "" {
@@ -86,7 +91,7 @@ func TestSignInOffersUseTheSameHostAppChoiceWithoutSecrets(t *testing.T) {
 	}
 	m.Fence[brokerlocal.SlotOAuth] = []string{"https://elsewhere.invalid/token"}
 	variants = []manifest.Manifest{m}
-	read(app1, "")
+	read(app1, "app_needs_servers")
 	// An unlisted managing app has no product to sign in for, even if an app was permitted earlier.
 	if _, err := s.r.SetHostList(brokerlocal.HostList{}, 1); err != nil {
 		t.Fatal(err)
@@ -127,5 +132,97 @@ func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {
 	offers, err := s.Of(app1).SignIns([]manifest.Manifest{m})
 	if err != nil || len(offers.GetOffers()) == 0 || offers.Offers[0].App != "shared" {
 		t.Fatalf("metadata offer: %s, %v", offers, err)
+	}
+}
+
+// A connector expansion makes the whole app unavailable until its secret is entered for the complete new fence.
+func TestSignInOffersRefuseAnAppMissingAnotherTokenServer(t *testing.T) {
+	s, _, _ := newApps(t)
+	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	m, err := fakes.Manifest("github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Auth.Variants {
+		if o := m.Auth.Variants[i].OAuth; o != nil {
+			o.TokenURL = tokenServer + "/token"
+		}
+	}
+	m.Fence[brokerlocal.SlotOAuth] = []string{tokenServer + "/token"}
+	enter(t, s, "shared", "", canary.ClientSecret("before-expansion"))
+	if err := s.Allow("github", "shared", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		offers, err := s.Of(app1).SignIns([]manifest.Manifest{m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(offers.Offers) == 0 {
+			t.Fatal("no offers")
+		}
+		selected, err := s.Of(app1).ForSignIn("github")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fence, err := manifest.ResolveFence(m, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused := state.CheckServers(manifest.Manifest{}, brokerlocal.ConnectionRecord{Fence: fence}, selected) != nil
+		if refused != (want != "") {
+			t.Fatal("offer disagrees with sign-in's metadata check")
+		}
+		for _, o := range offers.Offers {
+			if o.Reason != want || (o.App != "") != (want == "") {
+				t.Fatalf("want reason %q: %s", want, o)
+			}
+		}
+	}
+	check("")
+	next := m.Auth.Variants[0]
+	oauth := *next.OAuth
+	next.ID = "oauth_second"
+	oauth.TokenURL = "https://new-token.invalid/token"
+	next.OAuth = &oauth
+	m.Auth.Variants = append(m.Auth.Variants, next)
+	m.Fence[brokerlocal.SlotOAuth] = append(m.Fence[brokerlocal.SlotOAuth], oauth.TokenURL)
+	check("app_needs_servers")
+	if _, err := s.SetSecret(context.Background(), "github", "shared", "", []string{tokenServer, "https://new-token.invalid"}, []byte(canary.ClientSecret("after-expansion"))); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}
+
+func TestSignInOffersDoNotNeedUnrelatedConnectionSettings(t *testing.T) {
+	s, _, _ := newApps(t)
+	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := ms.Get("gitlab", 1)
+	if !ok {
+		t.Fatal("no GitLab manifest")
+	}
+	if _, err := s.SetSecret(context.Background(), "gitlab", "client", app1, []string{"https://gitlab.com"}, []byte(canary.ClientSecret("gitlab-offer"))); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.Of(app1).SignIns([]manifest.Manifest{m.Manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Offers) == 0 {
+		t.Fatal("no authorizations")
+	}
+	for _, row := range out.Offers {
+		if row.App != "product" || row.Reason != "" {
+			t.Fatalf("fixed OAuth server needs no API host setting: %s", row)
+		}
 	}
 }
