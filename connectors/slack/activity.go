@@ -74,7 +74,7 @@ func channelActivityReader(ctx kit.Ctx, in ChannelActivityIn) longread.Reader[sl
 		Option: in.ThreadsFrom, OptionName: "threads_from",
 		Always: func(longread.Window) []longread.Gap {
 			return []longread.Gap{{What: longread.GapDeletions}, {What: longread.GapEdits}, {What: longread.GapRetention},
-				{What: longread.GapOtherContent, Kinds: []string{"files", "canvases", "reactions"}}}
+				{What: longread.GapOtherContent, Kinds: []string{"files", "canvases", "reactions", "attachments", "blocks"}}}
 		},
 		Begin: func(w longread.Window) (slackActivityAt, error) {
 			if w.Option != "" {
@@ -115,6 +115,7 @@ func (r *slackRange) next(end int64) {
 }
 
 type slackActivityAt struct {
+	Older  bool           `json:"o,omitempty"`
 	Phase  int            `json:"p"` // visibility/lookback probe, old parents, new messages
 	Range  slackRange     `json:"r"`
 	Thread *slackThreadAt `json:"t,omitempty"`
@@ -221,7 +222,24 @@ func (a *slackActivity) read() error {
 	}
 	if s.Phase == 0 {
 		from := boundary(threadStart(w))
-		messages, more, err := a.page("/conversations.history", newSlackRange(0, max(1, from)), "", 1)
+		var messages []activityMessage
+		more := s.Older
+		var err error
+		if s.Older {
+			// Equal exclusive bounds establish access without reading the excluded body again.
+			_, _, err = a.page("/conversations.history", slackRange{At: boundary(w.Since) + 1, To: boundary(w.Since)}, "", 1)
+		} else {
+			messages, more, err = a.page("/conversations.history", newSlackRange(0, max(1, from)), "", 1)
+			if errors.Is(err, kit.ErrResponseTooLarge) {
+				var service *kit.Error
+				if errors.As(err, &service) && service.Status >= 400 {
+					return err
+				}
+				s.Older = true
+				a.t.Move(s, "")
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -308,9 +326,7 @@ func (a *slackActivity) read() error {
 			readThread = readThread && !m.repliesBefore(boundary(w.Since))
 		} else {
 			if m.ThreadTS != "" && m.ThreadTS != m.TS {
-				parent = m.ThreadTS
-				p, valid := messageMicro(parent)
-				readThread = valid && p < boundary(w.Since)
+				readThread = false
 			}
 			if readThread {
 				s.Thread = &slackThreadAt{TS: parent, Range: newSlackRange(boundary(w.Since), boundary(w.Until))}

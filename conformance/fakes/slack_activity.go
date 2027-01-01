@@ -106,3 +106,10 @@ func (a *SlackActivity) Broadcast(ts string) {
 		m.Subtype = "thread_broadcast"
 	}
 }
+
+// RemoveParent leaves orphaned replies available for observations of Slack's deletion behavior.
+func (a *SlackActivity) RemoveParent(ts string) {
+	a.s.mu.Lock()
+	defer a.s.mu.Unlock()
+	a.s.messages[a.channel] = slices.DeleteFunc(a.s.messages[a.channel], func(m SlackMessage) bool { return m.TS == ts })
+}

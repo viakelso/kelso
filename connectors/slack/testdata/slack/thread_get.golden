@@ -13,7 +13,7 @@
   "outputs": [
     {
       "channel": "C0KELSOGEN",
-      "complete": true,
+      "complete": false,
       "items": [
         {
           "attachment_links": [
@@ -29,7 +29,15 @@
           "time": "2026-01-15T09:30:00Z",
           "ts": "1768469400.000100",
           "user": "U0KELSOUSR"
-        },
+        }
+      ],
+      "next": "kc1.ATHvSmKih8MHDiFYk48xx6xQeJGaTHPjR_TigfGFLhbUcg",
+      "thread_ts": "1768469400.000100"
+    },
+    {
+      "channel": "C0KELSOGEN",
+      "complete": true,
+      "items": [
         {
           "text": "Reply: thanks!",
           "thread_ts": "1768469400.000100",
@@ -46,6 +54,11 @@
       "method": "GET",
       "status": 200,
       "url": "https://slack.com/api/conversations.replies?channel=C0KELSOGEN&limit=1&ts=1768469400.000100"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.replies?channel=C0KELSOGEN&cursor=1&limit=1&ts=1768469400.000100"
     }
   ],
   "summary": "Read the thread of message 1768469400.000100 in Slack channel C0KELSOGEN",

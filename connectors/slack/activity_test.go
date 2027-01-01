@@ -78,6 +78,7 @@ type channelReads struct {
 	now      time.Time
 	requests []*http.Request
 	answer   func(string, []byte) []byte
+	status   int
 }
 
 func newChannelReads(t *testing.T) *channelReads {
@@ -98,6 +99,9 @@ func (r *channelReads) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	body = r.answer(req.URL.Path, body)
+	if r.status != 0 {
+		resp.StatusCode = r.status
+	}
 	resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	resp.Header.Del("Content-Length")
 	return resp, nil
@@ -480,5 +484,137 @@ func TestChannelActivityThreadStartRefusesInvalid(t *testing.T) {
 		if !errors.As(err, &refused) || refused.Code != "invalid_input" || len(r.requests) != 0 {
 			t.Fatalf("%q: %v, sent %d", from, err, len(r.requests))
 		}
+	}
+}
+
+func TestChannelActivityBroadcastDoesNotReplayThread(t *testing.T) {
+	for _, limit := range []int{1, 100} {
+		r := newChannelReads(t)
+		since := r.now.Add(-time.Hour)
+		parent := r.channel.Write("", since.Add(-time.Hour), 10)
+		ordinary := r.channel.Write(parent, since.Add(time.Minute), 10)
+		for i := 2; i <= 4; i++ {
+			r.channel.Broadcast(r.channel.Write(parent, since.Add(time.Duration(i)*time.Minute), 10))
+		}
+		items, _ := r.read(map[string]any{"since": since.Format(time.RFC3339), "limit": limit})
+		n := 0
+		for _, it := range items {
+			if it.ID == activityChannel+":"+ordinary {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("limit %d: ordinary reply returned %d times", limit, n)
+		}
+	}
+}
+
+func TestChannelActivityExcludedLargeProbe(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		r := newChannelReads(t)
+		since := r.now.Add(-time.Hour)
+		r.m.Limits = &manifest.Limits{MaxResponseBytes: 4096}
+		r.channel.Write("", since.Add(-100*24*time.Hour), 10000)
+		recent := r.channel.Write("", since.Add(time.Minute), 10)
+		in := map[string]any{"since": since.Format(time.RFC3339)}
+		if empty {
+			in["until"] = since.Format(time.RFC3339)
+		}
+		items, last := r.read(in)
+		if !empty && !slices.ContainsFunc(last.NotCovered, func(g longread.Gap) bool {
+			return g.What == longread.GapThreadsBefore && g.Time.Equal(last.ThreadsFrom)
+		}) {
+			t.Fatal("excluded older history was not named")
+		}
+		if !last.Complete || !empty && (len(items) != 1 || items[0].ID != activityChannel+":"+recent) || empty && len(items) != 0 {
+			t.Fatalf("%+v %+v", items, last)
+		}
+	}
+}
+
+func TestChannelActivityNamesNonTextContent(t *testing.T) {
+	r := newChannelReads(t)
+	_, last := r.read(map[string]any{"since": r.now.Add(-time.Hour).Format(time.RFC3339)})
+	for _, kind := range []string{"files", "attachments", "blocks"} {
+		if !slices.ContainsFunc(last.NotCovered, func(g longread.Gap) bool { return g.What == longread.GapOtherContent && slices.Contains(g.Kinds, kind) }) {
+			t.Fatalf("missing %s: %+v", kind, last.NotCovered)
+		}
+	}
+}
+
+func TestChannelActivityLargeProbeKeepsRefusal(t *testing.T) {
+	r := newChannelReads(t)
+	r.m.Limits = &manifest.Limits{MaxResponseBytes: 4096}
+	calls := 0
+	r.answer = func(_ string, _ []byte) []byte {
+		calls++
+		if calls == 1 {
+			return []byte(strings.Repeat("x", 10000))
+		}
+		return []byte(`{"ok":false,"error":"channel_not_found"}`)
+	}
+	_, err := r.call(map[string]any{"since": r.now.Add(-time.Hour).Format(time.RFC3339)})
+	var serviceErr *kit.Error
+	if !errors.As(err, &serviceErr) || serviceErr.Class != kit.ErrNotFound {
+		t.Fatalf("refusal: %v", err)
+	}
+}
+
+func TestChannelActivityLargeHTTPRefusalStaysError(t *testing.T) {
+	r := newChannelReads(t)
+	r.status = 403
+	r.m.Limits = &manifest.Limits{MaxResponseBytes: 4096}
+	r.answer = func(string, []byte) []byte { return []byte(strings.Repeat("x", 10000)) }
+	_, err := r.call(map[string]any{"since": r.now.Add(-time.Hour).Format(time.RFC3339)})
+	var service *kit.Error
+	if !errors.As(err, &service) || service.Status != 403 || len(r.requests) != 1 {
+		t.Fatalf("%v, %d requests", err, len(r.requests))
+	}
+}
+
+func TestChannelActivityParentOnlyDisappearsDuringThread(t *testing.T) {
+	r := newChannelReads(t)
+	since := r.now.Add(-time.Hour)
+	parent := r.channel.Write("", since.Add(time.Minute), 10)
+	reply := r.channel.Write(parent, since.Add(2*time.Minute), 10)
+	in := map[string]any{"since": since.Format(time.RFC3339), "limit": 1}
+	first, err := r.call(in)
+	if err != nil || first.Continues != activityChannel+":"+parent {
+		t.Fatalf("%+v %v", first, err)
+	}
+	r.channel.RemoveParent(parent)
+	in["cursor"] = first.Next
+	items, _ := r.read(in)
+	if len(items) != 1 || items[0].ID != activityChannel+":"+reply {
+		t.Fatalf("%+v", items)
+	}
+}
+
+func TestChannelActivityLargeProbeKeepsProgressAtRateRefusal(t *testing.T) {
+	r := newChannelReads(t)
+	since := r.now.Add(-time.Hour)
+	r.m.Limits = &manifest.Limits{MaxResponseBytes: 4096}
+	r.channel.Write("", since.Add(-100*24*time.Hour), 10000)
+	recent := r.channel.Write("", since.Add(time.Minute), 10)
+	calls := 0
+	r.answer = func(_ string, b []byte) []byte {
+		calls++
+		if calls == 2 {
+			return []byte(`{"ok":false,"error":"ratelimited"}`)
+		}
+		return b
+	}
+	in := map[string]any{"since": since.Format(time.RFC3339)}
+	first, err := r.call(in)
+	if err != nil || first.Next == "" {
+		t.Fatalf("progress: %+v %v", first, err)
+	}
+	in["cursor"] = first.Next
+	items, last := r.read(in)
+	if len(items) != 1 || items[0].ID != activityChannel+":"+recent || !last.Complete {
+		t.Fatalf("%+v %+v", items, last)
+	}
+	if len(r.requests) < 3 || r.requests[2].URL.Query().Get("oldest") != r.requests[1].URL.Query().Get("oldest") {
+		t.Fatal("retried excluded body instead of access check")
 	}
 }

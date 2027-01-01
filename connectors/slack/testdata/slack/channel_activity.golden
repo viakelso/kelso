@@ -29,7 +29,9 @@
           "kinds": [
             "files",
             "canvases",
-            "reactions"
+            "reactions",
+            "attachments",
+            "blocks"
           ],
           "what": "other_content"
         }

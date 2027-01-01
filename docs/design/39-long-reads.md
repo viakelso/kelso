@@ -77,7 +77,7 @@ names that end. The shared reader supports this fixed end; GitHub does not take 
   "next": "kc1.…",
   "complete": false,
   "not_covered": [ { "what": "threads_before", "time": "2026-09-02T00:00:00Z" }, { "what": "deletions" },
-                   { "what": "edits" }, { "what": "retention" }, { "what": "other_content", "kinds": ["files", "canvases", "reactions"] } ]
+                   { "what": "edits" }, { "what": "retention" }, { "what": "other_content", "kinds": ["files", "canvases", "reactions", "attachments", "blocks"] } ]
 }
 ```
 
@@ -191,7 +191,8 @@ has no such warning. A missing last-reply time, or one older than a reply alread
 thread. It does not fetch a thread for every ordinary message.
 
 A reply sent to the channel as well is a message of the channel and a reply of its thread. It may come in both places,
-with one `id`.
+with one `id`. Seeing that broadcast does not reopen the thread: parents within the lookback were already scanned,
+and older parents remain outside the stated coverage.
 
 ## One page
 
@@ -243,7 +244,7 @@ doesn't make a read incomplete.
 | Threads older than `threads_from` | `not_covered: threads_before`, with the time |
 | Deleted items | `not_covered: deletions` |
 | Slack: edits of messages written before `since`, or made after their page was read | `not_covered: edits` |
-| What the operation doesn't read at all. Slack: files, canvases, reactions. GitHub: commits and their comments, discussions, releases, files, reactions, and changes of labels, assignees and state as events | `not_covered: other_content`, with the `kinds` |
+| What the operation doesn't read at all. Slack: files, canvases, reactions, attachments, blocks. GitHub: commits and their comments, discussions, releases, files, reactions, and changes of labels, assignees and state as events | `not_covered: other_content`, with the `kinds` |
 | GitHub: changes to earlier reviews | `not_covered: review_changes` |
 | GitHub: a pull request whose reviews [shifted twice](#going-through-a-pull-requests-reviews) while they were read | `not_covered: reviews`, with the pull request, unless the next row applies |
 | GitHub: every answer, until it is [checked](#to-check-first) that the list of reviews has a lasting order and that a review changes its pull request's time | `not_covered: reviews`, without a pull request |

@@ -420,9 +420,8 @@ func (s *Slack) LastRead(user, channel string) string {
 	return s.lastRead[user+"/"+channel]
 }
 
-// threadPage answers conversations.replies for the thread of ts in c: the parent first on every page, whatever
-// oldest says (its thread_ts is its own ts once it has replies), then the replies within oldest and latest, in
-// cursor pages of limit (default 1000, as Slack's).
+// threadPage counts the parent against limit on the first cursor page, even outside the time range.
+// A new time query repeats it; cursor pages continue through the remaining replies.
 func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackMessage, string, bool) {
 	var parent *SlackMessage
 	var replies []SlackMessage
@@ -438,15 +437,19 @@ func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackM
 			replies = append(replies, m)
 		}
 	}
-	if parent == nil {
+	if parent == nil && len(replies) == 0 {
 		return nil, "", false
 	}
 	if len(p["limit"]) == 0 {
 		p = clonedParams(p)
 		p["limit"] = []string{"1000"}
 	}
-	page, next := cursorPage(replies, p)
-	return append([]SlackMessage{*parent}, page...), next, true
+	items := replies
+	if parent != nil {
+		items = append([]SlackMessage{*parent}, replies...)
+	}
+	page, next := cursorPage(items, p)
+	return page, next, true
 }
 
 func clonedParams(p map[string][]string) map[string][]string {
