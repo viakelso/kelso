@@ -1,9 +1,7 @@
 package e2e
 
 import (
-	"context"
 	"flag"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,30 +28,15 @@ func TestMain(m *testing.M) {
 	if testing.Short() {
 		os.Exit(m.Run())
 	}
-	dir, err := os.MkdirTemp("", "kelso-e2e-bin-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	code := func() int {
-		defer func() { _ = os.RemoveAll(dir) }()
-		b, err := stack.Build(context.Background(), stack.BuildOptions{Root: repoRoot, Dir: dir, Race: raceEnabled, Version: e2eVersion,
-			Defaults: true, Log: os.Stderr})
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "e2e: %v\n", err)
-			return 1
-		}
+	os.Exit(stack.RunTests(m.Run, stack.BuildOptions{Root: repoRoot, Race: raceEnabled, Version: e2eVersion, Defaults: true}, func(dir string, b stack.Bins) error {
 		bins.gateway, bins.broker, bins.cli = b.Gateway, b.Broker, b.CLI
 		bins.gatewayDefault, bins.brokerDefault = b.GatewayDefault, b.BrokerDefault
 		bins.verifier = b.Verifier
-		if err := setupTrust(dir, b.Verifier); err != nil {
-			fmt.Fprintf(os.Stderr, "e2e: %v\n", err)
-			return 1
-		}
-		return m.Run()
-	}()
-	os.Exit(code)
+		return setupTrust(dir, b.Verifier)
+	}))
 }
+
+const raceEnabled = stack.RaceEnabled
 
 // goTool returns the go command: the first on PATH, which `make` sets to the toolchain the build selected.
 func goTool() string { return "go" }
