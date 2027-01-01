@@ -939,6 +939,9 @@ func TestWhatNeverEndsIsNamed(t *testing.T) {
 	w.fix.Exec(left+`VALUES ($1, 'con_active', 'o', 'Q_late', '{"channel": "C1", "text": "hello"}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', '2030-01-02T03:04:05Z'),
 		($1, 'con_active', 'o', $2, '{}', now(), now(), 'call_b', '{usr_a}', now(), now(), 'broker_revoked', NULL)`, string(a), pipeline.TentativeItem("call_b"))
 	w.fix.Exec(left+`SELECT $1, 'con_active', 'o', 'Q' || n, '{}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', now() FROM generate_series(1, 100) n`, string(a))
+	// For its app: a hundred and one that go out, one of an unknown time, and one that went out long before.
+	w.fix.Exec(`INSERT INTO scheduled_left (workspace_id, connection_id, acts_at) SELECT $1, 'con_ended', CASE WHEN n > 0 THEN now() + n * interval '1 day' END
+		FROM generate_series(0, 101) n UNION ALL SELECT $1, 'con_ended', now() - interval '30 days'`, string(a))
 	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
 	w.over(a, 9*time.Minute)
 	w.round(time.Millisecond, time.Second)
@@ -973,6 +976,15 @@ func TestWhatNeverEndsIsNamed(t *testing.T) {
 	} {
 		if n := w.fix.Count(`SELECT count(*) FROM (`+items+`) x WHERE `+c.where, string(w.home), removal.EventDraftsLeft, string(a)); n != c.want {
 			t.Errorf("%s: named %d times in the home workspace's log, want %d", what, n, c.want)
+		}
+	}
+	// The record that outlives the workspace has the soonest of them for its app, with connection and time alone.
+	record := `SELECT x.i, x.n FROM ` + w.fix.Ident("workspace_removals") + ` r, jsonb_array_elements(r.scheduled_items) WITH ORDINALITY x(i, n)
+		WHERE r.workspace_id = $1 AND r.scheduled_left = 102`
+	for where, want := range map[string]int{`true`: 100, `i - 'connection' - 'acts_at' <> '{}'`: 0,
+		`i ->> 'connection' = 'con_ended' AND (i ->> 'acts_at')::timestamptz > now()`: 100} {
+		if n := w.fix.Count(`SELECT count(*) FROM (`+record+`) x WHERE `+where, string(a)); n != want {
+			t.Errorf("the record has %d where %s, want %d", n, where, want)
 		}
 	}
 	if _, err := w.remover().Round(t.Context()); err == nil || strings.Count(w.events(a), removal.EventDraftsLeft) != 2 {

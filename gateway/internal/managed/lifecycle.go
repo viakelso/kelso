@@ -2,8 +2,11 @@ package managed
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -159,24 +162,35 @@ func (w *Workspaces) Restore(ctx context.Context, by core.ManagingCaller, id cor
 	return out, history, nil
 }
 
-// removed adds to the deleted ones of list when their rows were removed.
+// removed adds to those of list that are in deletion or deleted what the record of the deletion says so far.
 func removed(ctx context.Context, q *identitydb.Queries, list ...*Workspace) error {
-	var ids []string
+	at := map[string]*Workspace{}
 	for _, w := range list {
-		if w.State == "deleted" {
-			ids = append(ids, string(w.ID))
+		if w.State == "deleting" || w.State == "deleted" {
+			at[string(w.ID)] = w
 		}
 	}
-	if len(ids) == 0 {
+	if len(at) == 0 {
 		return nil
 	}
-	rows, err := q.RowsRemovedAt(ctx, ids)
+	rows, err := q.ManagedRemovals(ctx, slices.Collect(maps.Keys(at)))
+	if err != nil {
+		return err
+	}
 	for _, r := range rows {
-		for _, w := range list {
-			if string(w.ID) == r.WorkspaceID {
-				w.RowsRemoved = &r.At
+		w := at[r.WorkspaceID]
+		if w.State == "deleted" {
+			w.RowsRemoved = r.RowsRemovedAt
+		}
+		if r.Credentials != nil {
+			w.Credentials, w.CredentialsGone = *r.Credentials, r.CredentialsDestroyedAt
+		}
+		if r.ScheduledLeft != nil {
+			w.Scheduled.Count = int(*r.ScheduledLeft)
+			if err := json.Unmarshal(r.ScheduledItems, &w.Scheduled.Items); err != nil {
+				return fmt.Errorf("the record of the deletion of %s: %w", w.ID, err)
 			}
 		}
 	}
-	return err
+	return nil
 }

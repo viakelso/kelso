@@ -7,6 +7,7 @@ package identitydb
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -543,6 +544,48 @@ func (q *Queries) ManagedChanges(ctx context.Context) ([]ManagedChangesRow, erro
 	return items, nil
 }
 
+const managedRemovals = `-- name: ManagedRemovals :many
+SELECT workspace_id, rows_removed_at, credentials, credentials_destroyed_at, scheduled_left, scheduled_items FROM workspace_removals
+WHERE workspace_id = ANY($1::text[]) AND state <> 'open'
+`
+
+type ManagedRemovalsRow struct {
+	WorkspaceID            string
+	RowsRemovedAt          *time.Time
+	Credentials            *string
+	CredentialsDestroyedAt *time.Time
+	ScheduledLeft          *int32
+	ScheduledItems         json.RawMessage
+}
+
+// What the records of the deletions of these workspaces say so far.
+func (q *Queries) ManagedRemovals(ctx context.Context, workspaces []string) ([]ManagedRemovalsRow, error) {
+	rows, err := q.db.Query(ctx, managedRemovals, workspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManagedRemovalsRow{}
+	for rows.Next() {
+		var i ManagedRemovalsRow
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.RowsRemovedAt,
+			&i.Credentials,
+			&i.CredentialsDestroyedAt,
+			&i.ScheduledLeft,
+			&i.ScheduledItems,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const managedWorkspacesOf = `-- name: ManagedWorkspacesOf :many
 SELECT workspace_id FROM managed_workspaces
 WHERE app_id = $1 AND state <> 'deleted' AND workspace_id > $2 ORDER BY workspace_id LIMIT $3
@@ -651,37 +694,6 @@ func (q *Queries) ResumeManagedByOperator(ctx context.Context, now time.Time, wo
 		&i.JobFailures,
 	)
 	return i, err
-}
-
-const rowsRemovedAt = `-- name: RowsRemovedAt :many
-SELECT workspace_id, rows_removed_at::timestamptz AS at FROM workspace_removals
-WHERE workspace_id = ANY($1::text[]) AND rows_removed_at IS NOT NULL
-`
-
-type RowsRemovedAtRow struct {
-	WorkspaceID string
-	At          time.Time
-}
-
-// When the rows of deleted workspaces were removed, of those that are.
-func (q *Queries) RowsRemovedAt(ctx context.Context, workspaces []string) ([]RowsRemovedAtRow, error) {
-	rows, err := q.db.Query(ctx, rowsRemovedAt, workspaces)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RowsRemovedAtRow{}
-	for rows.Next() {
-		var i RowsRemovedAtRow
-		if err := rows.Scan(&i.WorkspaceID, &i.At); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const setManagedPolicy = `-- name: SetManagedPolicy :one

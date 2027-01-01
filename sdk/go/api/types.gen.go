@@ -3206,6 +3206,27 @@ func (e ManagedOutcomeStatus) Valid() bool {
 	}
 }
 
+// Defines values for ManagedWorkspaceCredentials.
+const (
+	ManagedWorkspaceCredentialsDestroyed    ManagedWorkspaceCredentials = "destroyed"
+	ManagedWorkspaceCredentialsNone         ManagedWorkspaceCredentials = "none"
+	ManagedWorkspaceCredentialsNotConfirmed ManagedWorkspaceCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceCredentials enum.
+func (e ManagedWorkspaceCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceCredentialsNone:
+		return true
+	case ManagedWorkspaceCredentialsNotConfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedWorkspaceDeletedBy.
 const (
 	ManagedWorkspaceDeletedByByApp      ManagedWorkspaceDeletedBy = "by_app"
@@ -3236,6 +3257,27 @@ func (e ManagedWorkspaceSuspendedBy) Valid() bool {
 	case ManagedWorkspaceSuspendedByByApp:
 		return true
 	case ManagedWorkspaceSuspendedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceAnswerCredentials.
+const (
+	ManagedWorkspaceAnswerCredentialsDestroyed    ManagedWorkspaceAnswerCredentials = "destroyed"
+	ManagedWorkspaceAnswerCredentialsNone         ManagedWorkspaceAnswerCredentials = "none"
+	ManagedWorkspaceAnswerCredentialsNotConfirmed ManagedWorkspaceAnswerCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceAnswerCredentials enum.
+func (e ManagedWorkspaceAnswerCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceAnswerCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNone:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNotConfirmed:
 		return true
 	default:
 		return false
@@ -5641,7 +5683,7 @@ type AuthorizeParams struct {
 	State        *string `json:"state,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // Broker defines model for Broker.
@@ -8485,7 +8527,10 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+	Credentials *ManagedWorkspaceCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8514,6 +8559,9 @@ type ManagedWorkspace struct {
 	SuspendedBy *ManagedWorkspaceSuspendedBy `json:"suspended_by,omitempty"`
 }
 
+// ManagedWorkspaceCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+type ManagedWorkspaceCredentials string
+
 // ManagedWorkspaceDeletedBy In deleting and deleted.
 type ManagedWorkspaceDeletedBy string
 
@@ -8532,7 +8580,10 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+	Credentials *ManagedWorkspaceAnswerCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8554,6 +8605,9 @@ type ManagedWorkspaceAnswer struct {
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
 
+	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent when nothing is, and until the deletion got that far.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
 	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
@@ -8563,6 +8617,9 @@ type ManagedWorkspaceAnswer struct {
 	// SuspendedBy In suspended. by_operator also when both did.
 	SuspendedBy *ManagedWorkspaceAnswerSuspendedBy `json:"suspended_by,omitempty"`
 }
+
+// ManagedWorkspaceAnswerCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+type ManagedWorkspaceAnswerCredentials string
 
 // ManagedWorkspaceAnswerDeletedBy In deleting and deleted.
 type ManagedWorkspaceAnswerDeletedBy string

@@ -346,7 +346,7 @@ func (r *Remover) browsers(ctx context.Context, wsp core.WorkspaceID, d store.Re
 
 // drafts ends what kelso keeps at services, with the credentials that made it. What can't be ended is tried for
 // draftTime, then given up, so that it doesn't hold the deletion up for good. The home workspace's log names it: the
-// workspace's own goes, and nobody there can be told any more.
+// workspace's own goes, and nobody there can be told any more. The record of the deletion has it for the app that manages the workspace.
 func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	left := d.RowsAfter.Add(draftTime).Sub(d.Now)
 	open, err := r.cfg.Drafts(ctx, wsp, left <= 0)
@@ -360,10 +360,24 @@ func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		return waits{min(left, time.Minute)}
 	}
 	var given []core.KeptLeft
+	var scheduled core.ScheduledLeft
 	if err := r.closed(ctx, wsp, d, func(q *store.Queries) error {
-		given, err = keeper.GivenUp(ctx, q, wsp)
+		if given, err = keeper.GivenUp(ctx, q, wsp); err != nil {
+			return err
+		}
+		// Also what an earlier disconnection left, for the app that manages the workspace.
+		rows, err := q.ScheduledLeftAfter(ctx, string(wsp), d.ClosedAt, core.MaxScheduledLeft)
+		scheduled = core.ScheduledLeft{}
+		for _, l := range rows {
+			scheduled.Count = int(l.Total)
+			scheduled.Items = append(scheduled.Items, core.ScheduledItem{Connection: core.ConnectionID(l.ConnectionID), ActsAt: l.ActsAt})
+		}
 		return err
 	}); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(scheduled.Items)
+	if err != nil {
 		return err
 	}
 	var entries []store.HomeEntry
@@ -381,7 +395,7 @@ func (r *Remover) drafts(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 		}
 		entries = append(entries, e)
 	}
-	return r.cfg.Identity.StepRemoval(ctx, wsp, d.Generation, store.StepDrafts, entries...)
+	return r.cfg.Identity.DraftsEnded(ctx, wsp, d.Generation, scheduled.Count, raw, entries...)
 }
 
 // reopen finishes a restore. The identity side comes first (store.ReopenWorkspace), and has.

@@ -1003,7 +1003,10 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+	Credentials *ManagedWorkspaceAnswerCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -1024,6 +1027,9 @@ type ManagedWorkspaceAnswer struct {
 
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
+
+	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent when nothing is, and until the deletion got that far.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace

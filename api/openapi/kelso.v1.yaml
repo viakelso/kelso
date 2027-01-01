@@ -12538,7 +12538,15 @@ components:
         suspended_by: { type: string, enum: [by_app, by_operator], description: "In suspended. by_operator also when both did." }
         deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
         restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
-        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none." }
+        credentials:
+          type: string
+          enum: [destroyed, not_confirmed, none]
+          description: >-
+            In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some
+            said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for
+            example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at
+            the service. none: there never were any.
+        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "With credentials destroyed: when the last of them were gone." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
@@ -12549,6 +12557,7 @@ components:
           required: [history]
           properties:
             history: { $ref: "#/components/schemas/HistoryId" }
+            scheduled_left: { $ref: "#/components/schemas/ScheduledLeft", description: "In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent when nothing is, and until the deletion got that far." }
     ManagedWorkspacePage:
       allOf:
         - $ref: "#/components/schemas/PageInfo"
@@ -12827,7 +12836,7 @@ components:
     BackupDays:
       type: integer
       minimum: 0
-      description: How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+      description: How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
     ManagedConnection:
       type: object
       required: [id, user, connector, state, account_id, account_label, limited, created_at]

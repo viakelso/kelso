@@ -1814,6 +1814,8 @@ type WorkspaceRemoval struct {
 	DraftsIn               *int64
 	ReopenedIn             *int64
 	Credentials            *string
+	ScheduledLeft          *int32
+	ScheduledItems         json.RawMessage
 }
 
 type WriteMark struct {

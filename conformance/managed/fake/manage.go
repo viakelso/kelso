@@ -105,6 +105,7 @@ func (g *Gateway) view(w *workspace) map[string]any {
 			m["restorable_until"] = stamp(w.GraceUntil)
 		}
 		if !w.CredentialsGone.IsZero() {
+			m["credentials"] = "destroyed"
 			m["credentials_destroyed_at"], m["backup_days"] = stamp(w.CredentialsGone), backupDays
 		}
 		if w.State == "deleted" {
