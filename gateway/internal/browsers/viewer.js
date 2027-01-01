@@ -87,7 +87,6 @@ function type(value) {
  }
  notice.textContent="";
  releaseKeys();
- // Neko resolves keysyms under the current XKB modifiers; a shifted symbol alone can allocate a wrong key.
  for(const c of value) {
   const shifted=/[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c);
   try {
