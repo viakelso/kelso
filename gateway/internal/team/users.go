@@ -297,6 +297,20 @@ func (s *Service) Self(ctx context.Context, p core.Principal) (handle, displayNa
 	return handle, displayName, internal(err)
 }
 
+// WithOthers reports whether the person p stands for has colleagues in the workspace, who could go on with what it runs. It is false in
+// a workspace that an app manages, whose people have no automation of the workspace's own.
+func (s *Service) WithOthers(ctx context.Context, p core.Principal) (bool, error) {
+	root, out := p.Root(), false
+	if root.Kind() != ids.KindUser {
+		return false, nil
+	}
+	err := s.tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
+		out, err = q.TeamHasOthers(ctx, string(p.Workspace), string(root))
+		return err
+	})
+	return out, internal(err)
+}
+
 // User implements core.TeamService. Admins see the membership (handle, display name, roles, its account id),
 // never the account's other memberships.
 func (s *Service) User(ctx context.Context, p core.Principal, id core.UserID) (core.TeamUser, error) {

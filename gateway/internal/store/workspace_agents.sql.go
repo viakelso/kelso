@@ -23,6 +23,44 @@ func (q *Queries) AddAgentConnection(ctx context.Context, workspaceID string, ag
 	return err
 }
 
+const agentEndsTold = `-- name: AgentEndsTold :many
+SELECT family_id, extract(epoch FROM told_end)::bigint AS told_end, coalesce(told_idle_s, 0)::bigint AS told_idle_s, told_count
+FROM agent_ends_told WHERE workspace_id = $1 AND user_id = $2
+`
+
+type AgentEndsToldRow struct {
+	FamilyID  string
+	ToldEnd   int64
+	ToldIdleS int64
+	ToldCount int32
+}
+
+// The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
+func (q *Queries) AgentEndsTold(ctx context.Context, workspaceID string, userID string) ([]AgentEndsToldRow, error) {
+	rows, err := q.db.Query(ctx, agentEndsTold, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentEndsToldRow{}
+	for rows.Next() {
+		var i AgentEndsToldRow
+		if err := rows.Scan(
+			&i.FamilyID,
+			&i.ToldEnd,
+			&i.ToldIdleS,
+			&i.ToldCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dropAgentConnections = `-- name: DropAgentConnections :exec
 DELETE FROM agent_connections WHERE workspace_id = $1 AND agent_id = $2
 `
@@ -157,6 +195,32 @@ func (q *Queries) SharedConnectionsOf(ctx context.Context, workspaceID string, r
 		return nil, err
 	}
 	return items, nil
+}
+
+const tellAgentEnd = `-- name: TellAgentEnd :exec
+INSERT INTO agent_ends_told (workspace_id, family_id, user_id, told_end, told_idle_s)
+VALUES ($1, $2, $3, to_timestamp($4::bigint), $5)
+ON CONFLICT (workspace_id, family_id, user_id) DO UPDATE SET told_end = EXCLUDED.told_end, told_idle_s = EXCLUDED.told_idle_s,
+  told_count = agent_ends_told.told_count + 1
+`
+
+type TellAgentEndParams struct {
+	WorkspaceID string
+	FamilyID    string
+	UserID      string
+	EndsAt      int64
+	IdleS       *int32
+}
+
+func (q *Queries) TellAgentEnd(ctx context.Context, arg TellAgentEndParams) error {
+	_, err := q.db.Exec(ctx, tellAgentEnd,
+		arg.WorkspaceID,
+		arg.FamilyID,
+		arg.UserID,
+		arg.EndsAt,
+		arg.IdleS,
+	)
+	return err
 }
 
 const workspaceAgentConnections = `-- name: WorkspaceAgentConnections :many

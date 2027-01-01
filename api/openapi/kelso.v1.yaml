@@ -5839,6 +5839,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentLogin" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/rules:
+    post:
+      tags: [team]
+      operationId: previewAgentRules
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:policy]
+      summary: The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+      description: |
+        An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+        `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+        policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent add
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRulesQuery" }
+      responses:
+        "200":
+          description: The rules, in the policy's order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRules" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/admin/agents/{agent}:
     delete:
       tags: [team]
@@ -7870,6 +7895,12 @@ components:
           description: |
             When the confirmation method last changed; absent while it never did. Every user sees a notice for 7 days
             after a switch (ADR-0027 §4).
+        with_others:
+          type: boolean
+          description: >-
+            Somebody else is an active member of the workspace too, so automation can be made to outlast the caller
+            (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an
+            app manages.
         passkey_needed:
           type: boolean
           description: |
@@ -8043,6 +8074,33 @@ components:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    AgentRulesQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        source: { type: string, description: "A draft policy document as YAML; the active version without it." }
+        connections:
+          type: array
+          maxItems: 1000
+          items: { type: string, maxLength: 256 }
+          description: Shared connections, by id or name, that an agent is to get.
+        every_shared: { type: boolean, enum: [true], description: "Every shared connection, in place of connections." }
+    AgentRules:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/AgentRule" }
+    AgentRule:
+      type: object
+      required: [rule, outcome, data, connections, agents]
+      properties:
+        rule: { type: string, description: "The rule's id, or the name of a rule about data." }
+        outcome: { type: string, description: "deny, ask or the action of a rule about data, such as mask." }
+        data: { type: boolean, description: "It is a rule about data (masking.rules)." }
+        connections: { type: array, items: { type: string }, description: "The names of the connections where it holds." }
+        agents: { type: array, items: { type: string }, description: "The names of the agents it holds for; empty for a choice of connections." }
     WorkspaceAgentChoice:
       type: object
       description: What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
@@ -8148,6 +8206,7 @@ components:
         holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
         name: { type: string, description: Its name. Display-escaped. }
         access: { $ref: "#/components/schemas/AccessEnd" }
+        of_workspace: { type: boolean, description: "It is an agent of the workspace, which the caller looks after as an owner or admin." }
     EndedAccess:
       type: object
       required: [holder, name, ended_at, reason]
@@ -8159,6 +8218,7 @@ components:
           type: string
           enum: [authorization_inactive, authorization_expired]
           description: It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
+        of_workspace: { type: boolean, description: "As for EndingAccess. Seen by one owner or admin, it is seen for all." }
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.

@@ -3926,6 +3926,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+         * @description An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+         *     `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+         *     policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+         */
+        post: operations["previewAgentRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents/{agent}": {
         parameters: {
             query?: never;
@@ -5142,6 +5164,8 @@ export interface components {
              *     after a switch (ADR-0027 §4).
              */
             confirmation_method_changed_at?: components["schemas"]["Time"];
+            /** @description Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages. */
+            with_others?: boolean;
             /**
              * @description The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
              *     right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
@@ -5252,6 +5276,32 @@ export interface components {
                 [key: string]: string;
             };
         };
+        AgentRulesQuery: {
+            /** @description A draft policy document as YAML; the active version without it. */
+            source?: string;
+            /** @description Shared connections, by id or name, that an agent is to get. */
+            connections?: string[];
+            /**
+             * @description Every shared connection, in place of connections.
+             * @enum {boolean}
+             */
+            every_shared?: true;
+        };
+        AgentRules: {
+            rules: components["schemas"]["AgentRule"][];
+        };
+        AgentRule: {
+            /** @description The rule's id, or the name of a rule about data. */
+            rule: string;
+            /** @description deny, ask or the action of a rule about data, such as mask. */
+            outcome: string;
+            /** @description It is a rule about data (masking.rules). */
+            data: boolean;
+            /** @description The names of the connections where it holds. */
+            connections: string[];
+            /** @description The names of the agents it holds for; empty for a choice of connections. */
+            agents: string[];
+        };
         /** @description What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there. */
         WorkspaceAgentChoice: {
             /** @description The shared connections it may use, by id or label. */
@@ -5329,6 +5379,8 @@ export interface components {
             /** @description Its name. Display-escaped. */
             name: string;
             access: components["schemas"]["AccessEnd"];
+            /** @description It is an agent of the workspace, which the caller looks after as an owner or admin. */
+            of_workspace?: boolean;
         };
         EndedAccess: {
             /** @description Who held it - a device (dev_), an agent (agt_) or an app (app_). */
@@ -5341,6 +5393,8 @@ export interface components {
              * @enum {string}
              */
             reason: "authorization_inactive" | "authorization_expired";
+            /** @description As for EndingAccess. Seen by one owner or admin, it is seen for all. */
+            of_workspace?: boolean;
         };
         /** @description When an access ends if nothing more happens. */
         AccessEnd: {
@@ -14788,6 +14842,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewAgentRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentRulesQuery"];
+            };
+        };
+        responses: {
+            /** @description The rules, in the policy's order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRules"];
                 };
             };
             default: components["responses"]["Problem"];

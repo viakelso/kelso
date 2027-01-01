@@ -529,6 +529,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	if kept {
 		body.UntilEnded = &kept
 	}
+	if me, err := n.s.api().GetMeWithResponse(ctx); check(me, err, http.StatusOK) == nil && me.JSON200.WithOthers != nil { // only a hint: never a reason to stop
+		inv.note("It is yours and ends when you leave the workspace. For automation that has to outlast a person, make it the workspace's from the start: an owner or admin does that with `kelso team agent add`.")
+	}
 	l, toks, err := inv.ownLogin(ctx, n.s, n.Agent, body)
 	if err != nil {
 		return nil, err

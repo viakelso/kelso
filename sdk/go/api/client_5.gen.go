@@ -35,6 +35,27 @@ func (c *Client) GetReadiness(ctx context.Context, reqEditors ...RequestEditorFn
 	return c.Client.Do(req)
 }
 
+// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *Client) PreviewAgentRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAgentRulesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 //
 // Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
@@ -1119,6 +1140,35 @@ func NewCreateWorkspaceAgentRequestWithBody(server string, params *CreateWorkspa
 		}
 
 	}
+
+	return req, nil
+}
+
+// NewPreviewAgentRulesRequestWithBody constructs an http.Request for the PreviewAgentRules method, with any body, and a specified content type
+func NewPreviewAgentRulesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/rules"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -2617,6 +2667,14 @@ func (r GetReadinessResponse) GetJSON200() *Health {
 
 // Status returns HTTPResponse.Status
 func (r CreateWorkspaceAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewAgentRulesResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}

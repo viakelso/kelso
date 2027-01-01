@@ -213,6 +213,7 @@ func runWorkspaceAgentAdd(ctx context.Context, inv *invocation) error {
 	if err := n.save(); err != nil {
 		return err
 	}
+	inv.noteRoleRules(ctx, n.s, c)
 	hdr, err := inv.stepUp(ctx, n.s, http.MethodPost, "/v1/admin/agents", nil, body, "Make the agent "+body.Name+", which belongs to the workspace")
 	if err != nil {
 		return err
@@ -234,6 +235,32 @@ func runWorkspaceAgentAdd(ctx context.Context, inv *invocation) error {
 		"every_shared": c.EveryShared != nil, "connections": c.Connections}, nil)
 }
 
+// noteRoleRules names the rules about roles that will hold for an agent of the workspace with these connections. They were written for
+// people, and whoever makes the agent should know it before the confirmation. It never stops the command.
+func (inv *invocation) noteRoleRules(ctx context.Context, s *session, c api.WorkspaceAgentChoice) {
+	q := api.AgentRulesQuery{Connections: c.Connections}
+	if c.EveryShared != nil {
+		every := api.AgentRulesQueryEveryShared(true)
+		q.EveryShared = &every
+	}
+	r, err := s.admin().PreviewAgentRulesWithResponse(ctx, q)
+	if err := check(r, err, http.StatusOK); err != nil {
+		inv.note("Which rules about roles will hold for it could not be read: %v", err)
+		return
+	}
+	if len(r.JSON200.Rules) == 0 {
+		return
+	}
+	inv.note("It has no role, so these rules about roles hold for it. `of: person` in a rule leaves it out:")
+	for _, x := range r.JSON200.Rules {
+		kind := "rule"
+		if x.Data {
+			kind = "data rule"
+		}
+		inv.note("  %s %s: %s on %s", kind, output.Clean(x.Rule), output.Clean(x.Outcome), output.Clean(strings.Join(x.Connections, ", ")))
+	}
+}
+
 func runWorkspaceAgentConnections(ctx context.Context, inv *invocation) error {
 	c, err := inv.given()
 	if err != nil {
@@ -243,6 +270,7 @@ func runWorkspaceAgentConnections(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	inv.noteRoleRules(ctx, s, c)
 	hdr, err := inv.stepUp(ctx, s, http.MethodPut, "/v1/admin/agents/{agent}/connections", map[string]string{"agent": id}, c, "Change what agent "+id+" may use")
 	if err != nil {
 		return err

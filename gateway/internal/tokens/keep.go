@@ -25,6 +25,9 @@ func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder strin
 	if how == core.KeepWithoutChosenEnd && ids.Check(ids.PrefixAgent, holder) != nil {
 		return core.AccessEnd{}, errNotFound("access")
 	}
+	if user, err = s.giverOf(ctx, p, user, holder); err != nil {
+		return core.AccessEnd{}, err
+	}
 	var end core.AccessEnd
 	kept := map[string]bool{} // the refresh tokens whose locators have no end any more
 	for range keepRounds {
@@ -90,7 +93,7 @@ func (s *Service) keepAll(ctx context.Context, q *store.Queries, p core.Principa
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")
 	}
-	stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), &user)
+	stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), []string{user})
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -140,7 +143,7 @@ var keepAsked = map[core.Keep]string{core.KeepNow: "once", core.KeepUntilEnded: 
 // keptAlready reports whether user keeps a living access of holder until they end it. A new one takes that over: the lists show
 // one end for each holder, and the holder goes on with the new one.
 func keptAlready(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user, holder string) (bool, error) {
-	list, err := q.ListLivingAccesses(ctx, string(wsp), &user)
+	list, err := q.ListLivingAccesses(ctx, string(wsp), []string{user})
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -148,7 +151,7 @@ func keptAlready(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, use
 	if len(kept) == 0 {
 		return false, nil
 	}
-	stopped, err := q.ListStoppedFamilies(ctx, string(wsp), &user)
+	stopped, err := q.ListStoppedFamilies(ctx, string(wsp), []string{user})
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -221,11 +224,60 @@ func alreadyTold(a store.ListLivingAccessesRow, end core.AccessEnd) bool {
 	return a.ToldEnd != 0 && int64(end.WorkspaceIdle()/time.Second) == a.ToldIdleS && a.EndsAt >= a.ToldEnd-60 && a.EndsAt <= a.ToldEnd+2*3600
 }
 
-// NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
+// watchedBy are the roots whose accesses user hears about: their own, and for an owner or admin those of the agents of the workspace,
+// which have no person of their own. names are the names of those agents.
+func watchedBy(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (roots []string, names map[string]string, err error) {
+	roots, names = []string{user}, map[string]string{}
+	agents, err := q.ListWorkspaceAgents(ctx, string(wsp))
+	if err != nil {
+		return nil, nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(agents) == 0 {
+		return roots, names, nil
+	}
+	_, scopes, err := userBound(ctx, q, wsp, user)
+	if err != nil {
+		return nil, nil, err
+	}
+	if slices.ContainsFunc(workspaceAgentRights, func(s string) bool { return !slices.Contains(scopes, s) }) {
+		return roots, names, nil
+	}
+	for _, a := range agents {
+		roots = append(roots, a.ID)
+		names[a.ID] = a.Name
+	}
+	return roots, names, nil
+}
+
+// giverOf is the root of holder's accesses for a person who looks after them: an agent of the workspace itself, which an owner or
+// admin looks after, and for every other holder the person, user.
+func (s *Service) giverOf(ctx context.Context, p core.Principal, user, holder string) (string, error) {
+	if ids.Check(ids.PrefixAgent, holder) != nil || mayRunAgents(p) != nil {
+		return user, nil
+	}
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		if _, err := workspaceAgentOf(ctx, q, p, core.AgentID(holder)); err != nil {
+			if kelso.CodeOf(err) == problem.NotFound {
+				return nil
+			}
+			return err
+		}
+		user = holder
+		return nil
+	})
+	return user, asKelso(err)
+}
+
+// NearEnds lists the accesses that user gave, and for an owner or admin those of the agents of the workspace, whose end is near, the
+// nearest first (notify.Accesses).
 func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID) ([]core.NearEnd, error) {
 	var out []core.NearEnd
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		living, err := livingAccesses(ctx, q, wsp, string(user))
+		roots, ofWorkspace, err := watchedBy(ctx, q, wsp, string(user))
+		if err != nil {
+			return err
+		}
+		living, err := livingAccesses(ctx, q, wsp, roots...)
 		if err != nil {
 			return err
 		}
@@ -237,8 +289,25 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 		if err != nil {
 			return err
 		}
+		told := map[string]store.AgentEndsToldRow{}
+		if len(ofWorkspace) > 0 {
+			rows, err := q.AgentEndsTold(ctx, string(wsp), string(user))
+			if err != nil {
+				return kelso.Wrap(problem.Internal, err, "")
+			}
+			for _, r := range rows {
+				told[r.FamilyID] = r
+			}
+		}
 		for holder, a := range living {
-			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: names[holder], End: a.end},
+			name, of := ofWorkspace[holder]
+			if of { // each owner and admin is told, so what one of them was told of is their own
+				t := told[a.row.ID]
+				a.row.ToldEnd, a.row.ToldIdleS, a.row.ToldCount = t.ToldEnd, t.ToldIdleS, t.ToldCount
+			} else {
+				name = names[holder]
+			}
+			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: name, End: a.end, OfWorkspace: of},
 				Family: core.FamilyID(a.row.ID), Told: alreadyTold(a.row, a.end), Notice: int(a.row.ToldCount)})
 		}
 		return nil
@@ -249,13 +318,20 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 	return out, asKelso(err)
 }
 
-// ToldEnds records that the person was told of ends (notify.Accesses).
-func (s *Service) ToldEnds(ctx context.Context, wsp ids.WorkspaceID, ends []core.NearEnd) error {
+// ToldEnds records that user was told of ends (notify.Accesses).
+func (s *Service) ToldEnds(ctx context.Context, wsp ids.WorkspaceID, user core.UserID, ends []core.NearEnd) error {
 	// In the order in which whatever else changes several accesses locks them (RevokeTokenFamilyTree).
 	ends = slices.SortedFunc(slices.Values(ends), func(a, b core.NearEnd) int { return cmp.Compare(a.Family, b.Family) })
 	return asKelso(s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		for _, e := range ends {
-			if err := q.ToldAccessEnd(ctx, e.End.At.Unix(), orNull(int32(e.End.WorkspaceIdle()/time.Second)), string(wsp), string(e.Family)); err != nil { //nolint:gosec // G115: read from an integer column, so it fits
+			at, idle := e.End.At.Unix(), orNull(int32(e.End.WorkspaceIdle()/time.Second)) //nolint:gosec // G115: read from an integer column, so it fits
+			var err error
+			if e.OfWorkspace {
+				err = q.TellAgentEnd(ctx, store.TellAgentEndParams{WorkspaceID: string(wsp), FamilyID: string(e.Family), UserID: string(user), EndsAt: at, IdleS: idle})
+			} else {
+				err = q.ToldAccessEnd(ctx, at, idle, string(wsp), string(e.Family))
+			}
+			if err != nil {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
 		}
@@ -271,7 +347,11 @@ func (s *Service) Ended(ctx context.Context, p core.Principal) ([]core.EndedAcce
 	user := string(p.Root())
 	var out []core.EndedAccess
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		rows, err := q.ListEndedUnseen(ctx, string(p.Workspace), &user)
+		roots, ofWorkspace, err := watchedBy(ctx, q, p.Workspace, user)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListEndedUnseen(ctx, string(p.Workspace), roots)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -282,7 +362,8 @@ func (s *Service) Ended(ctx context.Context, p core.Principal) ([]core.EndedAcce
 				continue
 			}
 			holders = append(holders, holder)
-			out = append(out, core.EndedAccess{Holder: holder, At: r.RevokedAt.UTC(), Reason: problem.Code(deref(r.RevokedReason))})
+			_, of := ofWorkspace[holder]
+			out = append(out, core.EndedAccess{Holder: holder, OfWorkspace: of, At: r.RevokedAt.UTC(), Reason: problem.Code(deref(r.RevokedReason))})
 		}
 		if len(out) == 0 {
 			return nil
@@ -300,10 +381,13 @@ func (s *Service) Ended(ctx context.Context, p core.Principal) ([]core.EndedAcce
 	return out, asKelso(err)
 }
 
-// EndSeen implements core.DeviceAdmin. An unknown holder changes nothing.
+// EndSeen implements core.DeviceAdmin. An unknown holder changes nothing. Of an agent of the workspace one owner or admin sees it for all.
 func (s *Service) EndSeen(ctx context.Context, p core.Principal, holder string) error {
 	user, err := accountUser(p)
 	if err != nil {
+		return err
+	}
+	if user, err = s.giverOf(ctx, p, user, holder); err != nil {
 		return err
 	}
 	return asKelso(s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
@@ -356,14 +440,14 @@ type livingAccess struct {
 	end core.AccessEnd
 }
 
-// livingAccesses are the accesses that user gave, by the device, agent or app that holds them. Of several of one holder the one
+// livingAccesses are the accesses that roots gave, by the device, agent or app that holds them. Of several of one holder the one
 // that ends last counts: until then it can work. One whose work session was closed is no access any more.
-func livingAccesses(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user string) (map[string]livingAccess, error) {
-	list, err := q.ListLivingAccesses(ctx, string(wsp), &user)
+func livingAccesses(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, roots ...string) (map[string]livingAccess, error) {
+	list, err := q.ListLivingAccesses(ctx, string(wsp), roots)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	stopped, err := q.ListStoppedFamilies(ctx, string(wsp), &user)
+	stopped, err := q.ListStoppedFamilies(ctx, string(wsp), roots)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}

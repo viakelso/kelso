@@ -245,7 +245,7 @@ func TestAnotherLimitIsToldAgain(t *testing.T) {
 	}
 	tell := func(idle time.Duration) {
 		t.Helper()
-		if err := e.svc.ToldEnds(e.ctx, e.wsp, near(false, idle)); err != nil {
+		if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, near(false, idle)); err != nil {
 			t.Fatal(err)
 		}
 		near(true, idle)
@@ -281,7 +281,7 @@ func TestAFixedEndInPlaceOfALimitWithoutUseIsTold(t *testing.T) {
 	}{{tokens.WorkspaceLimits{IdleMax: 10 * dayS}, true}, {tokens.WorkspaceLimits{IdleMax: 10 * dayS, AgeMax: 2 * dayS}, false}} {
 		e.own(c.limits)
 		e.endsIn(p.Family, 7*day)
-		if err := e.svc.ToldEnds(e.ctx, e.wsp, near(false, c.unlessUsed)); err != nil {
+		if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, near(false, c.unlessUsed)); err != nil {
 			t.Fatal(err)
 		}
 		near(true, c.unlessUsed)
@@ -300,7 +300,7 @@ func TestALimitThatComesBackIsToldAgain(t *testing.T) {
 		if err != nil || len(got) != 1 || got[0].Told || got[0].Notice != i {
 			t.Fatalf("notice %d: %+v %v", i, got, err)
 		}
-		if err := e.svc.ToldEnds(e.ctx, e.wsp, got); err != nil {
+		if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, got); err != nil {
 			t.Fatal(err)
 		}
 		storetest.PassTime(t, e.db, day)

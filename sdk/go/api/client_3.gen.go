@@ -2962,6 +2962,16 @@ func (r CreateWorkspaceAgentResponse) GetBody() []byte {
 	return r.Body
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PreviewAgentRulesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewAgentRulesResponse) GetBody() []byte {
+	return r.Body
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r SetWorkspaceAgentConnectionsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {

@@ -2,13 +2,17 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 )
 
@@ -16,7 +20,12 @@ import (
 type workspaceAgents struct {
 	core.WorkspaceAgentAdmin
 	did     []string
+	list    []core.WorkspaceAgent
 	request core.WorkspaceAgentRequest
+}
+
+func (a *workspaceAgents) ListWorkspaceAgents(context.Context, core.Principal) ([]core.WorkspaceAgent, error) {
+	return a.list, nil
 }
 
 func (a *workspaceAgents) CreateWorkspaceAgent(_ context.Context, _ core.Principal, r core.WorkspaceAgentRequest) (core.AgentLogin, error) {
@@ -80,5 +89,77 @@ func TestWorkspaceAgentRoutes(t *testing.T) {
 				t.Errorf("asked for %+v", q)
 			}
 		}
+	}
+}
+
+// Before an agent is made or a policy is saved, the rules about roles that will hold for these agents are named with the connections and
+// the agents they meet. A personal connection is never one of them, and isn't told apart from one that doesn't exist.
+func TestRulesThatHoldForAgentsOfTheWorkspace(t *testing.T) {
+	con := func(id, label, scope string) catalog.Connection {
+		return catalog.Connection{Ref: core.ConnectionRef{ID: core.ConnectionID(id), Label: label, Scope: scope}}
+	}
+	a := &workspaceAgents{list: []core.WorkspaceAgent{
+		{SignedInDevice: core.SignedInDevice{Name: "nightly"}, Given: []core.GivenConnection{{ID: "con_a"}}},
+		{SignedInDevice: core.SignedInDevice{Name: "digest"}, EveryShared: true},
+	}}
+	var source string
+	w, _ := appsWorld(t, func(c *httpapi.Config) {
+		c.WorkspaceAgents = a
+		c.Connections = func(context.Context, core.WorkspaceID) ([]catalog.Connection, error) {
+			return []catalog.Connection{con("con_a", "github", "shared"), con("con_b", "jira", "shared"), con("con_p", "mail", "personal")}, nil
+		}
+		c.PolicyStore.(*fakes.PolicyStore).RulesAboutRoles = func(src string, cons []core.ConnectionRef) []core.RoleRule {
+			source = src
+			all, jira := core.RoleRule{Rule: "guests", Outcome: "deny"}, core.RoleRule{Rule: "jira-only", Outcome: "ask"}
+			for _, c := range cons {
+				all.Connections = append(all.Connections, c.ID)
+				if c.ID == "con_b" {
+					jira.Connections = append(jira.Connections, c.ID)
+				}
+			}
+			if jira.Connections == nil {
+				return []core.RoleRule{all}
+			}
+			return []core.RoleRule{all, jira}
+		}
+	})
+	admin := w.principal(core.ScopeAdminPolicy, core.ScopeAdminUsers, core.ScopeAdminConnections)
+	const path = "/v1/admin/agents/rules"
+	for _, c := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"the agents there are", map[string]any{"source": "draft"}, "guests deny [github jira] [nightly digest]; jira-only ask [jira] [digest]"},
+		{"a choice", map[string]any{"connections": []string{"github"}}, "guests deny [github] []"},
+		{"every shared one", map[string]any{"every_shared": true}, "guests deny [github jira] []; jira-only ask [jira] []"},
+	} {
+		source = "unset"
+		r := w.send(admin, http.MethodPost, path, c.body)
+		var out struct {
+			Rules []struct {
+				Rule, Outcome       string
+				Connections, Agents []string
+			}
+		}
+		if err := json.Unmarshal(r.body, &out); err != nil {
+			t.Fatalf("%s: %d %s", c.name, r.code, r.body)
+		}
+		var got []string
+		for _, x := range out.Rules {
+			got = append(got, fmt.Sprintf("%s %s %v %v", x.Rule, x.Outcome, x.Connections, x.Agents))
+		}
+		want, _ := c.body["source"].(string)
+		if strings.Join(got, "; ") != c.want || source != want {
+			t.Errorf("%s: %q of source %q, want %q", c.name, got, source, c.want)
+		}
+	}
+	personal := w.send(admin, http.MethodPost, path, map[string]any{"connections": []string{"mail"}})
+	nowhere := w.send(admin, http.MethodPost, path, map[string]any{"connections": []string{"nowhere"}})
+	if personal.code != http.StatusUnprocessableEntity && personal.code != http.StatusBadRequest || personal.problem()["detail"] != nowhere.problem()["detail"] {
+		t.Errorf("personal: %d %s, unknown: %d %s", personal.code, personal.body, nowhere.code, nowhere.body)
+	}
+	if r := w.send(w.principal(core.ScopeOpsRead), http.MethodPost, path, map[string]any{}); r.code != http.StatusForbidden {
+		t.Errorf("as a member: %d %s", r.code, r.body)
 	}
 }

@@ -91,6 +91,27 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 	return c.Client.Do(req)
 }
 
+// PreviewAgentRules The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *Client) PreviewAgentRules(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAgentRulesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListApps Registered apps (scope admin:apps).
 //
 // Corresponds with GET /v1/admin/apps (the `ListApps` operationId).
@@ -1123,6 +1144,17 @@ func NewCreateWorkspaceAgentRequest(server string, params *CreateWorkspaceAgentP
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCreateWorkspaceAgentRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPreviewAgentRulesRequest calls the generic PreviewAgentRules builder with application/json body
+func NewPreviewAgentRulesRequest(server string, body PreviewAgentRulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewAgentRulesRequestWithBody(server, "application/json", bodyReader)
 }
 
 // NewRegisterAppRequest calls the generic RegisterApp builder with application/json body
@@ -2629,6 +2661,15 @@ type CreateWorkspaceAgentResponse struct {
 	HTTPResponse *http.Response
 	// JSON201 the response for an HTTP 201 `application/json` response
 	JSON201 *AgentLogin
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type PreviewAgentRulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentRules
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
 }

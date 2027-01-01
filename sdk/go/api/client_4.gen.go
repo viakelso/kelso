@@ -2642,6 +2642,14 @@ func (r CreateWorkspaceAgentResponse) ContentType() string {
 	return ""
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewAgentRulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r EndWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -4214,6 +4222,23 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 	return ParseOauthTokenResponse(rsp)
 }
 
+// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *ClientWithResponses) PreviewAgentRulesWithResponse(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error) {
+	rsp, err := c.PreviewAgentRules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAgentRulesResponse(rsp)
+}
+
 // ListAppsWithResponse Registered apps (scope admin:apps).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -5003,6 +5028,39 @@ func ParseOauthCallbackResponse(rsp *http.Response) (*OauthCallbackResponse, err
 			headers.Location = &value
 		}
 		response.Headers303 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewAgentRulesResponse parses an HTTP response from a PreviewAgentRulesWithResponse call
+func ParsePreviewAgentRulesResponse(rsp *http.Response) (*PreviewAgentRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewAgentRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentRules
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil

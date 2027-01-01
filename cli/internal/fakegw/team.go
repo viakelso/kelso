@@ -33,6 +33,8 @@ type TeamState struct {
 	// PersonalWidens makes a PUT of an owner's entry a widening (step-up required).
 	PersonalWidens bool
 	Followed       []string // the connections that follow the workspace again
+	// WithOthers is what the caller's own description says of colleagues; nil alone in the workspace.
+	WithOthers *bool
 	// LastOwner refuses leaving and removal with last_owner.
 	LastOwner bool
 	// ConfirmChangedAfterRead changes the confirmation settings right after a GET answers them.
@@ -44,6 +46,8 @@ type TeamState struct {
 	// Agents are the workspace's own; AgentsDid is what the CLI confirmed and the gateway then did, with the bodies.
 	Agents    []gen.WorkspaceAgent
 	AgentsDid []string
+	// AgentRules is the answer to which rules about roles hold for one.
+	AgentRules []gen.AgentRule
 
 	// What the routes received, in order.
 	Patches     []gen.TeamUserPatch

@@ -170,6 +170,7 @@ PolicyCoverage admin:policy
 PrepareConnectionConfirmation -
 PrepareConnectionRefreshConfirmation admin:connections admin:personal_connections
 PreviewAccessLimits admin:policy
+PreviewAgentRules admin:policy
 PreviewPermissions admin:policy
 ProposeChangeSet admin:propose
 PutAccessLimits admin:policy

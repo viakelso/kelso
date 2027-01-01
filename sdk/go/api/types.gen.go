@@ -77,6 +77,21 @@ func (e ActionCategory) Valid() bool {
 	}
 }
 
+// Defines values for AgentRulesQueryEveryShared.
+const (
+	True AgentRulesQueryEveryShared = true
+)
+
+// Valid indicates whether the value is a known member of the AgentRulesQueryEveryShared enum.
+func (e AgentRulesQueryEveryShared) Valid() bool {
+	switch e {
+	case True:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -5069,6 +5084,44 @@ type AgentPage struct {
 	Next *string `json:"next,omitempty"`
 }
 
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections where it holds.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny, ask or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
+}
+
+// AgentRules defines model for AgentRules.
+type AgentRules struct {
+	Rules []AgentRule `json:"rules"`
+}
+
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *AgentRulesQueryEveryShared `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
+}
+
+// AgentRulesQueryEveryShared Every shared connection, in place of connections.
+type AgentRulesQueryEveryShared bool
+
 // App defines model for App.
 type App struct {
 	// ApprovalMaxAge The approval_max_age in force
@@ -7526,6 +7579,9 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
+	// OfWorkspace As for EndingAccess. Seen by one owner or admin, it is seen for all.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
+
 	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
@@ -7543,6 +7599,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -8626,8 +8685,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -11923,6 +11985,9 @@ type OauthTokenFormdataRequestBody = TokenForm
 
 // CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
 type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
+
+// PreviewAgentRulesJSONRequestBody defines body for PreviewAgentRules for application/json ContentType.
+type PreviewAgentRulesJSONRequestBody = AgentRulesQuery
 
 // SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
 type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice

@@ -2588,6 +2588,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
 	CreateWorkspaceAgentWithResponse(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWorkspaceAgentResponse, error)
 
+	// PreviewAgentRulesWithBodyWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error)
+
+	// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRulesWithResponse(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error)
+
 	// EndWorkspaceAgentWithResponse End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -6211,6 +6233,14 @@ func (r CreateWorkspaceAgentResponse) GetJSON201() *AgentLogin {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CreateWorkspaceAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewAgentRulesResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}

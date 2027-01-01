@@ -2312,6 +2312,11 @@ type GetReadinessResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewAgentRulesResponse) GetJSON200() *AgentRules {
+	return r.JSON200
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetWorkspaceAgentConnectionsResponse) ContentType() string {
 	if r.HTTPResponse != nil {

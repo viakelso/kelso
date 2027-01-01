@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -241,6 +242,16 @@ func TestTeamRoutesUsersAndLeave(t *testing.T) {
 	}
 	if r := tw.send(tw.user(bobID, core.ScopeOpsRead), http.MethodGet, "/v1/admin/users", nil); r.code != http.StatusForbidden {
 		t.Fatalf("a member lists users: %d", r.code)
+	}
+	// A page offers automation that outlasts a person only to people with colleagues, and an agent hears nothing of them.
+	if r := tw.send(admin, http.MethodGet, "/v1/me", nil); !strings.Contains(string(r.body), `"with_others":true`) {
+		t.Fatalf("with colleagues: %d %s", r.code, r.body)
+	}
+	agent := tw.user(adminID, core.ScopeOpsRead)
+	agent.ID, agent.Kind = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", ids.KindAgent
+	agent.Chain.IDs = append(slices.Clone(agent.Chain.IDs), agent.ID)
+	if r := tw.send(agent, http.MethodGet, "/v1/me", nil); r.code != http.StatusOK || strings.Contains(string(r.body), "with_others") {
+		t.Fatalf("an agent: %d %s", r.code, r.body)
 	}
 	if r := tw.send(admin, http.MethodDelete, "/v1/admin/users/"+string(bobID), nil); r.problem()["code"] != "step_up_required" {
 		t.Fatalf("remove without a step-up: %d %s", r.code, r.body)

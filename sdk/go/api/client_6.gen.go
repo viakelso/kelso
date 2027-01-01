@@ -203,6 +203,28 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
 	CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	//
+	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+	// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+	PreviewAgentRules(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
 	//
 	// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).

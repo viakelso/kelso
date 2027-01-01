@@ -17,6 +17,8 @@ type Querier interface {
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
 	AddAgentConnection(ctx context.Context, workspaceID string, agentID string, connectionID string, may []string) error
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
+	// The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
+	AgentEndsTold(ctx context.Context, workspaceID string, userID string) ([]AgentEndsToldRow, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
@@ -1102,10 +1104,10 @@ type Querier interface {
 	ListBrokerCallAuditEntries(ctx context.Context, workspaceID string, broker string, afterSeq *int64, maxRows int32) ([]AuditEntry, error)
 	// Accesses that are over and not marked yet. A top-level session has an end of its own and needs no mark.
 	ListEndedAccesses(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
-	// The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+	// The accesses of @roots (as in ListLivingAccesses) that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
 	// chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
 	// another, and none whose agent or app they removed since.
-	ListEndedUnseen(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListEndedUnseenRow, error)
+	ListEndedUnseen(ctx context.Context, workspaceID string, roots []string) ([]ListEndedUnseenRow, error)
 	// The bundles that these logins follow, with the connections in each.
 	ListFollowedBundles(ctx context.Context, workspaceID string, families []string) ([]ListFollowedBundlesRow, error)
 	// The living logins that follow a bundle of the owner, with whose they are and what else they reach. The word counts, as it does
@@ -1121,9 +1123,9 @@ type Querier interface {
 	ListLapsedDevices(ctx context.Context, workspaceID string, after string, lim int32) ([]Device, error)
 	// The unrevoked, unexpired families rooted at a user.
 	ListLiveTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLiveTokenFamiliesByRootRow, error)
-	// The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+	// The accesses given by @roots, a user or agents of the workspace themselves, that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
 	// in seconds since 1970, and 0 where there is none.
-	ListLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLivingAccessesRow, error)
+	ListLivingAccesses(ctx context.Context, workspaceID string, roots []string) ([]ListLivingAccessesRow, error)
 	// The workspace's active owners (26 Pinned approvers): brokers pin their passkeys, read through the PasskeyDirectory.
 	ListOwnerUsers(ctx context.Context, workspaceID string) ([]string, error)
 	// The sequenced passkey.registered entries of one credential (credential_id as in the entry, base64url).
@@ -1131,9 +1133,9 @@ type Querier interface {
 	// The undecided requests, oldest first.
 	ListPendingDeviceAuthorizations(ctx context.Context, workspaceID string, now time.Time) ([]ListPendingDeviceAuthorizationsRow, error)
 	ListRoles(ctx context.Context, workspaceID string) ([]Role, error)
-	// The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
+	// The unrevoked families rooted at one of these whose work session was closed, or one that it went on in: they can't be used or
 	// renewed any more.
-	ListStoppedFamilies(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]string, error)
+	ListStoppedFamilies(ctx context.Context, workspaceID string, roots []string) ([]string, error)
 	// Families rooted at a user, by id (keyset pagination: ids are random, so the order is stable, not chronological).
 	ListTokenFamiliesByRoot(ctx context.Context, workspaceID string, rootPrincipalID *string, after string, lim int32) ([]ListTokenFamiliesByRootRow, error)
 	// A family and its descendants, by id.
@@ -1719,6 +1721,8 @@ type Querier interface {
 	TeamGetUser(ctx context.Context, workspaceID string, iD string) ([]TeamGetUserRow, error)
 	TeamGrantRole(ctx context.Context, workspaceID string, iD string, userID string, roleID string) (int64, error)
 	TeamHandleTaken(ctx context.Context, workspaceID string, handle string) (bool, error)
+	// Whether another person is an active member, in a workspace that no app manages. A user without an account is no person.
+	TeamHasOthers(ctx context.Context, workspaceID string, iD string) (bool, error)
 	TeamInsertInvite(ctx context.Context, arg TeamInsertInviteParams) (Invite, error)
 	// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
 	// but a managing app's users (37). No row when the app's user is there already: as an error, the app's own name for them would
@@ -1768,6 +1772,7 @@ type Querier interface {
 	// What an invite's page shows of the workspace: its name, and whether joining needs the workspace's provider (the
 	// confirmation method is upstream, ADR-0027).
 	TeamWorkspaceOffer(ctx context.Context, workspaceID string) (TeamWorkspaceOfferRow, error)
+	TellAgentEnd(ctx context.Context, arg TellAgentEndParams) error
 	// The person was told that this access ends then (seconds since 1970), and of this time without use of the workspace.
 	ToldAccessEnd(ctx context.Context, endsAt int64, idleS *int32, workspaceID string, iD string) error
 	TouchAgent(ctx context.Context, arg TouchAgentParams) error

@@ -88,7 +88,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), &user)
+		stopped, err := q.ListStoppedFamilies(ctx, string(p.Workspace), []string{user})
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}

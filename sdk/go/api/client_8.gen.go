@@ -4081,6 +4081,23 @@ func (c *ClientWithResponses) GetReadinessWithResponse(ctx context.Context, reqE
 	return ParseGetReadinessResponse(rsp)
 }
 
+// PreviewAgentRulesWithBodyWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *ClientWithResponses) PreviewAgentRulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error) {
+	rsp, err := c.PreviewAgentRulesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAgentRulesResponse(rsp)
+}
+
 // ResetWorkspaceAgentKeyWithResponse resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 //
 // Returns a wrapper object for the known response body format(s).

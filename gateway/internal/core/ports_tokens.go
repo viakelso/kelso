@@ -386,9 +386,10 @@ type WorkSession struct {
 
 // EndingAccess is an access whose end is near, with the name of who holds it: a device, an agent or an app.
 type EndingAccess struct {
-	Holder string
-	Name   string
-	End    AccessEnd
+	Holder      string
+	Name        string
+	End         AccessEnd
+	OfWorkspace bool // of an agent of the workspace, which its owners and admins look after
 }
 
 // NearEnd is an end that a person is told of through their own channel, once.
@@ -405,6 +406,8 @@ type EndedAccess struct {
 	Name   string
 	At     time.Time
 	Reason problem.Code // authorization_inactive or authorization_expired
+	// OfWorkspace is as for EndingAccess.
+	OfWorkspace bool
 }
 
 // ---------------------------------------------------------------------------------------------------------------

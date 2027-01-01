@@ -15,6 +15,8 @@ import (
 func TestWorkspaceAgentAdd(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
+	h.g.Team.AgentRules = []gen.AgentRule{{Rule: "guests", Outcome: "deny", Connections: []string{"github", "jira"}, Agents: []string{}},
+		{Rule: "emails", Outcome: "mask", Data: true, Connections: []string{"jira"}, Agents: []string{}}}
 	out := filepath.Join(t.TempDir(), "nightly")
 	r := h.run("team", "agent", "add", "--name", "nightly", "--connections", "github, jira", "--read-only", "jira", "--until-ended", "--out", out)
 	if r.code != 0 || len(h.g.Team.AgentsDid) != 1 {
@@ -27,6 +29,11 @@ func TestWorkspaceAgentAdd(t *testing.T) {
 	}
 	if strings.Contains(h.g.Team.AgentsDid[0], "every_shared") || !strings.Contains(r.err, "goes on when people leave") {
 		t.Errorf("%s\n%s", h.g.Team.AgentsDid[0], r.err)
+	}
+	for _, want := range []string{"rule guests: deny on github, jira", "data rule emails: mask on jira"} { // they will stop it, so they are named first
+		if i := strings.Index(r.err, want); i < 0 || i > strings.Index(r.err, "belongs to the workspace and can sign in") {
+			t.Errorf("without %q before it is made: %s", want, r.err)
+		}
 	}
 	if files, err := os.ReadDir(out); err != nil || len(files) < 2 {
 		t.Errorf("its directory: %v, %v", files, err)

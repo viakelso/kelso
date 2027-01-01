@@ -489,12 +489,16 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 	// 1. Matching rules.
 	var act *celActivation
 	budget := decisionBudget
-	var matched []*compiledRule
+	var matched, noRole []*compiledRule // noRole: those that hold because an agent of the workspace has no role
+	ofWorkspace := d.Principal.Of() == core.OfWorkspace
 	consider := func(r *compiledRule) {
 		if !r.structural(&d) || dc.Listing && r.forInput() {
 			return
 		}
 		note := ""
+		if ofWorkspace && r.restrictive && r.pRoles != nil {
+			note = noRoleReason
+		}
 		if r.when != nil {
 			if act == nil {
 				act = newActivation(&d)
@@ -512,9 +516,15 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 				if res == whenFailed {
 					note = "when could not be evaluated: counted as matched (fails closed)"
 				}
+				if res == whenFailed && ofWorkspace && r.when.roles {
+					note = noRoleReason
+				}
 			}
 		}
 		matched = append(matched, r)
+		if note == noRoleReason {
+			noRole = append(noRole, r)
+		}
 		reason := r.src.Reason
 		if note != "" {
 			reason = strings.TrimSpace(reason + " [" + note + "]")
@@ -583,6 +593,9 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 					dec.Reasons = append(dec.Reasons, r.src.Reason)
 				} else {
 					dec.Reasons = append(dec.Reasons, "rule "+r.id+": "+string(r.outcome))
+				}
+				if slices.Contains(noRole, r) && !slices.Contains(dec.Reasons, noRoleReason) {
+					dec.Reasons = append(dec.Reasons, noRoleReason)
 				}
 			}
 		}

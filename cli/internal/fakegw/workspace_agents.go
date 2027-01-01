@@ -41,6 +41,13 @@ func (g *Gateway) ListWorkspaceAgents(context.Context, gen.ListWorkspaceAgentsRe
 	return gen.ListWorkspaceAgents200JSONResponse{Items: append([]gen.WorkspaceAgent{}, g.Team.Agents...)}, nil
 }
 
+// PreviewAgentRules answers TeamState.AgentRules.
+func (g *Gateway) PreviewAgentRules(context.Context, gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.PreviewAgentRules200JSONResponse{Rules: append([]gen.AgentRule{}, g.Team.AgentRules...)}, nil
+}
+
 // CreateWorkspaceAgent makes one with its login.
 func (g *Gateway) CreateWorkspaceAgent(_ context.Context, req gen.CreateWorkspaceAgentRequestObject) (gen.CreateWorkspaceAgentResponseObject, error) {
 	if slices.ContainsFunc(g.Team.Agents, func(a gen.WorkspaceAgent) bool { return a.Name == req.Body.Name }) {

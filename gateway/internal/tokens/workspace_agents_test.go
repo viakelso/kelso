@@ -3,10 +3,12 @@ package tokens_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -261,3 +263,66 @@ func TestNoWorkspaceAgentInAManagedWorkspace(t *testing.T) {
 }
 
 var _ core.WorkspaceAgentAdmin = (*tokens.Service)(nil)
+
+// An agent of the workspace has no person of its own, so each owner and admin hears that its access ends, each once, and can keep it.
+// What one of them was told of isn't told to the others, and a member hears nothing.
+func TestOwnersAndAdminsHearOfAWorkspaceAgentsEnd(t *testing.T) {
+	e := setup(t)
+	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{EveryShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
+	ada, bob := e.addUser("ada", store.RoleAdmin), e.addUser("bob")
+	near := func(u core.UserID, want int, told bool) []core.NearEnd {
+		t.Helper()
+		got, err := e.svc.NearEnds(e.ctx, e.wsp, u)
+		if err != nil || len(got) != want || want > 0 && (got[0].Told != told || got[0].Name != "nightly" || !got[0].OfWorkspace) {
+			t.Fatalf("%s: %+v %v", u, got, err)
+		}
+		return got
+	}
+	e.usedBefore(agent.Family, 25*day, daySec)
+	near(bob, 0, false)
+	if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, near(e.owner, 1, false)); err != nil {
+		t.Fatal(err)
+	}
+	near(e.owner, 1, true)
+	if err := e.svc.ToldEnds(e.ctx, e.wsp, ada, near(ada, 1, false)); err != nil {
+		t.Fatal(err)
+	}
+	near(ada, 1, true)
+
+	if _, err := e.svc.KeepAccess(e.ctx, e.web(bob), string(l.Agent.ID), core.KeepNow); code(err) != problem.NotFound {
+		t.Errorf("a member keeps it: %v", err)
+	}
+	admin := e.web(ada)
+	admin.Scopes = []string{core.ScopeAdminUsers, core.ScopeAdminConnections}
+	if end, err := e.svc.KeepAccess(e.ctx, admin, string(l.Agent.ID), core.KeepNow); err != nil || end.Soon {
+		t.Errorf("an admin keeps it: %+v %v", end, err)
+	}
+	near(e.owner, 0, false)
+
+	e.usedBefore(agent.Family, 40*day, daySec)
+	storetest.PassTime(t, e.db, time.Minute)
+	if _, err := e.svc.SweepSignedOut(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	ended := func(p core.Principal) int {
+		t.Helper()
+		got, err := e.svc.Ended(e.ctx, p)
+		if err != nil || len(got) > 0 && (got[0].Name != "nightly" || !got[0].OfWorkspace) {
+			t.Fatalf("ended: %+v %v", got, err)
+		}
+		return len(got)
+	}
+	if o, a, b := ended(e.admin()), ended(admin), ended(e.web(bob)); o != 1 || a != 1 || b != 0 {
+		t.Errorf("told after the end: owner %d, admin %d, member %d", o, a, b)
+	}
+	if err := e.svc.EndSeen(e.ctx, e.web(bob), string(l.Agent.ID)); err != nil || ended(admin) != 1 {
+		t.Errorf("a member puts it away: %v", err)
+	}
+	if err := e.svc.EndSeen(e.ctx, admin, string(l.Agent.ID)); err != nil || ended(e.admin()) != 0 {
+		t.Errorf("an admin has seen it: %v", err)
+	}
+}

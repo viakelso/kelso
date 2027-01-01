@@ -88,6 +88,13 @@ func seconds(d time.Duration) *int {
 	return &n
 }
 
+func trueOrNil(b bool) *bool {
+	if !b {
+		return nil
+	}
+	return &b
+}
+
 func nonEmpty(s string) *string {
 	if s == "" {
 		return nil

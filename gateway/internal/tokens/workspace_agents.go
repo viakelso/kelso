@@ -19,13 +19,16 @@ var (
 	errBothChoices    = kelso.New(problem.InvalidInput, "connections: name some or choose every shared one, not both")
 )
 
+// workspaceAgentRights are what somebody needs to have agents of the workspace.
+var workspaceAgentRights = []string{core.ScopeAdminUsers, core.ScopeAdminConnections}
+
 // mayRunAgents admits whoever may have agents of the workspace: an owner or admin, on the web or after kelso login --admin. Both
 // rights count, because such an agent is a member of the team and is given connections.
 func mayRunAgents(p core.Principal) error {
 	if _, err := accountUser(p); err != nil {
 		return err
 	}
-	for _, s := range []string{core.ScopeAdminUsers, core.ScopeAdminConnections} {
+	for _, s := range workspaceAgentRights {
 		if !p.HasScope(s) {
 			return kelso.New(problem.InsufficientScope, s)
 		}
@@ -201,7 +204,7 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 		}
 		own := slices.DeleteFunc(fams, func(f store.ListLiveTokenFamiliesByRootRow) bool { return f.TokenFamily.PrincipalID != a.ID })
 		if len(own) > 0 { // one whose access ended stays listed: somebody has to see it to end it or to make another
-			stopped, err := q.ListStoppedFamilies(ctx, string(wsp), &a.ID)
+			stopped, err := q.ListStoppedFamilies(ctx, string(wsp), []string{a.ID})
 			if err != nil {
 				return nil, kelso.Wrap(problem.Internal, err, "")
 			}

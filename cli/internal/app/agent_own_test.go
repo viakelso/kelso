@@ -61,6 +61,20 @@ func TestAgentTokenMakesALoginOfItsOwn(t *testing.T) {
 	}
 }
 
+// With colleagues in the workspace, whoever makes an agent of their own is told that it ends with them, and what doesn't. Alone, nobody is.
+func TestAgentTokenNamesWhatOutlastsAPerson(t *testing.T) {
+	yes := true
+	for _, others := range []*bool{nil, &yes} {
+		h := newHarness(t)
+		h.login()
+		h.g.Team.WithOthers = others
+		r := h.run("agent", "token", "triage", "--connections", "github", "--out", filepath.Join(t.TempDir(), "agent"))
+		if r.code != 0 || strings.Contains(r.err, "kelso team agent add") != (others != nil) {
+			t.Errorf("with others %v: %d %s", others != nil, r.code, r.err)
+		}
+	}
+}
+
 // Each flag asks for what it says, and nothing asks the person when the flags contradict each other.
 func TestAgentTokenFlagsOfAnOwnLogin(t *testing.T) {
 	h := newHarness(t)

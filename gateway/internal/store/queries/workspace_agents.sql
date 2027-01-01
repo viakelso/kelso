@@ -39,3 +39,14 @@ INSERT INTO agent_connections (workspace_id, agent_id, connection_id, may) VALUE
 -- name: WorkspaceAgentMay :many
 -- The connections on which an agent of the workspace has a limit of what it may do.
 SELECT connection_id, may FROM agent_connections WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND may IS NOT NULL;
+
+-- name: AgentEndsTold :many
+-- The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
+SELECT family_id, extract(epoch FROM told_end)::bigint AS told_end, coalesce(told_idle_s, 0)::bigint AS told_idle_s, told_count
+FROM agent_ends_told WHERE workspace_id = @workspace_id AND user_id = @user_id;
+
+-- name: TellAgentEnd :exec
+INSERT INTO agent_ends_told (workspace_id, family_id, user_id, told_end, told_idle_s)
+VALUES (@workspace_id, @family_id, @user_id, to_timestamp(@ends_at::bigint), sqlc.narg(idle_s))
+ON CONFLICT (workspace_id, family_id, user_id) DO UPDATE SET told_end = EXCLUDED.told_end, told_idle_s = EXCLUDED.told_idle_s,
+  told_count = agent_ends_told.told_count + 1;
