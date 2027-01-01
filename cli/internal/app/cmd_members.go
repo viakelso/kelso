@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"viakelso.com/kelso/cli/internal/argv"
@@ -18,20 +19,22 @@ import (
 // change widens, so the CLI sends without one first and gets one when the gateway asks. Each takes the connection's
 // id or label, which connectionID resolves like the other connection commands.
 
-var membersColumns = []output.Column{{Header: "EVERYONE", Path: "everyone"}, {Header: "USERS", Path: "users"}}
+var membersColumns = []output.Column{{Header: "EVERYONE", Path: "everyone"}, {Header: "USERS", Path: "users"}, {Header: "AGENTS", Path: "agents"}}
 
 func init() {
 	register(&command{
 		name: "connections members",
-		summary: "Show who may use a shared connection, or set it with --users or --everyone (a step-up when it " +
+		summary: "Show who may use a shared connection, or set it with --users, --agents or --everyone (a step-up when it " +
 			"widens); a personal connection's only member is its owner",
 		examples: []string{
 			"kelso connections members github-org",
 			"kelso connections members github-org --users usr_…,usr_…",
+			"kelso connections members github-org --users usr_… --agents agt_…",
 			"kelso connections members github-org --everyone",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "connection", Required: true}}, Flags: []argv.Flag{
 			{Name: "users", Kind: argv.List, Help: "the only users who may use it (usr_… ids, comma-separated)"},
+			{Name: "agents", Kind: argv.List, Help: "the only agents of the workspace who may use it (agt_… ids, comma-separated); without it those listed stay"},
 			{Name: "everyone", Kind: argv.Bool, Help: "every member of the workspace may use it"},
 			noBrowser,
 		}},
@@ -82,9 +85,10 @@ func keepsNote(inv *invocation, labels *[]string) {
 func runConnectionMembers(ctx context.Context, inv *invocation) error {
 	conn := inv.str("connection")
 	users, _ := inv.res.Values["users"].([]string)
-	setUsers, everyone := inv.res.Set["users"], inv.flag("everyone")
-	if setUsers && everyone {
-		return clierr.Usage("give either --users or --everyone")
+	agents, _ := inv.res.Values["agents"].([]string)
+	setUsers, setAgents, everyone := inv.res.Set["users"], inv.res.Set["agents"], inv.flag("everyone")
+	if (setUsers || setAgents) && everyone {
+		return clierr.Usage("give either --users and --agents or --everyone")
 	}
 	s, err := inv.open()
 	if err != nil {
@@ -94,7 +98,7 @@ func runConnectionMembers(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	if !setUsers && !everyone {
+	if !setUsers && !setAgents && !everyone {
 		r, err := s.admin().GetConnectionMembersWithResponse(ctx, id)
 		if err := check(r, err, http.StatusOK); err != nil {
 			return err
@@ -106,6 +110,20 @@ func runConnectionMembers(ctx context.Context, inv *invocation) error {
 	if setUsers {
 		body.Users = users
 		summary = "Let only " + strings.Join(users, ", ") + " use " + conn
+	}
+	if setAgents {
+		body.Agents = &agents
+		if !setUsers { // the people stay as they are: the gateway takes the whole list
+			r, err := s.admin().GetConnectionMembersWithResponse(ctx, id)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			if r.JSON200.Everyone {
+				return clierr.Usage("everyone may use it, and so may every agent that was given it; name --users too to limit it")
+			}
+			body.Users = r.JSON200.Users
+		}
+		summary = "Let only " + strings.Join(append(slices.Clone(body.Users), agents...), ", ") + " use " + conn
 	}
 	var out *api.ConnectionMembers
 	err = inv.stepUpIfAsked(ctx, s, http.MethodPut, "/v1/admin/connections/{connection}/members",

@@ -374,9 +374,15 @@ func (s *Service) stillAllowed(ctx context.Context, l *line, c *conn) {
 			if p.cur == nil {
 				return nil
 			}
-			lost, err := p.lost(p.cur)
-			if err != nil || lost == "" {
-				return err
+			lost := p.over(0)
+			if lost == "" {
+				var err error
+				if lost, err = p.lost(p.cur); err != nil {
+					return err
+				}
+			}
+			if lost == "" {
+				return nil
 			}
 			return p.end(p.cur, lost)
 		})

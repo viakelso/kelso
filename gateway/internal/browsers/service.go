@@ -101,6 +101,7 @@ type Config struct {
 	}
 	Approvals interface {
 		Hold(ctx context.Context, h core.HoldRequest) (core.Approval, error)
+		View(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error)
 		Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by, reason string) (core.Approval, error)
 	}
 	Taints interface {

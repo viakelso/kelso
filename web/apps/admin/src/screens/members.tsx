@@ -24,7 +24,7 @@ type User = Schemas["TeamUser"];
 export function membersWiden(old: Members, next: Members): boolean {
   if (next.everyone) return !old.everyone;
   if (old.everyone) return false;
-  return next.users.some((u) => !old.users.includes(u));
+  return next.users.some((u) => !old.users.includes(u)) || (next.agents ?? []).some((a) => !old.agents?.includes(a));
 }
 
 /**
@@ -107,6 +107,7 @@ export function ConnectionMembers({ id }: { id: string }) {
   const personal = conn.data?.scope === "personal";
   const current = useLoad(async () => (manager && conn.data && !personal ? api.getConnectionMembers(id) : undefined), [api, id, manager, conn.data, personal]);
   const { users } = useUsers(manager);
+  const agents = useLoad(async () => (manager ? (await api.listWorkspaceAgents()).items : []), [api, manager]);
   const label = conn.data?.label ?? id;
   return (
     <Page title={`Who may use ${label}`} description="A shared connection is open to everyone in the workspace, or to the people you choose.">
@@ -116,25 +117,29 @@ export function ConnectionMembers({ id }: { id: string }) {
       {personal ? <Alert>A personal connection is its owner's alone: nobody else may use it, and nobody chooses its users.</Alert> : null}
       {current.error ? <ErrorAlert error={current.error} /> : null}
       {(conn.loading && !conn.data) || (current.loading && !current.data) ? <Loading what="who may use it" /> : null}
-      {current.data && conn.data ? <MembersForm key={JSON.stringify(current.data)} id={id} label={label} saved={current.data} users={users.filter((u) => u.status === "active")} dropped={droppedOnSave(current.data, users)} /> : null}
+      {agents.error ? <ErrorAlert error={agents.error} /> : null}
+      {current.data && conn.data && agents.data ? <MembersForm key={JSON.stringify(current.data)} id={id} label={label} saved={current.data} agents={agents.data} users={users.filter((u) => u.status === "active")} dropped={droppedOnSave(current.data, users)} /> : null}
     </Page>
   );
 }
 
-function MembersForm({ id, label, saved, users, dropped }: { id: string; label: string; saved: Members; users: User[]; dropped: { id: string; name: string }[] }) {
+function MembersForm({ id, label, saved, users, agents, dropped }: { id: string; label: string; saved: Members; users: User[]; agents: Schemas["WorkspaceAgent"][]; dropped: { id: string; name: string }[] }) {
   const { api } = useSession();
   const words = useConfirmWords();
   const stepUp = useStepUp();
   const [base, setBase] = useState(saved);
   const [everyone, setEveryone] = useState(saved.everyone);
-  const [chosen, setChosen] = useState<Set<string>>(new Set(saved.users));
+  const [chosen, setChosen] = useState<Set<string>>(new Set([...saved.users, ...(saved.agents ?? [])]));
   const [done, setDone] = useState(false);
   // In the list's order, so the request reads the same as the page.
-  const next: Members = { everyone, users: everyone ? [] : users.filter((u) => chosen.has(u.id)).map((u) => u.id) };
+  const named = agents.filter((a) => chosen.has(a.id));
+  const next: Members = { everyone, users: everyone ? [] : users.filter((u) => chosen.has(u.id)).map((u) => u.id), ...(agents.length && !everyone ? { agents: named.map((a) => a.id) } : {}) };
+  // A list that leaves one out which was given the connection takes it away from that agent, without a word of it anywhere else.
+  const cut = everyone ? [] : agents.filter((a) => !chosen.has(a.id) && (a.every_shared || a.connections.some((c) => c.id === id)));
   const save = useAction(async () => {
     setDone(false);
     const widens = membersWiden(base, next);
-    const names = next.everyone ? "everyone in the workspace" : users.filter((u) => chosen.has(u.id)).map((u) => u.display_name).join(", ");
+    const names = next.everyone ? "everyone in the workspace" : [...users.filter((u) => chosen.has(u.id)).map((u) => u.display_name), ...named.map((a) => a.name)].join(", ");
     const put = (withStepUp: boolean) => api.putConnectionMembers(id, next, withStepUp ? stepUp({ title: `Change who may use ${label}`, lines: [{ label: "May use it", value: names }] }) : undefined);
     // The gateway decides what widens; the page's guess only saves a refused try.
     const r = await put(widens).catch((e: unknown) => {
@@ -144,7 +149,7 @@ function MembersForm({ id, label, saved, users, dropped }: { id: string; label: 
     setBase(r);
     setDone(true);
   });
-  const empty = !everyone && next.users.length === 0;
+  const empty = !everyone && next.users.length + named.length === 0;
   const toggle = (u: string, on: boolean) => {
     setDone(false);
     setChosen((s) => {
@@ -204,6 +209,20 @@ function MembersForm({ id, label, saved, users, dropped }: { id: string; label: 
                   </span>
                 </label>
               ))}
+              {agents.length ? <p className="mt-2 text-sm font-medium">Agents of the workspace</p> : null}
+              {agents.map((a) => (
+                <label key={a.id} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-2 hover:bg-accent/50">
+                  <input type="checkbox" checked={chosen.has(a.id)} onChange={(e) => toggle(a.id, e.target.checked)} className="size-4 accent-primary" />
+                  <span className="text-sm">
+                    <PlainText escaped={a.name} max={64} />
+                  </span>
+                </label>
+              ))}
+              {cut.length ? (
+                <p className="text-xs text-muted-foreground" data-testid="members-cut">
+                  {cut.map((a) => a.name).join(", ")} {cut.length === 1 ? "was" : "were"} given this connection and can&apos;t use it while the list leaves {cut.length === 1 ? "it" : "them"} out.
+                </p>
+              ) : null}
               {empty ? <p className="text-xs text-muted-foreground">Choose at least one person, or open it to everyone.</p> : null}
               {dropped.length ? (
                 <Alert variant="warning" data-testid="members-dropped">

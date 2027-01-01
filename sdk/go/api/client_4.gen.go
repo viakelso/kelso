@@ -37,6 +37,61 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 	return c.Client.Do(req)
 }
 
+// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+//
+// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
+func (c *Client) EndWorkspaceAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndWorkspaceAgentRequest(c.Server, agent)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *Client) SetWorkspaceAgentConnectionsWithBody(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentConnectionsRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *Client) SetWorkspaceAgentConnections(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentConnectionsRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes any type of body and a specified content type.
@@ -992,6 +1047,68 @@ func NewOauthRevokeRequestWithBody(server string, contentType string, body io.Re
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetWorkspaceAgentConnectionsRequest calls the generic SetWorkspaceAgentConnections builder with application/json body
+func NewSetWorkspaceAgentConnectionsRequest(server string, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetWorkspaceAgentConnectionsRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewSetWorkspaceAgentConnectionsRequestWithBody constructs an http.Request for the SetWorkspaceAgentConnections method, with any body, and a specified content type
+func NewSetWorkspaceAgentConnectionsRequestWithBody(server string, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0 + "/connections"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -2508,6 +2625,49 @@ func (r OauthTokenResponse) StatusCode() int {
 		return r.HTTPResponse.StatusCode
 	}
 	return 0
+}
+
+type ListWorkspaceAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkspaceAgentList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateWorkspaceAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewAgentRulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r EndWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetWorkspaceAgentConnectionsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetWorkspaceAgentConnectionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // StatusCode returns HTTPResponse.StatusCode
@@ -4072,6 +4232,24 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 	return ParseOauthTokenResponse(rsp)
 }
 
+// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *ClientWithResponses) PreviewAgentRulesWithResponse(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error) {
+	rsp, err := c.PreviewAgentRules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAgentRulesResponse(rsp)
+}
+
 // ListAppsWithResponse Registered apps (scope admin:apps).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4917,6 +5095,39 @@ func ParseOauthCallbackResponse(rsp *http.Response) (*OauthCallbackResponse, err
 			headers.Location = &value
 		}
 		response.Headers303 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewAgentRulesResponse parses an HTTP response from a PreviewAgentRulesWithResponse call
+func ParsePreviewAgentRulesResponse(rsp *http.Response) (*PreviewAgentRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewAgentRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentRules
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil

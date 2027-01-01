@@ -729,7 +729,7 @@ type AgentLimitsView struct {
 	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
 
-	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.
@@ -1211,6 +1211,75 @@ type WebAuthnAttestation struct {
 	Name       *string    `json:"name,omitempty"`
 }
 
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, each by its id. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
+}
+
 // WorkspaceLimitSetting The limit: watches or subscriptions one principal (a chain root and the client at its top: a user, an agent, an app) or the whole workspace may hold. Watches share sources, so these bound rows, policy re-evaluation and screening work, not the broker's polling (that is sources per connection and the poll budget). pending_approvals_per_principal: the pending approvals one requester (a chain's leaf) may hold, for the approvers' attention (08 Approval fatigue); joiners_per_approval: the chains from other leaves that may join one identical pending approval. Raising either is held under the two-person rule.
 type WorkspaceLimitSetting string
 
@@ -1250,6 +1319,12 @@ type StepUpHeader = string
 
 // SubscriptionPath defines model for SubscriptionPath.
 type SubscriptionPath = string
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // MoveBrokerParams defines parameters for MoveBroker.
 type MoveBrokerParams struct {
@@ -2553,6 +2628,24 @@ func (response OauthDeviceAuthorization500JSONResponse) VisitOauthDeviceAuthoriz
 }
 
 type OauthToken429JSONResponse OAuthError
+
+type ListWorkspaceAgents200JSONResponse WorkspaceAgentList
+
+type CreateWorkspaceAgentRequestObject struct {
+	Params CreateWorkspaceAgentParams
+	Body   *CreateWorkspaceAgentJSONRequestBody
+}
+
+type PreviewAgentRulesRequestObject struct {
+	Body *PreviewAgentRulesJSONRequestBody
+}
+
+type SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type ResetWorkspaceAgentKey201JSONResponse AgentKeyCode
 
 type RegisterAppRequestObject struct {
 	Params RegisterAppParams

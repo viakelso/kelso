@@ -26,7 +26,8 @@ import (
 //     requester's own read: ops:read, the token's constraints, and an outright allow.
 //   - Either way the read stays inside the connection's ceiling: the broker checks its grant (class read, the read
 //     op) against the ceiling's ops and access, as any read.
-//   - Describe's reads (canonicalisers, before the decision) are still decided as calls of their read op.
+//   - Describe's reads (canonicalisers, before the decision) are still decided as calls of their read op. Only a limit
+//     that leaves reading out on the connection doesn't count for them, if it allows what the write does.
 
 // AuthorizedByWrite is read.authorized_by on the audit entry of a write's declared read authorized as part of it.
 const AuthorizedByWrite = "write_pre_decision"
@@ -111,12 +112,13 @@ func isAuthorizedByWrite(ctx context.Context) bool {
 }
 
 // screenPrincipal is the principal a preview's op read is screened for: the requester, without its token's op
-// constraints when the read was authorized as part of the write (the write's call covers the read op; data rules,
-// visibility and the connection constraints still apply).
+// constraints and without a limit that leaves reading out when the read was authorized as part of the write (the write's
+// call covers the read op; data rules, visibility and the connection constraints still apply).
 func (rd *reader) screenPrincipal(ctx context.Context) core.Principal {
 	p := rd.p
 	if isAuthorizedByWrite(ctx) {
 		p.Constraints.Ops = nil
+		p.Constraints = p.Constraints.WithRead(rd.conn.Ref.ID)
 	}
 	return p
 }

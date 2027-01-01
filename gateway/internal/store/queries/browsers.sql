@@ -200,6 +200,13 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family
   AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state NOT IN ('asked', 'ending', 'ended')
 ORDER BY created_at DESC LIMIT 1;
 
+-- name: BrowserSessionSameAsked :many
+-- Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+SELECT approval_id FROM browser_sessions
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family_id = @family_id AND work_session_id = @work_session_id
+  AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state = 'asked' AND approval_id IS NOT NULL
+ORDER BY approval_id;
+
 -- name: BrowserSessionsQueued :many
 -- The queue, without the session that has the profile.
 SELECT s.* FROM browser_sessions s

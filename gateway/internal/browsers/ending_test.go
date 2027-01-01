@@ -378,3 +378,44 @@ func TestEndedBrowserThatStillRuns(t *testing.T) {
 		t.Errorf("ended %q, and %v run", f.ended, f.runs)
 	}
 }
+
+// A successful provider answer cannot return a capability after a committed withdrawal or elapsed time.
+func TestProviderAddressIsDiscardedWhenAccessEndsDuringTheCall(t *testing.T) {
+	for _, reason := range []string{"access_ended", "profile_off", "time_up", "longest_session"} {
+		t.Run(reason, func(t *testing.T) {
+			w, f, con := provided(t)
+			p := w.agent(w.owner.ID)
+			id := w.open(p)
+			inside, resume := make(chan struct{}), make(chan struct{})
+			f.answered = func() { close(inside); <-resume }
+			type result struct {
+				address string
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() { address, err := w.s().Address(w.ctx, p, id); done <- result{address, err} }()
+			<-inside
+			switch reason {
+			case "access_ended":
+				w.revoke(p)
+			case "profile_off":
+				w.exec("UPDATE connections SET status = 'disabled' WHERE id = '%s'", con)
+			case "time_up":
+				w.exec("UPDATE browser_sessions SET state = 'active', active_at = '%s' WHERE id = '%s'", w.clock.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), id)
+			case "longest_session":
+				w.exec("UPDATE browser_sessions SET turn_at = '%s' WHERE id = '%s'", w.clock.Now().Add(-MaxLength).UTC().Format(time.RFC3339Nano), id)
+			}
+			close(resume)
+			got := <-done
+			w.refused(got.err, problem.PolicyDenied)
+			if got.address != "" {
+				t.Error("returned an address after access ended")
+			}
+			w.isOver(id, stateEnding, reason)
+			if n := len(w.said(EventAddressGiven)); n != 0 {
+				t.Errorf("%d addresses audited", n)
+			}
+			w.noCanary()
+		})
+	}
+}

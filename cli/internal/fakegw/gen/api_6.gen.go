@@ -1235,6 +1235,9 @@ type CreateSessionParams struct {
 // OauthRevokeFormdataRequestBody defines body for OauthRevoke for application/x-www-form-urlencoded ContentType.
 type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 
+// SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
+type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
+
 // NarrowBrokerSettingsJSONRequestBody defines body for NarrowBrokerSettings for application/json ContentType.
 type NarrowBrokerSettingsJSONRequestBody = BrokerSettings
 
@@ -1360,6 +1363,46 @@ func (siw *ServerInterfaceWrapper) UpstreamEvent(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpstreamEvent(w, r, idp)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListWorkspaceAgents operation middleware
+func (siw *ServerInterfaceWrapper) ListWorkspaceAgents(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWorkspaceAgents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndWorkspaceAgent operation middleware
+func (siw *ServerInterfaceWrapper) EndWorkspaceAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndWorkspaceAgent(w, r, agent)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2388,6 +2431,46 @@ type GetReadinessResponseObject interface {
 	VisitGetReadinessResponse(w http.ResponseWriter) error
 }
 
+type ListWorkspaceAgentsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type CreateWorkspaceAgent201JSONResponse AgentLogin
+
+func (response CreateWorkspaceAgent201JSONResponse) VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndWorkspaceAgent204Response struct {
+}
+
+type SetWorkspaceAgentConnections200JSONResponse WorkspaceAgent
+
+type ResetWorkspaceAgentKeyResponseObject interface {
+	VisitResetWorkspaceAgentKeyResponse(w http.ResponseWriter) error
+}
+
+func (response ResetWorkspaceAgentKey201JSONResponse) VisitResetWorkspaceAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListAppsRequestObject struct {
 	Params ListAppsParams
 }
@@ -2977,6 +3060,56 @@ func (sh *strictHandler) UpstreamEvent(w http.ResponseWriter, r *http.Request, i
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpstreamEventResponseObject); ok {
 		if err := validResponse.VisitUpstreamEventResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListWorkspaceAgents operation middleware
+func (sh *strictHandler) ListWorkspaceAgents(w http.ResponseWriter, r *http.Request) {
+	var request ListWorkspaceAgentsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListWorkspaceAgents(ctx, request.(ListWorkspaceAgentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListWorkspaceAgents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListWorkspaceAgentsResponseObject); ok {
+		if err := validResponse.VisitListWorkspaceAgentsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndWorkspaceAgent operation middleware
+func (sh *strictHandler) EndWorkspaceAgent(w http.ResponseWriter, r *http.Request, agent string) {
+	var request EndWorkspaceAgentRequestObject
+
+	request.Agent = agent
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EndWorkspaceAgent(ctx, request.(EndWorkspaceAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndWorkspaceAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndWorkspaceAgentResponseObject); ok {
+		if err := validResponse.VisitEndWorkspaceAgentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

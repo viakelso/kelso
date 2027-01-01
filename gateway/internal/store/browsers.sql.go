@@ -2106,6 +2106,52 @@ func (q *Queries) BrowserSessionSame(ctx context.Context, arg BrowserSessionSame
 	return items, nil
 }
 
+const browserSessionSameAsked = `-- name: BrowserSessionSameAsked :many
+SELECT approval_id FROM browser_sessions
+WHERE workspace_id = $1 AND connection_id = $2 AND family_id = $3 AND work_session_id = $4
+  AND purpose = $5 AND start_url = $6 AND length_s = $7 AND state = 'asked' AND approval_id IS NOT NULL
+ORDER BY approval_id
+`
+
+type BrowserSessionSameAskedParams struct {
+	WorkspaceID   string
+	ConnectionID  string
+	FamilyID      string
+	WorkSessionID string
+	Purpose       string
+	StartUrl      string
+	LengthS       int32
+}
+
+// Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+func (q *Queries) BrowserSessionSameAsked(ctx context.Context, arg BrowserSessionSameAskedParams) ([]*string, error) {
+	rows, err := q.db.Query(ctx, browserSessionSameAsked,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.FamilyID,
+		arg.WorkSessionID,
+		arg.Purpose,
+		arg.StartUrl,
+		arg.LengthS,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var approval_id *string
+		if err := rows.Scan(&approval_id); err != nil {
+			return nil, err
+		}
+		items = append(items, approval_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserSessionSet = `-- name: BrowserSessionSet :exec
 UPDATE browser_sessions SET state = $1, turn_at = $2, active_at = $3,
                             person_since = $4, person_ms = $5

@@ -76,6 +76,50 @@ func (c *Client) OauthAuthorize(ctx context.Context, params *OauthAuthorizeParam
 	return c.Client.Do(req)
 }
 
+// CreateWorkspaceAgentWithBody Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *Client) CreateWorkspaceAgentWithBody(ctx context.Context, params *CreateWorkspaceAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWorkspaceAgentRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *Client) CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWorkspaceAgentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UndoChangeSetWithBody Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
 //
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
@@ -2902,6 +2946,42 @@ func (r OauthTokenResponse) GetJSON400() *OAuthError {
 
 // Status returns HTTPResponse.Status
 func (r GetReadinessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateWorkspaceAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PreviewAgentRulesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewAgentRulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetWorkspaceAgentConnectionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetWorkspaceAgentKeyResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}

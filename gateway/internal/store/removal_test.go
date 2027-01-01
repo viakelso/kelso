@@ -20,7 +20,7 @@ import (
 
 // rowsOnly are the workspace's tables whose rows stand for nothing outside the database: deleting them is all there is
 // to do.
-var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_connections agent_key_codes agents app_consents approval_decisions approval_statements approvals apps
+var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes agents app_consents approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
 	broker_consents broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
 	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events credential_consents

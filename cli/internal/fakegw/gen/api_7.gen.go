@@ -1004,7 +1004,10 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // HealthChecks defines model for Health.Checks.
@@ -3122,6 +3125,39 @@ type GetReadinessdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+func (response ListWorkspaceAgents200JSONResponse) VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response PreviewAgentRules200JSONResponse) VisitPreviewAgentRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndWorkspaceAgentRequestObject struct {
+	Agent string `json:"agent"`
+}
+
+type ResetWorkspaceAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 type DisableAppResponseObject interface {
 	VisitDisableAppResponse(w http.ResponseWriter) error
 }
@@ -4712,6 +4748,24 @@ type StrictServerInterface interface {
 	// GetReadiness The gateway can serve (database, keys, audit sequencer). A status only.
 	// (GET /readyz)
 	GetReadiness(ctx context.Context, request GetReadinessRequestObject) (GetReadinessResponseObject, error)
+	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+	// (GET /v1/admin/agents)
+	ListWorkspaceAgents(ctx context.Context, request ListWorkspaceAgentsRequestObject) (ListWorkspaceAgentsResponseObject, error)
+	// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+	// (POST /v1/admin/agents)
+	CreateWorkspaceAgent(ctx context.Context, request CreateWorkspaceAgentRequestObject) (CreateWorkspaceAgentResponseObject, error)
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+	// (POST /v1/admin/agents/rules)
+	PreviewAgentRules(ctx context.Context, request PreviewAgentRulesRequestObject) (PreviewAgentRulesResponseObject, error)
+	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+	// (DELETE /v1/admin/agents/{agent})
+	EndWorkspaceAgent(ctx context.Context, request EndWorkspaceAgentRequestObject) (EndWorkspaceAgentResponseObject, error)
+	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+	// (PUT /v1/admin/agents/{agent}/connections)
+	SetWorkspaceAgentConnections(ctx context.Context, request SetWorkspaceAgentConnectionsRequestObject) (SetWorkspaceAgentConnectionsResponseObject, error)
+	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+	// (POST /v1/admin/agents/{agent}/reset)
+	ResetWorkspaceAgentKey(ctx context.Context, request ResetWorkspaceAgentKeyRequestObject) (ResetWorkspaceAgentKeyResponseObject, error)
 	// ListApps Registered apps (scope admin:apps).
 	// (GET /v1/admin/apps)
 	ListApps(ctx context.Context, request ListAppsRequestObject) (ListAppsResponseObject, error)

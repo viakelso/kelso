@@ -115,6 +115,16 @@ type AgentConnection struct {
 	AgentID      string
 	ConnectionID string
 	CreatedAt    time.Time
+	May          []string
+}
+
+type AgentEndsTold struct {
+	WorkspaceID string
+	FamilyID    string
+	UserID      string
+	ToldEnd     time.Time
+	ToldIdleS   *int32
+	ToldCount   int32
 }
 
 type AgentKeyCode struct {

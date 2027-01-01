@@ -178,8 +178,8 @@ func TestOpeningRefused(t *testing.T) {
 		"no such profile":    {func(_ *core.Principal, r *OpenRequest) { r.Profile = "none" }, problem.NotFound},
 		"somebody else's":    {func(p *core.Principal, r *OpenRequest) { *p, r.Profile = w.agent(other), string(mine) }, problem.NotFound},
 		"another's session":  {func(p *core.Principal, _ *OpenRequest) { p.Session = core.SessionID(ids.New(ids.PrefixSession)) }, problem.Unauthenticated},
-		"a revoked family":   {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.revoke(*p) }, problem.Unauthenticated},
-		"a narrowed profile": {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.narrow(p.Family) }, problem.PolicyDenied},
+		"a revoked family":   {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.revoke(*p) }, problem.NotFound},
+		"a narrowed profile": {func(p *core.Principal, _ *OpenRequest) { *p = w.agent(w.owner.ID); w.narrow(p.Family) }, problem.NotFound},
 	} {
 		p, r := agent, request("shop")
 		c.with(&p, &r)

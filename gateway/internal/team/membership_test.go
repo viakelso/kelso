@@ -87,7 +87,7 @@ func TestPersonalConnectionsStayTheOwners(t *testing.T) {
 		shared := e.connection(group, brk, "shared", "")
 		if rapid.Bool().Draw(rt, "listed") {
 			listed := rapid.SliceOfNDistinct(rapid.SampledFrom(users), 1, len(users), rapid.ID[core.UserID]).Draw(rt, "members")
-			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, listed, func(context.Context) error { return nil }); err != nil {
+			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, listed, nil, func(context.Context) error { return nil }); err != nil {
 				rt.Fatal(err)
 			}
 		}
@@ -144,7 +144,7 @@ func TestSharedConnectionMembersNarrowVisibility(t *testing.T) {
 			t.Fatalf("an unlisted shared connection hidden from %s: %v", u, err)
 		}
 	}
-	if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{bob}, func(context.Context) error { return nil }); err != nil {
+	if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{bob}, nil, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := m.Visible(ctx, agentOf(e, bob), shared); !ok {

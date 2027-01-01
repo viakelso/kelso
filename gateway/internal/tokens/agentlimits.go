@@ -509,41 +509,60 @@ func (pl limitsPlan) describe(ctx context.Context, q *store.Queries, wsp ids.Wor
 	for _, b := range pl.was.Follows {
 		out = append(out, "Still follows the access bundle "+strconv.QuoteToGraphic(b.Name)+" ("+b.ID+")")
 	}
-	every := "all connections that you can use, also those you add later"
-	switch {
-	case pl.was.Differ && next.Connections == nil:
-		return append(out, "After: "+every), nil
-	case pl.was.Differ:
-	case was.Connections == nil && next.Connections == nil:
-		return append(out, "Still "+every), nil
-	case was.Connections == nil:
-		out = append(out, "Before: "+every)
-	case next.Connections == nil:
-		out = append(out, fmt.Sprintf("Before: %d chosen connections", len(was.Connections)), "After: "+every)
-		if len(was.May) > 0 {
-			out = append(out, "Limits on single connections end")
-		}
-		return out, nil
-	}
-	refs := slices.Compact(slices.Sorted(slices.Values(slices.Concat(was.Connections, next.Connections))))
-	rows, err := q.ListUsableConnections(ctx, string(wsp), true, refs, string(root))
-	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
+	refs := slices.Concat(was.Connections, next.Connections)
 	names := map[string]string{}
-	for _, r := range rows {
-		names[r.ID] = r.Label + " (" + r.Connector + ", " + r.ID + ")"
-	}
-	say := func(c constraintSet, con string) string {
-		if may, limited := c.May[con]; limited {
-			return mayLine(may)
+	if len(refs) > 0 { // none would mean all of them
+		rows, err := q.ListUsableConnections(ctx, string(wsp), true, refs, string(root))
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
-		return "where it may do what you may"
+		for _, r := range rows {
+			names[r.ID] = r.Label + " (" + r.Connector + ", " + r.ID + ")"
+		}
 	}
 	// The right to change things counts on every connection, so each is named when it comes back.
 	again := pl.was.ReadOnly && !pl.next.ReadOnly && !pl.was.Differ
+	return append(out, yourReach.changed(was, next, pl.was.Differ, again, names)...), nil
+}
+
+// reachWords say what no limit means for an agent.
+type reachWords struct{ every, free string }
+
+var (
+	yourReach      = reachWords{"all connections that you can use, also those you add later", "where it may do what you may"}
+	workspaceReach = reachWords{"every shared connection, also those made later", "where it may do what the workspace's rules allow"}
+)
+
+// on says what c lets an agent do on a connection that it names.
+func (w reachWords) on(c constraintSet, con string) string {
+	if may, limited := c.May[con]; limited {
+		return mayLine(may)
+	}
+	return w.free
+}
+
+// changed says what comes, goes and changes between two reaches, with names for the connections. Without a before that holds for all of
+// the agent's logins (differ) it says only what comes. With
+// again it names what stays too.
+func (w reachWords) changed(was, next constraintSet, differ, again bool, names map[string]string) []string {
+	var out []string
+	switch {
+	case differ && next.Connections == nil:
+		return []string{"After: " + w.every}
+	case differ:
+	case was.Connections == nil && next.Connections == nil:
+		return []string{"Still " + w.every}
+	case was.Connections == nil:
+		out = append(out, "Before: "+w.every)
+	case next.Connections == nil:
+		out = append(out, fmt.Sprintf("Before: %d chosen connections", len(was.Connections)), "After: "+w.every)
+		if len(was.May) > 0 {
+			out = append(out, "Limits on single connections end")
+		}
+		return out
+	}
 	same := 0
-	for _, con := range refs {
+	for _, con := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(was.Connections, next.Connections)))) {
 		name := names[con]
 		if name == "" {
 			name = con + " (you can't use it now)"
@@ -553,13 +572,13 @@ func (pl limitsPlan) describe(ctx context.Context, q *store.Queries, wsp ids.Wor
 		case before && !after:
 			out = append(out, "No longer: "+name)
 		case was.Connections == nil:
-			out = append(out, "After: "+name+", "+say(next, con))
+			out = append(out, "After: "+name+", "+w.on(next, con))
 		case !before:
-			out = append(out, "New: "+name+", "+say(next, con))
-		case say(was, con) != say(next, con):
-			out = append(out, "Before: "+name+", "+say(was, con), "After: "+name+", "+say(next, con))
+			out = append(out, "New: "+name+", "+w.on(next, con))
+		case w.on(was, con) != w.on(next, con):
+			out = append(out, "Before: "+name+", "+w.on(was, con), "After: "+name+", "+w.on(next, con))
 		case again:
-			out = append(out, "Again: "+name+", "+say(next, con))
+			out = append(out, "Again: "+name+", "+w.on(next, con))
 		default:
 			same++
 		}
@@ -567,7 +586,7 @@ func (pl limitsPlan) describe(ctx context.Context, q *store.Queries, wsp ids.Wor
 	if same > 0 {
 		out = append(out, fmt.Sprintf("As before: %d of its connections", same))
 	}
-	return out, nil
+	return out
 }
 
 // AgentLimits implements core.DeviceAdmin.

@@ -452,6 +452,13 @@ func genMembers(m team.Members) gen.ConnectionMembers {
 	for i, u := range m.Users {
 		out.Users[i] = string(u)
 	}
+	if len(m.Agents) > 0 {
+		agents := make([]string, len(m.Agents))
+		for i, a := range m.Agents {
+			agents[i] = string(a)
+		}
+		out.Agents = &agents
+	}
 	return out
 }
 
@@ -472,7 +479,14 @@ func (s *Server) PutConnectionMembers(ctx context.Context, req gen.PutConnection
 	for i, u := range req.Body.Users {
 		users[i] = core.UserID(u)
 	}
-	m, err := t.SetMembers(ctx, p, core.ConnectionID(req.Connection), req.Body.Everyone, users, func(ctx context.Context) error {
+	var agents []core.AgentID
+	if req.Body.Agents != nil {
+		agents = make([]core.AgentID, len(*req.Body.Agents))
+		for i, a := range *req.Body.Agents {
+			agents[i] = core.AgentID(a)
+		}
+	}
+	m, err := t.SetMembers(ctx, p, core.ConnectionID(req.Connection), req.Body.Everyone, users, agents, func(ctx context.Context) error {
 		return s.verifyStepUp(ctx, p, req.Params.KelsoStepUp)
 	})
 	if err != nil {

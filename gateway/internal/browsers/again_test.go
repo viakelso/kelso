@@ -1,6 +1,7 @@
 package browsers
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"sync"
@@ -9,6 +10,8 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
 // An agent's command that waits for its browser is broken off and started again. It must find the session that it asked for:
@@ -193,4 +196,235 @@ func TestConnect(t *testing.T) {
 	}
 	_, err = w.s().Connect(w.ctx, p, id)
 	w.refused(err, problem.Conflict)
+}
+
+// A restricted login chooses only among the profiles in its current lineage, without asking anybody to list them.
+func TestTheOnlyProfileWithinTheLogin(t *testing.T) {
+	w := testWorld(t)
+	shop := w.profile("shop")
+	bank := w.profile("bank")
+	p := w.agent(w.owner.ID)
+	if err := w.tokens.NarrowFamily(w.ctx, w.wsp, p.Family, tokens.ConstraintRequest{Connections: []string{shop}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	o, err := w.s().Request(w.ctx, p, request(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.s().Get(w.ctx, p, o.Session); err != nil || got.Profile != "shop" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, state := range []string{"active", "disabled", "uncertain"} {
+		if state == "uncertain" {
+			w.exec("UPDATE connections SET status = 'active' WHERE id = '%s'", bank)
+			w.exec("UPDATE browser_profiles SET uncertain_since = now() WHERE connection_id = '%s'", bank)
+		} else {
+			w.exec("UPDATE connections SET status = '%s' WHERE id = '%s'", state, bank)
+		}
+		_, hidden := w.s().Request(w.ctx, p, request("bank"))
+		_, absent := w.s().Request(w.ctx, p, request("absent"))
+		if hidden == nil || absent == nil || hidden.Error() != absent.Error() {
+			t.Errorf("hidden: %v, absent: %v", hidden, absent)
+		}
+	}
+	third := w.profile("travel")
+	limited := w.agent(w.owner.ID)
+	if err := w.tokens.NarrowFamily(w.ctx, w.wsp, limited.Family, tokens.ConstraintRequest{Connections: []string{shop, third}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	beforeList := w.count("approvals")
+	_, err = w.s().Request(w.ctx, limited, request(""))
+	w.refused(err, problem.InvalidInput)
+	if err != nil && (!strings.Contains(err.Error(), "shop, travel") || strings.Contains(err.Error(), "bank")) {
+		t.Error(err)
+	}
+	if after := w.count("approvals"); after != beforeList {
+		t.Errorf("listing created %d approvals", after-beforeList)
+	}
+	q := w.agent(w.owner.ID)
+	w.narrow(w.parent(q))
+	before := w.count("approvals")
+	_, err = w.s().Request(w.ctx, q, request(""))
+	w.refused(err, problem.NotFound)
+	if after := w.count("approvals"); after != before {
+		t.Errorf("listing created %d approvals", after-before)
+	}
+}
+
+// Allowing new openings does not leave behind a duplicate of the request that is already waiting for approval.
+func TestPendingOpeningIsReusedAfterPolicyAllowsIt(t *testing.T) {
+	w := testWorld(t)
+	w.profile("shop")
+	p := w.agent(w.owner.ID)
+	first, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.rules(allowed, "shop")
+	again, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil || again.Session != first.Session || again.Approval == nil || again.Approval.ID != first.Approval.ID {
+		t.Errorf("%+v, %v", again, err)
+	}
+	if n := w.count("browser_sessions"); n != 1 {
+		t.Errorf("%d sessions", n)
+	}
+}
+
+// A valid worker lease cannot extend either the requested length or the absolute maximum at admission.
+func TestElapsedWorkerSessionRefusesAnAddress(t *testing.T) {
+	for _, reason := range []string{"time_up", "longest_session"} {
+		for _, admission := range []string{"address", "token"} {
+			t.Run(reason+"/"+admission, func(t *testing.T) {
+				w := testWorld(t)
+				con := w.profile("shop")
+				p := w.agent(w.owner.ID)
+				id := w.ran(p, con)
+				token, err := w.s().Token(w.ctx, p, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := w.clock.Now().UTC()
+				turn := now.Add(-time.Minute)
+				if reason == "longest_session" {
+					turn = now.Add(-MaxLength)
+				}
+				length := int(time.Hour / time.Second)
+				if reason == "time_up" {
+					length = 60
+				}
+				w.exec("UPDATE browser_sessions SET state = 'active', active_at = '%s', turn_at = '%s', length_s = %d WHERE id = '%s'",
+					now.Add(-time.Minute).Format(time.RFC3339Nano), turn.Format(time.RFC3339Nano), length, id)
+				if end := w.wanted(con).LeaseEnd; end == nil || !end.After(now) {
+					t.Fatal("worker lease has elapsed")
+				}
+				if admission == "address" {
+					address, err := w.s().Connect(w.ctx, p, id)
+					w.refused(err, problem.PolicyDenied)
+					if address != "" {
+						t.Error("elapsed session got an address")
+					}
+				} else {
+					_, err := w.s().byToken(w.ctx, id, token, nil)
+					w.refused(err, problem.Unauthenticated)
+				}
+				w.isOver(id, stateEnding, reason)
+			})
+		}
+	}
+}
+
+type pausedOpeningPolicy struct {
+	core.PolicyEngine
+	inside chan struct{}
+	resume chan struct{}
+}
+
+func (p pausedOpeningPolicy) Explain(ctx context.Context, d core.Descriptor, dc core.DecisionContext) (core.Explanation, error) {
+	x, err := p.PolicyEngine.Explain(ctx, d, dc)
+	p.inside <- struct{}{}
+	select {
+	case <-p.resume:
+	case <-ctx.Done():
+		return core.Explanation{}, ctx.Err()
+	}
+	return x, err
+}
+
+// Approval completion between the retry's first lookup and its hold must not create another session or approval.
+func TestRetryWhileTheFirstOpeningIsApproved(t *testing.T) {
+	for _, stage := range []string{"approved", "executing", "opened"} {
+		t.Run(stage, func(t *testing.T) {
+			w := testWorld(t)
+			key := w.enrol()
+			w.profile("shop")
+			p := w.agent(w.owner.ID)
+			first, err := w.s().Request(w.ctx, p, request("shop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			barrier := pausedOpeningPolicy{PolicyEngine: w.cfg.Policy, inside: make(chan struct{}, 1), resume: make(chan struct{})}
+			cfg := w.cfg
+			cfg.Policy = barrier
+			retry, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				select {
+				case <-barrier.resume:
+				default:
+					close(barrier.resume)
+				}
+			})
+			type result struct {
+				out Opened
+				err error
+			}
+			done := make(chan result, 1)
+			go func() { out, err := retry.Request(w.ctx, p, request("shop")); done <- result{out, err} }()
+			<-barrier.inside
+			if stage == "opened" {
+				if err := w.approve(key, first.Approval.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				w.approveOnly(key, first.Approval.ID)
+				if stage == "executing" {
+					if _, err := w.apr.Claim(w.ctx, w.wsp, first.Approval.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			close(barrier.resume)
+			got := <-done
+			if got.err != nil || got.out.Session != first.Session {
+				t.Errorf("%+v, %v", got.out, got.err)
+			}
+			if stage == "opened" && got.out.Approval != nil {
+				t.Error("asked again after opening")
+			}
+			if stage != "opened" && (got.out.Approval == nil || got.out.Approval.ID != first.Approval.ID) {
+				t.Error("lost the first approval")
+			}
+			if n := w.count("browser_sessions"); n != 1 {
+				t.Errorf("%d sessions", n)
+			}
+			if n := w.count("approvals"); n != 1 {
+				t.Errorf("%d approvals", n)
+			}
+		})
+	}
+}
+
+// A workspace agent already reaches a shared browser it was given; its own session remains private to its login.
+func TestWorkspaceAgentUsesItsSharedBrowser(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	w.rules(allowed, "shop")
+	p := w.agent(w.owner.ID)
+	storetest.ToWorkspace(t, w.db, string(p.ID), false, con)
+	w.exec("UPDATE token_families SET parent_family_id = NULL, depth = 0 WHERE id = '%s'", p.Family)
+	var err error
+	p, err = w.tokens.CheckLineage(w.ctx, w.wsp, p.Family, core.Descriptor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := w.s().Request(w.ctx, p, request("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.reach(con, 0)
+	if got, err := w.s().Get(w.ctx, p, o.Session); err != nil || got.State != stateReady {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if address, err := w.s().Connect(w.ctx, p, o.Session); err != nil || address == "" {
+		t.Fatalf("address: %v", err)
+	}
+	if err := w.s().Close(w.ctx, p, o.Session); err != nil {
+		t.Fatal(err)
+	}
+	w.isOver(o.Session, stateEnding, "closed")
+	other := w.profile("bank")
+	_, err = w.s().Request(w.ctx, p, request(other))
+	w.refused(err, problem.NotFound)
 }

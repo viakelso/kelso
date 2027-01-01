@@ -1090,6 +1090,13 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "repo",
+          "number"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -1128,6 +1135,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "repo",
+          "number"
+        ],
+        "op": "github.issue.get"
+      },
       "bind": [
         "owner",
         "name",
@@ -1909,7 +1923,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {
