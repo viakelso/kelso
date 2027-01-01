@@ -68,6 +68,9 @@ func (g *Gateway) GetBrowserHost(_ context.Context, req gen.GetBrowserHostReques
 	if g.BrowserHostConnection != nil {
 		h.LastConnection = g.BrowserHostConnection(req.Host)
 	}
+	if g.BrowserHostSignIns != nil {
+		h.PersonSignIns = g.BrowserHostSignIns(req.Host)
+	}
 	return gen.GetBrowserHost200JSONResponse(h), nil
 }
 

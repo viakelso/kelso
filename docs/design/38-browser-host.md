@@ -84,11 +84,10 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
 - **checks** that Docker 28 or later answers, the architecture (amd64 or arm64), whether Chromium's own sandbox works, and
   that the free memory fits the number of browsers chosen: for each, its memory, the transfer folder and the egress proxy,
   and 1 GB for the machine;
-- **asks** for a name, the number of browsers at once, and which sites a first profile may open, with "all public sites" as
-  the default choice. That choice carries one sentence: an agent with this profile can then take what its signed-in accounts show to
-  any site. It isn't confirmed a second time;
-- **builds** the images on the machine, starts the worker's container with a restart policy, enrols it, makes the profile
-  and opens the live view for signing in;
+- **asks** for a name and the number of browsers at once. The profile and its sites are chosen on the page, with all public
+  sites as the default; setup asks neither question again in the terminal;
+- **builds** the images on the machine, starts the worker's container with a restart policy, enrols it, and opens the
+  Browser profiles page to make the profile and sign in through its live view;
 - **never** installs Docker, uses `sudo`, changes Docker's settings, adds anybody to a group, opens or publishes a port, or
   deletes a profile without asking.
 
@@ -121,8 +120,9 @@ enrolment helper and waits for its exit, then reads the enrolment again before r
 foreign enrolment is refused, also when it completed during the question or builds; profiles stay. A worker known to be
 paused is refused at once, with advice to resume it.
 Completed enrolments of another gateway, workspace or person stay refused. Existing state and sockets volumes must bear
-the chosen worker's label before they are reused, mounted or reset; their names alone give no authority. The profile, the sites question and the live view come
-with the routes for profiles.
+the chosen worker's label before they are reused, mounted or reset; their names alone give no authority. The profile and sites choices stay on the page; the command opens that page after gateway acceptance. Image selection
+and preparation have one boundary in the CLI: source builds today, verified release digests in later work. No release
+images are selected or fetched yet.
 
 `kelso browser remove` stops the worker, which ends its browsers first, and removes its container. It keeps the profiles and
 the worker's state volume, so that setup brings the same worker back, unless the person says yes to deleting them, with the
@@ -132,7 +132,10 @@ too. Before deleting a volume, including disposable sockets when keeping profile
 label; an absent or different one stops removal and names `--name`. Its plan names the gateway and context recorded in
 state labels, when present. Remove is local maintenance and does not check the gateway's signed-in person. In kelso the worker stays listed, and its name taken, until somebody withdraws it or says that it doesn't come back.
 
-Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
+Updating builds new images and starts the worker anew, which stops every browser cleanly first. Before confirmation it
+says that active browsers end; before stopping it waits for person sign-ins, including save confirmation, unless
+`--interrupt-sign-in` explicitly overrides that wait. It looks again directly before stopping, uses the ordinary graceful
+shutdown with time to save open profiles, and warns that a page opened during the update may need reopening. Profiles stay. Three words
 are kept apart in every text, each with one sentence about what stays:
 
 - **Pause:** the worker is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay.

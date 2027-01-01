@@ -464,7 +464,7 @@ func TestBrowserSetupEnrolsTheWorker(t *testing.T) {
 	if labelled(start, browserSetupLabel) != "kelso-browserd-den-state" {
 		t.Errorf("the worker's labels: %v", start)
 	}
-	if !strings.Contains(r.err, "Chromium's own sandbox works") || !strings.Contains(r.err, "Next: a profile") ||
+	if !strings.Contains(r.err, "Chromium's own sandbox works") || !strings.Contains(r.err, "Next: connect a website account") ||
 		!strings.Contains(r.err, "  enrolled as brh_den") {
 		t.Errorf("stderr:\n%s", r.err)
 	}
@@ -777,7 +777,7 @@ func TestBrowserSetupRefusals(t *testing.T) {
 		goos = "darwin"
 		t.Cleanup(func() { goos = was })
 		r := h.run("browser", "setup", "--source", src, "--yes")
-		if r.code == 0 || !strings.Contains(r.err, "kelso's browser worker doesn't run on a Mac yet") || len(m.calls) != 0 {
+		if r.code == 0 || !strings.Contains(r.err, "the browser worker needs a Linux machine for now; the gateway can stay on this Mac") || len(m.calls) != 0 {
 			t.Errorf("%d %s, %d calls", r.code, r.err, len(m.calls))
 		}
 	})

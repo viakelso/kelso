@@ -43,8 +43,18 @@ to advance beyond the value read before this start. That report advances only wh
 not on a pause or withdrawal. Failure shows the worker's last messages and names the recovery command. With
 `--enrol-again`, an owned active worker receives a fresh certificate after confirmation and passkey step-up, keeping
 its key, memory and profile volumes. This also repairs a certificate refused after replacement of the worker CA.
-A worker already known to be paused is refused at once with advice to resume it. Setup currently ends after worker enrolment. Make a profile separately with `kelso browser profiles create NAME`
-or on the Browser profiles page; integrating that step and person sign-in into setup comes later.
+A worker already known to be paused is refused at once with advice to resume it. Setup opens the ordinary Browser profiles page after worker enrolment, carrying the worker selection in the page address.
+Create a profile there and sign in through its live view. `--no-browser` prints the page instead. The address holds no
+viewer secret. An installation or account page can carry the public `--gateway` and `--gateway-identity` details into
+setup; it uses the ordinary CLI sign-in and remembers its profile. `--tls-binding-only` has the same meaning as at login.
+
+Updating warns before confirmation that active browsers end. Immediately before stopping a running worker, setup waits
+for its `person_sign_ins` count to reach zero, including sessions whose save is still unconfirmed. Ctrl-C during this wait
+leaves the running worker alone. `--yes` does not bypass the wait; `--interrupt-sign-in` explicitly does. The count names
+neither a person nor a profile, including when a shared worker holds another person's personal profile. It is a current
+observation, not a maintenance reservation against a new session starting after that observation. Setup looks again
+directly before the ordinary graceful stop, which lets open profiles write before the worker exits. The command warns
+that a page opened during the update may need to be opened again.
 
 ## Managing profiles now
 

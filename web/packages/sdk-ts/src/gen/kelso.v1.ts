@@ -8241,6 +8241,11 @@ export interface components {
             machine?: string;
             /**
              * Format: int64
+             * @description The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named.
+             */
+            person_sign_ins: number;
+            /**
+             * Format: int64
              * @description The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
              */
             last_connection: number;

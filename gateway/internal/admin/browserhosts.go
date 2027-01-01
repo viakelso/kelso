@@ -308,8 +308,8 @@ func (a *Admin) browserHosts(ctx context.Context, p core.Principal, id *string, 
 func hostView(r store.BrowserHostListRow) gen.BrowserHost {
 	h := r.BrowserHost
 	v := gen.BrowserHost{Id: h.ID, Name: h.Name, Status: gen.BrowserHostStatus(h.Status), Scope: gen.BrowserHostScope(h.Scope),
-		LastConnection: h.LastConnection,
-		Owner:          h.OwnerUserID, Machine: r.LocalMachine, CreatedAt: h.CreatedAt.UTC(), ApprovedAt: h.ApprovedAt, ApprovedBy: h.ApprovedBy,
+		LastConnection: h.LastConnection, PersonSignIns: r.PersonSignIns,
+		Owner: h.OwnerUserID, Machine: r.LocalMachine, CreatedAt: h.CreatedAt.UTC(), ApprovedAt: h.ApprovedAt, ApprovedBy: h.ApprovedBy,
 		WithdrawnAt: h.WithdrawnAt, WithdrawnBy: h.WithdrawnBy, CertificateExpiresAt: h.CertNotAfter}
 	if h.Version != "" {
 		v.Version = &h.Version

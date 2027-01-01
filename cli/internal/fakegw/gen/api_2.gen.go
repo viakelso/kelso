@@ -554,6 +554,9 @@ type BrowserHost struct {
 	// Owner Whose personal host it is; absent for a shared one.
 	Owner *string `json:"owner,omitempty"`
 
+	// PersonSignIns The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named.
+	PersonSignIns int64 `json:"person_sign_ins"`
+
 	// RegisteredFrom The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
 	RegisteredFrom *string          `json:"registered_from,omitempty"`
 	Scope          BrowserHostScope `json:"scope"`

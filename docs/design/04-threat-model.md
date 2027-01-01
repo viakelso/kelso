@@ -553,6 +553,10 @@ session. Diagnostic masking treats only the address's scheme and host as public;
 
 Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
 membership and current roles are held before the profile lock for mutations, including activation after policy creation.
+Setup carries only public gateway identity and worker selection through the existing verified CLI sign-in and an ordinary
+profile-page address. Its update wait reads only a count of sign-ins, not names or sites. A final look before graceful
+shutdown reduces interruptions; a page opened during the update may need reopening.
+
 Worker selection never borrows another person's personal worker. Removal never publishes personal settings to other
 admins: exceptional run review is a separate, minimal projection outside the ordinary list. Manual release holds current
 membership and roles before the profile and preserves only the existing orphaned/removed-run exception. Metadata lists ask nobody for approval. Create, delete,

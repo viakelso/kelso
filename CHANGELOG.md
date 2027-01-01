@@ -41,6 +41,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Browser setup can carry the first CLI sign-in, open the profile page after enrolment, and wait for a person
+  to finish signing in before updating.
+
 - Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
   to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
   paste and coalesces pointer movement.
