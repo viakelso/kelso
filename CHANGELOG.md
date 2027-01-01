@@ -385,7 +385,7 @@ This will be the first public release. **There is no upgrade path from an instal
   agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
-- A new member's Home points to Connect and Team. Approval lists say View request when the person cannot decide it;
+- A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;
   held CLI calls say an eligible person decides. The Approver role and permission settings explain that a policy rule
   must name approvers, while the person in the settings is the owner. Device requests describe an address as what
   reached the gateway, which may be a container or proxy, rather than identifying a computer or person.

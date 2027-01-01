@@ -36,6 +36,8 @@ test("an owner sees the members with their roles, and the team pages are axe cle
 
 test("a new member finds Connect and Team from Home", async ({ signedIn: page }) => {
   await team(page, { viewer: "member" });
+  let items: Record<string, unknown>[] = [];
+  await page.route("**/v1/me/devices", (route) => route.fulfill({ json: { items } }));
   await page.goto("/");
   const start = page.getByTestId("home-connect");
   await expect(start).toBeVisible();
@@ -45,6 +47,16 @@ test("a new member finds Connect and Team from Home", async ({ signedIn: page })
   await go(page, "/");
   await start.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page).toHaveURL(/\/team$/);
+  await go(page, "/");
+  for (const kind of ["device", "agent"]) {
+    items = [];
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(start).toBeVisible();
+    const at = new Date().toISOString();
+    items = [{ id: `${kind === "device" ? "dev" : "agt"}_bbbbbbbbbbbbbbbbbbbbbbbbbb`, kind, name: "my client", created_at: at, level: "standard", scopes: ["ops:read"], families: 1 }];
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(start).toHaveCount(0);
+  }
 });
 
 test("an invite link is shown once, carries the token in its fragment, and can be revoked", async ({ signedIn: page, mockLog }) => {
