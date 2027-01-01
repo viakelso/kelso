@@ -37,9 +37,11 @@ func TestSealedStagingFormAndSealRefusalsSpendNoTry(t *testing.T) {
 	w, key := sealedWorld(t, nil)
 	a := inputAction(t, w, "cse_form")
 	begin := stagedResult(t, w.stagingCall(a), "begun")
-	badForm := sealInput(t, w, key, a, begin, "\n")
-	if got := w.stagingCall(badForm); got.Refusal != "input_invalid" {
-		t.Fatalf("form: %s", got.Refusal)
+	for _, value := range []string{"\n", "bad/path", "has space"} {
+		badForm := sealInput(t, w, key, a, begin, value)
+		if got := w.stagingCall(badForm); got.Refusal != "input_invalid" {
+			t.Fatalf("form: %s", got.Refusal)
+		}
 	}
 	badSeal := sealInput(t, w, key, a, begin, fakes.TelegramBotToken)
 	badSeal.StagingInput.Sealed[0] ^= 1

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
@@ -178,7 +177,7 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 		return nil, refuse(brokerlocal.CodeSealMismatch, "")
 	}
 	defer clear(plain)
-	if len(plain) == 0 || !utf8.Valid(plain) || bytes.ContainsAny(plain, "\x00\r\n") {
+	if !manifest.PathSecretOK(plain) {
 		return nil, refuse("input_invalid", "")
 	}
 	consumer, err := s.SignInConsumer(SourceTunnel, "")
