@@ -36,6 +36,16 @@ type Input struct {
 	kit.PageInput
 }
 
+// EndInput opts a reader into a fixed end. Readers of lists ordered by mutable change times may need to keep reading instead.
+type EndInput struct {
+	Until string `json:"until,omitempty" kelso:"summary" doc:"Read items written before this RFC 3339 time. The end is fixed when the read starts, no later than its clock tolerance. Leave out for that end." jsonschema:"maxLength=64,format=date-time"`
+}
+
+// EndBound is supplied by the runtime when approval fixed the end before execution.
+type EndBound interface {
+	ReadEnd() time.Time
+}
+
 // Place is what is read.
 type Place struct {
 	Type string `json:"type"`
@@ -72,12 +82,16 @@ type Output struct {
 	Resume       string    `json:"resume,omitempty" doc:"On the last page: pass it as resume to read on from here later."`
 	CoveredUntil time.Time `json:"covered_until,omitzero" doc:"On the last page: this read gives what the service showed up to this time."`
 	NotCovered   []Gap     `json:"not_covered" doc:"What this read can't show, or where it may have missed something. Take a word you don't know as: something may be missing."`
+	window       Window
 }
+
+// Window returns the read's bounds and retained option for a connector's service-specific answer fields.
+func (o Output) Window() Window { return o.window }
 
 // Window is what a read covers.
 type Window struct {
 	Since time.Time
-	// Until is Tolerance before the clock when the read began, the same on every page.
+	// Until is the read's initial end, no later than Tolerance before the clock (or Since), kept on every page.
 	Until time.Time
 	// Option is the connector's own option (Reader.Option), as the read's first page had it.
 	Option string
@@ -88,6 +102,8 @@ type Reader[S any] struct {
 	// Op is the op's id. A resume is bound to it, to the place and to the connection.
 	Op    string
 	Place Place
+	// End opts into a fixed end, also when Until is left out. It is part of the cursor and preview.
+	End *EndInput
 	// Option is an input of the op that a later read from resume keeps, "" for none.
 	Option string
 	// OptionName is that input's name, for the approver.
@@ -132,7 +148,7 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
-	t := &Turn[S]{ctx: ctx, window: Window{Since: pos.Since, Until: pos.Until, Option: pos.Option}, began: began,
+	t := &Turn[S]{ctx: ctx, window: Window{Since: pos.Since, Until: pos.Until, Option: pos.Option}, fixed: r.End != nil, began: began,
 		limit: kit.Limit(in.Limit, DefaultLimit, MaxLimit), state: pos.State, gaps: pos.Gaps}
 	for _, reason := range pos.Reasons {
 		t.page.Short(reason)
@@ -140,7 +156,7 @@ func Read[S any](ctx kit.Ctx, in Input, r Reader[S]) (Output, error) {
 	if err := t.run(r.Step, pos.State); err != nil {
 		return Output{}, err
 	}
-	out := Output{Place: r.Place, Since: t.window.Since, Items: t.items, PageState: t.page}
+	out := Output{Place: r.Place, Since: t.window.Since, Items: t.items, PageState: t.page, window: t.window}
 	if r.Always != nil {
 		out.NotCovered = merge(nil, r.Always(t.window))
 	}
@@ -180,6 +196,10 @@ func Preview[S any](ctx kit.Ctx, in Input, r Reader[S]) (kit.Preview, error) {
 	since := pos.Since.UTC().Format(time.RFC3339)
 	names := map[string]string{"place": r.Place.Type + " " + r.Place.ID, "since": since}
 	text := "Reads everything written in " + names["place"] + " since " + since
+	if r.End != nil {
+		names["until"] = pos.Until.UTC().Format(time.RFC3339Nano)
+		text += " before " + names["until"]
+	}
 	if r.OptionName != "" && pos.Option != "" {
 		names[r.OptionName] = pos.Option
 		text += ", with " + r.OptionName + " " + pos.Option
@@ -230,6 +250,24 @@ func start[S any](ctx kit.Ctx, in Input, r Reader[S]) (position, error) {
 		pos.Since, pos.Option = since.UTC(), r.Option
 	}
 	pos.Until = notBefore(now.Add(-Tolerance).UTC(), pos.Since)
+	if r.End != nil && r.End.Until != "" {
+		until, err := time.Parse(time.RFC3339, r.End.Until)
+		if err != nil || until.IsZero() || until.Before(pos.Since) {
+			return fail(refuse(problem.InvalidInput, "input.until: must be an RFC 3339 time no earlier than since"))
+		}
+		if until.Before(pos.Until) {
+			pos.Until = until.UTC()
+		}
+	}
+	if bound, ok := ctx.(EndBound); ok && r.End != nil && !bound.ReadEnd().IsZero() {
+		end := bound.ReadEnd()
+		if end.Before(pos.Since) {
+			return fail(refuse(problem.InvalidInput, "the approved end is before since"))
+		}
+		if end.Before(pos.Until) {
+			pos.Until = end.UTC()
+		}
+	}
 	state, err := r.Begin(Window{Since: pos.Since, Until: pos.Until, Option: pos.Option})
 	if err != nil {
 		return fail(err)

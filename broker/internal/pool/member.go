@@ -437,6 +437,11 @@ func (p *Pool) permit(l *link, t *member, word uint64, permit []byte) {
 	t.end, t.ended = end, ended
 	go func() {
 		defer close(ended)
+		cleanupCtx, stopCleanup := context.WithCancel(ctx)
+		cleaned := make(chan struct{})
+		st := t.st
+		go func() { defer close(cleaned); p.expireStages(cleanupCtx, st) }()
+		defer func() { stopCleanup(); <-cleaned }()
 		err := r.Run(ctx)
 		if ctx.Err() != nil {
 			return
@@ -627,4 +632,38 @@ type files struct {
 	bundle []byte
 	certs  *tunnel.Certificates
 	repin  bool // the store takes the bundle over when it opens
+}
+
+// Expiration does not depend on the gateway keeping its tunnel connected.
+func (p *Pool) expireStages(ctx context.Context, st *store.Store) {
+	if !st.TakesOrders() {
+		return
+	}
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	failed := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			failed = p.noteStageExpiry(st.Workspace(), st.ExpireStaged(ctx), failed)
+		}
+	}
+}
+
+func (p *Pool) noteStageExpiry(workspace string, err error, failed bool) bool {
+	if err != nil && !failed {
+		code := "store_unavailable"
+		switch {
+		case errors.Is(err, store.ErrCorrupt):
+			code = "corrupt_store"
+		case errors.Is(err, store.ErrHeld):
+			code = "held"
+		case errors.Is(err, store.ErrClosed):
+			code = "closed"
+		}
+		p.c.Log.Warn("pool: staged credential cleanup failed", "workspace", workspace, "code", code)
+	}
+	return err != nil
 }

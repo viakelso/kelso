@@ -864,7 +864,7 @@ For the first version:
    (*built*).
 3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
    on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
-   entries, in a pool for each store. The check knows histories that a manifest ties to the app (step 4); Slack has no such operation yet. Other uses
+   entries, in a pool for each store. The check knows histories that a manifest ties to the app (step 4), including `slack.channel.activity.list` (fake-tested; its real-workspace trial is pending). Other uses
    aren't bound before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
    again what was withdrawn. A [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)
    carries a number of the broker (*built*), so one the gateway held back is no consent after a withdrawal. Kept items

@@ -63,6 +63,7 @@ func TestConformance(t *testing.T) {
 		conformance.Run(t, conformance.Suite{
 			Connector: slack.Connector(), Manifest: m, Backend: backend(fakes.SlackUserToken),
 			Cases: []conformance.Case{
+				{Name: "channel_activity", Op: "slack.channel.activity.list", Input: `{"channel":"` + general + `","since":"2026-01-01T00:00:00Z","until":"2026-01-16T00:00:00Z"}`},
 				{Name: "channel_list", Op: "slack.channel.list", Input: `{}`},
 				{Name: "channel_list_paged", Op: "slack.channel.list", Input: `{"limit":1}`, Pages: 1},
 				{Name: "channel_list_minimal", Op: "slack.channel.list", Input: `{"types":["private"],"fields":"minimal"}`},
@@ -151,6 +152,7 @@ func TestConformance(t *testing.T) {
 			Connector: slack.Connector(), Manifest: m, Backend: backend(fakes.SlackBotToken),
 			Connection: kit.Connection{Label: "bot"},
 			Cases: []conformance.Case{
+				{Name: "bot_channel_activity", Op: "slack.channel.activity.list", Input: `{"channel":"` + general + `","since":"2026-01-01T00:00:00Z","until":"2026-01-16T00:00:00Z"}`},
 				{Name: "bot_channel_list", Op: "slack.channel.list", Input: `{}`},
 				{Name: "bot_channel_get_private", Op: "slack.channel.get", Input: `{"channel":"` + finance + `"}`, WantError: "not_found"},
 				{Name: "bot_message_list", Op: "slack.message.list", Input: `{"channel":"` + general + `","limit":1}`},
@@ -249,6 +251,7 @@ func TestConformanceUserView(t *testing.T) {
 	conformance.Run(t, conformance.Suite{
 		Connector: slack.Connector(), Manifest: loadManifest(t), Backend: backend(fakes.SlackUserViewToken),
 		Cases: []conformance.Case{
+			{Name: "uv_channel_activity", Op: "slack.channel.activity.list", Input: `{"channel":"` + fakes.SlackDM + `","since":"2026-01-01T00:00:00Z","until":"2026-01-16T00:00:00Z"}`},
 			{Name: "uv_link_dm", Op: "slack.link.resolve", Input: `{"link":"https://app.slack.com/client/T0KELSO01/` + fakes.SlackDM + `"}`},
 			{Name: "uv_auth_get", Op: "slack.auth.get", Input: `{}`},
 			// Files with the user's token: the metadata step and a refusal before any file step.
@@ -341,14 +344,15 @@ func TestCatalog(t *testing.T) {
 			"flow[" + strings.Join(o.Flow, ",") + "]", o.Idempotency, o.Wire, strings.Join(o.Bind, ",")}, " ")
 	}
 	want := map[string]string{
-		"slack.channel.list":   "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.channel.get":    "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.message.list":   "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.message.post":   "write 3 [outward] flow[public_sink] at_most_once single channel",
-		"slack.user.list":      "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.user.get":       "read 1 [] flow[untrusted_content,private_data]   ",
-		"slack.message.update": "write 3 [outward] flow[public_sink] natural single channel,ts",
-		"slack.reaction.add":   "write 2 [outward] flow[public_sink] natural single channel,timestamp",
+		"slack.channel.activity.list": "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.channel.list":          "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.channel.get":           "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.message.list":          "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.message.post":          "write 3 [outward] flow[public_sink] at_most_once single channel",
+		"slack.user.list":             "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.user.get":              "read 1 [] flow[untrusted_content,private_data]   ",
+		"slack.message.update":        "write 3 [outward] flow[public_sink] natural single channel,ts",
+		"slack.reaction.add":          "write 2 [outward] flow[public_sink] natural single channel,timestamp",
 		// A user's view.
 		"slack.auth.get":          "read 1 [] flow[private_data]   ",
 		"slack.link.resolve":      "read 1 [] flow[untrusted_content,private_data]   ",

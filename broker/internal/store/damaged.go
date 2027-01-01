@@ -76,6 +76,20 @@ func (t *Tx) sum() []byte {
 		add(keyEnding)
 		add(ending)
 	}
+	for _, name := range [][]byte{bucketStaging, bucketStageOutcomes} {
+		if b := t.tx.Bucket(name); b != nil {
+			marked := false
+			_ = b.ForEach(func(k, v []byte) error {
+				if !marked {
+					add(name)
+					marked = true
+				}
+				add(k)
+				add(v)
+				return nil
+			})
+		}
+	}
 	return h.Sum(nil)
 }
 
@@ -223,10 +237,10 @@ func (t *Tx) check() error {
 		if err != nil {
 			return err
 		}
-		if r.Newest > given || r.Retired > given {
+		if r.Newest > given || r.StagedNewest > given || r.Retired > given {
 			return bad("the highest number is lower than a sign-in's")
 		}
-		if r.Newest == 0 && r.Retired == 0 || slot == otherSlots && r.Newest != 0 {
+		if r.Newest == 0 && r.Retired == 0 && r.StagedNewest == 0 || slot == otherSlots && r.Newest != 0 {
 			return bad("generation row")
 		}
 		return nil

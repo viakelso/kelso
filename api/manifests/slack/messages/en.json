@@ -3,6 +3,10 @@
     "label": "See the connected account",
     "description": "Read the Slack account the connection signs in as."
   },
+  "slack.channel.activity.list": {
+    "label": "Read a conversation's activity",
+    "description": "Catch up or summarise between dates with threads; search for known words, or list messages for a few recent ones."
+  },
   "slack.channel.get": {
     "label": "Read channels",
     "description": "List channels and read their details."

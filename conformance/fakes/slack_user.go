@@ -6,6 +6,7 @@ package fakes
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -420,9 +421,8 @@ func (s *Slack) LastRead(user, channel string) string {
 	return s.lastRead[user+"/"+channel]
 }
 
-// threadPage answers conversations.replies for the thread of ts in c: the parent first on every page, whatever
-// oldest says (its thread_ts is its own ts once it has replies), then the replies within oldest and latest, in
-// cursor pages of limit (default 1000, as Slack's).
+// Slack repeats the parent outside the reply limit and bounds on every page.
+// A latest bound selects the newest replies; oldest alone selects the earliest.
 func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackMessage, string, bool) {
 	var parent *SlackMessage
 	var replies []SlackMessage
@@ -438,15 +438,26 @@ func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackM
 			replies = append(replies, m)
 		}
 	}
-	if parent == nil {
+	if parent == nil && len(replies) == 0 {
 		return nil, "", false
 	}
 	if len(p["limit"]) == 0 {
 		p = clonedParams(p)
 		p["limit"] = []string{"1000"}
 	}
+	oldest, latest := url.Values(p).Get("oldest"), url.Values(p).Get("latest")
+	newest := latest != "" && latest != "0" || oldest == "" || oldest == "0"
+	if newest {
+		slices.Reverse(replies)
+	}
 	page, next := cursorPage(replies, p)
-	return append([]SlackMessage{*parent}, page...), next, true
+	if newest {
+		slices.Reverse(page)
+	}
+	if parent != nil {
+		page = append([]SlackMessage{*parent}, page...)
+	}
+	return page, next, true
 }
 
 func clonedParams(p map[string][]string) map[string][]string {
