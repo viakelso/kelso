@@ -851,7 +851,7 @@ export function handlers(w: World) {
       for (const c of w.connections.values()) if (labels.includes(c.label)) c.keeps_settings_since ??= iso(Date.now());
     },
   );
-  route("GET", "/v1/me", {}, (c) => w.me(c.session!));
+  route("GET", "/v1/me", {}, (c) => ({ ...w.me(c.session!), install: { compose: false, private_ca: false } }));
   route("GET", "/v1/me/passkeys", {}, () => ({ items: w.passkeys.map((p) => ({ id: p.id, name: p.name, created_at: p.createdAt, ...(w.pinned.has(p.id) ? { pinned_by: [brokerKeys.broker] } : {}) })), complete: true }));
   route("POST", "/v1/me/passkeys/options", {}, () => {
     // With the floor passkey on in the upstream method, a first passkey would confirm floor actions: a second owner

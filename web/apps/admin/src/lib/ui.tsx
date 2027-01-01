@@ -5,8 +5,10 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { changeSetsText } from "./changesets-i18n";
 import { describe } from "./errors";
+import { hostCommand } from "./install";
 import type { Lang } from "./permissions";
 import { Link } from "./router";
+import { useInstall } from "./session";
 
 export function Page({ title, description, actions, children }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -116,6 +118,8 @@ const commandText = {
   en: {
     copy: "Copy",
     copied: "Copied",
+    folder: "Run it in kelso's install folder on its host.",
+    folderBroker: "Run it in kelso's install folder on its host. If the broker runs on another host, without Docker Compose, leave out ./",
     missing: "the gateway didn't supply the command; see the broker's documentation.",
     unsafe: "the gateway supplied a command with characters that are not safe to paste into a shell. Don't run it.",
   },
@@ -125,7 +129,10 @@ const commandText = {
  * Command shows a command to run on a host, with a copy button. Missing or unsafe commands are not shown. lang is
  * the page's language (PageLang by default), for the button and the warnings; the command is never translated.
  */
-export function Command({ command, label, lang }: { command: string | undefined; label: string; lang?: Lang }) {
+export function Command({ command: given, label, lang }: { command: string | undefined; label: string; lang?: Lang }) {
+  const install = useInstall();
+  const command = given && hostCommand(given, install);
+  const compose = given && !install ? hostCommand(given, { compose: true, private_ca: false }) : given;
   const [copied, setCopied] = useState(false);
   const ctx = useContext(PageLang);
   const t = commandText[lang ?? ctx];
@@ -161,8 +168,17 @@ export function Command({ command, label, lang }: { command: string | undefined;
           {copied ? t.copied : t.copy}
         </Button>
       </div>
+      {command !== given ? <p className="text-xs text-muted-foreground">{command.startsWith("./kelso-broker") ? t.folderBroker : t.folder}</p> : null}
+      {compose && compose !== given ? <Command command={compose} label="With Docker Compose, run in the install folder:" lang={lang} /> : null}
     </div>
   );
+}
+
+/** HostCode is such a command in the middle of a sentence. */
+export function HostCode({ command }: { command: string }) {
+  const install = useInstall();
+  const compose = hostCommand(command, { compose: true, private_ca: false });
+  return <><Code>{hostCommand(command, install)}</Code>{!install && compose !== command ? <> or <Code>{compose}</Code> (Docker Compose, in the install folder)</> : null}</>;
 }
 
 /** when formats an RFC 3339 time for display. */
