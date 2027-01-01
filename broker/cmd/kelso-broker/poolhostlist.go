@@ -67,9 +67,9 @@ func applyPoolHostList(ctx context.Context, h *poolHost, l brokerlocal.HostList,
 	}
 	askStores(ctx, h, h.noteHostList) // one that couldn't write the last change down tries again, too
 	if !changed {
-		return "host list unchanged", nil
+		return "host list unchanged\n" + signInServersText(l.SignInServers), nil
 	}
-	const applied = "host list applied: it counts for sign-ins that begin from now on, in every store of this pool."
+	applied := "host list applied: it counts for sign-ins that begin from now on, in every store of this pool.\n" + signInServersText(l.SignInServers)
 	if wasErr != nil {
 		return applied + lostText(nil, 0, wasErr), nil
 	}

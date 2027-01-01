@@ -319,7 +319,7 @@ func validateAction(a Action) error {
 			(slices.Contains(slotCredOps, a.Op) && a.Slot == "") ||
 			((a.Op == "put" || a.Op == "rotate") != (a.Change != "")) ||
 			((a.Op == "destroy" || IsStaging(a.Op) && a.Op != OpStagingBegin) != (a.Gen != 0)) ||
-			((a.Op == "oauth.complete" || a.Op == OpStagingStage) != (a.SH != nil)) || (a.SH != nil && len(a.SH) != 32) {
+			(a.Op == "oauth.complete" && a.SH == nil) || (a.Op != "oauth.complete" && a.Op != OpStagingStage && a.SH != nil) || (a.SH != nil && len(a.SH) != 32) {
 			return invalid("bad credential action")
 		}
 		if IsStaging(a.Op) != (a.StagingHash != nil) || a.StagingHash != nil && len(a.StagingHash) != 32 {

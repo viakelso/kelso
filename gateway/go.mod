@@ -22,6 +22,7 @@ require (
 	google.golang.org/protobuf v1.36.12
 	pgregory.net/rapid v1.3.0
 	viakelso.com/kelso/api v0.0.0
+	viakelso.com/kelso/browser v0.0.0
 	viakelso.com/kelso/conformance v0.0.0
 	viakelso.com/kelso/connectors v0.0.0-00010101000000-000000000000
 	viakelso.com/kelso/pkg v0.0.0
@@ -55,6 +56,7 @@ require (
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
+	go.etcd.io/bbolt v1.4.3 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20240823005443-9b4947da3948 // indirect
@@ -80,3 +82,5 @@ replace viakelso.com/kelso/connectors => ../connectors
 replace viakelso.com/kelso/conformance => ../conformance
 
 replace viakelso.com/kelso/sdk/go => ../sdk/go
+
+replace viakelso.com/kelso/browser => ../browser

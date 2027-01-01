@@ -2,6 +2,7 @@ package verify_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"strings"
@@ -253,5 +254,60 @@ func TestAnUnavailableRetainedServiceResponseIsNotReportedAsARefusedActionOrRepe
 	expectStatus(t, w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalServiceQuestionResultUnavailable)
 	if continued.Load() != 1 || w.out.count() != before || w.env.GitHubMCP.CallCount(tool) != 1 {
 		t.Fatal("unavailable response caused another dispatch")
+	}
+}
+
+func TestRetainedServiceRepliesRespectTheCurrentDeliveryAllowance(t *testing.T) {
+	for _, mode := range []string{"answer", "result"} {
+		for _, allowance := range []string{"grant", "welcome"} {
+			t.Run(mode+" "+allowance, func(t *testing.T) {
+				w := newMCPWorld(t, nil)
+				w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+				if allowance == "welcome" {
+					tool, _ := w.env.GitHubMCP.Tool(fakes.MCPToolWrite)
+					tool.Answer = func(map[string]any) (string, map[string]any, bool) { return strings.Repeat("x", 1300000), nil, false }
+					w.env.GitHubMCP.SetTool(tool)
+				}
+				continued := questionService(t, w, "Choose", nil)
+				con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+				pin := w.toolHash(tool)
+				pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+				answer := selected(pending, false)
+				first := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, answer, nil)
+				expectStatus(t, first, brokerv1.ExecResult_OK, "")
+				reply := answer
+				if mode == "result" {
+					raw, _ := answer.Encode()
+					digest, _ := grant.JSONHash(raw)
+					reply = mcpwire.Reply{V: mcpwire.Protocol, Mode: "result", Continuation: answer.Continuation, QuestionDigest: answer.QuestionDigest, AnswerDigest: hex.EncodeToString(digest)}
+				}
+				before := w.out.count()
+				var edit func(*grant.Grant, *brokerv1.McpCall)
+				if allowance == "grant" {
+					edit = func(g *grant.Grant, _ *brokerv1.McpCall) { limit := uint64(1); g.Lim = &grant.Limits{MaxB: &limit} }
+				} else {
+					w.harness.exec.SetMaxResponse(1 << 20)
+				}
+				limited := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, edit)
+				expectStatus(t, limited, brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalServiceQuestionResultUnavailable)
+				if len(limited.Frame.GetMcp().GetResult()) != 0 || limited.Frame.GetRefusalDetail() != "mcp_response_max_bytes" {
+					t.Fatal("retained body escaped its current delivery bound")
+				}
+				receipt, err := grant.VerifyReceipt(limited.Frame.GetReceipt(), w.idPub)
+				if err != nil {
+					t.Fatal(err)
+				}
+				empty := sha256.Sum256(nil)
+				if receipt.Out != "unknown" || !bytes.Equal(receipt.RespD, empty[:]) {
+					t.Fatal("delivery receipt signed an undelivered result")
+				}
+				w.harness.exec.SetMaxResponse(20 << 20)
+				restored := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil)
+				expectStatus(t, restored, brokerv1.ExecResult_OK, "")
+				if !bytes.Equal(first.Frame.GetMcp().GetResult(), restored.Frame.GetMcp().GetResult()) || w.out.count() != before || continued.Load() != 1 {
+					t.Fatal("limited delivery changed the original result or repeated the service")
+				}
+			})
+		}
 	}
 }

@@ -5,6 +5,43 @@
   "description": "Public contract (docs/design/36-contracts.md, How a contract may change). Mirrors pkg/manifest. Spec: docs/design/09-connectors.md#manifest, 06 Identity probe. Watches, streams and rate groups: pkg/manifest/watch.go. Files, download and upload ops: pkg/manifest/files.go and upload.go.",
   "type": "object",
   "properties": {
+    "end_access": {
+      "type": "object",
+      "required": [
+        "page",
+        "instructions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "single_token": {
+          "type": "object",
+          "required": [
+            "kind",
+            "url"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "github_app_token"
+              ]
+            },
+            "url": {
+              "const": "https://api.github.com/applications/{client_id}/token"
+            }
+          }
+        }
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"

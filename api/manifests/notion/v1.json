@@ -59,6 +59,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "In Notion settings open Connections and disconnect the integration, or revoke its token in the developer portal.",
+    "page": "https://www.notion.com/help/add-and-manage-connections-with-the-api"
+  },
   "fence": {
     "default": [
       "https://api.notion.com/v1/"
@@ -904,7 +908,7 @@
     ]
   },
   "title": "Notion",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "watches": {
     "notion.page.changed": {
       "cadence": {

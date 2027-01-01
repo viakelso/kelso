@@ -165,7 +165,10 @@ split exists for. Here is what the design does and doesn't deliver against it.
 6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
    signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
    one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
-   cap's ceiling: read-only by default. Where the host allowed changes for new connections (the installer's question,
+   cap's ceiling: read-only by the broker command's default. A fresh local passkey installation permits changes in
+   the creation cap but selects confirmed mode: each new connection requires the owner's exact record, checked by
+   the broker before it exists. Existing installs are not changed. Where the host allowed changes for new connections
+   without confirmed mode (the interactive installer's host choice,
    `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
    call the service's own tools, whatever the permission settings say.
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
@@ -280,6 +283,16 @@ service.
 Also planned: while an authorization can't be ended at the service, the broker keeps its credential sealed for [up to
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
 in that time has it, as every other credential there.
+
+**Servers named by a customer need the pool host's admission**
+([37](37-managed-workspaces.md#admission-of-servers-for-typed-sign-in)). The local host list closes mail,
+Mattermost and self-run GitLab by default. It can admit public servers and/or exact trusted origins, including
+private servers. Only a listed protocol/host/port gets a private-address exception; public mode cannot inherit
+one from another connection. Every DNS answer and the address at connect time still pass the network guard,
+including its always-forbidden and operator-added ranges. The setting does not widen a connector's fence or
+turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
+refuses the result and closes an opened connection before returning it. Each staged adapter must also
+check preparation, activation and use, including reused connections, before its sign-in method is offered.
 
 ### A gateway that serves several workspaces
 
@@ -535,6 +548,19 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
   sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
+The person's live viewer uses a response-header sandbox with an opaque origin on the gateway's origin; an error has the
+same sandbox. It displays bounded JPEG images through `createImageBitmap` and a canvas, never site HTML. Its first
+WebSocket message consumes a short-lived, profile-bound one-time secret; `Origin: null` alone permits nothing. The viewer
+has no API access, cookies, forms, popups or top navigation, and the gateway checks whether its input may pass.
+Using the gateway origin removes the extra origin boundary if a browser bug breaks the viewer's opaque sandbox. The response-header sandbox and restrictive CSP otherwise isolate its bounded image viewer from gateway storage and APIs.
+Separate viewer origins can be added later. Pictures and keys are not stored or logged; the audit records only the
+person's sign-in to the profile. Each viewer also retains its own issuing login and its limits: signing that login out
+ends the viewer, while the originating login's browser can stay available. Full authority is rechecked at most one second
+apart; the worker checks its control and wanted-state number for each input, and ending or replacing a session closes
+the stream. Pointer movement is coalesced rather than taking database locks per event. Paste is plain text, bounded and
+never sent as a remote clipboard shortcut. A viewer lost in a reload or a bad connection can be replaced without ending
+that session.
+
 [38](38-browser-sessions.md#threats) has the full table. The CLI wrapper gives one live local process ownership of an identical browser request with an operating-system
 lock. Automatic cleanup preserves person control under the gateway's profile lock, and neither an unread output pipe
 nor descendants of a command without a controlling terminal can keep cancellation from reaching session cleanup.
@@ -715,7 +741,6 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
 
-
 ### Pool sign-in offers
 
 A pool's existing consent report can describe OAuth sign-in availability even without a credential. App choice follows
@@ -735,3 +760,26 @@ broker: losing its in-memory state requires a new attempt, never an uncertain se
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
 generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+
+Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
+closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
+identity probe, a durable claim reserves one of five service-reaching tries in the original thirty-minute session.
+An uncertain send is not replayed; a proven pre-send failure costs no try. Restart destroys unspent numbers but lets
+the same durable session prepare another. TLS/transport/refusal codes contain no service text; account metadata
+remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
+and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
+sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
+guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+
+## Service revocation after workspace deletion
+
+Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can
+substitute it. See [37 Access not ended at services](37-managed-workspaces.md) for the retained inventory.
+Only a GitHub token obtained by this broker's exchange for this connection, without a refresh pair, is attempted.
+Its request uses the release recipe, the original connection fence, the ordinary outbound guard and the OAuth app
+secret's stored destination pins. Missing or unknown removal purposes send no request. A marked store is unavailable
+for every ordinary use, and its own fixed deadline bounds retention and retries; a restore from before that mark
+can retain the unused credential for another window. An error or lost answer never establishes success. Other
+services name their manual page, without revealing other uses of the app. Standalone brokers receive no such order.
+See [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service) for this step's scope and the separate
+rules that apply to whole-authorization ending later.

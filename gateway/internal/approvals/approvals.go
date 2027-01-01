@@ -205,8 +205,9 @@ type Service struct {
 
 	expiring, cancelling jobs.Rows // the parts of Sweep
 
-	mu      sync.Mutex
-	waiters map[core.ApprovalID][]chan struct{}
+	mu              sync.Mutex
+	waiters         map[core.ApprovalID][]chan struct{}
+	serviceReleases map[serviceReleaseKey]serviceRelease
 }
 
 var _ core.ApprovalService = (*Service)(nil)

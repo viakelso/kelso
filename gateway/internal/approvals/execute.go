@@ -443,6 +443,9 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		if err := s.approvalsHold(ctx, rec, core.Decision{Approvers: spec}); err != nil {
 			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the person who answered is no longer eligible to decide this service question", err)
 		}
+		if err := s.serviceAuthority(ctx, rec); err != nil {
+			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the chosen service response no longer has the person's permission", err)
+		}
 	}
 	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true})
 	if dec.Outcome == core.OutcomeAsk {
@@ -889,9 +892,16 @@ func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error
 
 // LeftOver returns those of wsps with an approval for Recover.
 func (s *Service) LeftOver(ctx context.Context, wsps []core.WorkspaceID) (out []core.WorkspaceID, err error) {
+	s.mu.Lock()
+	for key := range s.serviceReleases {
+		if slices.Contains(wsps, key.workspace) && !slices.Contains(out, key.workspace) {
+			out = append(out, key.workspace)
+		}
+	}
+	s.mu.Unlock()
 	open, err := s.cfg.Store.OpenExecutions(ctx, wsps)
 	if err != nil || len(open) == 0 {
-		return nil, err
+		return out, err
 	}
 	live, err := s.cfg.Lease.Live(ctx) // after the executions were read (store.Lease)
 	if err != nil {

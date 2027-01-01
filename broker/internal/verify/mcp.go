@@ -186,13 +186,18 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	}
 	if kept != nil {
 		frame.Status, frame.Refusal, frame.RefusalDetail = kept.Status, kept.Refusal, kept.Detail
-		if kept.Result != nil {
-			frame.Mcp = &brokerv1.McpResult{Result: kept.Result}
+		delivered := kept.Result
+		if int64(len(delivered)) > maxb {
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalServiceQuestionResultUnavailable, "mcp_response_max_bytes"
+			delivered = nil
+		}
+		if delivered != nil {
+			frame.Mcp = &brokerv1.McpResult{Result: delivered}
 		}
 		if !manifest.PinChecked(ck.m.Manifest, slot) {
 			acct = ""
 		}
-		e.sign(ctx, frame, ck, t0, 0, kept.Result, 0, acct)
+		e.sign(ctx, frame, ck, t0, 0, delivered, 0, acct)
 		return Result{Frame: frame}
 	}
 	var usedLineage [32]byte

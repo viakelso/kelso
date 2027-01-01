@@ -190,6 +190,9 @@ func (s *suite) profile(t *testing.T) {
 			p.JS(nil, "%s", sign)
 		}
 		stop(t, b)
+		if !b.Saved() {
+			t.Error("profile write was not confirmed after a graceful stop")
+		}
 		return in
 	}
 	for _, step := range []struct {

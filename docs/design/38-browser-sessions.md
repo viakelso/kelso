@@ -636,6 +636,71 @@ provider allows.
 - **Never type a password beside an agent,** or in a browser that one has just used. A script left in the page can read it.
 - **A person's access is checked too.** If it ends and the provider can't withdraw a live view, the session ends.
 
+### A person signs in through kelso's worker
+
+Signing in has a session of its own. Only the profile's owner, or an owner or admin for a shared profile, may start it.
+It waits until the previous browser is confirmed gone; no agent receives its address or may join it. The profile page
+offers sign-in immediately after creation and identifies the recorded operator when somebody else runs a shared worker.
+It warns that the worker's operator can read the saved sign-ins. A clean profile is the default when replacing sign-ins;
+keeping the existing profile requires the warning about scripts an agent may have left behind. The clean/keep choice
+and requested length are immutable for that session: an equal repeat joins it, and a different start is refused with
+instructions to finish the running sign-in first. The page offers Go on with it and Finish it after a racing refusal.
+
+The signed-in profile page opens the live viewer by a click. A reload, sleep or lost line ends that viewer's connection,
+not the person's browser session. Another click issues a fresh one-time secret and ends the previous viewer. The profile
+page shows the session's end time and offers an explicit end. The same viewer address and lease model can later serve
+watching and taking over an agent's browser; that does not grant those operations now.
+
+The gateway serves the viewer on its own origin, with a response-header sandbox and an opaque origin. An installation
+may gain separate viewer origins later, without changing the grants. Using the gateway origin removes the extra origin boundary if a browser bug breaks the viewer's opaque sandbox. The response-header sandbox and restrictive CSP otherwise isolate its bounded image viewer from gateway storage and APIs.
+
+Every response on the viewer path, errors included, has a sandbox allowing scripts only, `default-src 'none'`, an allowed
+script hash or separate script, the gateway's exact WebSocket address in `connect-src`, `frame-ancestors 'none'`, no
+referrer and no storage. There is no `allow-same-origin`, form submission, popup or top navigation. The viewer calls no
+API. Its WebSocket permits `Origin: null` on this route alone, as a consequence of that sandbox, and treats it as no
+proof. Its first message must present the one-time secret; a connection that stays silent is ended after a few seconds.
+The secret admits one viewer of one profile for a short time and is never placed in a query or a log. The gateway checks
+control before opening its stream; hiding controls in the page is insufficient. Every viewer records its own issuing
+web session or token family, granted scopes and constraints, and the token expiry. Admission, worker renewal and stream
+rechecks validate both that login and the original session's login. Ending the viewer's login ends only that viewer;
+another authorized login can reopen the person's browser. Token IP limits apply to the admitted socket's verified client
+address, including later narrowing. No caller-supplied forwarding header is trusted outside configured proxies.
+
+JPEG pictures go through `createImageBitmap` from a Blob, are drawn to a canvas and then released with `close()`. This
+keeps decoding in the browser's image path and displays no site's HTML. Keyboard, pointer, wheel and touch input travel
+on the bounded viewer stream. Paste on the picture or in Keyboard sends plain text only, releasing shortcut modifiers
+before typing it. Up to 2,000 Unicode characters are accepted at once; longer input is refused entirely with a visible
+message, protecting the worker's input queue. A person can paste it in smaller parts; this protocol bound is not a profile
+permission. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
+that a person signed in to the profile, without naming sites or recording input.
+
+Ending asks the browser to write its profile before it is stopped. The page says the sign-ins are saved only after the
+worker confirms that write and the browser's end. A lost worker or an unsuccessful write is reported honestly; a stopped
+browser alone is not evidence that the last sign-in was saved.
+
+The person chooses the session length, initially fifteen minutes, up to the existing four-hour absolute session limit.
+The limit bounds how long a browser can remain authorized and cannot be raised by a viewer. The one-minute first-use
+grant protects a person if an unused address leaks; the profile page can replace it immediately, but cannot extend or
+revive it. Five seconds for an anonymous socket's first message protects gateway connection slots; a silent socket is
+closed and the person can click again. These admission bounds do not shorten an admitted person's session.
+
+Viewer packets are bounded protocol messages: a four-KiB input frame contains a single key, pointer, wheel or picture
+acknowledgement; the existing worker stream bounds JPEG bytes. The viewer accepts at most the worker's supported
+4096-by-2160 picture area, with neither dimension above 4096, protecting gateway memory and browser image decoding.
+One unacknowledged picture per viewer bounds memory under a slow display; it drops intermediate pictures instead of
+collecting them. The page coalesces pointer movement to the newest position, at most once per drawn frame and no more
+than twenty times a second. Every later key, wheel or button input first flushes the last position, even between frames. The gateway also
+coalesces excess movement and preserves that input order.
+Full login/profile checks run once a second rather than for every input; an ended or replaced session closes its streams,
+and the worker checks control and wanted-state number on every input. The one-second recheck bounds revocation delay
+without making typing or pointer movement contend with profile endings for database locks. These protocol invariants are not profile permissions. Worker owners keep their existing stream,
+picture-rate, browser-memory and slot settings; profile managers keep their existing connection and site settings.
+
+Ordinary checks run the complete sign-in, lost-viewer recovery, save and agent-reuse flow against the real worker core
+and the fake browser endpoints, including the existing fake Neko. `make browser-sign-in` repeats the flow with the
+shipped Chromium and Neko images against an isolated local page, under `kelso_container`. It must be run manually before
+merging changes to the worker, image or viewer; it is not part of every pull request's stack job.
+
 ### When a sign-in has expired
 
 | | What happens | What it costs |
@@ -740,7 +805,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The worker, enrolment and streams are built, including agent CDP through the gateway. Profile creation and lifecycle management have an API, a page and CLI commands. An agent opens a session with `kelso browser open`. The person's live view is the next step |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The worker, enrolment and streams are built, including agent CDP through the gateway. Profile creation and lifecycle management have an API, a page and CLI commands. An agent opens a session with `kelso browser open`. A person signs in through the exclusive live viewer |
 | The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:

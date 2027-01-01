@@ -40,6 +40,13 @@ func TestAStagingHelloDoesNotAdvertiseServiceQuestions(t *testing.T) {
 	if hello.GetStagingProtocol() != 1 || hello.GetServiceQuestions() != 0 {
 		t.Fatal("staging changed the service-question capability")
 	}
+	if err := proto.Unmarshal([]byte{0x90, 0x01, 0x01}, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if hello.GetSealedStagingProtocol() != 1 || hello.GetServiceQuestions() != 0 || hello.GetStagingProtocol() != 0 {
+		t.Fatal("sealed staging changed the service-question capability")
+	}
+	hello.StagingProtocol = 1
 	hello.ServiceQuestions = 1
 	wire, err := proto.Marshal(&hello)
 	if err != nil {
@@ -49,7 +56,17 @@ func TestAStagingHelloDoesNotAdvertiseServiceQuestions(t *testing.T) {
 	if err := proto.Unmarshal(wire, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.GetStagingProtocol() != 1 || got.GetServiceQuestions() != 1 {
+	if got.GetStagingProtocol() != 1 || got.GetServiceQuestions() != 1 || got.GetSealedStagingProtocol() != 1 {
 		t.Fatal("one capability replaced the other")
+	}
+}
+
+func TestAServiceQuestionsHelloDoesNotAdvertiseSealedStaging(t *testing.T) {
+	var hello brokerv1.Hello
+	if err := proto.Unmarshal([]byte{0x98, 0x01, 0x01}, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if hello.GetServiceQuestions() != 1 || hello.GetSealedStagingProtocol() != 0 || hello.GetStagingProtocol() != 0 {
+		t.Fatal("service questions enabled a staging capability")
 	}
 }

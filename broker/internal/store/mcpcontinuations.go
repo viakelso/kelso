@@ -18,6 +18,9 @@ import (
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
+// The private material may be 2 MiB; sealing and authenticated binding metadata need bounded room beside it.
+const maxMCPContinuationRowBytes = 3 << 20
+
 var bucketMCPContinuations = []byte("mcp_continuations")
 
 var (
@@ -129,7 +132,7 @@ func (s *Store) sealMCPContinuation(ctx context.Context, meta MCPContinuationMet
 }
 func decodeMCPContinuation(raw []byte, con, id string) (mcpContinuationRow, error) {
 	var row mcpContinuationRow
-	if dcbor.Unmarshal(raw, &row) != nil || row.V != 1 || row.Meta.ID != id || row.Meta.Binding.Connection != con || row.Meta.Deadline <= 0 || row.Meta.DropAt <= 0 || row.Meta.Stage == MCPPending && row.Meta.DropAt < row.Meta.Deadline || row.Meta.Stage != MCPPending && row.Meta.Stage != MCPDispatched && row.Meta.Stage != MCPEnded {
+	if dcbor.UnmarshalLong(raw, &row, maxMCPContinuationRowBytes) != nil || row.V != 1 || row.Meta.ID != id || row.Meta.Binding.Connection != con || row.Meta.Deadline <= 0 || row.Meta.DropAt <= 0 || row.Meta.Stage == MCPPending && row.Meta.DropAt < row.Meta.Deadline || row.Meta.Stage != MCPPending && row.Meta.Stage != MCPDispatched && row.Meta.Stage != MCPEnded {
 		return row, fmt.Errorf("%w: MCP continuation row", ErrCorrupt)
 	}
 	return row, nil
@@ -142,12 +145,16 @@ func (t *Tx) putMCPContinuation(row mcpContinuationRow) error {
 	if err != nil {
 		return err
 	}
+	if len(raw) > maxMCPContinuationRowBytes {
+		return fmt.Errorf("%w: %w", ErrInvalid, ErrMCPContinuationMaxBytes)
+	}
 	t.unsummed = t.s.managed
 	return t.tx.Bucket(bucketMCPContinuations).Put(mcpContinuationKey(row.Meta.Binding.Connection, row.Meta.ID), raw)
 }
 
 // PutMCPContinuation seals one pending round. Bounds are supplied by the executor; excess is refused with its named
-// limit and never truncated. The caller clears material after use. This does not authorize or send a continuation.
+// limit and never truncated. The encoded row also has its own bound. The caller clears material after use.
+// This does not authorize or send a continuation.
 func (s *Store) PutMCPContinuation(ctx context.Context, binding MCPBinding, material []byte, deadline time.Time, maxBytes, maxPerConnection int, retention time.Duration) (string, error) {
 	if _, err := mcpProtocolKey(binding.Connection, binding.Server, binding.Endpoint); err != nil {
 		return "", err

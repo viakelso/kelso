@@ -155,6 +155,10 @@
       }
     ]
   },
+  "end_access": {
+    "instructions": "In your Google Account, open connections and remove the app; this ends everything you allowed it, including in other products using the same app.",
+    "page": "https://myaccount.google.com/connections"
+  },
   "fence": {
     "default": [
       "https://gmail.googleapis.com/gmail/v1/",

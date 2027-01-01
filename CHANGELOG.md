@@ -11,7 +11,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   and requester-only results are sealed and retained for 24 hours by default, configurable with
   `--service-question-retention`. Late or duplicate answers send nothing again; uncertain outcomes remain unknown.
   Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
-  confirmation lifetimes and choice coverage.
+  confirmation lifetimes and choice coverage. Upgrading requires stopping every gateway sharing the database before
+  migrations, then starting only the new version.
 
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
@@ -25,6 +26,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
+
+- Managed workspace deletion now records per-service counts of accesses kelso did not end, with the service's manual
+  revocation page and instructions. The managed workspace API adds `service_access` entries with `service`, `not_ended`,
+  `page` and `instructions`, as specified in [the managed workspace design](docs/design/37-managed-workspaces.md). Every service manifest adds
+  `end_access.page` and `end_access.instructions`; GitHub alone also declares the single-token recipe in
+  `end_access.single_token`. This change sends no revocation requests and retains no account names. Upgrade brokers before gateways:
+  older manifest decoders reject these new fields; update every gateway of the installation together before the first release.
 
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
@@ -41,12 +49,28 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
+  to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
+  paste and coalesces pointer movement.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
   release, update all gateways of an installation together; running older and newer gateways together is not supported.
 
+- Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
+  The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or
+  `none` for one attempt of at most ten seconds. Other services, pasted or older tokens and refresh pairs name their
+  manual page. The API adds `ended` and `not_known` counts to `service_access`; `not_ended` may now be zero. Pool removal
+  orders carry a purpose, absent or unknown means removal only, and confirmations carry service outcomes. Upgrade broker
+  pools before gateways and update gateways together before the first release. See [the first step](docs/design/40-oauth-app-use.md#first-step-pooled-workspace-deletion)
+  for retries, restoration and existing app-secret destination pins. Standalone brokers keep their existing behavior.
+
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
+
+- Pool operators can set server admission once per service with `kelso-broker pool sign-in-servers`: public
+  servers plus any listed trusted private origins, or only a list. The command explains what is open and what is
+  closed. This prepares staged mail, Mattermost and self-run GitLab; it does not enable those sign-in methods yet.
 
 ### Services
 
@@ -730,14 +754,20 @@ This will be the first public release. **There is no upgrade path from an instal
   list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
   Agents and apps don't get the names.
 - Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
-- The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
+- A plain local passkey install asks no configuration questions. Its new broker verifies the owner's exact connection
+  record before it can be used; choose its access on the first connection page. Existing installs keep their limits.
+  Local CA trust has a command preview and one explicit consent, with manual commands when declined or unattended.
+  `--trust-ca` supplies consent in advance; `--untrust-ca` previews removal of only this install's recorded additions.
+  The recovery-key reminder starts after a connection works and can be put away; Account always offers the key.
+- With `--interactive`, an address for other computers or sign-in without passkey confirmations, the installer asks
+  whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
-  No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
+  No, no answer and an unattended install in those modes keep them read-only. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
 - The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
   CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
   Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
-- At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
+- With `--interactive` the installer asks who will open kelso: only this computer, or others too, and then under which address.
   `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
   ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
   refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.

@@ -2931,6 +2931,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/browser-profiles/{profile}/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read your latest sign-in session and save confirmation. */
+        get: operations["getBrowserProfileSignIn"];
+        put?: never;
+        /** Start an exclusive sign-in session on an own worker (person and step-up). */
+        post: operations["beginBrowserProfileSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/sign-in/viewer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a one-time live viewer for your sign-in session. */
+        post: operations["openBrowserProfileViewer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/sign-in/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End your sign-in session and ask the worker to save the profile. */
+        post: operations["endBrowserProfileSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/browser-sessions": {
         parameters: {
             query?: never;
@@ -8205,6 +8257,21 @@ export interface components {
             items: components["schemas"]["BrowserProfile"][];
             workers: components["schemas"]["BrowserProfileWorker"][];
         };
+        BrowserPersonSession: {
+            session?: string;
+            profile: string;
+            state?: string;
+            ends_at?: components["schemas"]["Time"];
+            saved: boolean;
+            /** @description Another browser currently holds the profile. */
+            busy: boolean;
+        };
+        BrowserViewerGrant: {
+            viewer: string;
+            /** @description One-time secret in the fragment. Open only in the signed-in page, never log or persist. */
+            address: string;
+            expires_at: components["schemas"]["Time"];
+        };
         BrowserSession: {
             /** @description "brs_" and a random part. */
             id: string;
@@ -9190,6 +9257,8 @@ export interface components {
              * @enum {string}
              */
             credentials?: "destroyed" | "not_confirmed" | "none";
+            /** @description In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained. */
+            service_access?: components["schemas"]["ServiceAccess"][];
             /** @description With credentials destroyed: when the last of them were gone. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
@@ -9198,6 +9267,29 @@ export interface components {
             rows_removed_at?: components["schemas"]["Time"];
             /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
+        };
+        ServiceAccess: {
+            /** @description Connector id; no account or connection identity is retained. */
+            service: string;
+            /**
+             * Format: int64
+             * @description Known connections whose access kelso did not end at this service.
+             */
+            not_ended: number;
+            /**
+             * Format: int64
+             * @description Connections whose eligible tokens were all confirmed ended by the service.
+             */
+            ended: number;
+            /**
+             * Format: int64
+             * @description Connections without a conclusive service ending result, including lost answers or missing store confirmations.
+             */
+            not_known: number;
+            /** @description The release manifest's manual revocation page; empty for an unknown connector. */
+            page: string;
+            /** @description How the person can end access at the service; independent of other uses. */
+            instructions: string;
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];
@@ -13759,6 +13851,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserProfileReleaseReview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserProfileSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session metadata. Saved is true only after the worker confirms its profile write. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserPersonSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    beginBrowserProfileSignIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @default 900 */
+                    length_s?: number;
+                    /**
+                     * @description Start empty instead of keeping the existing sign-ins.
+                     * @default true
+                     */
+                    clean?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Session metadata. Saved is true only after the worker confirms its profile write. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserPersonSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    openBrowserProfileViewer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One-time viewer address. Do not log, persist or pass it to an external command. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserViewerGrant"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endBrowserProfileSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session metadata. Saved is true only after the worker confirms its profile write. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserPersonSession"];
                 };
             };
             default: components["responses"]["Problem"];

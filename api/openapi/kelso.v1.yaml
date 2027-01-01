@@ -4346,6 +4346,91 @@ paths:
               schema: { $ref: "#/components/schemas/BrowserProfileReleaseReview" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /v1/browser-profiles/{profile}/sign-in:
+    get:
+      tags: [browser-sessions]
+      operationId: getBrowserProfileSignIn
+      x-kelso-cli: "kelso browser profiles sign-in-status"
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Read your latest sign-in session and save confirmation.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: profile, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Session metadata. Saved is true only after the worker confirms its profile write.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserPersonSession" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [browser-sessions]
+      operationId: beginBrowserProfileSignIn
+      x-kelso-cli: "kelso browser profiles sign-in"
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Start an exclusive sign-in session on an own worker (person and step-up).
+      x-kelso-stability: alpha
+      x-kelso-step-up:
+        summary: "Sign in to browser profile {profile}. A clean start destroys its existing cookies and site storage. Keeping them also keeps scripts an agent may have left behind, which can read what you enter. Sign-ins stay on its worker and agents with access can act as you."
+        fields: [length_s, clean]
+      parameters:
+        - { name: profile, in: path, required: true, schema: { type: string } }
+        - { $ref: "#/components/parameters/StepUpHeader" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                length_s: { type: integer, minimum: 1, maximum: 14400, default: 900 }
+                clean: { type: boolean, default: true, description: "Start empty instead of keeping the existing sign-ins." }
+      responses:
+        "200":
+          description: Session metadata. Saved is true only after the worker confirms its profile write.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserPersonSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-profiles/{profile}/sign-in/viewer:
+    post:
+      tags: [browser-sessions]
+      operationId: openBrowserProfileViewer
+      x-kelso-cli: "none (the signed-in profile page opens the secret address directly)"
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Open a one-time live viewer for your sign-in session.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: profile, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: One-time viewer address. Do not log, persist or pass it to an external command.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserViewerGrant" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-profiles/{profile}/sign-in/end:
+    post:
+      tags: [browser-sessions]
+      operationId: endBrowserProfileSignIn
+      x-kelso-cli: "kelso browser profiles finish-sign-in"
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: End your sign-in session and ask the worker to save the profile.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: profile, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Session metadata. Saved is true only after the worker confirms its profile write.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserPersonSession" }
+        default: { $ref: "#/components/responses/Problem" }
+
   /v1/browser-sessions:
     post:
       tags: [browser-sessions]
@@ -11933,6 +12018,24 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/BrowserProfile" } }
         workers: { type: array, items: { $ref: "#/components/schemas/BrowserProfileWorker" } }
 
+    BrowserPersonSession:
+      type: object
+      required: [profile, saved, busy]
+      properties:
+        session: { type: string }
+        profile: { type: string }
+        state: { type: string }
+        ends_at: { $ref: "#/components/schemas/Time" }
+        saved: { type: boolean }
+        busy: { type: boolean, description: "Another browser currently holds the profile." }
+    BrowserViewerGrant:
+      type: object
+      required: [viewer, address, expires_at]
+      properties:
+        viewer: { type: string }
+        address: { type: string, description: "One-time secret in the fragment. Open only in the signed-in page, never log or persist." }
+        expires_at: { $ref: "#/components/schemas/Time" }
+
     BrowserSession:
       type: object
       required: [id, profile, state, length_s]
@@ -13251,10 +13354,24 @@ components:
             example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at
             the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a
             backup later.
+        service_access:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceAccess" }
+          description: "In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained."
         credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "With credentials destroyed: when the last of them were gone." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing." }
+    ServiceAccess:
+      type: object
+      required: [service, ended, not_ended, not_known, page, instructions]
+      properties:
+        service: { type: string, description: "Connector id; no account or connection identity is retained." }
+        not_ended: { type: integer, format: int64, minimum: 0, description: "Known connections whose access kelso did not end at this service." }
+        ended: { type: integer, format: int64, minimum: 0, description: "Connections whose eligible tokens were all confirmed ended by the service." }
+        not_known: { type: integer, format: int64, minimum: 0, description: "Connections without a conclusive service ending result, including lost answers or missing store confirmations." }
+        page: { type: string, description: "The release manifest's manual revocation page; empty for an unknown connector." }
+        instructions: { type: string, description: "How the person can end access at the service; independent of other uses." }
     ManagedWorkspaceAnswer:
       allOf:
         - $ref: "#/components/schemas/ManagedWorkspace"

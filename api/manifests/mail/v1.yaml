@@ -76,9 +76,13 @@
 #   1.0.0  Folders, messages, threads, changes, drafts, flags, move, trash, send, draft send, the
 #          mail.message.received watch kind and intake connections.
 id: mail
-version: 1.13.0
+version: 1.14.0
 contract: 1
 title: "Mail (IMAP and SMTP)"
+end_access:
+  page: https://github.com/viakelso/kelso/blob/main/docs/design/32-mail.md#ending-access
+  instructions: "Revoke the password in your mail provider account security or app passwords page, or change the mailbox password in Proton Mail Bridge."
+
 auth:
   variants:
     - id: password

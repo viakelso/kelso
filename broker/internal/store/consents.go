@@ -123,6 +123,17 @@ func (s *Store) NewConsent() (uint64, error) {
 }
 
 func validConsents(c Credential) error {
+	if c.Kind == KindToken && len(c.Consents) != 0 {
+		// A staged product entry records consent without an OAuth app. Ordinary pasted credentials keep their existing form.
+		if c.App != nil || c.Generation == 0 || c.Identity == nil || c.Identity.ID == "" || len(c.Consents) != 1 {
+			return fmt.Errorf("%w: token consent", ErrInvalid)
+		}
+		e := c.Consents[0]
+		if !e.Consumer.valid() || e.Consumer.Kind != ConsumerProduct || e.Generation != c.Generation || e.App != (App{}) || e.Account != c.Identity.ID {
+			return fmt.Errorf("%w: token consent binding", ErrInvalid)
+		}
+		return nil
+	}
 	if c.App != nil && (c.App.Client == "" || c.Kind != KindOAuth2) || len(c.Consents) > maxConsents || len(c.Consents) > 0 && c.App == nil {
 		return fmt.Errorf("%w: app", ErrInvalid)
 	}

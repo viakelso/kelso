@@ -51,16 +51,27 @@ The script is short and readable, and is published with its own signature. It:
    the installer started this broker and has its SAS first hand, and host access is the root of trust already. Every
    other broker is approved in the admin page.
 
-   At a terminal a new install asks two questions, both before the enrol code sends the person to the browser. Who will
-   open kelso: only this computer (the default), or others too, and then under which address? Passkeys belong to the
-   address, chosen when kelso is installed and kept for good. The installer takes a full DNS name there, not an IP address. `--origin` answers it; without a terminal the
-   answer is the default. And: may connections added in the browser also change things? Yes joins with
-   `--allow-changes`, which raises the broker's creation cap
-   ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An
-   empty or unclear answer, `--answers-from-stdin` and an install without a terminal keep the cap read-only, with raw
-   requests and the services' own tools shut. An upgrade asks neither and changes nothing.
-5. Prints the URL to finish setup in the browser: enrol a passkey. Right after enrolment the owner's Home leads to
-   **Account, Recovery key**: the page generates the recovery key (X25519) in the browser with WebCrypto, shows it
+   A plain local passkey installation asks no configuration questions: it keeps loopback and uses a creation cap
+   that permits the connection form's access choices. Before starting that new broker it selects `confirmed` mode,
+   so the broker verifies the owner's exact connection record, including its limit. A pending marker survives an
+   interrupted join; the next run completes that mode before starting the broker. Existing brokers keep their caps
+   and modes. `--interactive` asks the address and host-limit questions; an explicit address for other computers
+   also asks the host-limit question. Without passkey confirmations the existing host-choice path remains.
+   An empty host-limit answer keeps it read-only. `--origin` is chosen at installation and cannot move an existing
+   installation; passkeys belong to that address.
+
+   Local CA trust is a separate consent: preview the exact commands, then one yes at a terminal. `--no-prompts`
+   and no terminal print manual commands and change no trust; `--trust-ca` supplies consent in advance. System tools
+   ask for any administrator password themselves. Linux can install NSS tools with apt or dnf as part of the
+   previewed commands. Existing databases and pre-existing certificates are preserved. Receipts identify only the
+   attempted trust additions; a failed refresh stays retryable and removable. NSS is read and changed as its user,
+   including under sudo, and the macOS keychain trust is restricted to TLS. The root fingerprint and all mutation
+   commands are shown before consent; a store change needing commands absent from that preview requires another
+   review. One private certificate copy supplies all reviewed imports and receipts. It stays for manual commands
+   when assistance is declined or incomplete, and is removed after completed assistance. `--untrust-ca` previews removal of
+   those additions and asks once, without downloading a release or removing application state.
+5. Prints the URL to finish setup in the browser: enrol a passkey. **Account, Recovery key** is available immediately;
+   Home and the inbox offer an owner-dismissible reminder after a connection works. The page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
    saved it" and a passkey step-up sends its public half (`PUT /v1/admin/recovery-key`, once, owner only, audited
    `recovery_key.set`). Only that public half stays on the host (`recovery.pub`); nobody can show the key again
@@ -135,10 +146,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Upgrades
 
+The release adding service-question approvals requires stopping every gateway sharing the database before migrating
+and starting only the new version afterwards ([operator steps](../../deploy/upgrades.md#re-runs-upgrades-and-downgrades)).
+
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
-  both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
-  record of a call and the end of an unused access, below.
+  both work ([17](17-engineering-standards.md#versioning)). The exceptions are upgrades introducing service-question
+  approvals and the record of a call with the end of an unused access, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -193,6 +207,15 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `"hosted": true` in it says that the broker [serves other people's
   workspaces](40-oauth-app-use.md#standalone-or-hosted). A list without it makes the broker standalone, and the
   command says so.
+- **Pool server admission:** `kelso-broker pool sign-in-servers show` explains what is open for mail,
+  Mattermost and self-run GitLab; `show --json` prints the policy for `apply [--file FILE]` (stdin by default).
+  For example, `{"sign_in_servers":[{"service":"mail","mode":"public","servers":["imap://mail.internal.example:993"]}]}`
+  opens mail to public servers and this additional trusted origin, including its private addresses; `list` admits
+  only the listed origins. Leaving a service out closes it. This is one policy for every managed product in the pool.
+  When a person's or a product's attempt says `destination_not_admitted`, run `kelso-broker pool sign-in-servers show`
+  in the pool's folder to see whether the service is closed or the server is absent from its list. A listed private
+  exception is exact in protocol, host and port; forbidden address ranges and the connector's TLS/fence checks stay.
+  Admission alone does not enable a sign-in method that the broker has not implemented.
 - **[For whom people agreed to a credential's use](40-oauth-app-use.md#what-an-entry-cant-do):** `kelso-broker consent
   list` shows it, `consent withdraw` ends it for one product or for the workspace. The service isn't told. A broker
   restored from a copy made before a withdrawal doesn't know of it: run the command that the withdrawal printed again.

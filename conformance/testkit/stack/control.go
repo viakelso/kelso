@@ -537,7 +537,13 @@ func (s *Stack) RestartBroker() error {
 
 // RestartGateway stops `kelso-gateway serve` and starts it again, until it is ready and the broker's tunnel is back
 // (the stack answers ops again); the owner's web session survives (it is in the database).
-func (s *Stack) RestartGateway() error {
+func (s *Stack) RestartGateway() error { return s.restartGateway(true) }
+
+// RestartGatewayOnly waits for the gateway's readiness. Pool tests reconnect their own pool instead of
+// waiting for the stack's unrelated standalone broker and its reconnect backoff.
+func (s *Stack) RestartGatewayOnly() error { return s.restartGateway(false) }
+
+func (s *Stack) restartGateway(waitForBroker bool) error {
 	s.restart.Lock()
 	defer s.restart.Unlock()
 	s.Gateway.Stop(15 * time.Second)
@@ -561,6 +567,9 @@ func (s *Stack) RestartGateway() error {
 		return res.StatusCode == http.StatusOK, nil
 	}); err != nil {
 		return err
+	}
+	if !waitForBroker {
+		return nil
 	}
 	return WaitFor("the broker to reconnect", 2*time.Minute, func() (bool, error) {
 		return s.Admin.BrokerConnected(s.Broker.ID), nil

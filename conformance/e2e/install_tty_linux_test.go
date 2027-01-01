@@ -36,7 +36,7 @@ func runAtTerminal(t *testing.T, env []string, typed string, args ...string) (st
 		t.Fatal(err)
 	}
 	defer func() { _ = tty.Close() }()
-	if _, err := io.WriteString(ptmx, typed); err != nil {
+	if _, err := io.WriteString(ptmx, typed+"\x04"); err != nil {
 		t.Fatal(err)
 	}
 	script, err := os.ReadFile(installScript)
@@ -67,7 +67,7 @@ func TestInstallerAsksAboutChanges(t *testing.T) {
 		env = append(installEnv(t, home, r, map[string]string{"docker": fakeDocker, "curl": "#!/bin/sh\nexit 0\n"}),
 			"FAKE_DOCKER_LOG="+log, "FAKE_GID="+fakeGID, "FAKE_ORIGIN="+origin, "FAKE_JOINCMD=kelso-broker join --gateway "+origin+
 				" --token kjt_abc.def --gateway-identity "+fakeGID+" --trust-bundle-hash sha256:0123abcd")
-		return env, []string{"--mode", "compose", "--dir", filepath.Join(home, "kelso"), "--origin", origin}, log
+		return env, []string{"--mode", "compose", "--interactive", "--dir", filepath.Join(home, "kelso"), "--origin", origin}, log
 	}
 	check := func(t *testing.T, out string, err error, log string, allowed bool) {
 		t.Helper()
@@ -153,7 +153,7 @@ func TestInstallerAsksWhoOpensKelso(t *testing.T) {
 				"FAKE_DOCKER_LOG="+filepath.Join(home, "docker.log"), "FAKE_GID="+fakeGID, "FAKE_ORIGIN="+tc.origin,
 				"FAKE_JOINCMD=kelso-broker join --gateway "+tc.origin+" --token kjt_abc.def --gateway-identity "+fakeGID+
 					" --trust-bundle-hash sha256:0123abcd")
-			args := append([]string{"--mode", "compose", "--dir", dir}, tc.args...)
+			args := append([]string{"--mode", "compose", "--dir", dir, "--interactive"}, tc.args...)
 			out, err := runAtTerminal(t, env, tc.typed, args...)
 			if err != nil || !strings.Contains(out, "\nDone\nOpen kelso:\n\n    "+tc.origin+"\n") || !strings.Contains(out, tc.says) {
 				t.Fatalf("installer: %v\n%s", err, out)
@@ -174,5 +174,30 @@ func TestInstallerAsksWhoOpensKelso(t *testing.T) {
 				t.Errorf("re-run: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// TestInstallerDefaultOnlyAsksForTrust: a default terminal install asks one CA question, and declining it leaves
+// trust untouched while setup continues with confirmed connections and manual import commands.
+func TestInstallerDefaultOnlyAsksForTrust(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end: needs the built binaries")
+	}
+	r := newRelease(t)
+	home := t.TempDir()
+	log := filepath.Join(home, "docker.log")
+	env := append(installEnv(t, home, r, map[string]string{"docker": fakeDocker, "curl": "#!/bin/sh\nexit 0\n"}),
+		"FAKE_DOCKER_LOG="+log, "FAKE_GID="+fakeGID, "FAKE_ORIGIN=https://localhost:8443", "FAKE_JOINCMD=admin", "SUDO_USER=")
+	out, err := runAtTerminal(t, env, "no\n", "--mode", "compose", "--dir", filepath.Join(home, "kelso"))
+	if err != nil || strings.Count(out, "Allow these certificate-trust commands?") != 1 || !strings.Contains(out, "No certificate trust changed") || !strings.Contains(out, "Done") {
+		t.Fatalf("default terminal setup: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "Who will open kelso") || strings.Contains(out, "May connections you add") {
+		t.Fatalf("default setup asks for configuration:\n%s", out)
+	}
+	for _, path := range []string{filepath.Join(home, ".pki", "nssdb"), filepath.Join(home, "kelso", "ca", "trusted")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("declined trust created %s: %v", path, err)
+		}
 	}
 }

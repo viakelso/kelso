@@ -1728,6 +1728,12 @@ For high-value credentials, use the local prompt or local OAuth.
 
 #### A sealed entry is for one change
 
+The [managed staged-input path](37-managed-workspaces.md#typed-secrets-on-the-staged-path) reuses the sealing suite
+and framing with a separate number namespace. It binds a try before probing, never routes through ordinary
+credential.put and cannot make a secret live before activation. Its unspent number ends at restart, but its durable
+thirty-minute session can prepare another. The gateway-served browser page has the same origin trust limit as the
+web admin: the normal handler sees ciphertext, but malicious page-serving code could read plaintext before sealing.
+
 A seal binds a credential to its place, not to the moment it was entered. So the broker remembers a SHA-256 of each
 sealed entry that opens, as soon as its proposal comes and not only with the grant. The entry gets its number then: that of
 the [consent](40-oauth-app-use.md#what-an-entry-cant-do) it is once its credential is stored. So a grant that comes after a

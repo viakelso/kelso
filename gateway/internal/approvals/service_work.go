@@ -17,6 +17,7 @@ import (
 
 // ServiceWork lists only identifiers. Ciphertexts and private journals are loaded one at a time by their executor.
 func (s *Service) ServiceWork(ctx context.Context, wsp core.WorkspaceID, after string) ([]core.ApprovalID, string, error) {
+	s.retryServiceReleases(ctx, wsp)
 	var ids []core.ApprovalID
 	next := after
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
@@ -30,7 +31,7 @@ func (s *Service) ServiceWork(ctx context.Context, wsp core.WorkspaceID, after s
 	return ids, next, err
 }
 
-// ClaimServiceWork recovers only a dead executor, or ends a question whose ordinary approval ended without a
+// ClaimServiceWork recovers an executor that died or handed its call back, or ends a question whose approval ended without a
 // response. A durable dispatch intent is never made pending again; the runtime can only ask for its retained result.
 func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (core.ServiceClaim, error) {
 	rec, _, err := s.load(ctx, wsp, id)

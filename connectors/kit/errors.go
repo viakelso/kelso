@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/pkg/servicerate"
 )
 
 // CallError is a refusal by the kit itself, not by the service: invalid input, an invalid cursor, an unresolvable
@@ -93,10 +94,7 @@ func IsNotDone(err error) bool {
 const MaxErrorMessage = 300
 
 // DefaultRetryAfter is the wait, in seconds, when a rate-limited response doesn't say how long: never retry at once.
-const DefaultRetryAfter = 60
-
-// maxRetryAfter caps what a service may ask for.
-const maxRetryAfter = 24 * 60 * 60
+const DefaultRetryAfter = servicerate.DefaultRetryAfter
 
 // ErrorFor classifies a non-2xx service response (09 Catalog conventions: errors). The message is the service's own
 // text, taken from common JSON error shapes or a text/plain body, capped and scrubbed (Scrub). A 401 never carries
@@ -111,7 +109,7 @@ func ErrorFor(resp *Response, now time.Time) *Error {
 		e.Class = ErrAuthInvalid
 	case s == http.StatusTooManyRequests:
 		e.Class = ErrRateLimited
-	case s == http.StatusForbidden && rateLimited(resp.Header):
+	case s == http.StatusForbidden && servicerate.Limited(resp.Header):
 		e.Class = ErrRateLimited
 	case s == http.StatusForbidden:
 		e.Class = ErrSourceForbidden
@@ -141,31 +139,11 @@ func ErrorFor(resp *Response, now time.Time) *Error {
 	return e
 }
 
-// rateLimited recognises a 403 that is really a rate limit (GitHub's primary and secondary limits).
-func rateLimited(h http.Header) bool {
-	return h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0"
-}
+// SecondaryLimit recognizes the service's documented secondary-limit and abuse-detection messages.
+func SecondaryLimit(message string) bool { return servicerate.SecondaryLimit(message) }
 
-// RetryAfter returns the seconds to wait before a retry: Retry-After as delta-seconds or an HTTP date, else an
-// X-RateLimit-Reset epoch when X-RateLimit-Remaining is 0, else DefaultRetryAfter. The result is in [1, 86400].
-func RetryAfter(h http.Header, now time.Time) int {
-	clamp := func(s int64) int { return int(min(max(s, 1), maxRetryAfter)) }
-	if v := strings.TrimSpace(h.Get("Retry-After")); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
-			return clamp(n)
-		}
-		if at, err := http.ParseTime(v); err == nil {
-			return clamp(int64(at.Sub(now).Seconds() + 0.999))
-		}
-		return DefaultRetryAfter
-	}
-	if h.Get("X-RateLimit-Remaining") == "0" {
-		if n, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-RateLimit-Reset")), 10, 64); err == nil {
-			return clamp(n - now.Unix())
-		}
-	}
-	return DefaultRetryAfter
-}
+// RetryAfter returns the seconds to wait, bounded to [1, 86400]; shared with the broker's service ending.
+func RetryAfter(h http.Header, now time.Time) int { return servicerate.RetryAfter(h, now) }
 
 // serviceMessage extracts the service's error text from common shapes: {"message"}, {"error_description"},
 // {"error": "…"}, {"error": {"message"}}, {"errors": [{"message"}|"…"]}, {"errorMessages": ["…"]}, or a text/plain

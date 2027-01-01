@@ -187,6 +187,8 @@ var dmlUnderRLS = map[string]string{
 	"0086_workspace_removal_unsigned.sql":     "as 0020: every change is in a function that runs later",
 	"0090_removal_scheduled_left.sql":         "as 0074",
 	"0092_former_store_confirmations.sql":     "only identity-side rows, which have no row-level security",
+	"0101_removal_service_endings.sql":        "only identity-side rows, which have no row-level security",
+	"0097_removal_service_access.sql":         "only identity-side rows, which have no row-level security",
 	"0096_removal_seal_confirmations.sql":     "only identity-side rows, which have no row-level security",
 }
 

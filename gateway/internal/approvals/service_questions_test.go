@@ -499,3 +499,183 @@ func TestAServiceAnswerStillNeedsItsPersonWhenKelsoPolicyAllowsTheCall(t *testin
 		})
 	}
 }
+
+func TestTheActualServiceDecidersSettingsRightStillHoldsAtEveryDispatch(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		for _, phase := range []string{"claim", "again"} {
+			for _, choice := range []string{"lasting", "once", "decline"} {
+				t.Run(fmt.Sprintf("outside app %v %s %s", outside, phase, choice), func(t *testing.T) {
+					w, h := serviceWorld(t)
+					mayChange := true
+					h.Decision.Approvers = core.ApproverSpec{Users: []core.UserID{w.aliceID}}
+					var client *clientApp
+					person := w.alice
+					var clients core.ClientDecisions
+					if outside {
+						client = newClientApp(w)
+						clients = client.reg
+						person = client.inbox(w.aliceID, "approver")
+					}
+					w.svc = w.service(approvals.Config{Clients: clients, QuestionVisible: func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error { return nil }, MayChangeConnection: func(_ context.Context, p core.Principal, _ core.ConnectionID) error {
+						if p.Root() != core.PrincipalID(w.aliceID) || outside && p.App != string(client.app.App) {
+							t.Fatal("settings check used somebody other than the actual decider")
+						}
+						if !mayChange {
+							return kelso.New(problem.InsufficientScope, "connection settings permission is required")
+						}
+						return nil
+					}})
+					a, err := w.svc.Hold(w.ctx, h)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if choice == "decline" {
+						if outside {
+							zero := 0
+							st, e := w.svc.ServiceClientStatement(w.ctx, person, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
+							if e != nil {
+								t.Fatal(e)
+							}
+							_, err = w.svc.ClientDecide(w.ctx, person, a.ID, client.sign(w.aliceID, st, "reject", nil))
+						} else {
+							_, err = w.deny(person, a.ID, "")
+						}
+					} else {
+						ordinal := 0
+						if choice == "lasting" {
+							ordinal = 2
+						}
+						answers := []mcpwire.Answer{{Action: "accept", Choice: &ordinal}}
+						if outside {
+							st, e := w.svc.ServiceClientStatement(w.ctx, person, a.ID, answers)
+							if e != nil {
+								t.Fatal(e)
+							}
+							_, err = w.svc.ClientDecide(w.ctx, person, a.ID, client.sign(w.aliceID, st, "approve", nil))
+						} else {
+							st, e := w.svc.ServiceStatement(w.ctx, person, a.ID, answers)
+							if e != nil {
+								t.Fatal(e)
+							}
+							_, err = w.svc.Decide(w.ctx, person, w.evidence(person, w.aliceKey, st, []core.ApprovalID{a.ID}, webauthntest.Options{}))
+						}
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if phase == "claim" {
+						mayChange = false
+					}
+					claimed, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+					defer clear(claimed.Payload)
+					defer clear(claimed.Reply)
+					if err == nil {
+						err = claimed.Refusal
+					}
+					if phase == "again" {
+						if err != nil {
+							t.Fatal(err)
+						}
+						mayChange = false
+						_, err = claimed.Again(w.ctx, nil)
+					}
+					if choice == "lasting" {
+						wantCode(t, err, problem.InsufficientScope)
+					} else if err != nil {
+						t.Fatal("one-time or refusal lost its ordinary eligibility", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAStoppedServiceRunCanRecoverBeforeItsProcessLeaseEnds(t *testing.T) {
+	w, h := serviceWorld(t)
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	statement, err := w.svc.ServiceStatement(w.ctx, w.owner, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.svc.Decide(w.ctx, w.owner, w.evidence(w.owner, w.ownerKey, statement, []core.ApprovalID{a.ID}, webauthntest.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	first, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(first.Payload)
+	defer clear(first.Reply)
+	// The final journal save may commit without returning its new version to the stopped run.
+	if _, err = w.svc.SaveServiceCall(w.ctx, w.wsp, h.Call, first.Version, first.Executor, h.Origin, first.Payload); err != nil {
+		t.Fatal(err)
+	}
+	failed, cancel := context.WithCancel(w.ctx)
+	cancel()
+	if err = w.svc.ReleaseServiceCall(failed, w.wsp, h.Call, first.Version, first.Executor); err == nil {
+		t.Fatal("cancelled handoff write unexpectedly succeeded")
+	}
+	left, err := w.svc.LeftOver(w.ctx, []core.WorkspaceID{w.wsp})
+	if err != nil || len(left) != 1 || left[0] != w.wsp {
+		t.Fatal("a pending handoff was hidden by its live process lease", err)
+	}
+	ids, _, err := w.svc.ServiceWork(w.ctx, w.wsp, "")
+	if err != nil || len(ids) != 1 || ids[0] != a.ID {
+		t.Fatal("recovery discovery did not retry the handoff", err)
+	}
+	recovered, err := w.svc.ClaimServiceWork(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal("live process prevented one stopped call from recovering", err)
+	}
+	defer clear(recovered.Payload)
+	defer clear(recovered.Reply)
+	if !recovered.Recover || recovered.Executor != first.Executor {
+		t.Fatal("recovery required another process or reset the dispatch intent")
+	}
+	if err = w.svc.ReleaseServiceCall(w.ctx, w.wsp, h.Call, first.Version, first.Executor); err != nil {
+		t.Fatal(err)
+	}
+	ids, _, err = w.svc.ServiceWork(w.ctx, w.wsp, "")
+	if err != nil || len(ids) != 0 {
+		t.Fatal("a delayed handoff released the newer live run", err)
+	}
+	if _, err = w.svc.SaveServiceCall(w.ctx, w.wsp, h.Call, recovered.Version, recovered.Executor, h.Origin, recovered.Payload); err != nil {
+		t.Fatal("stale handoff changed the new owner's journal", err)
+	}
+}
+
+func TestALastingServiceAnswerUsesTheDecidersCurrentRoleScopes(t *testing.T) {
+	w, h := serviceWorld(t)
+	w.owner.Scopes = []string{core.ScopeAdminConnections}
+	h.Decision.Approvers = core.ApproverSpec{Users: []core.UserID{w.ownerID}}
+	w.svc = w.service(approvals.Config{QuestionVisible: func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error { return nil }, MayChangeConnection: func(_ context.Context, p core.Principal, _ core.ConnectionID) error {
+		if !p.HasScope(core.ScopeAdminConnections) {
+			return kelso.New(problem.InsufficientScope, "connection settings permission is required")
+		}
+		return nil
+	}})
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remember := 2
+	st, err := w.svc.ServiceStatement(w.ctx, w.owner, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &remember}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.svc.Decide(w.ctx, w.owner, w.evidence(w.owner, w.ownerKey, st, []core.ApprovalID{a.ID}, webauthntest.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(fmt.Sprintf(`UPDATE role_bindings SET role_id=(SELECT id FROM roles WHERE workspace_id='%[1]s' AND name='approver') WHERE workspace_id='%[1]s' AND user_id='%[2]s' AND scope='workspace'`, w.wsp, w.ownerID))
+	claimed, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+	defer clear(claimed.Payload)
+	defer clear(claimed.Reply)
+	if err == nil {
+		err = claimed.Refusal
+	}
+	wantCode(t, err, problem.InsufficientScope)
+}

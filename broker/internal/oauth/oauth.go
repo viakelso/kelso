@@ -527,6 +527,7 @@ func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss str
 	if o.RefreshRedirectURI {
 		is.tokens.Redirect = p.redirect
 	}
+	is.tokens.IssuedHere = true
 	secret, err := EncodeTokens(is.tokens)
 	if err != nil {
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")

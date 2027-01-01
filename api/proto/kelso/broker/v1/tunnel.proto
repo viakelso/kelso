@@ -214,8 +214,10 @@ message Hello {
   uint32 receipt_version = 16;
   // 1 = staging_v1, only for a managed pool store with the staged OAuth handler.
   uint32 staging_protocol = 17;
+  // 1 = sealed inputs on the staged path; never ordinary credential.put.
+  uint32 sealed_staging_protocol = 18;
   // 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
-  uint32 service_questions = 18;
+  uint32 service_questions = 19;
 }
 
 message ManifestRef {
@@ -464,6 +466,26 @@ message CredentialAction {
   StagingReference staging = 10;
   // The original begin fields accompany every staging action unchanged.
   StagingBegin staging_begin = 11;
+  StagingInput staging_input = 12;
+}
+
+message StagingInput {
+  string try_id = 1;
+  map<string, string> config = 2; // per try, never a secret
+  bytes number = 3; // stage only; separate from ordinary entry numbers
+  bytes sealed = 4; // stage only; browser-to-broker ciphertext
+}
+
+message StagingInputResult {
+  string method = 1; // sealed
+  string try_id = 2;
+  map<string, string> config = 3;
+  repeated string destination = 4;
+  bytes number = 5;
+  int64 number_deadline_ms = 6;
+  uint32 tries_left = 7;
+  string authorization = 8;
+  bool same_account_unverified = 9;
 }
 
 // StagingReference and StagingBegin are jointly bound by the grant's staging_hash.
@@ -499,6 +521,8 @@ message StagingResult {
   bool access_ended = 10; // no account accompanies a receipt whose access ended
   string failure_class = 11; // configuration, unavailable, rejected; never provider text
   CredentialResult oauth = 12; // begin only: authorize URL/state, chosen variant and client metadata
+  StagingInputResult input = 13;
+  string failure_part = 14; // reading, sending or empty; never service text
 }
 
 // CredentialResult carries metadata only. It deliberately has no field that could hold a secret: no token, no
@@ -784,7 +808,8 @@ message SignInOffer {
   uint32 major = 2;
   string authorization = 3; // manifest OAuth authorization variant id
   string app = 4; // "product" or "shared" when offered; no client id or product name
-  string reason = 5; // empty when offered, otherwise "no_oauth_app" or "app_needs_servers"
+  string reason = 5; // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported
+  string method = 6; // oauth2 or sealed; empty on older brokers means oauth2
 }
 
 message SlotConsents {

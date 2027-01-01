@@ -97,7 +97,7 @@ credential-action = {
   op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy" / "staging.begin" / "staging.stage" / "staging.activate" / "staging.drop",
   ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*, destroy and staging.*
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
-  ? sh: bstr .size 32,           ; oauth.complete or staging.stage: SHA-256 of the exact state string
+  ? sh: bstr .size 32,           ; oauth.complete or OAuth staging.stage: SHA-256 of the exact state string; absent for sealed staging
   ? staging_hash: bstr .size 32, ; staging_v1: the complete staging request; absent for every other action
   ? gen: uint .gt 0              ; destroy: retire up to this number (Hello.destroy_protocol = 1).
                                  ; staging.stage/activate/drop: this exact generation (Hello.staging_protocol = 1).

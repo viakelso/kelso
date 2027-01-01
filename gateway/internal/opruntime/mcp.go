@@ -331,6 +331,9 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 		detail := "broker"
 		if r.GetRefusal() == grant.RefusalServiceQuestionResultUnavailable {
 			detail = "mcp_continuation_max_bytes: the broker could not retain the response; the interrupted call's outcome is unknown, so do not repeat it"
+			if r.GetRefusalDetail() == "mcp_response_max_bytes" {
+				detail = "mcp_response_max_bytes: the service already answered, but its retained result cannot be delivered under the current response limit; do not repeat the action"
+			}
 		}
 		return nil, false, &kelso.Error{Code: problem.UnknownOutcome, Detail: detail, Refusal: r.GetRefusal()}
 	}

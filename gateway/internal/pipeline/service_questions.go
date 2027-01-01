@@ -19,6 +19,7 @@ type ServiceQuestions interface {
 	ClaimServiceWork(context.Context, core.WorkspaceID, core.ApprovalID) (core.ServiceClaim, error)
 	SweepServiceQuestions(context.Context, core.WorkspaceID) error
 	ClaimService(context.Context, core.WorkspaceID, core.ApprovalID) (core.ServiceClaim, error)
+	ReleaseServiceCall(context.Context, core.WorkspaceID, core.CallID, int64, string) error
 	SaveServiceCall(context.Context, core.WorkspaceID, core.CallID, int64, string, core.Origin, []byte) (int64, error)
 	EndServiceCallIn(context.Context, *store.Queries, core.WorkspaceID, core.CallID, int64, string, core.Origin, string, string, string, []byte) error
 	StoredServiceResult(context.Context, core.Principal, core.Approval) (core.ServiceStoredResult, bool, error)

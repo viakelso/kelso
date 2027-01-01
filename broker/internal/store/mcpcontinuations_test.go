@@ -409,3 +409,36 @@ func TestMCPRetentionDoesNotEraseAResponseStillInFlight(t *testing.T) {
 		t.Fatal("completed state outlived retention", err)
 	}
 }
+
+func TestAFullSizeMCPContinuationKeepsItsPrivateMaterialAndDispatchState(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openContinuationStore(t)
+	pasted(t, s)
+	material := bytes.Repeat([]byte("x"), 2<<20)
+	defer clear(material)
+	id, err := s.PutMCPContinuation(ctx, continuationBinding(t, s), material, time.Now().Add(time.Hour), len(material), 64, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := getContinuation(t, s, id)
+	if !bytes.Equal(pending.Material(), material) {
+		t.Fatal("full-size private material could not be read")
+	}
+	if err := s.ClaimMCPContinuation(ctx, pending, sha256.Sum256([]byte("answer"))); err != nil {
+		t.Fatal(err)
+	}
+	dispatched := getContinuation(t, s, id)
+	if err := s.EndMCPContinuation(ctx, dispatched, material, len(material), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	ended := getContinuation(t, s, id)
+	if ended.Stage != store.MCPEnded || !bytes.Equal(ended.Material(), material) {
+		t.Fatal("a full-size terminal result lost its dispatch state or private material")
+	}
+	oversized := bytes.Repeat([]byte("x"), 3<<20)
+	defer clear(oversized)
+	_, err = s.PutMCPContinuation(ctx, continuationBinding(t, s), oversized, time.Now().Add(time.Hour), len(oversized), 64, time.Hour)
+	if !errors.Is(err, store.ErrMCPContinuationMaxBytes) {
+		t.Fatal("an oversized encoded continuation row was accepted", err)
+	}
+}

@@ -383,7 +383,7 @@ func TestLateWritesAreRefused(t *testing.T) {
 	must(t, asWorkspace(ctx, db.App, wsp, strings.ReplaceAll(user, "late", "early")))
 	must(t, idn.BeginRemoval(ctx, wsp, 3, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepFinal}))
-	must(t, idn.NoteOutside(ctx, wsp, 3, true, nil, noEntry))
+	must(t, idn.NoteOutside(ctx, wsp, 3, true, nil, nil, noEntry))
 	must(t, idn.SealRemoval(ctx, wsp, 3))
 	sealed(t, s, wsp, 3)
 
@@ -544,7 +544,7 @@ func TestOneStatementOneWorkspace(t *testing.T) {
 	}
 	must(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepFinal}))
-	must(t, idn.NoteOutside(ctx, b, 1, true, nil, noEntry))
+	must(t, idn.NoteOutside(ctx, b, 1, true, nil, nil, noEntry))
 	must(t, idn.SealRemoval(ctx, b, 1))
 	if _, err := idPool.Exec(ctx, insert+locator(a, "two")+`, `+locator(b, "three")); !store.IsDeleting(err) {
 		t.Errorf("an insert for an open and a sealed workspace: %v", err)
@@ -714,15 +714,15 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	// The identity side.
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "no deletion at this generation")
 	must(t, idn.BeginRemoval(ctx, a, 1, time.Hour, 0, "test", nil, store.HomeEntry{}))
-	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, nil, noEntry), "isn't there yet")
+	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, nil, nil, noEntry), "isn't there yet")
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "isn't there yet")
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "can still be restored")
 	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "haven't confirmed")
-	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, nil, noEntry), "isn't there yet")
+	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, nil, nil, noEntry), "isn't there yet")
 	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}))
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
-	must(t, idn.NoteOutside(ctx, a, 1, true, nil, noEntry))
+	must(t, idn.NoteOutside(ctx, a, 1, true, nil, nil, noEntry))
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
 	outbox := pgx.Identifier{db.IdentitySchema, "audit_outbox"}.Sanitize()
 	exec(t, db.Admin, `INSERT INTO `+outbox+` (workspace_id, entry) VALUES ($1, '{}')`, string(a))
@@ -747,7 +747,7 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	refusedWith(t, s.CloseWorkspace(ctx, b, 2, 0, 0), "workspace of the install")
 }
 
-func noEntry(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil }
+func noEntry(string, json.RawMessage) (store.HomeEntry, error) { return store.HomeEntry{}, nil }
 
 // A restore that meets the step after which there is none waits for it and then loses. Were it to win as well, a workspace would
 // be back whose things at brokers and browser hosts are being removed.
@@ -799,7 +799,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 	must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
 	gone := func(epoch int64) {
 		t.Helper()
-		_, err := pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true })
+		_, err := pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }, nil)
 		must(t, err)
 	}
 	// waits returns once a statement like query waits for a lock. It fails when done has something before that.
@@ -829,7 +829,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 		_, err = tx.Exec(ctx, first.sql)
 		must(t, err)
 		noted := make(chan error, 1)
-		go func() { noted <- idn.NoteOutside(ctx, wsp, 1, false, nil, noEntry) }()
+		go func() { noted <- idn.NoteOutside(ctx, wsp, 1, false, nil, nil, noEntry) }()
 		waits("kelso_removal_note", noted)
 		must(t, tx.Commit(ctx))
 		if t.Failed() {
@@ -840,7 +840,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 	}
 
 	connected := make(chan error, 1)
-	must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, func(credentials string) (store.HomeEntry, error) {
+	must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(credentials string, _ json.RawMessage) (store.HomeEntry, error) {
 		if credentials != "destroyed" {
 			t.Errorf("the record says %s", credentials)
 		}

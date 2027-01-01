@@ -25,6 +25,12 @@ func (p *Pipeline) executeService(ctx context.Context, wsp core.WorkspaceID, id 
 }
 
 func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, cl core.ServiceClaim) (CallResponse, error) {
+	ended, published := false, false
+	defer func() {
+		if !ended && !published {
+			_ = p.cfg.ServiceQuestions.ReleaseServiceCall(context.WithoutCancel(ctx), wsp, cl.Approval.Call, cl.Version, cl.Executor)
+		}
+	}()
 	defer clear(cl.Payload)
 	defer clear(cl.Reply)
 	var err error
@@ -44,7 +50,6 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 		r.def.Op = *r.desc.Op
 	}
 	r.service = &serviceRun{claim: &cl}
-	var ended bool
 	var notify []func(context.Context)
 	r.joint = &Ending{In: func(ctx context.Context, q *store.Queries, resp CallResponse, runErr error) error {
 		notify = nil
@@ -185,6 +190,7 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	r.service.flow = &core.ServiceCall{Journal: journal, Reply: cl.Reply, Approval: id}
 	resp, err := r.execute(ctx, rr)
 	if serviceHeld(resp) {
+		published = true
 		return resp, err
 	}
 	if !ended && err == nil {

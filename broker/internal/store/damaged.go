@@ -72,6 +72,10 @@ func (t *Tx) sum() []byte {
 		add(v)
 		return nil
 	})
+	if ending := m.Get(keyEnding); ending != nil {
+		add(keyEnding)
+		add(ending)
+	}
 	for _, name := range [][]byte{bucketStaging, bucketStageOutcomes, bucketMCPContinuations} {
 		if b := t.tx.Bucket(name); b != nil {
 			marked := false

@@ -4,6 +4,9 @@
 
 ## Re-runs, upgrades and downgrades
 
+For the release that adds service-question approvals, stop every gateway sharing the database before applying
+migrations, then start only gateways of the new version; mixed gateway builds are not supported.
+
 `$DIR/installed` records the installed version, the gateway identity, the TLS setup and whether the broker joined.
 Running the installer again upgrades: it installs the new release (binaries are renamed into place atomically),
 runs `init` (the identity is kept; new migrations run), keeps the secrets and the broker's enrolment, and restarts

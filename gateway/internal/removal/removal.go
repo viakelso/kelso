@@ -19,19 +19,22 @@ import (
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
 // Audit events, of kind admin, in the home workspace's log: the workspace's own goes with it.
 const (
 	EventDraftsLeft = "workspace.drafts_left" // workspace, items: drafts that couldn't be ended, so their services act on them
-	// workspace, credentials: what store.Identity.NoteOutside found out, ended_at_service and not_ended_at_service: connections by
-	// whether their authorization was ended there, browser_profiles_left: those at hosts that are gone for good, if any
+	// workspace, credentials: what store.Identity.NoteOutside found out; ended_at_service, not_ended_at_service and
+	// service_ending_not_known: connections by result; service_access: counts and manual guidance by service; browser_profiles_left:
+	// those at hosts that are gone for good, if any
 	EventCredentials = "workspace.credentials_ended"
 	EventSealed      = "workspace.sealed"      // workspace, asked_by, log_size, log_root: nothing is written there any more
 	EventRemoved     = "workspace.removed"     // workspace: every row but its audit log's is gone, and its keys
@@ -454,10 +457,34 @@ func (r *Remover) profiles(ctx context.Context, wsp core.WorkspaceID, d store.Re
 // takes no order to destroy (37 Destroying a credential), so the record says that nobody confirmed it.
 func (r *Remover) nothingOutside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	var left store.RemovalLeftOutsideRow
+	services := []core.ServiceAccess{}
+	var inventory []store.RemovalAccessInventoryRow
 	var confirmed *time.Time
 	if err := r.closed(ctx, wsp, d, func(q *store.Queries) (err error) {
 		if left, err = q.RemovalLeftOutside(ctx, string(wsp)); err != nil {
 			return err
+		}
+		inventory, err = q.RemovalAccessInventory(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		rows, err := q.RemovalServiceAccess(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			access := core.ServiceAccess{Service: row.Service, NotEnded: row.NotEnded,
+				Instructions: "Open the service security settings and revoke the credential."}
+			if raw, err := manifests.Get(row.Service, 1); err == nil {
+				var m manifest.Manifest
+				if err := json.Unmarshal(raw.JSON, &m); err != nil {
+					return err
+				}
+				if m.EndAccess != nil {
+					access.Page, access.Instructions = m.EndAccess.Page, m.EndAccess.Instructions
+				}
+			}
+			services = append(services, access)
 		}
 		last, err := q.RemovalHostsConfirmed(ctx, string(wsp))
 		if len(last) > 0 {
@@ -474,8 +501,21 @@ func (r *Remover) nothingOutside(ctx context.Context, wsp core.WorkspaceID, d st
 	if err := r.cfg.Store.OutsideRemoved(ctx, wsp, d.Generation, byJob); err != nil {
 		return err
 	}
-	return r.cfg.Identity.NoteOutside(ctx, wsp, d.Generation, left.Brokers || left.GivenUp > 0, confirmed, func(credentials string) (store.HomeEntry, error) {
-		fields := map[string]any{"credentials": credentials, "ended_at_service": 0, "not_ended_at_service": left.Connections}
+	serviceJSON, err := json.Marshal(services)
+	if err != nil {
+		return err
+	}
+	return r.cfg.Identity.NoteOutside(ctx, wsp, d.Generation, left.Brokers || left.GivenUp > 0, confirmed, &store.OutsideServices{Summary: serviceJSON, Connections: inventory}, func(credentials string, snapshot json.RawMessage) (store.HomeEntry, error) {
+		if err := json.Unmarshal(snapshot, &services); err != nil {
+			return store.HomeEntry{}, err
+		}
+		var ended, notEnded, unknown int64
+		for _, service := range services {
+			ended += service.Ended
+			notEnded += service.NotEnded
+			unknown += service.NotKnown
+		}
+		fields := map[string]any{"credentials": credentials, "ended_at_service": ended, "not_ended_at_service": notEnded, "service_ending_not_known": unknown, "service_access": services}
 		if left.GivenUp > 0 {
 			fields["browser_profiles_left"] = left.GivenUp
 		}

@@ -46,6 +46,14 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "In GitHub settings revoke the OAuth app under Applications, or revoke a pasted token under Personal access tokens.",
+    "page": "https://github.com/settings/applications",
+    "single_token": {
+      "kind": "github_app_token",
+      "url": "https://api.github.com/applications/{client_id}/token"
+    }
+  },
   "fence": {
     "default": [
       "https://api.github.com/",
@@ -1923,7 +1931,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

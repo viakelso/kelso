@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -65,10 +67,11 @@ type servicePipelineOutput struct {
 
 func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *testing.T) {
 	for _, tc := range []struct {
-		own    bool
-		rounds int
-		refuse bool
-	}{{false, 1, false}, {true, 1, false}, {false, 2, false}, {true, 2, false}, {false, 1, true}, {true, 1, true}} {
+		own      bool
+		rounds   int
+		refuse   bool
+		endFails bool
+	}{{false, 1, false, false}, {true, 1, false, false}, {false, 2, false, false}, {true, 2, false, false}, {false, 1, true, false}, {true, 1, true, false}, {false, 1, false, true}, {true, 1, false, true}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -80,8 +83,13 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		if tc.refuse {
 			name += " with permission withdrawn after the answer"
 		}
+		if tc.endFails {
+			name += " with a failed closing write"
+		}
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
+			closingAudit := &serviceClosingAudit{AuditLog: w.audit}
+			var activeStarts *callstart.Records
 			w.policy.Func = func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
 				if ownApproval && !dc.Approved {
 					return core.Decision{Outcome: core.OutcomeAsk}
@@ -147,11 +155,12 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				if err != nil {
 					t.Fatal(err)
 				}
-				starts, err := callstart.New(callstart.Config{Store: w.store, Lease: lease, Audit: w.audit, Approvals: w.svc, Keys: idem, Clock: w.clock})
+				starts, err := callstart.New(callstart.Config{Store: w.store, Lease: lease, Audit: closingAudit, Approvals: w.svc, Keys: idem, Clock: w.clock})
 				if err != nil {
 					t.Fatal(err)
 				}
-				pl, err = pipeline.New(pipeline.Config{Catalog: cat, Runtime: runtime, Planner: runtime, Policy: w.policy, Approvals: w.svc, ServiceQuestions: w.svc, Starts: starts, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Tx: w.store.WithWorkspace, Clock: w.clock, Results: pipeline.NewResults(w.clock, 0, 0), Consents: fakes.NoConsents})
+				activeStarts = starts
+				pl, err = pipeline.New(pipeline.Config{Catalog: cat, Runtime: runtime, Planner: runtime, Policy: w.policy, Approvals: w.svc, ServiceQuestions: w.svc, Starts: starts, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: closingAudit, Tx: w.store.WithWorkspace, Clock: w.clock, Results: pipeline.NewResults(w.clock, 0, 0), Consents: fakes.NoConsents})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -240,7 +249,39 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				}
 				return
 			}
+			closingAudit.fail.Store(tc.endFails)
 			result, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+			if tc.endFails {
+				if err == nil {
+					t.Fatal("failed closing write was reported committed")
+				}
+				closingAudit.fail.Store(false)
+				if _, err := activeStarts.Recover(w.ctx, w.wsp); err != nil {
+					t.Fatal(err)
+				}
+				if err := pl.MaintainServiceQuestions(w.ctx, w.wsp); err != nil {
+					t.Fatal(err)
+				}
+				a, err := w.svc.Get(w.ctx, w.wsp, id)
+				if err != nil || a.ServiceStatus != "completed" || a.Status != core.ApprovalExecuted {
+					t.Fatal("a healthy gateway stranded its finished service call", err, a.Status, a.ServiceStatus)
+				}
+				if parent != "" {
+					permission, e := w.svc.Get(w.ctx, w.wsp, parent)
+					if e != nil || permission.Status != core.ApprovalExecuted {
+						t.Fatal("recovery did not end kelso's own permission", e)
+					}
+				}
+				saved, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
+				if err != nil || !found || !strings.Contains(string(saved.Payload), "created") {
+					t.Fatal("recovery lost the requester's completed result", err)
+				}
+				clear(saved.Payload)
+				if responses != 1 || len(w.broker.Requests) != 2 {
+					t.Fatal("closing-write recovery dispatched another service response")
+				}
+				return
+			}
 			if tc.rounds == 2 {
 				if err != nil || result.Approval == nil || result.Approval.Kind != "service" || result.Approval.ID == id {
 					t.Fatal("another service question was not held", err)
@@ -284,4 +325,16 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			}
 		})
 	}
+}
+
+type serviceClosingAudit struct {
+	core.AuditLog
+	fail atomic.Bool
+}
+
+func (a *serviceClosingAudit) Append(ctx context.Context, q *store.Queries, entry core.AuditEntry) error {
+	if a.fail.Load() && entry.Event == "call.completed" {
+		return errors.New("test closing write unavailable")
+	}
+	return a.AuditLog.Append(ctx, q, entry)
 }
