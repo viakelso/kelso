@@ -690,7 +690,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
 			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log,
-			CatalogChanged: g.catalogChanged})
+			CatalogChanged: g.catalogChanged, Policies: pstore})
 	if err != nil {
 		return err
 	}

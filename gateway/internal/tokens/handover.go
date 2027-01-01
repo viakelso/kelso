@@ -154,6 +154,9 @@ func (s *Service) OfferAgent(ctx context.Context, p core.Principal, agent core.A
 		if err != nil {
 			return err
 		}
+		if err := s.handoverDetails(ctx, q, p, deref(a.OwnerUserID), a.ID, req.Choice, req.Accept, &pl); err != nil {
+			return err
+		}
 		if err := core.ShownMatches(ctx, offerLines(a, scopes, pl, req)); err != nil {
 			return err
 		}
@@ -162,11 +165,13 @@ func (s *Service) OfferAgent(ctx context.Context, p core.Principal, agent core.A
 			return err
 		}
 		if req.Accept {
-			code, err := s.accept(ctx, q, p, o, req.Name, nil)
+			code, err := s.accept(ctx, q, p, o, req.Name, func(a store.Agent, _ string, scopes []string, pl choicePlan) error {
+				return core.ShownMatches(ctx, offerLines(a, scopes, pl, req))
+			})
 			out.Code = &code
 			return err
 		}
-		v, err := offerView(ctx, q, p.Workspace, o, a.Name)
+		v, err := s.offerView(ctx, q, p, o, a.Name, false)
 		out.Offer = &v
 		return err
 	})
@@ -206,13 +211,13 @@ func offerLines(a store.Agent, scopes []string, pl choicePlan, req core.AgentOff
 	return slices.Concat([]string{first}, pl.lines, []string{"Rights: " + rightsLine(intersectScopes(scopes, WorkspaceAgentScopes)),
 		"From then on it isn't yours: you can't take it back, and it goes on when you leave",
 		"Goes with it: what it keeps on its machine, also what it read from your personal connections",
-		"Stays with you: your personal connections, and kelso's records, files and drafts of what it did so far"}, last)
+		"Stays with you: your personal connections, and kelso's records, files and drafts of what it did so far"}, pl.handover, last)
 }
 
 // acceptLines say what an owner or admin confirms who accepts an offer.
 func acceptLines(a store.Agent, by string, scopes []string, pl choicePlan, name string) []string {
 	return slices.Concat([]string{"Agent: " + a.Name + " (" + a.ID + "), offered by " + by + renamed(a, name)}, pl.lines,
-		[]string{"Rights: " + rightsLine(scopes), "It belongs to the workspace from then on, and you are who to ask about it"}, stopsAtHandOver)
+		[]string{"Rights: " + rightsLine(scopes), "It belongs to the workspace from then on, and you are who to ask about it"}, pl.handover, stopsAtHandOver)
 }
 
 var stopsAtHandOver = []string{"Stops at once: its key and logins, its helpers, what it is doing, what waits for an approval, and its watches",
@@ -226,7 +231,8 @@ func renamed(a store.Agent, name string) string {
 }
 
 // offerView is an offer with its connections by the labels they have now. One that was removed meanwhile is left out.
-func offerView(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, o store.AgentOffer, name string) (core.AgentOffer, error) {
+func (s *Service) offerView(ctx context.Context, q *store.Queries, reader core.Principal, o store.AgentOffer, name string, accepting bool) (core.AgentOffer, error) {
+	wsp := reader.Workspace
 	out := core.AgentOffer{ID: o.ID, Agent: core.AgentID(o.AgentID), Name: name, By: core.UserID(o.OfferedBy), EveryShared: o.EveryShared,
 		CreatedAt: o.CreatedAt, ExpiresAt: o.ExpiresAt}
 	given := map[string][]string{}
@@ -249,18 +255,28 @@ func offerView(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, o sto
 		return out, err
 	}
 	for _, f := range fams {
-		if f.ParentFamilyID != nil {
-			continue
-		}
 		fam, err := q.GetTokenFamily(ctx, string(wsp), f.ID)
 		if err != nil {
 			return out, kelso.Wrap(problem.Internal, err, "")
+		}
+		var limits constraintSet
+		if err := json.Unmarshal(fam.Constraints, &limits); err != nil {
+			return out, kelso.Wrap(problem.Internal, err, "")
+		}
+		out.RequiresNamedConnections = out.RequiresNamedConnections || len(limits.May) > 0
+		if f.ParentFamilyID != nil {
+			continue
 		}
 		out.Scopes = append(out.Scopes, intersectScopes(intersectScopes(fam.Scopes, bound), WorkspaceAgentScopes)...)
 	}
 	slices.Sort(out.Scopes)
 	out.Scopes = slices.Compact(out.Scopes)
-	return out, nil
+	choice := core.ConnectionChoice{EveryShared: o.EveryShared}
+	for _, c := range out.Given {
+		choice.Connections = append(choice.Connections, string(c.ID))
+	}
+	out.PolicyWarnings, err = s.handoverWarnings(ctx, q, reader, o.OfferedBy, o.AgentID, choice, accepting)
+	return out, err
 }
 
 // WithdrawAgentOffer implements core.DeviceAdmin.
@@ -298,7 +314,7 @@ func (s *Service) ListAgentOffers(ctx context.Context, p core.Principal) ([]core
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		for _, r := range rows {
-			o, err := offerView(ctx, q, p.Workspace, r.AgentOffer, r.Name)
+			o, err := s.offerView(ctx, q, p, r.AgentOffer, r.Name, true)
 			if err != nil {
 				return err
 			}
@@ -320,8 +336,14 @@ func (s *Service) DeclineAgentOffer(ctx context.Context, p core.Principal, agent
 }
 
 // openOffer is the offer that the caller names, with its agent, as they are now.
-func openOffer(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent core.AgentID, offer string) (store.AgentOffer, store.Agent, error) {
-	o, err := q.GetAgentOffer(ctx, string(wsp), string(agent))
+func openOffer(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent core.AgentID, offer string, hold bool) (store.AgentOffer, store.Agent, error) {
+	var o store.AgentOffer
+	var err error
+	if hold {
+		o, err = q.LockAgentOffer(ctx, string(wsp), string(agent), offer)
+	} else {
+		o, err = q.GetAgentOffer(ctx, string(wsp), string(agent))
+	}
 	switch {
 	case store.IsNotFound(err), err == nil && o.ID != offer:
 		return o, store.Agent{}, errNoOffer
@@ -354,7 +376,7 @@ func (s *Service) AcceptAgentOffer(ctx context.Context, p core.Principal, agent 
 	}
 	var out core.AgentKeyCode
 	err := s.stop(ctx, p.Workspace, func(q *store.Queries) error {
-		o, _, err := openOffer(ctx, q, p.Workspace, agent, req.Offer)
+		o, _, err := openOffer(ctx, q, p.Workspace, agent, req.Offer, false)
 		if err != nil {
 			return err
 		}
@@ -413,18 +435,25 @@ func (s *Service) accept(ctx context.Context, q *store.Queries, p core.Principal
 	if err != nil {
 		return none, err
 	}
-	if o, a, err = openOffer(ctx, q, p.Workspace, core.AgentID(o.AgentID), o.ID); err != nil {
+	if o, a, err = openOffer(ctx, q, p.Workspace, core.AgentID(o.AgentID), o.ID, true); err != nil {
 		return none, err
 	}
 	if len(fams) == 0 {
 		return none, errNoAccessToReset
 	}
-	view, err := offerView(ctx, q, p.Workspace, o, a.Name)
+	view, err := s.offerView(ctx, q, p, o, a.Name, true)
 	if err != nil {
 		return none, err
 	}
 	pl, err := planOf(ctx, q, p.Workspace, view, true)
 	if err != nil {
+		return none, err
+	}
+	choice := core.ConnectionChoice{EveryShared: o.EveryShared}
+	for _, c := range view.Given {
+		choice.Connections = append(choice.Connections, string(c.ID))
+	}
+	if err := s.handoverDetails(ctx, q, p, o.OfferedBy, o.AgentID, choice, true, &pl); err != nil {
 		return none, err
 	}
 	if confirmed != nil {
@@ -531,8 +560,10 @@ func (s *Service) handOver(ctx context.Context, q *store.Queries, p core.Princip
 	if err := give(ctx, q, p.Workspace, a.ID, given); err != nil {
 		return none, err
 	}
-	if _, err := q.DropAgentOffer(ctx, wsp, a.ID, nil); err != nil {
+	if n, err := q.DropAgentOffer(ctx, wsp, a.ID, &o.ID); err != nil {
 		return none, internal(err)
+	} else if n != 1 {
+		return none, errNoOffer
 	}
 	code, err := s.putKeyCode(ctx, q, p.Workspace, a.ID)
 	if err != nil {
@@ -598,6 +629,12 @@ func (s *Service) AgentOfferStepUpDetails(ctx context.Context, p core.Principal,
 			return err
 		}
 		pl, err := planOffer(ctx, q, p, req.Choice, false)
+		if err != nil {
+			return err
+		}
+		if err := s.handoverDetails(ctx, q, p, deref(a.OwnerUserID), a.ID, req.Choice, req.Accept, &pl); err != nil {
+			return err
+		}
 		out = offerLines(a, scopes, pl, req)
 		return err
 	})
@@ -614,16 +651,23 @@ func (s *Service) AgentAcceptStepUpDetails(ctx context.Context, p core.Principal
 	}
 	var out []string
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		o, a, err := openOffer(ctx, q, p.Workspace, agent, req.Offer)
+		o, a, err := openOffer(ctx, q, p.Workspace, agent, req.Offer, false)
 		if err != nil {
 			return err
 		}
-		view, err := offerView(ctx, q, p.Workspace, o, a.Name)
+		view, err := s.offerView(ctx, q, p, o, a.Name, true)
 		if err != nil {
 			return err
 		}
 		pl, err := planOf(ctx, q, p.Workspace, view, false)
 		if err != nil {
+			return err
+		}
+		choice := core.ConnectionChoice{EveryShared: o.EveryShared}
+		for _, c := range view.Given {
+			choice.Connections = append(choice.Connections, string(c.ID))
+		}
+		if err := s.handoverDetails(ctx, q, p, o.OfferedBy, o.AgentID, choice, true, &pl); err != nil {
 			return err
 		}
 		by, err := nameOf(ctx, q, p.Workspace, o.OfferedBy)
@@ -655,4 +699,64 @@ func handoverLimits(stored []byte, every bool, given map[string][]string) (json.
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	return b, nil
+}
+
+const handoverPersonRules = "Workspace rules about you no longer hold for the agent after handover; whoever accepts sees which rules change."
+const handoverActionLimits = "Its logins limit actions on individual connections: name shared connections to keep those limits; every shared connection cannot keep them."
+
+func namedHandover(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, agent string) (bool, error) {
+	families, err := q.ListAgentAccessFamilies(ctx, string(wsp), agent)
+	if err != nil {
+		return false, kelso.Wrap(problem.Internal, err, "")
+	}
+	for _, f := range families {
+		row, err := q.GetTokenFamily(ctx, string(wsp), f.ID)
+		if err != nil {
+			return false, kelso.Wrap(problem.Internal, err, "")
+		}
+		var limits constraintSet
+		if err := json.Unmarshal(row.Constraints, &limits); err != nil {
+			return false, kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(limits.May) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) handoverWarnings(ctx context.Context, q *store.Queries, reader core.Principal, person, agent string,
+	choice core.ConnectionChoice, accepting bool) ([]string, error) {
+	if !accepting && !reader.HasScope(core.ScopeAdminPolicy) {
+		return []string{handoverPersonRules}, nil
+	}
+	if s.handoverPolicy == nil {
+		return nil, kelso.New(problem.Internal, "policy is not available for the handover confirmation")
+	}
+	rows, err := q.AgentOfferConnections(ctx, string(reader.Workspace), choice.EveryShared, choice.Connections)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	cons := make([]core.ConnectionRef, 0, len(rows))
+	for _, c := range rows {
+		cons = append(cons, core.ConnectionRef{ID: core.ConnectionID(c.ID), Label: c.Label, Connector: c.Connector, Env: c.Env, Scope: c.Scope})
+	}
+	return s.handoverPolicy.HandoverWarningsIn(ctx, q, reader.Workspace, person, agent, cons)
+}
+
+func (s *Service) handoverDetails(ctx context.Context, q *store.Queries, reader core.Principal, person, agent string,
+	choice core.ConnectionChoice, accepting bool, pl *choicePlan) error {
+	named, err := namedHandover(ctx, q, reader.Workspace, agent)
+	if err != nil {
+		return err
+	}
+	if named && choice.EveryShared {
+		return errOfferLimited
+	}
+	if named {
+		pl.handover = append(pl.handover, handoverActionLimits)
+	}
+	warnings, err := s.handoverWarnings(ctx, q, reader, person, agent, choice, accepting)
+	pl.handover = append(pl.handover, warnings...)
+	return err
 }

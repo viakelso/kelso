@@ -242,7 +242,7 @@ function Entry({ d, onRevoke, onKept, agents, origin, onHandOver }: { d: Item; o
           </div>
           <div className="flex flex-wrap gap-2">
             {d.kind === "agent" && d.access && !d.stopped ? <NewKey agent={d.id} name={d.name || d.id} waits={d.awaits_key ?? false} onDone={onKept} /> : null}
-            {onHandOver && d.access && !d.stopped && !d.offer ? (
+            {onHandOver && d.access && !d.stopped && (!d.offer || d.offer.requires_named_connections && d.offer.every_shared) ? (
               <Button size="sm" variant="outline" onClick={onHandOver} aria-label={`Hand over ${d.name || d.id}`}>
                 Hand over
               </Button>

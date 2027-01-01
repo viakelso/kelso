@@ -686,6 +686,12 @@ type AgentRulesQuery struct {
 	// EveryShared Every shared connection, in place of connections.
 	EveryShared *bool `json:"every_shared,omitempty"`
 
+	// HandoverAgent For a handover preview, the agent id; uses the active policy.
+	HandoverAgent *string `json:"handover_agent,omitempty"`
+
+	// HandoverFrom For a handover preview, the former person's user id; requires handover_agent.
+	HandoverFrom *string `json:"handover_from,omitempty"`
+
 	// Source A draft policy document as YAML; the active version without it.
 	Source *string `json:"source,omitempty"`
 }

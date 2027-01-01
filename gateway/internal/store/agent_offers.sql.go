@@ -11,6 +11,47 @@ import (
 	"time"
 )
 
+const agentOfferConnections = `-- name: AgentOfferConnections :many
+SELECT id, label, connector, coalesce(env, '')::text AS env, scope FROM connections
+WHERE workspace_id = $1 AND scope = 'shared' AND status <> 'removed' AND ($2::boolean OR id = ANY($3::text[]))
+ORDER BY id
+`
+
+type AgentOfferConnectionsRow struct {
+	ID        string
+	Label     string
+	Connector string
+	Env       string
+	Scope     string
+}
+
+// The policy warning concerns only shared connections named in the offer, or all shared ones for every_shared.
+func (q *Queries) AgentOfferConnections(ctx context.Context, workspaceID string, every bool, ids []string) ([]AgentOfferConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, agentOfferConnections, workspaceID, every, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentOfferConnectionsRow{}
+	for rows.Next() {
+		var i AgentOfferConnectionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.Connector,
+			&i.Env,
+			&i.Scope,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentToWorkspace = `-- name: AgentToWorkspace :one
 UPDATE agents SET owner_user_id = NULL, parent_id = workspace_id, name = $1, responsible = $2::text, every_shared = $3
 WHERE workspace_id = $4 AND id = $5 AND owner_user_id = $6::text AND app_id IS NULL AND status = 'active'
@@ -203,6 +244,28 @@ func (q *Queries) ListAgentOffers(ctx context.Context, workspaceID string, offer
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentOffer = `-- name: LockAgentOffer :one
+SELECT workspace_id, agent_id, id, offered_by, every_shared, connections, created_at, expires_at FROM agent_offers WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 AND expires_at > clock_timestamp()
+FOR UPDATE
+`
+
+// Acceptance keeps the exact offer until it is consumed; withdrawal, decline and replacement wait for it.
+func (q *Queries) LockAgentOffer(ctx context.Context, workspaceID string, agentID string, iD string) (AgentOffer, error) {
+	row := q.db.QueryRow(ctx, lockAgentOffer, workspaceID, agentID, iD)
+	var i AgentOffer
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.ID,
+		&i.OfferedBy,
+		&i.EveryShared,
+		&i.Connections,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
 }
 
 const lockSources = `-- name: LockSources :exec

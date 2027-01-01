@@ -478,9 +478,19 @@ agent of their own does both in one step.
 
 Each login that followed the former person's bundles instead owns the offer's connection choice after the hand-over. Its action caps
 remain on those entries, intersected with the offer's caps, so a helper lent access without naming connections inherits both the choice
-and its limits. An offer of every shared connection cannot be accepted while a login has per-connection action caps: named shared
-connections are needed to retain those caps. Its scopes are bounded by the person's roles at acceptance as well as by what a workspace
+and its limits. A login with per-connection action caps needs named shared connections in the offer. The preview and offer refuse every shared
+connection and explain the named choice; the page lets the person choose it immediately. Acceptance checks this again because limits may change. Its scopes are bounded by the person's roles at acceptance as well as by what a workspace
 agent may hold; moving cannot restore a scope they already lost.
+
+The offer's confirmed connection choice replaces the old selection and may be wider, because both parties confirm it. The limits of
+its logins remain; policy rules about its former person do not remain as a hidden second identity. Before acceptance, the page, CLI
+and confirmation name restrictive (`deny` or `ask`) rules that hold for the agent now and will no longer hold: those naming the person,
+those with `of: person`, and conditions depending on the person. If call-specific facts prevent a definite answer, they say that the rule
+may no longer hold. Only connections in the offer are considered. Each warning explains how to keep the rule, with `of: workspace` or
+the agent's id. No warning appears when there is none, and none adds a required tick or blocks the move. An owner or admin accepting
+their own agent sees the same warning in their combined decision. A person without policy-read permission sees only that workspace
+rules about them no longer hold for the agent and that whoever accepts sees which ones. Confirmation details read the active policy
+again at acceptance; a changed warning requires confirmation again.
 
 The audit log has `agent.offered`, `agent.offer_closed` with how it ended, and `agent.handed_over` with both owners, both names, the
 connections and the scopes.

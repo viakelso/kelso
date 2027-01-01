@@ -472,7 +472,9 @@ type AgentOffered struct {
 
 // AgentRules defines model for AgentRules.
 type AgentRules struct {
-	Rules []AgentRule `json:"rules"`
+	// HandoverWarnings Restrictive rules that may cease holding after the ownership change, with how to retain them.
+	HandoverWarnings *[]string   `json:"handover_warnings,omitempty"`
+	Rules            []AgentRule `json:"rules"`
 }
 
 // ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.

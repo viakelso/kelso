@@ -4400,6 +4400,8 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 // `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
 // made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
 // answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+// With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+// on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

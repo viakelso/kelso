@@ -100,6 +100,11 @@ func runAgentOffer(ctx context.Context, inv *invocation) error {
 	if c, err = byID(ctx, s, c); err != nil {
 		return err
 	}
+	inv.note("Existing action limits on individual connections need named shared connections; every shared connection cannot keep them.")
+	inv.noteHandoverRules(ctx, s, id, c, accept)
+	if accept {
+		inv.noteRoleRules(ctx, s, c)
+	}
 	body := api.AgentOfferCreate{Connections: c.Connections, EveryShared: c.EveryShared, May: c.May}
 	what := "Offer the agent " + ref + " to the workspace"
 	if accept {
@@ -206,6 +211,14 @@ func runAgentAccept(ctx context.Context, inv *invocation) error {
 		}
 	}
 	inv.noteRoleRules(ctx, s, c)
+	if o.PolicyWarnings != nil {
+		for _, line := range *o.PolicyWarnings {
+			inv.note("%s", output.Clean(line))
+		}
+	}
+	if o.RequiresNamedConnections != nil && *o.RequiresNamedConnections {
+		inv.note("Its existing action limits require named shared connections.")
+	}
 	body := api.AgentOfferAnswer{Offer: o.Id}
 	if v := inv.str("name"); v != "" {
 		body.Name = &v
@@ -248,4 +261,31 @@ func runAgentResponsible(ctx context.Context, inv *invocation) error {
 	}
 	inv.note("Ask %s about %s from now on. They got no right by this.", inv.str("user"), output.Clean(r.JSON200.Name))
 	return inv.print(r.JSON200, nil)
+}
+
+func (inv *invocation) noteHandoverRules(ctx context.Context, s *session, agent string, choice api.WorkspaceAgentChoice, accepting bool) {
+	me, err := s.admin().GetMeWithResponse(ctx)
+	if check(me, err, http.StatusOK) != nil || me.JSON200 == nil {
+		return
+	}
+	canRead := false
+	for _, scope := range me.JSON200.Scopes {
+		canRead = canRead || scope == "admin:policy"
+	}
+	if !canRead && !accepting {
+		inv.note("Workspace rules about you no longer hold for the agent after handover; whoever accepts sees which rules change.")
+		return
+	}
+	person := me.JSON200.Principal
+	q := api.AgentRulesQuery{Connections: choice.Connections, EveryShared: choice.EveryShared, HandoverFrom: &person, HandoverAgent: &agent}
+	r, err := s.admin().PreviewAgentRulesWithResponse(ctx, q)
+	if err := check(r, err, http.StatusOK); err != nil {
+		inv.note("Which personal rules change could not be read: %v", err)
+		return
+	}
+	if r.JSON200.HandoverWarnings != nil {
+		for _, line := range *r.JSON200.HandoverWarnings {
+			inv.note("%s", output.Clean(line))
+		}
+	}
 }

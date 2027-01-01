@@ -46,10 +46,15 @@ func (g *Gateway) ListWorkspaceAgents(context.Context, gen.ListWorkspaceAgentsRe
 }
 
 // PreviewAgentRules answers TeamState.AgentRules.
-func (g *Gateway) PreviewAgentRules(context.Context, gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
+func (g *Gateway) PreviewAgentRules(_ context.Context, req gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return gen.PreviewAgentRules200JSONResponse{Rules: append([]gen.AgentRule{}, g.Team.AgentRules...)}, nil
+	out := gen.PreviewAgentRules200JSONResponse{Rules: append([]gen.AgentRule{}, g.Team.AgentRules...)}
+	if req.Body.HandoverAgent != nil {
+		warnings := append([]string{}, g.Team.HandoverWarnings...)
+		out.HandoverWarnings = &warnings
+	}
+	return out, nil
 }
 
 // CreateWorkspaceAgent makes one with its login.

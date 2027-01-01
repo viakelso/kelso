@@ -263,3 +263,31 @@ func TestRulesThatHoldForAgentsOfTheWorkspace(t *testing.T) {
 		t.Errorf("as a member: %d %s", r.code, r.body)
 	}
 }
+
+// The page's policy preview names only the connections being offered and returns no warnings for an ordinary creation.
+func TestHandoverPolicyPreview(t *testing.T) {
+	const person = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const agent = "agt_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	w, _ := appsWorld(t, func(c *httpapi.Config) {
+		c.WorkspaceAgents = &workspaceAgents{}
+		c.Connections = func(context.Context, core.WorkspaceID) ([]catalog.Connection, error) {
+			return []catalog.Connection{{Ref: core.ConnectionRef{ID: "con_a", Label: "github", Scope: "shared"}}, {Ref: core.ConnectionRef{ID: "con_b", Label: "jira", Scope: "shared"}}}, nil
+		}
+		c.PolicyStore.(*fakes.PolicyStore).WarningsForHandover = func(p, a string, cons []core.ConnectionRef) []string {
+			if p != person || a != agent || len(cons) != 1 || cons[0].ID != "con_a" {
+				t.Error("preview asked about the wrong offer")
+			}
+			return []string{"person-deny: use of: workspace or the agent's id"}
+		}
+	})
+	admin := w.principal(core.ScopeAdminPolicy, core.ScopeAdminUsers, core.ScopeAdminConnections)
+	path := "/v1/admin/agents/rules"
+	r := w.send(admin, http.MethodPost, path, map[string]any{"connections": []string{"github"}, "handover_from": person, "handover_agent": agent})
+	if r.code != 200 || !strings.Contains(string(r.body), "person-deny") {
+		t.Fatalf("handover preview: %d %s", r.code, string(r.body))
+	}
+	r = w.send(admin, http.MethodPost, path, map[string]any{"connections": []string{"github"}})
+	if r.code != 200 || strings.Contains(string(r.body), "handover_warnings") {
+		t.Fatal("ordinary creation received handover warnings")
+	}
+}

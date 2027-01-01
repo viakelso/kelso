@@ -15,6 +15,12 @@ import (
 func genAgentOffer(o core.AgentOffer) gen.AgentOffer {
 	g := gen.AgentOffer{Id: o.ID, Agent: string(o.Agent), Name: displayLine(o.Name), By: string(o.By), EveryShared: o.EveryShared,
 		Connections: make([]gen.OfferedConnection, 0, len(o.Given)), Scopes: o.Scopes, CreatedAt: o.CreatedAt, ExpiresAt: o.ExpiresAt}
+	if o.RequiresNamedConnections {
+		g.RequiresNamedConnections = &o.RequiresNamedConnections
+	}
+	if len(o.PolicyWarnings) > 0 {
+		g.PolicyWarnings = &o.PolicyWarnings
+	}
 	if g.Scopes == nil {
 		g.Scopes = []string{}
 	}

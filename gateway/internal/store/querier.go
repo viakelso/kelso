@@ -23,6 +23,8 @@ type Querier interface {
 	AgentKeptItems(ctx context.Context, workspaceID string) ([]AgentKeptItemsRow, error)
 	// The highest marks of all sessions of an agent of the workspace: what it ever read stays with it.
 	AgentMarks(ctx context.Context, workspaceID string, agentID string) (AgentMarksRow, error)
+	// The policy warning concerns only shared connections named in the offer, or all shared ones for every_shared.
+	AgentOfferConnections(ctx context.Context, workspaceID string, every bool, ids []string) ([]AgentOfferConnectionsRow, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	AgentToWorkspace(ctx context.Context, arg AgentToWorkspaceParams) (Agent, error)
@@ -1208,6 +1210,8 @@ type Querier interface {
 	// An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
 	LockAgent(ctx context.Context, workspaceID string, iD string) (Agent, error)
 	LockAgentKeyCode(ctx context.Context, workspaceID string, agentID string) (LockAgentKeyCodeRow, error)
+	// Acceptance keeps the exact offer until it is consumed; withdrawal, decline and replacement wait for it.
+	LockAgentOffer(ctx context.Context, workspaceID string, agentID string, iD string) (AgentOffer, error)
 	LockAlive(ctx context.Context, workspaceID string) error
 	// The head row, locked until the end of the transaction: one sequencer at a time per workspace.
 	LockAuditHead(ctx context.Context, workspaceID string) (AuditHead, error)

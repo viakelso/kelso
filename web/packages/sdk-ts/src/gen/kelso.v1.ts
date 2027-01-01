@@ -4042,6 +4042,8 @@ export interface paths {
          *     `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
          *     made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
          *     answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+         *     With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+         *     on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
          */
         post: operations["previewAgentRules"];
         delete?: never;
@@ -5467,6 +5469,10 @@ export interface components {
             };
         };
         AgentRulesQuery: {
+            /** @description For a handover preview, the former person's user id; requires handover_agent. */
+            handover_from?: string;
+            /** @description For a handover preview, the agent id; uses the active policy. */
+            handover_agent?: string;
             /** @description A draft policy document as YAML; the active version without it. */
             source?: string;
             /** @description Shared connections, by id or name, that an agent is to get. */
@@ -5475,6 +5481,8 @@ export interface components {
             every_shared?: boolean;
         };
         AgentRules: {
+            /** @description Restrictive rules that may cease holding after the ownership change, with how to retain them. */
+            handover_warnings?: string[];
             rules: components["schemas"]["AgentRule"][];
         };
         AgentRule: {
@@ -5528,6 +5536,10 @@ export interface components {
             every_shared: boolean;
             /** @description What it would be given by name; empty with every_shared. One that was removed meanwhile is missing. */
             connections: components["schemas"]["OfferedConnection"][];
+            /** @description An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted. */
+            requires_named_connections?: boolean;
+            /** @description The policy identity change; rule details are shown only to policy readers or accepting administrators. */
+            policy_warnings?: string[];
             /** @description The scopes it would keep. */
             scopes: string[];
             created_at: components["schemas"]["Time"];
@@ -5785,6 +5797,8 @@ export interface components {
             name: string;
         };
         SignedInDevice: {
+            /** @description An own login has per-connection action caps; choose named shared connections when offering this agent. */
+            handover_named_connections?: boolean;
             /** @description The device (dev_) or agent (agt_) principal. */
             id: string;
             /** @enum {string} */

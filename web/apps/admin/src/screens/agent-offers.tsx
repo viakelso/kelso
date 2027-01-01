@@ -14,7 +14,7 @@ import { useAction, useLoad } from "../lib/use-async";
 import { identityOf } from "./connect";
 import { type Given, givenCode, KeyCode } from "./new-key";
 import { isManager } from "./users";
-import { bodyOf, type Choice, ChoiceFields, complete, HeldRoleRules, type People, queryOf, reachOf, scopeChoices, wordsOf } from "./workspace-agents";
+import { bodyOf, type Choice, ChoiceFields, complete, HeldRoleRules, HandoverWarnings, type People, queryOf, reachOf, scopeChoices, wordsOf } from "./workspace-agents";
 
 type Offer = Schemas["AgentOffer"];
 type Device = Schemas["SignedInDevice"];
@@ -90,6 +90,13 @@ function OfferForm({ d, name, shared, onClose, onDone, onGiven }: { d: Device; n
       }}
     >
       <ChoiceFields id={d.id} shared={shared} c={choice} set={setChoice} />
+      {d.handover_named_connections ? <Alert data-testid="handover-action-limits">Its logins limit actions on individual connections. Choose named shared connections to keep those limits; every shared connection cannot keep them.</Alert> : null}
+      {accept || me?.scopes.includes("admin:policy") ? (
+        complete(choice) && me ? <HeldRoleRules query={{ ...queryOf(choice), handover_from: me.principal, handover_agent: d.id }} /> : null
+      ) : (
+        <p className="text-muted-foreground">Workspace rules about you no longer hold for the agent after handover; whoever accepts sees which rules change.</p>
+      )}
+
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-muted-foreground">It keeps</dt>
         <dd>{rights(kept(d.scopes)) || "nothing that an agent of the workspace may have"}</dd>
@@ -108,7 +115,6 @@ function OfferForm({ d, name, shared, onClose, onDone, onGiven }: { d: Device; n
       {accept ? (
         <>
           <NameField id="hand-over-name" now={name} value={newName} set={setNewName} />
-          {complete(choice) ? <HeldRoleRules query={queryOf(choice)} /> : null}
         </>
       ) : (
         <p className="text-muted-foreground">It stays yours, as it is, until an owner or admin accepts it under Agents of the workspace. kelso doesn&apos;t tell them, so you do. The offer is open for 7 days, and you can take it back until then.</p>
@@ -118,7 +124,7 @@ function OfferForm({ d, name, shared, onClose, onDone, onGiven }: { d: Device; n
         <Button variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!complete(choice) || offer.busy}>
+        <Button type="submit" disabled={!complete(choice) || offer.busy || !!d.handover_named_connections && choice.every}>
           {accept ? "Hand it over with passkey" : "Offer it with passkey"}
         </Button>
       </div>
@@ -144,6 +150,8 @@ export function OpenOffer({ d, offer, onDone }: { d: Device; offer: Offer; onDon
       <span>
         You offer it to the workspace, with <PlainText escaped={offeredReach(offer)} max={2000} />. It stays yours until an owner or admin accepts it, at the latest {when(offer.expires_at)}.
       </span>
+      {offer.requires_named_connections ? <span>Its logins have action limits on individual connections; the offer must name shared connections to keep them.</span> : null}
+      <HandoverWarnings warnings={offer.policy_warnings} />
       <ErrorAlert error={back.error} />
       <span>
         <Button size="sm" variant="outline" disabled={back.busy} aria-label={`Take it back: the offer of ${d.name || d.id}`} onClick={() => void back.run()}>
@@ -199,7 +207,7 @@ export function AgentOffers({ people, onAccepted }: { people: People | undefined
                       </div>
                     </div>
                   </CardHeader>
-                  <CardContent className="text-sm">
+                  <CardContent className="flex flex-col gap-3 text-sm">
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                       <dt className="text-muted-foreground">Connections</dt>
                       <dd>
@@ -208,6 +216,8 @@ export function AgentOffers({ people, onAccepted }: { people: People | undefined
                       <dt className="text-muted-foreground">Rights</dt>
                       <dd>{rights(o.scopes)}</dd>
                     </dl>
+                    {o.requires_named_connections ? <p className="text-muted-foreground">Its existing action limits require named shared connections.</p> : null}
+                    <HandoverWarnings warnings={o.policy_warnings} />
                   </CardContent>
                 </Card>
               </li>
@@ -282,6 +292,8 @@ function Accept({ o, by, onClose, onGiven }: { o: Offer; by: string; onClose: ()
           <dd>You get a code. Somebody enters it on the agent&apos;s machine within 10 minutes, or takes a new one here.</dd>
         </dl>
         <HeldRoleRules query={o.every_shared ? { every_shared: true } : { connections: o.connections.map((c) => c.id) }} skip={!o.every_shared && !o.connections.length} />
+        <HandoverWarnings warnings={o.policy_warnings} />
+        {o.requires_named_connections ? <p>Its existing action limits require named shared connections.</p> : null}
         <NameField id="accept-name" now={o.name} value={newName} set={setNewName} />
         <ErrorAlert error={accept.error} />
         <div className="flex flex-wrap justify-end gap-2">

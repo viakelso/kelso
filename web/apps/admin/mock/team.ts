@@ -89,6 +89,7 @@ export class TeamWorld {
   /** The workspace's own agents, and the rules about roles that also hold for them. */
   agents = new Map<string, S["WorkspaceAgent"]>();
   roleRules: S["AgentRule"][] = [];
+  handoverWarnings: string[] = [];
   /** Agents that their persons offer to the workspace, by the agent. */
   agentOffers = new Map<string, S["AgentOffer"]>();
   policies = new Map<string, { entry: S["PersonalPolicy"]; version: number }>();
@@ -584,9 +585,10 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     if (!x.access) throw new MockError(409, "conflict", "the agent has no login of its own");
     const b = B<S["AgentOfferCreate"]>(c);
     if (b.name && !b.accept) throw invalid("name");
+    if (b.every_shared && x.handover_named_connections) throw new MockError(409, "conflict", "name shared connections to retain existing action limits");
     if (b.accept) manager(c);
     const g = given(b, x.id);
-    const o: S["AgentOffer"] = { id: "aof_" + b32(26), agent: x.id, name: x.name, by: v.id, every_shared: g.every_shared, connections: g.connections.map((y) => ({ id: y.id, label: y.label, connector: y.connector, ...(y.may ? { may: y.may } : {}) })), scopes: x.scopes, created_at: iso(Date.now()), expires_at: iso(Date.now() + 7 * 86400e3) };
+    const o: S["AgentOffer"] = { id: "aof_" + b32(26), agent: x.id, name: x.name, by: v.id, requires_named_connections: !!x.handover_named_connections, policy_warnings: v.roles.some((r) => managers.has(r)) ? tw.handoverWarnings : ["Workspace rules about you no longer hold for the agent after handover; whoever accepts sees which rules change."], every_shared: g.every_shared, connections: g.connections.map((y) => ({ id: y.id, label: y.label, connector: y.connector, ...(y.may ? { may: y.may } : {}) })), scopes: x.scopes, created_at: iso(Date.now()), expires_at: iso(Date.now() + 7 * 86400e3) };
     if (b.accept) return { key: handOver(o, b.name, v.id) } satisfies S["AgentOffered"];
     tw.agentOffers.set(x.id, o);
     x.offer = o;
@@ -623,7 +625,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const b = B<S["AgentRulesQuery"]>(c);
     const names = [...tw.agents.values()].map((a) => a.name);
     const rules = tw.roleRules.filter((r) => b.source === undefined || b.source.includes(r.rule));
-    return { rules: rules.map((r) => ({ ...r, agents: b.connections || b.every_shared ? [] : names })).filter((r) => b.connections || b.every_shared || r.agents.length) } satisfies S["AgentRules"];
+    return { ...(b.handover_agent ? { handover_warnings: tw.handoverWarnings } : {}), rules: rules.map((r) => ({ ...r, agents: b.connections || b.every_shared ? [] : names })).filter((r) => b.connections || b.every_shared || r.agents.length) } satisfies S["AgentRules"];
   });
   const personal = (c: Ctx) => {
     const v = viewer(c);
@@ -695,12 +697,12 @@ export function handOverDetails(tw: TeamWorld, d: TeamDeps, target: { route: str
     const x = d.signedIn.find((y) => y.id === agent);
     const b = target.body as S["AgentOfferCreate"];
     if (!x) return [];
-    return [`Agent: ${x.name} (${agent}), yours until ${b.accept ? "now" : "an owner or admin accepts it"}${renamed(x.name ?? "", b.name)}`, ...conns(b.connections, b.may), `Rights: ${x.scopes.join(", ")}`, "From then on it isn't yours: you can't take it back, and it goes on when you leave"];
+    return [`Agent: ${x.name} (${agent}), yours until ${b.accept ? "now" : "an owner or admin accepts it"}${renamed(x.name ?? "", b.name)}`, ...conns(b.connections, b.may), `Rights: ${x.scopes.join(", ")}`, ...tw.handoverWarnings, "From then on it isn't yours: you can't take it back, and it goes on when you leave"];
   }
   const o = tw.agentOffers.get(agent);
   const b = target.body as S["AgentOfferAnswer"];
   if (!o || o.id !== b.offer) return [];
-  return [`Agent: ${o.name} (${agent}), offered by ${nameOf(o.by)}${renamed(o.name, b.name)}`, ...conns(o.connections.map((c) => c.id), Object.fromEntries(o.connections.flatMap((c) => (c.may ? [[c.id, c.may]] : [])))), `Rights: ${o.scopes.join(", ")}`, "It belongs to the workspace from then on, and you are who to ask about it"];
+  return [`Agent: ${o.name} (${agent}), offered by ${nameOf(o.by)}${renamed(o.name, b.name)}`, ...conns(o.connections.map((c) => c.id), Object.fromEntries(o.connections.flatMap((c) => (c.may ? [[c.id, c.may]] : [])))), `Rights: ${o.scopes.join(", ")}`, ...(o.policy_warnings ?? []), "It belongs to the workspace from then on, and you are who to ask about it"];
 }
 
 /** keptNotice is what a loosening by somebody else left with a personal connection. */
@@ -708,7 +710,7 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; offer?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; offer?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; handoverWarning?: string; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -718,9 +720,10 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; of
     tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read", "events:read", "events:watch"], drafts: 2, access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
     if (b.agentEnded) delete tw.agents.get(id)!.access;
   }
+  if (b.handoverWarning) tw.handoverWarnings = [b.handoverWarning];
   if (b.offer) {
     const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
-    tw.agentOffers.set(bobsAgent, { id: "aof_" + b32(26), agent: bobsAgent, name: "deploy-bot", by: bobID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, may: ["read"] }], scopes: ["ops:read", "catalog:read"], created_at: iso(now - 3600e3), expires_at: iso(now + 6 * 86400e3) });
+    tw.agentOffers.set(bobsAgent, { id: "aof_" + b32(26), agent: bobsAgent, name: "deploy-bot", by: bobID, policy_warnings: tw.handoverWarnings, requires_named_connections: true, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, may: ["read"] }], scopes: ["ops:read", "catalog:read"], created_at: iso(now - 3600e3), expires_at: iso(now + 6 * 86400e3) });
   }
   if (b.keyIn) for (const a of tw.agents.values()) delete a.awaits_key; // the machine has entered the code
   if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: b.roleOutcome ?? "deny", data: false, connections: ["work-github"], agents: [] }];

@@ -507,7 +507,7 @@ func TestHandOverKeepsThePersonsCurrentScopeBound(t *testing.T) {
 	}
 }
 
-// An unrestricted replacement cannot drop a login's per-connection action limits.
+// A person learns about incompatible action limits before an offer can be published.
 func TestHandOverWithActionLimitsNeedsNamedConnections(t *testing.T) {
 	e := setup(t)
 	ada := e.addUser("ada")
@@ -518,11 +518,50 @@ func TestHandOverWithActionLimitsNeedsNamedConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := e.mustRefreshAt(key, l.RefreshTokens["/v1"])
-	o := e.offer(e.web(ada), a.ID, core.ConnectionChoice{EveryShared: true})
-	if _, err := e.accept(o, ""); code(err) != problem.Conflict {
-		t.Fatalf("an unrestricted replacement discarded the existing action limits: %v", err)
+	req := core.AgentOfferRequest{Choice: core.ConnectionChoice{EveryShared: true}}
+	if _, err := e.svc.AgentOfferStepUpDetails(e.ctx, e.web(ada), a.ID, req); code(err) != problem.Conflict {
+		t.Fatalf("preview allowed every shared connection: %v", err)
+	}
+	if _, err := e.svc.OfferAgent(e.ctx, e.web(ada), a.ID, req); code(err) != problem.Conflict {
+		t.Fatalf("published an incompatible offer: %v", err)
+	}
+	list, err := e.svc.ListAgentOffers(e.ctx, e.admin())
+	if err != nil || len(list) != 0 {
+		t.Fatal("an invalid offer was published")
+	}
+	if !e.signedInAs(e.web(ada), "nightly").HandoverNamedConnections {
+		t.Error("the person's page cannot explain the required choice")
+	}
+	req.Choice = core.ConnectionChoice{Connections: []string{work}}
+	lines, err := e.svc.AgentOfferStepUpDetails(e.ctx, e.web(ada), a.ID, req)
+	if err != nil || !strings.Contains(strings.Join(lines, "\n"), "name shared connections") {
+		t.Fatalf("named preview didn't explain the limits: %v", err)
+	}
+	o := e.offer(e.web(ada), a.ID, req.Choice)
+	if !o.RequiresNamedConnections {
+		t.Error("the offer hides its action limits")
 	}
 	if p := e.mustVerify(old.AccessToken, key); p.Root() != core.PrincipalID(ada) {
-		t.Fatal("a refused handover changed the agent or stopped its access")
+		t.Fatal("a refused handover stopped its personal access")
+	}
+}
+
+// Limits can change while an offer waits; acceptance must still refuse an incompatible choice.
+func TestHandOverRechecksActionLimitsAtAcceptance(t *testing.T) {
+	e := setup(t)
+	o := e.offeredAgent()
+	every := e.offer(e.web(o.ada), o.offer.Agent, core.ConnectionChoice{EveryShared: true})
+	req := core.AgentOfferAnswer{Offer: every.ID}
+	ctx := e.confirming(e.svc.AgentAcceptStepUpDetails(e.ctx, e.admin(), every.Agent, req))
+	old := e.mustRefreshAt(o.key, o.login.RefreshTokens["/v1"])
+	p := e.mustVerify(old.AccessToken, o.key)
+	if err := e.svc.NarrowFamily(e.ctx, e.wsp, p.Family, tokens.ConstraintRequest{Connections: []string{o.work}, May: map[string][]string{o.work: {"read"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.AcceptAgentOffer(ctx, e.admin(), every.Agent, req); code(err) != problem.Conflict {
+		t.Fatalf("accepted incompatible limits added meanwhile: %v", err)
+	}
+	if p := e.mustVerify(old.AccessToken, o.key); p.Root() != core.PrincipalID(o.ada) {
+		t.Fatal("a refused handover changed its owner")
 	}
 }

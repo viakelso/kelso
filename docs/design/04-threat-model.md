@@ -131,6 +131,12 @@ document: a design change that touches a boundary updates this file in the same 
 - **Residual:** data the agent may read and send to its own model provider; abuse of allowed-without-approval
   writes. Keep `allow` rules narrow; start agents on `approve-writes` presets.
 
+A [handover](05-identity-and-tokens.md#handing-an-agent-over) changes ownership with the person's confirmation and an owner or admin's
+acceptance. Its login limits remain, but the confirmed connection choice replaces the old selection, and policy rules about the former
+person can stop holding. The accepting administrator sees affected restrictive rules and how to retain them, derived again in the
+confirmation. The former identity is not kept as a hidden policy bound. Old credentials end, and copies already on the agent's machine
+go with it; kelso's old personal records do not become the workspace agent's records.
+
 ### Compromised gateway
 
 *The attacker controls one gateway process and its database role, with honest brokers.* This is the case the broker

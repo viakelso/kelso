@@ -567,7 +567,8 @@ type SignedInDevice struct {
 	// and refuses that family. Connections and May are about the others.
 	LimitsUnreadable bool
 	// Offer is the open offer of this agent to the workspace, nil without one.
-	Offer *AgentOffer
+	Offer                    *AgentOffer
+	HandoverNamedConnections bool // a living own login has per-connection action caps
 	// AwaitsKey: the agent was reset, and nothing of it works before its machine has entered the code (BindAgentKey).
 	AwaitsKey bool
 }
@@ -598,14 +599,16 @@ type WorkspaceAgentAdmin interface {
 // AgentOffer is a person's offer of an agent of theirs to the workspace, while it is open. Given and Scopes are what the agent would
 // have: a connection that was removed and a right that no agent of the workspace has are left out.
 type AgentOffer struct {
-	ID                   string
-	Agent                AgentID
-	Name                 string
-	By                   UserID
-	EveryShared          bool
-	Given                []GivenConnection
-	Scopes               []string
-	CreatedAt, ExpiresAt time.Time
+	ID                       string
+	Agent                    AgentID
+	Name                     string
+	By                       UserID
+	RequiresNamedConnections bool
+	PolicyWarnings           []string
+	EveryShared              bool
+	Given                    []GivenConnection
+	Scopes                   []string
+	CreatedAt, ExpiresAt     time.Time
 }
 
 // AgentOfferRequest is what a person offers: the agent with these shared connections. With Accept somebody who may accept it too does

@@ -142,3 +142,22 @@ func TestHandOverInTheCLI(t *testing.T) {
 		t.Errorf("did\n%q\nwant\n%q", got, want)
 	}
 }
+
+// Both the offerer's combined decision and the administrator's acceptance explain personal policy changes before confirmation.
+func TestHandOverPolicyWarningsInTheCLI(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	const id = "agt_wwwwwwwwwwwwwwwwwwwwwwwwww"
+	con := "con_" + strings.Repeat("g", 26)
+	warning := "Rule person-deny will no longer hold. To keep it, use of: workspace or a rule for agent " + id
+	h.g.Connections = []gen.Connection{{Id: con, Label: "github"}}
+	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{}}}
+	h.g.Team.HandoverWarnings = []string{warning}
+	h.g.Team.Offers = []gen.AgentOffer{{Id: "aof_listed", Agent: id, Name: "nightly", By: "usr_x", PolicyWarnings: &h.g.Team.HandoverWarnings, Connections: []gen.OfferedConnection{{Id: con, Label: "github"}}, Scopes: []string{}}}
+	for _, args := range [][]string{{"agent", "offer", id, "--connections", "github", "--accept"}, {"team", "agent", "accept", "nightly"}} {
+		r := h.run(args...)
+		if r.code != 0 || !strings.Contains(r.out+r.err, warning) {
+			t.Errorf("%v: status %d, warning missing", args, r.code)
+		}
+	}
+}

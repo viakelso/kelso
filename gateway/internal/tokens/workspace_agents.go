@@ -158,9 +158,10 @@ func give(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent stri
 
 // choicePlan is what a choice comes to for an agent of the workspace.
 type choicePlan struct {
-	given map[string][]string // as chosen returns it
-	gives bool                // anything that the agent doesn't have yet
-	lines []string            // what a person confirms of it
+	handover []string            // the identity change and retained action limits, when confirming a handover
+	given    map[string][]string // as chosen returns it
+	gives    bool                // anything that the agent doesn't have yet
+	lines    []string            // what a person confirms of it
 }
 
 // reachOfChoice is a choice as the limits of a login are, to compare two of them.

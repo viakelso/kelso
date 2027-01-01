@@ -153,7 +153,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
 			summarise(&v, live, ends, stopped, bundles, refused)
 			if i := slices.IndexFunc(offers, func(o store.ListAgentOffersRow) bool { return o.AgentOffer.AgentID == a.ID }); i >= 0 {
-				o, err := offerView(ctx, q, p.Workspace, offers[i].AgentOffer, a.Name)
+				o, err := s.offerView(ctx, q, p, offers[i].AgentOffer, a.Name, false)
 				if err != nil {
 					return err
 				}
@@ -284,6 +284,9 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.Level = core.Level(f.Level)
 		}
 		cs := view.Constraints
+		if v.Kind == "agent" && (f.ParentFamilyID == nil || f.WithAccess) && len(cs.May) > 0 {
+			v.HandoverNamedConnections = true
+		}
 		if refused[f.ID] {
 			v.LimitsUnreadable = true
 			cs = core.Constraints{Connections: []string{emptyMark}}

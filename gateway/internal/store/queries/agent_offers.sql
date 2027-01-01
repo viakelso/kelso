@@ -21,6 +21,11 @@ ORDER BY a.name, a.id;
 -- An open offer as it is now. A decision reads it again under the locks of the person and the agent.
 SELECT * FROM agent_offers WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND expires_at > clock_timestamp();
 
+-- name: LockAgentOffer :one
+-- Acceptance keeps the exact offer until it is consumed; withdrawal, decline and replacement wait for it.
+SELECT * FROM agent_offers WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND id = @id AND expires_at > clock_timestamp()
+FOR UPDATE;
+
 -- name: DropAgentOffer :execrows
 DELETE FROM agent_offers WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND (sqlc.narg(id)::text IS NULL OR id = sqlc.narg(id)::text);
 
@@ -117,3 +122,9 @@ DELETE FROM event_queue WHERE workspace_id = @workspace_id AND subscription_id =
 
 -- name: DropDeadLettered :exec
 DELETE FROM event_dead_letters WHERE workspace_id = @workspace_id AND subscription_id = ANY(@subscriptions::text[]);
+
+-- name: AgentOfferConnections :many
+-- The policy warning concerns only shared connections named in the offer, or all shared ones for every_shared.
+SELECT id, label, connector, coalesce(env, '')::text AS env, scope FROM connections
+WHERE workspace_id = @workspace_id AND scope = 'shared' AND status <> 'removed' AND (@every::boolean OR id = ANY(@ids::text[]))
+ORDER BY id;

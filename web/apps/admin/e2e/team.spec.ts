@@ -11,7 +11,7 @@ const github = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
 /** An agent of whoever is signed in, with an access of its own and a connection that it may only read. */
 const offeredAgent = {
   id: "agt_sweepersweepersweepersweep", kind: "agent", name: "sweeper", parent: "me", created_at: "2026-12-01T00:00:00Z", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read"],
-  reach: "fixed", connections: [github], connection_labels: { [github]: "work-github" }, may: { [github]: ["read"] }, families: 1, access: { ends_at: "2031-03-04T05:06:07Z", unless_used: true, soon: false, until_ended: false },
+  handover_named_connections: true, reach: "fixed", connections: [github], connection_labels: { [github]: "work-github" }, may: { [github]: ["read"] }, families: 1, access: { ends_at: "2031-03-04T05:06:07Z", unless_used: true, soon: false, until_ended: false },
 };
 const team = (page: import("@playwright/test").Page, b: Record<string, unknown>) => page.request.post(`${origin()}/__mock/team`, { data: b, headers: { "Kelso-Client": "web-admin" } });
 
@@ -705,13 +705,15 @@ test("an owner hands an agent of their own over, and sees the code although it l
   const card = page.getByTestId("signed-in").filter({ hasText: "sweeper" });
   const hand = card.getByRole("button", { name: "Hand over sweeper" });
   const dialog = page.getByRole("dialog", { name: "Hand sweeper over to the workspace?" });
+  await team(page, { handoverWarning: "Rule own-person no longer holds. To keep it, use of: workspace or a rule for the agent." });
   await hand.click();
+  await expect(dialog.getByTestId("handover-policy-rules")).toContainText("own-person");
   await expect(dialog.getByRole("checkbox", { name: "work-github", exact: true })).toBeChecked();
   await expect(dialog.getByRole("checkbox", { name: "Read only: work-github" })).toBeChecked();
   await expect(dialog).toContainText("kelso doesn't tell them, so you do.");
   await axe(page, "offering an agent");
   await dialog.getByRole("button", { name: "Offer it with passkey" }).click();
-  await confirmStepUp(page, "Offer an agent to the workspace", ["Agent: sweeper", "Connection: work-github", "where it may only read"]);
+  await confirmStepUp(page, "Offer an agent to the workspace", ["Agent: sweeper", "Connection: work-github", "where it may only read", "own-person"]);
   const open = card.getByTestId("open-offer");
   await expect(open).toContainText("You offer it to the workspace, with work-github (read only)");
   await expect(hand).toHaveCount(0);
@@ -745,11 +747,18 @@ test("a member offers an agent, and can't accept it themselves", async ({ signed
   await page.getByRole("button", { name: "Hand over sweeper" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Offer it with passkey" })).toBeVisible();
+  await expect(dialog).toContainText("whoever accepts sees which rules change");
+  await expect(dialog.getByTestId("handover-policy-rules")).toHaveCount(0);
+  await expect(dialog.getByTestId("handover-action-limits")).toBeVisible();
+  await dialog.getByRole("radio", { name: "Every shared connection, also those made later" }).check();
+  await expect(dialog.getByRole("button", { name: "Offer it with passkey" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: "Only these", exact: true }).check();
+  await expect(dialog.getByRole("button", { name: "Offer it with passkey" })).toBeEnabled();
   await expect(dialog.getByRole("checkbox", { name: "Accept it for the workspace right away" })).toHaveCount(0);
 });
 
 test("an owner accepts or declines what a colleague offers, and names whom to ask about it", async ({ signedIn: page, mockLog }) => {
-  await team(page, { offer: true, personal: true });
+  await team(page, { offer: true, personal: true, handoverWarning: "Rule former-person no longer holds. To keep it, use of: workspace or a rule for agent deploy-bot." });
   // Removing the person would end the offer, so the removal says it.
   await go(page, "/team");
   await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
@@ -763,6 +772,7 @@ test("an owner accepts or declines what a colleague offers, and names whom to as
   const offer = page.getByTestId("agent-offer");
   await expect(offer).toContainText("Bob Member's agent");
   await expect(offer).toContainText("work-github (read only)");
+  await expect(offer.getByTestId("handover-policy-rules")).toContainText("former-person");
   await axe(page, "an offer to the workspace");
   await offer.getByRole("button", { name: "Decline deploy-bot" }).click();
   await expect(offer).toHaveCount(0);
@@ -773,9 +783,10 @@ test("an owner accepts or declines what a colleague offers, and names whom to as
   await offer.getByRole("button", { name: "Accept deploy-bot" }).click();
   const dialog = page.getByRole("dialog", { name: "Accept deploy-bot for the workspace?" });
   await expect(dialog.getByTestId("held-role-rules")).toContainText("members-only");
+  await expect(dialog.getByTestId("handover-policy-rules")).toContainText("of: workspace");
   await axe(page, "accepting an agent");
   await dialog.getByRole("button", { name: "Accept with passkey" }).click();
-  await confirmStepUp(page, "Accept an agent for the workspace", ["offered by Bob Member", "Connection: work-github", "where it may only read"]);
+  await confirmStepUp(page, "Accept an agent for the workspace", ["offered by Bob Member", "Connection: work-github", "where it may only read", "former-person"]);
   const done = page.getByRole("dialog", { name: "deploy-bot belongs to the workspace now" });
   await expect(done.getByTestId("new-key-code")).toContainText("BCDF-GHJK");
   await done.getByRole("button", { name: "Done" }).click();

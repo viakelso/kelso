@@ -63,6 +63,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		if d.Stopped {
 			g.Stopped = &d.Stopped
 		}
+		if d.HandoverNamedConnections {
+			g.HandoverNamedConnections = &d.HandoverNamedConnections
+		}
 		if d.LimitsUnreadable {
 			g.LimitsUnreadable = &d.LimitsUnreadable
 		}

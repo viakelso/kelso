@@ -49,7 +49,8 @@ type TeamState struct {
 	AgentsDid []string
 	LeavesOut []string // the ids of connections whose member list doesn't name a new agent
 	// AgentRules is the answer to which rules about roles hold for one.
-	AgentRules []gen.AgentRule
+	AgentRules       []gen.AgentRule
+	HandoverWarnings []string
 
 	// What the routes received, in order.
 	Patches     []gen.TeamUserPatch

@@ -50,13 +50,13 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
   const { api, me } = useSession();
   const may = isManager(me) && !skip;
   const asked = JSON.stringify(query);
-  const [answer, setAnswer] = useState<{ asked: string; rules?: Schemas["AgentRule"][]; error?: unknown }>();
+  const [answer, setAnswer] = useState<{ asked: string; rules?: Schemas["AgentRule"][]; warnings?: string[]; error?: unknown }>();
   useEffect(() => {
     if (!may) return;
     let live = true;
     const t = setTimeout(() => {
       api.previewAgentRules(JSON.parse(asked) as Schemas["AgentRulesQuery"]).then(
-        (r) => live && setAnswer({ asked, rules: r.rules }),
+        (r) => live && setAnswer({ asked, rules: r.rules, warnings: r.handover_warnings }),
         (error: unknown) => live && setAnswer({ asked, error }),
       );
     }, 400);
@@ -67,9 +67,9 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
   }, [api, asked, may]);
   if (!may || answer?.asked !== asked) return null;
   if (answer.error) return <ErrorAlert error={answer.error} />;
-  if (!answer.rules?.length) return null;
-  const closed = answer.rules.filter(opensNothing);
-  const hold = answer.rules.filter((r) => !opensNothing(r));
+  if (!answer.rules?.length && !answer.warnings?.length) return null;
+  const closed = (answer.rules ?? []).filter(opensNothing);
+  const hold = (answer.rules ?? []).filter((r) => !opensNothing(r));
   const list = (rules: Schemas["AgentRule"][]) => (
     <ul className="list-disc ps-5">
       {rules.map((r) => (
@@ -80,22 +80,36 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
     </ul>
   );
   return (
-    <Alert data-testid="held-role-rules" role="status" className="flex flex-col gap-1 text-sm">
-      {hold.length ? (
-        <>
-          <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
-          {list(hold)}
-          <span className="text-muted-foreground">
-            Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
-          </span>
-        </>
+    <>
+      <HandoverWarnings warnings={answer.warnings} />
+      {answer.rules?.length ? (
+        <Alert data-testid="held-role-rules" role="status" className="flex flex-col gap-1 text-sm">
+          {hold.length ? (
+            <>
+              <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
+              {list(hold)}
+              <span className="text-muted-foreground">
+                Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
+              </span>
+            </>
+          ) : null}
+          {closed.length ? (
+            <>
+              <span className="font-medium">These rules allow by role, so they open nothing for agents of the workspace</span>
+              {list(closed)}
+            </>
+          ) : null}
+        </Alert>
       ) : null}
-      {closed.length ? (
-        <>
-          <span className="font-medium">These rules allow by role, so they open nothing for agents of the workspace</span>
-          {list(closed)}
-        </>
-      ) : null}
+    </>
+  );
+}
+
+export function HandoverWarnings({ warnings }: { warnings?: string[] }) {
+  if (!warnings?.length) return null;
+  return (
+    <Alert data-testid="handover-policy-rules" role="status" className="text-sm">
+      <ul className="list-disc ps-5">{warnings.map((line) => <li key={line}><PlainText text={line} /></li>)}</ul>
     </Alert>
   );
 }

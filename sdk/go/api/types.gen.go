@@ -5178,6 +5178,12 @@ type AgentOffer struct {
 	// Name The agent's name. Display-escaped.
 	Name string `json:"name"`
 
+	// PolicyWarnings The policy identity change; rule details are shown only to policy readers or accepting administrators.
+	PolicyWarnings *[]string `json:"policy_warnings,omitempty"`
+
+	// RequiresNamedConnections An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted.
+	RequiresNamedConnections *bool `json:"requires_named_connections,omitempty"`
+
 	// Scopes The scopes it would keep.
 	Scopes []string `json:"scopes"`
 }
@@ -5249,7 +5255,9 @@ type AgentRule struct {
 
 // AgentRules defines model for AgentRules.
 type AgentRules struct {
-	Rules []AgentRule `json:"rules"`
+	// HandoverWarnings Restrictive rules that may cease holding after the ownership change, with how to retain them.
+	HandoverWarnings *[]string   `json:"handover_warnings,omitempty"`
+	Rules            []AgentRule `json:"rules"`
 }
 
 // AgentRulesQuery defines model for AgentRulesQuery.
@@ -5259,6 +5267,12 @@ type AgentRulesQuery struct {
 
 	// EveryShared Every shared connection, in place of connections.
 	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// HandoverAgent For a handover preview, the agent id; uses the active policy.
+	HandoverAgent *string `json:"handover_agent,omitempty"`
+
+	// HandoverFrom For a handover preview, the former person's user id; requires handover_agent.
+	HandoverFrom *string `json:"handover_from,omitempty"`
 
 	// Source A draft policy document as YAML; the active version without it.
 	Source *string `json:"source,omitempty"`
@@ -10179,6 +10193,9 @@ type SignedInDevice struct {
 
 	// Follows The access bundles its logins follow. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
+
+	// HandoverNamedConnections An own login has per-connection action caps; choose named shared connections when offering this agent.
+	HandoverNamedConnections *bool `json:"handover_named_connections,omitempty"`
 
 	// Id The device (dev_) or agent (agt_) principal.
 	Id   string             `json:"id"`
