@@ -2810,6 +2810,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/browser-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a browser profile for the agent that asks, or ask a person whether it may.
+         * @description The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+         */
+        post: operations["openBrowserSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A browser session, for the access that opened it, in its work session. */
+        get: operations["getBrowserSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+         * @description For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+         */
+        post: operations["getBrowserSessionAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a browser session, or take back the request for one. Closing it again changes nothing. */
+        post: operations["closeBrowserSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/browser-hosts/join-tokens": {
         parameters: {
             query?: never;
@@ -7470,6 +7544,29 @@ export interface components {
          * @enum {string}
          */
         BrowserHostStatus: "pending" | "active" | "paused" | "leaving" | "removed" | "gone";
+        BrowserSession: {
+            /** @description "brs_" and a random part. */
+            id: string;
+            /** @description The label of its browser profile. */
+            profile: string;
+            /**
+             * @description asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+             * @enum {string}
+             */
+            state: "asked" | "waiting" | "ready" | "active" | "person" | "ending" | "ended";
+            /** @description The approval it waits for, while it is asked. */
+            approval?: string;
+            /** @description Why it waits longer than for the sessions before it, and who can change that. */
+            waits_for?: string;
+            end_reason?: string;
+            /** @description How long its agent may use it, in seconds. A person's time doesn't count. */
+            length_s: number;
+            ends_by?: components["schemas"]["Time"];
+        };
+        BrowserSessionAddress: {
+            /** @description A WebSocket address for the Chrome DevTools Protocol, with what opens it. */
+            url: string;
+        };
         BrowserHost: {
             /** @description "brh_" and a random part. */
             id: string;
@@ -12710,6 +12807,110 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Broker"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    openBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them. */
+                    profile?: string;
+                    /** @description What the browser is for, as a person who approves it reads it. */
+                    purpose: string;
+                    /** @description http or https, without a user name or password; a blank page without it. */
+                    start_url?: string;
+                    /**
+                     * @description How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
+                     * @default 30m
+                     */
+                    length?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserSessionAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address. It is never stored, logged or repeated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionAddress"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    closeBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It ends. The profile is free once its browser is known to be gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

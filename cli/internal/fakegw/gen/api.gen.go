@@ -1587,6 +1587,9 @@ type BuildApprovalStatementJSONRequestBody BuildApprovalStatementJSONBody
 // CompleteStepUpHandOffJSONRequestBody defines body for CompleteStepUpHandOff for application/json ContentType.
 type CompleteStepUpHandOffJSONRequestBody = StepUpAssertion
 
+// OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody
+
 // UpdateSubscriptionJSONRequestBody defines body for UpdateSubscription for application/json ContentType.
 type UpdateSubscriptionJSONRequestBody = SubscriptionPatch
 
@@ -4091,6 +4094,44 @@ func (response CompleteStepUpHandOffdefaultApplicationProblemPlusJSONResponse) V
 }
 
 func (response BeginUpstreamdefaultApplicationProblemPlusJSONResponse) VisitBeginUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenBrowserSession200JSONResponse BrowserSession
+
+type GetBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitGetBrowserSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserSessionAddress200JSONResponse BrowserSessionAddress
+
+func (response CloseBrowserSession204Response) VisitCloseBrowserSessionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+func (response CloseBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitCloseBrowserSessionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {

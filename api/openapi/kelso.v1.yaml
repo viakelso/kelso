@@ -92,6 +92,8 @@ tags:
   - name: content
   - name: policy
   - name: brokers
+  - name: browser-sessions
+    description: Browsers that an agent drives, one session of a browser profile at a time (38 Browser sessions).
   - name: browser-hosts
     description: Machines that run browsers for agents and people (38 The browser host).
   - name: audit
@@ -4100,6 +4102,93 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Broker" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /v1/browser-sessions:
+    post:
+      tags: [browser-sessions]
+      operationId: openBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: [ops:write]
+      summary: Open a browser profile for the agent that asks, or ask a person whether it may.
+      description: >-
+        The answer comes at once. Read the session until its state is ready, and then get its address. The same request
+        of the same access in the same work session finds its session again until that has ended, so a request that was
+        broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+      x-kelso-stability: alpha
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose]
+              properties:
+                profile:
+                  type: string
+                  description: The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them.
+                purpose: { type: string, minLength: 1, maxLength: 500, description: "What the browser is for, as a person who approves it reads it." }
+                start_url: { type: string, maxLength: 2048, description: "http or https, without a user name or password; a blank page without it." }
+                length: { type: string, default: 30m, description: "How long the agent may use it: a Go duration in whole seconds, from 1m to 4h." }
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}:
+    get:
+      tags: [browser-sessions]
+      operationId: getBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: A browser session, for the access that opened it, in its work session.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}/address:
+    post:
+      tags: [browser-sessions]
+      operationId: getBrowserSessionAddress
+      x-kelso-workspace: home
+      x-kelso-scopes: [ops:write]
+      summary: Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+      description: >-
+        For the access that opened the session, while its agent has control: conflict before the browser is ready and
+        while a person has it. On a machine of the workspace's own each answer has a new address, and the one before
+        opens no new connection any more.
+        The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool
+        that can send headers may take the token out of the address and send it as a bearer token.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The address. It is never stored, logged or repeated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSessionAddress" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}/close:
+    post:
+      tags: [browser-sessions]
+      operationId: closeBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: End a browser session, or take back the request for one. Closing it again changes nothing.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: It ends. The profile is free once its browser is known to be gone. }
         default: { $ref: "#/components/responses/Problem" }
 
   /v1/admin/browser-hosts/join-tokens:
@@ -10929,6 +11018,32 @@ components:
         pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
         resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
         used yet.
+    BrowserSession:
+      type: object
+      required: [id, profile, state, length_s]
+      properties:
+        id: { type: string, description: '"brs_" and a random part.' }
+        profile: { type: string, description: The label of its browser profile. }
+        state:
+          type: string
+          enum: [asked, waiting, ready, active, person, ending, ended]
+          description: >-
+            asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its
+            agent can connect. active: its agent has connected. person: a person has control. ending: its browser is
+            being closed.
+        approval: { type: string, description: "The approval it waits for, while it is asked." }
+        waits_for: { type: string, description: "Why it waits longer than for the sessions before it, and who can change that." }
+        end_reason: { type: string }
+        length_s: { type: integer, description: "How long its agent may use it, in seconds. A person's time doesn't count." }
+        ends_by:
+          $ref: "#/components/schemas/Time"
+    BrowserSessionAddress:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: A WebSocket address for the Chrome DevTools Protocol, with what opens it.
     BrowserHost:
       type: object
       required: [id, name, status, scope, created_at]

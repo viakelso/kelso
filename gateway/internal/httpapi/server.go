@@ -122,6 +122,7 @@ type Config struct {
 	Bundles      core.Bundles     // access bundles: saved selections of connections
 	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
 	Content      ContentReleases  // content release (content.go)
+	Browsers     BrowserSessions  // browser sessions (browsersessions.go)
 	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.

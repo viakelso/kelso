@@ -2152,6 +2152,41 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/auth/upstream/begin (the `BeginUpstream` operationId).
 	BeginUpstream(ctx context.Context, body BeginUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// OpenBrowserSessionWithBody Open a browser profile for the agent that asks, or ask a person whether it may.
+	//
+	// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+	OpenBrowserSessionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
+	//
+	// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+	OpenBrowserSession(ctx context.Context, body OpenBrowserSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBrowserSession A browser session, for the access that opened it, in its work session.
+	//
+	// Corresponds with GET /v1/browser-sessions/{session} (the `GetBrowserSession` operationId).
+	GetBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBrowserSessionAddress Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+	//
+	// For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+	//
+	// Corresponds with POST /v1/browser-sessions/{session}/address (the `GetBrowserSessionAddress` operationId).
+	GetBrowserSessionAddress(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
+	//
+	// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
+	CloseBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	//
 	// With a Kelso-View header (see the API description), only the ops and connections inside the view (24 The view).
@@ -6510,6 +6545,30 @@ func (r GetStepUpHandOffResponse) GetApplicationproblemJSONDefault() *Problem {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CompleteStepUpHandOffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OpenBrowserSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrowserSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBrowserSessionAddressResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}

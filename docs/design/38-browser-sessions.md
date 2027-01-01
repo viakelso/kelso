@@ -228,6 +228,11 @@ provider is asked afterwards.
 - **Whether it asks** is a [setting](#settings), and with "Full access" it doesn't. It is marked `explicit` and falls in
   `high_risk`: a single category set to "allow" doesn't open a profile. Where it asks, a person decides, never a reviewer
   agent.
+- **The same request finds its session again** until that has ended: the same access and work session, profile, purpose, start
+  page and length. An agent's command that waits for a person is often broken off and started again. Without this rule the
+  second session would wait behind the first, which nobody uses.
+- **Without a profile** the only one that the caller can see is meant. If there are several, the refusal names them.
+- **The length** is 30 minutes if none is named, and 4 hours at most. The session says when it ends at the latest.
 
 Reading the state of a session, fetching its address, a sign of life and closing it are plain requests of the one that
 opened it. "The one" is its token family and work session, not only its agent: two tokens of one agent can have different
@@ -368,9 +373,10 @@ starts any browser there, and every hour. Each one of its own that isn't in its 
 
 ### Ending
 
-Revoking a token family, pausing or removing the profile, and a person pressing End mark the session `ending` in their own
-transaction. Everything else is found by the check, at most 30 seconds later. **From then on kelso hands out nothing more
-for this session, and asks the provider to end it.** With the direct way that is all kelso can do: an agent that has the
+A person pressing End marks the session `ending` in their own transaction. Everything else, also a login that was revoked and
+a profile that was paused or removed, is found by the check, at most 30 seconds later. With kelso's own worker it is at most 5
+seconds while an agent is connected ([annex](38-browser-host.md#ending)). No new address is given out meanwhile, because that
+checks access itself. **From then on kelso hands out nothing more for this session, and asks the provider to end it.** With the direct way that is all kelso can do: an agent that has the
 address keeps the browser until the provider has ended it.
 
 **It has ended only when the provider says so.** Until then every page shows "ending", never "ended" or "access removed",

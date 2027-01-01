@@ -1065,6 +1065,37 @@ func (q *Queries) BrowserProfileInsertAtProvider(ctx context.Context, arg Browse
 	return err
 }
 
+const browserProfileLabels = `-- name: BrowserProfileLabels :many
+SELECT id, label FROM connections
+WHERE workspace_id = $1 AND connector = 'browser' AND status = 'active' ORDER BY label
+`
+
+type BrowserProfileLabelsRow struct {
+	ID    string
+	Label string
+}
+
+// Every profile that is in use, whoever may see it.
+func (q *Queries) BrowserProfileLabels(ctx context.Context, workspaceID string) ([]BrowserProfileLabelsRow, error) {
+	rows, err := q.db.Query(ctx, browserProfileLabels, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserProfileLabelsRow{}
+	for rows.Next() {
+		var i BrowserProfileLabelsRow
+		if err := rows.Scan(&i.ID, &i.Label); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserProfileLock = `-- name: BrowserProfileLock :many
 
 SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
@@ -2001,6 +2032,52 @@ func (q *Queries) BrowserSessionQueue(ctx context.Context, now time.Time, approv
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const browserSessionSame = `-- name: BrowserSessionSame :many
+SELECT id FROM browser_sessions
+WHERE workspace_id = $1 AND connection_id = $2 AND family_id = $3 AND work_session_id = $4
+  AND purpose = $5 AND start_url = $6 AND length_s = $7 AND state NOT IN ('asked', 'ending', 'ended')
+ORDER BY created_at DESC LIMIT 1
+`
+
+type BrowserSessionSameParams struct {
+	WorkspaceID   string
+	ConnectionID  string
+	FamilyID      string
+	WorkSessionID string
+	Purpose       string
+	StartUrl      string
+	LengthS       int32
+}
+
+// The session that was opened by the same request before, if it hasn't ended.
+func (q *Queries) BrowserSessionSame(ctx context.Context, arg BrowserSessionSameParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserSessionSame,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.FamilyID,
+		arg.WorkSessionID,
+		arg.Purpose,
+		arg.StartUrl,
+		arg.LengthS,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const browserSessionSet = `-- name: BrowserSessionSet :exec

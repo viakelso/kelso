@@ -659,6 +659,39 @@ func (e BrowserHostTokenRequestScope) Valid() bool {
 	}
 }
 
+// Defines values for BrowserSessionState.
+const (
+	BrowserSessionStateActive  BrowserSessionState = "active"
+	BrowserSessionStateAsked   BrowserSessionState = "asked"
+	BrowserSessionStateEnded   BrowserSessionState = "ended"
+	BrowserSessionStateEnding  BrowserSessionState = "ending"
+	BrowserSessionStatePerson  BrowserSessionState = "person"
+	BrowserSessionStateReady   BrowserSessionState = "ready"
+	BrowserSessionStateWaiting BrowserSessionState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the BrowserSessionState enum.
+func (e BrowserSessionState) Valid() bool {
+	switch e {
+	case BrowserSessionStateActive:
+		return true
+	case BrowserSessionStateAsked:
+		return true
+	case BrowserSessionStateEnded:
+		return true
+	case BrowserSessionStateEnding:
+		return true
+	case BrowserSessionStatePerson:
+		return true
+	case BrowserSessionStateReady:
+		return true
+	case BrowserSessionStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -5784,6 +5817,38 @@ type BrowserHostTokenRequest struct {
 
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
+
+// BrowserSession defines model for BrowserSession.
+type BrowserSession struct {
+	// Approval The approval it waits for, while it is asked.
+	Approval  *string `json:"approval,omitempty"`
+	EndReason *string `json:"end_reason,omitempty"`
+	EndsBy    *Time   `json:"ends_by,omitempty"`
+
+	// Id "brs_" and a random part.
+	Id string `json:"id"`
+
+	// LengthS How long its agent may use it, in seconds. A person's time doesn't count.
+	LengthS int `json:"length_s"`
+
+	// Profile The label of its browser profile.
+	Profile string `json:"profile"`
+
+	// State asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+	State BrowserSessionState `json:"state"`
+
+	// WaitsFor Why it waits longer than for the sessions before it, and who can change that.
+	WaitsFor *string `json:"waits_for,omitempty"`
+}
+
+// BrowserSessionState asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+type BrowserSessionState string
+
+// BrowserSessionAddress defines model for BrowserSessionAddress.
+type BrowserSessionAddress struct {
+	// Url A WebSocket address for the Chrome DevTools Protocol, with what opens it.
+	Url string `json:"url"`
+}
 
 // BundleFollower defines model for BundleFollower.
 type BundleFollower struct {
@@ -11371,6 +11436,21 @@ type StepUpOptionsParams struct {
 	Locale *LocaleQuery `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONBody struct {
+	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
+	Length *string `json:"length,omitempty"`
+
+	// Profile The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them.
+	Profile *string `json:"profile,omitempty"`
+
+	// Purpose What the browser is for, as a person who approves it reads it.
+	Purpose string `json:"purpose"`
+
+	// StartUrl http or https, without a user name or password; a blank page without it.
+	StartUrl *string `json:"start_url,omitempty"`
+}
+
 // ListConnectionsParams defines parameters for ListConnections.
 type ListConnectionsParams struct {
 	Limit  *Limit            `form:"limit,omitempty" json:"limit,omitempty"`
@@ -11872,6 +11952,9 @@ type CompleteStepUpHandOffJSONRequestBody = StepUpAssertion
 
 // BeginUpstreamJSONRequestBody defines body for BeginUpstream for application/json ContentType.
 type BeginUpstreamJSONRequestBody = UpstreamBeginRequest
+
+// OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody
 
 // CreateConfirmationJSONRequestBody defines body for CreateConfirmation for application/json ContentType.
 type CreateConfirmationJSONRequestBody = ConfirmRequest

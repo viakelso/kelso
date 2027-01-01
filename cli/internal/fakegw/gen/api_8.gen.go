@@ -768,6 +768,12 @@ type BrowserHostCut struct {
 	Unreached []string `json:"unreached"`
 }
 
+// BrowserSessionAddress defines model for BrowserSessionAddress.
+type BrowserSessionAddress struct {
+	// Url A WebSocket address for the Chrome DevTools Protocol, with what opens it.
+	Url string `json:"url"`
+}
+
 // BundleFollower defines model for BundleFollower.
 type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
@@ -2807,6 +2813,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/rename", wrapper.RenameBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/move", wrapper.MoveBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/settings", wrapper.NarrowBrokerSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions", wrapper.OpenBrowserSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-sessions/{session}", wrapper.GetBrowserSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions/{session}/address", wrapper.GetBrowserSessionAddress)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions/{session}/close", wrapper.CloseBrowserSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/join-tokens", wrapper.CreateBrowserHostToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts", wrapper.ListBrowserHosts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}", wrapper.GetBrowserHost)
@@ -3395,6 +3405,14 @@ type GetStepUpHandOffdefaultApplicationProblemPlusJSONResponse struct {
 
 type BeginUpstreamResponseObject interface {
 	VisitBeginUpstreamResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserSessionRequestObject struct {
+	Session string `json:"session"`
+}
+
+type CloseBrowserSessionResponseObject interface {
+	VisitCloseBrowserSessionResponse(w http.ResponseWriter) error
 }
 
 type GetConnectionRequestObject struct {
