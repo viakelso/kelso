@@ -486,6 +486,7 @@ message StagingInputResult {
   uint32 tries_left = 7;
   string authorization = 8;
   bool same_account_unverified = 9;
+  string mail_provider = 10; // a reported local-default row, only when this try's actual servers match it
 }
 
 // StagingReference and StagingBegin are jointly bound by the grant's staging_hash.
@@ -806,10 +807,23 @@ message SignInOffers {
 message SignInOffer {
   string connector = 1;
   uint32 major = 2;
-  string authorization = 3; // manifest OAuth authorization variant id
+  string authorization = 3; // manifest authorization variant id
   string app = 4; // "product" or "shared" when offered; no client id or product name
-  string reason = 5; // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported
+  string reason = 5; // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported, destination_not_admitted
   string method = 6; // oauth2 or sealed; empty on older brokers means oauth2
+  repeated MailProviderDefaults mail_providers = 7; // mail only; editable local hints, never server admission
+}
+
+message MailProviderDefaults {
+  string id = 1;
+  repeated string domains = 2; // exact email domains, matched locally without an external lookup
+  map<string, string> config = 3; // servers, ports and TLS modes only; empty when password sign-in is unavailable
+  string source = 4;
+  string password_help_url = 5;
+  bool app_password = 6;
+  bool password_unavailable = 7; // warn before secret entry; manual server entry remains possible
+  string setup_help_url = 8;
+  bool imap_must_be_enabled = 9;
 }
 
 message SlotConsents {

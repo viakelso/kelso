@@ -95,3 +95,40 @@ func RunSealedStaging(t *testing.T, makeTarget func(*testing.T) InputTarget) {
 		}
 	})
 }
+
+// ConfiguredInputTarget changes the non-secret form to a corrected server. The first server is also admitted;
+// a failed sign-in there must not fix the whole session to that try's configuration.
+type ConfiguredInputTarget struct {
+	InputTarget
+	CorrectServer func()
+}
+
+// RunConfiguredStaging covers per-try form binding shared by the pool and the gateway's form/session engine.
+func RunConfiguredStaging(t *testing.T, makeTarget func(*testing.T) ConfiguredInputTarget) {
+	t.Run("correct the server in the same session", func(t *testing.T) {
+		s := makeTarget(t)
+		first := s.Prepare("first")
+		if first.Status != "begun" {
+			t.Fatalf("prepare: %+v", first)
+		}
+		bad := s.Submit("first", false)
+		if bad.Status != "retry" || bad.TriesLeft != 4 {
+			t.Fatalf("failed sign-in: %+v", bad)
+		}
+		s.CorrectServer()
+		if changed := s.Prepare("first"); changed.Status != "refused" || changed.Code != "binding_mismatch" {
+			t.Fatalf("a try changed its server: %+v", changed)
+		}
+		s.Restart()
+		next := s.Prepare("corrected")
+		if next.Status != "begun" || next.Generation != first.Generation || next.Deadline != first.Deadline || next.TriesLeft != 4 || bytes.Equal(next.Number, first.Number) {
+			t.Fatalf("corrected: %+v", next)
+		}
+		if got := s.Submit("corrected", true); got.Status != "staged" {
+			t.Fatalf("corrected server sign-in: %+v", got)
+		}
+		if s.Live() {
+			t.Fatal("a corrected server made the credential live")
+		}
+	})
+}

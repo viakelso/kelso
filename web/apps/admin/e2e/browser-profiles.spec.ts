@@ -2,15 +2,15 @@ import { axe, confirmStepUp, expect, go, test } from "./fixtures";
 
 test("make a profile with one worker, manage it and see unconfirmed deletion", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections");
-  await page.getByRole("link", { name: "Browser profiles", exact: true }).click();
+  await page.getByRole("link", { name: "Website", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("shop");
   await expect(page.getByText("Worker: home")).toBeVisible();
   await expect(page.getByText(/Sign-ins stay on that machine/)).toBeVisible();
   await axe(page, "new browser profile");
-  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await page.getByRole("button", { name: "Connect website", exact: true }).click();
   await confirmStepUp(page, "Create a browser profile");
   await expect(page.getByRole("heading", { level: 1, name: "shop" })).toBeVisible();
-  await expect(page.getByText(/kelso browser open shop --purpose/)).toBeVisible();
+  await expect(page.getByText(/kelso browser open shop --purpose browse -- npx @playwright\/mcp/)).toBeVisible();
   let log = await mockLog();
   const made = log.log.find((r) => r.method === "POST" && r.path === "/v1/browser-profiles" && r.status === 201);
   expect(JSON.parse(made!.requestBody)).toEqual({ label: "shop", shared: false, worker: "brh_homehomehomehomehomehomeho" });
@@ -139,4 +139,21 @@ test("a changed start racing another page offers continuing or finishing the run
   await expect(page.getByText(/Finish the running sign-in first/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Finish it", exact: true })).toBeEnabled();
+});
+
+
+test("the setup handoff preselects its eligible worker among several", async ({ signedIn: page, mockLog }) => {
+  const worker = "brh_secondsecondsecondsecondse";
+  await page.request.post("/__mock/browser-profiles", { data: { workers: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal" },
+    { id: worker, name: "office", scope: "shared", operator: "colleague" },
+  ] } });
+  await go(page, `/browser-profiles?worker=${worker}`);
+  await expect(page.getByLabel("Worker", { exact: true })).toHaveValue(worker);
+  await expect(page.getByText(/Recorded worker operator: colleague/)).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("shop");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  const made = (await mockLog()).log.find((x) => x.method === "POST" && x.path === "/v1/browser-profiles");
+  expect(JSON.parse(made!.requestBody).worker).toBe(worker);
 });

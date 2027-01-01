@@ -566,8 +566,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
 		return err
 	}
-	if g.jobs, err = jobs.New(g.backgroundConfig(),
-		g.backgroundJobs(alog)...); err != nil {
+	background := g.backgroundJobs(alog)
+	if err := e2eJobOptions(background, log); err != nil {
+		return err
+	}
+	if g.jobs, err = jobs.New(g.backgroundConfig(), background...); err != nil {
 		return err
 	}
 	if g.rewrap, err = newRewrapRunner(st, km, alog, pins, true, clock, log); err != nil {

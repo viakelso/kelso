@@ -495,3 +495,35 @@ func TestSlackDMLatencyAfterIdleHour(t *testing.T) {
 		})
 	}
 }
+
+// A pool never opens Socket Mode content, even with its credential. Ordinary polling remains available.
+func TestPoolPollsWithoutSocketMode(t *testing.T) {
+	h := newHarness(t, func(c *streams.Config) { c.DisableSocketMode = true })
+	con := h.slackConnection(false)
+	var messages, changes string
+	h.together(func() {
+		messages = h.source(con, slackKind, slackArgs(fakes.SlackGeneral))
+		changes = h.source(con, "slack.message.changed", slackArgs(fakes.SlackGeneral))
+	})
+	h.waitFor("Socket Mode's unavailable status", 5*time.Second, func() bool {
+		st, reason := h.status(changes)
+		return st == watch.StateFailing && reason == "socket_mode_unavailable_in_pool"
+	})
+	h.waitFor("the first poll", 5*time.Second, func() bool { return h.polls() > 0 })
+	h.changeSlack(fakes.Change{Kind: fakes.ChangeMessage, Target: fakes.SlackGeneral, Data: map[string]any{"text": "pool polling"}})
+	h.advance(h.env.Slack.Script, 2*time.Minute, 5*time.Second)
+	if h.env.Slack.Sockets() != 0 {
+		t.Fatal("Socket Mode opened in a pool")
+	}
+	for _, req := range h.env.Requests(fakes.HostSlack) {
+		if strings.Contains(req.Path, "apps.connections.open") {
+			t.Fatal("requested a Socket Mode URL")
+		}
+	}
+	if h.polls() == 0 || len(h.batchesOf(messages)) == 0 {
+		t.Fatal("no polling fallback")
+	}
+	if len(h.batchesOf(changes)) != 0 {
+		t.Fatal("polled a stream-only source")
+	}
+}

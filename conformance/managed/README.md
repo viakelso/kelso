@@ -124,6 +124,54 @@ and one agents' session per user across assertions, until the user is removed. T
 taint does not clear when a new conversation begins. A product still states the starting taint of older material it
 hands to an agent, as design 37 requires. Work keys remain a later feature.
 
+## After a gateway or product restore
+
+**Reconcile before serving customers, including background jobs.** The product's own database decides which users and
+workspaces should exist. Keep its removal orders durably, including confirmed ones. After the operator's offline
+`kelso-gateway admin restored` and app review, the next answer names a new `history`: repeat those orders before using
+fresh customer authority. The sample throws `ReconciliationRequired` before sending a call or starting a connection
+when a token answer first reveals that history. Management reads and removals remain available for recovery.
+
+At product startup, and after `ReconciliationRequired`, keep customer work paused and run this sequence with your own
+durable ledger. `knownWorkspaces` below belongs to the product; a missing desired workspace is backup loss and needs
+recreation and new account connections, never a conclusion that access ended.
+
+```ts
+await product.reconcile(async () => {
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await product.workspaces(cursor);
+    await knownWorkspaces.compareWithoutForgettingIds(page.items);
+    if (page.complete) break;
+    cursor = page.next;
+    if (!cursor) throw new Error("kelso: incomplete workspace list");
+  }
+  const deleted = new Set(await ledger.deletedWorkspaceIds());
+  for (const id of deleted) await product.closeWorkspace(id);
+  for (const user of await ledger.removedUsers()) {
+    if (deleted.has(user.workspace)) continue; // removing the workspace already covers all of its users
+    const current = await product.user(user.workspace, user.externalId);
+    if (current.id === user.kelsoId) await product.removeUser(user.workspace, user.externalId);
+  }
+});
+// Only now start the listener or resume this customer's work.
+```
+
+Keep customer mutations paused across this comparison and removal, using the product's own per-user serialization.
+An external id can name a newer kelso user: an old removal order must not delete them. The ledger records kelso's id too.
+A `user_unknown` while reading current metadata is an unconfirmed loss, not an instruction to forget that ledger entry.
+
+Keep the ledger when an id or outcome is unknown: report the unconfirmed loss, never turn it into proof of deletion or
+proof that a call was not sent. Do not retry an uncertain old call from a missing idempotency outcome. When the
+**product's own** database is restored, call `product.restored()` before any process serves, then reconcile as above;
+the shared generation changes even if the gateway's history did not. The sample's memory store is not durable enough
+for this. Previously learned material still needs the starting taint required by design 37.
+
+After the command, generate new JWTs with `iat`: earlier signatures remain invalid after an app starts. The existing
+five-second allowance is added to the restore cutoff. Client authentication without `iat` retains its existing format
+but proves freshness only through its expiry bound; a new short-lived assertion can wait up to five minutes and five
+seconds. No history claim is added.
+
 ## From info.json to a product
 
 | `info.json` | What it is for the product |

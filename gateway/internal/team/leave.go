@@ -124,6 +124,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, h
 		if _, err := q.MemberLeave(ctx, now, wsp, user); err != nil {
 			return err
 		}
+		if err := store.EndConnectSessionsForUser(ctx, q, p.Workspace, id, now); err != nil {
+			return err
+		}
 		fams, err := q.MemberRevokeFamilies(ctx, now, "member_left", wsp, user)
 		if err != nil {
 			return err

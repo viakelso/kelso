@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/admin"
@@ -9,6 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/appuse"
 )
 
@@ -62,6 +64,56 @@ func TestConnectionsSayWhatHistoryNeeds(t *testing.T) {
 				for _, c := range res.(gen.ListConnections200JSONResponse).Items {
 					check("the list", c, on)
 				}
+			}
+		})
+	}
+}
+
+// Pool stores lack Socket Mode, including ordinary workspaces. The connection and list say so before a watch is tried.
+func TestConnectionsSaySocketModeUnavailableInPool(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		managed, pooled bool
+	}{{"ordinary broker", false, false}, {"managed pool", true, false}, {"ordinary workspace in pool", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorldWith(t, func(c *admin.Config) {
+				c.Managed = func(context.Context, core.WorkspaceID) (bool, error) { return tc.managed, nil }
+				c.Histories = nil
+			})
+			if tc.pooled {
+				w.q(func(q *store.Queries) error {
+					return q.StoreStandingAdd(w.ctx, string(w.wsp), string(w.broker.brk), true)
+				})
+			}
+			preset := gen.ShortcutReadOnly
+			_, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+				BrokerGroup: "default", Connector: "slack", Label: "chat", Shortcut: &preset}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(c gen.Connection) {
+				t.Helper()
+				if !tc.managed && !tc.pooled {
+					if c.Abilities != nil && c.Abilities.SocketModeEvents != nil {
+						t.Fatal("ordinary broker's Socket Mode disabled")
+					}
+					return
+				}
+				if c.Abilities == nil {
+					t.Fatal("missing abilities")
+				}
+				a := c.Abilities.SocketModeEvents
+				if a == nil || a.Possible || a.Permitted || a.Reason == nil || *a.Reason != "socket_mode_unavailable_in_pool" || a.Detail == nil || !strings.Contains(*a.Detail, "polling watches") {
+					t.Fatalf("ability: %+v", a)
+				}
+			}
+			check(w.get("chat"))
+			res, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range res.(gen.ListConnections200JSONResponse).Items {
+				check(c)
 			}
 		})
 	}

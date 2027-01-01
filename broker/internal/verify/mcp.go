@@ -220,7 +220,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			expected = q.record.Binding.Lineage
 		}
 		do := func() (*Response, error) {
-			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
+			return e.c.Outbound.Do(ctx, Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
 				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})

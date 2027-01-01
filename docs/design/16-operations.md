@@ -230,10 +230,50 @@ and starting only the new version afterwards ([operator steps](../../deploy/upgr
 backup.** The restored database has forgotten it, and the time since the backup [doesn't count as time without
 use](05-identity-and-tokens.md#the-clock).
 
-Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
-because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
-store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
-unreadable for good. The broker notices a copy only when the same process has the original open.
+For an installation only you use: a backup can bring back access removed since it was made; review and repeat those
+removals, and never treat missing data as proof of deletion. No extra restore command is required.
+
+**For gateways serving outside products, finish recovery before any gateway serves anyone.** After restoring either
+database side (or both):
+
+1. Check that the command host and all gateway clocks are correct and synchronized. Keep every gateway process stopped,
+   on every host; stop its broker pools too. Restore the database and keys as below,
+   and apply the current migrations with `kelso-gateway init` before starting a service.
+2. With the installation's environment and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
+   `kelso-gateway admin restored`. It resets only managed authority and stops every managing app. Both histories and
+   the reset commit together; if the command fails or is interrupted, correct the cause and run it again while still offline.
+   For system packages, with the installed environment and the state directory selected:
+
+   ```sh
+   sudo env KELSO_MIGRATE_DATABASE_URL_FILE=/path/to/migrate_database_url kelso-gateway admin restored
+   ```
+
+   For Compose, from the installation directory, keep Postgres running and use the gateway service's existing state
+   volume with the migration secret mounted for this one command:
+
+   ```sh
+   docker compose stop gateway broker
+   docker compose run --rm --no-deps -T \
+     -v ./secrets/migrate_database_url:/run/secrets/migrate_database_url:ro \
+     -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url \
+     gateway admin restored
+   ```
+
+   The one-shot service inherits the same `gateway:/home/nonroot` state volume and environment as the stopped gateway.
+   The command prints the cutoff that counts. If either database side records a later cutoff than this host's clock, it
+   changes nothing and prints both times: correct the clock or wait until that time. Only if the recorded time
+   was itself wrong, use `admin restored --earlier-time-was-wrong`; lowering the cutoff gives up permanent refusal of
+   signatures between those times, which may work again after apps are started.
+3. Review each app with `kelso-gateway admin managing-apps show --app APP`: its keys, ceiling and stops may have returned
+   from the backup too. Retire keys that should no longer work, correct the ceiling, and leave unwanted apps stopped.
+4. Start the gateway and pools, then deliberately start each reviewed app with
+   `kelso-gateway admin managing-apps start --app APP`. The product must reconcile its own users, workspaces and durable
+   removal orders under the new history before it resumes customer work; see the
+   [product guide](../../conformance/managed/README.md#after-a-gateway-or-product-restore).
+
+An isolated pool-store restore uses the existing held-store catch-up; it does not need this database command.
+Never open a copy of a broker pool's store with the live key backend just to look at it: using the copy can replace keys
+and make the original unreadable. The broker notices a copy only when the same process has the original open.
 
 **Never put a newer file back after an older one was in use.** The older file goes on by itself, and at its next key change
 (a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost
@@ -253,6 +293,10 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), which has the stores 
   `kelso-broker pool oauth-app set CONNECTOR --client-id ID`, on standard input. All stores use it at once and try the old one when
   the service refuses the new one. When sign-ins and renewals work, end the old one at the service and run
   `pool oauth-app forget-previous`. `pool oauth-app list` shows which apps still have an old one.
+- **App rate limits are shared inside one pool process**, by app, service workspace and method group, including a
+  service's `429` wait. Two pools using the same app count independently; divide its service allowance between them.
+  A process restart resets the in-memory count, as on a single broker. Socket Mode content isn't available in pools
+  yet: use polling watches, with the gaps their coverage names; stream-only watches remain unavailable.
 - **After an older `pool.db` was brought back, go through the OAuth apps.** The old file has forgotten what changed since, and
   the keys of secrets that were replaced or removed since are gone for good. Compare `kelso-broker pool oauth-app list` with
   what should be there. Where it names a `problem`, the secret can't be opened: enter it with `set`. Enter the apps that are

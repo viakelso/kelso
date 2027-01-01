@@ -85,8 +85,20 @@ func (s SignInServer) DialContext(ctx context.Context, network, address string) 
 		}
 		return nil, err
 	}
-	return conn, dialErr
+	if dialErr != nil {
+		return conn, dialErr
+	}
+	return &signInConn{Conn: conn, server: s, private: len(d.AllowPrivate) != 0}, nil
 }
+
+// A reusable connection keeps the permission it opened under; resolving the name again cannot renew it.
+type signInConn struct {
+	net.Conn
+	server  SignInServer
+	private bool
+}
+
+func (c *signInConn) CheckAdmission() error { return c.server.recheck(c.private) }
 
 // Resolution and dialing do not hold the host-list lock. Their result is usable only under the same permission
 // they began with; in particular a listed private exception cannot survive a change to public-only admission.

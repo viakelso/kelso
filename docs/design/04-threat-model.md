@@ -313,8 +313,12 @@ workspaces for customers who have no kelso account. Management, the user asserti
 work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
-A copied database backup still forgets later replay records and state: the restore barrier is required before the first
-customer-connect release, as design 37 states.
+A copied database backup still forgets later replay records and state. Before serving outside products again, the
+operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
+apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
+workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
+product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.
 
 Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
 only a request to recheck readiness: activation still verifies the committed pool store and every background job.
@@ -339,8 +343,25 @@ The pool store separates staged ciphertext from live credentials. Calls, checks,
 the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
 expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
 hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
-access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
-routes are not exposed yet.
+access reported separately. The staged OAuth/tunnel handler is built for managed pool stores; the public Connect
+routes remain closed.
+
+The gateway's durable session engine is built behind the closed Connect routes. It binds a one-use link to one
+browser cookie, checks the broker's exact OAuth state, and accepts a completion code only with the named person.
+Links, cookies and completion codes are stored as hashes; private callback inputs and account metadata are encrypted
+under workspace data keys. Disposable callback and unaccepted account data have a separate envelope, erased at every
+final decision, including bulk endings and when a pool is unreachable. Completed sessions keep their accepted account.
+Product reads expose account data only after activation and the final session commit. A lost broker answer repeats
+the original staging binding, without another exchange or a new deadline. A lost browser return can be replaced only
+by a deliberate same-cookie, same-origin POST before acceptance; it invalidates the former code, keeps the deadline,
+and grants no authority to another browser or to the product. Unchanged polls do not write or re-encrypt. Rounds
+enforce all local endings before up to eight concurrent broker calls, dispatch oldest waiting work first and stop
+within their deadline, so one slow pool does not postpone other sessions' local endings. User removal and
+disconnect record cancellation and cleanup with the end of access. Restore can cancel every open session without
+broker contact; a late activation is retired through its generation rather than reviving a cancelled session.
+Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.
+They grant no permission to use an OAuth app: the pool host still controls that choice. Browser HTTP protections and
+the live pool adapter must be in place before the Connect routes open.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
@@ -570,6 +591,10 @@ session. Diagnostic masking treats only the address's scheme and host as public;
 
 Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
 membership and current roles are held before the profile lock for mutations, including activation after policy creation.
+Setup carries only public gateway identity and worker selection through the existing verified CLI sign-in and an ordinary
+profile-page address. Its update wait reads only a count of sign-ins, not names or sites. A final look before graceful
+shutdown reduces interruptions; a page opened during the update may need reopening.
+
 Worker selection never borrows another person's personal worker. Removal never publishes personal settings to other
 admins: exceptional run review is a separate, minimal projection outside the ordinary list. Manual release holds current
 membership and roles before the profile and preserves only the existing orphaned/removed-run exception. Metadata lists ask nobody for approval. Create, delete,
@@ -770,6 +795,31 @@ remains with the encrypted credential. Staged product consent without an OAuth a
 and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+
+Mail's staged form is bound per try, including its resolved destination, and its private candidate cannot change a
+live connection before activation. A reconnect keeps the canonical server/login/TLS pin and other local settings.
+The host admits public destinations once and may add exact trusted private origins; no missing rule is permission.
+Preparation, probing, activation and use recheck that admission, including DNS and cached IMAP sessions. Live
+connections retain the permission they opened under, rechecked before authentication, reuse and IDLE renewal/checks. TLS and
+always-forbidden ranges remain authoritative. Mail probes authenticate for reading and optional sending only;
+no test message is sent. Provider defaults/help are shipped public data, matched locally without disclosing an
+address to a lookup service; they authorize no destination. Refused-password hints do not assert which account
+settings a person has. The normal gateway handler still receives ciphertext only, with the served-page limitation
+above unchanged.
+
+### Shared app limits in a broker pool
+
+Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
+calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
+turn per store and class rather than a request queue. While both wait, three calls alternate with one poll (urgent before ordinary);
+background reads can starve behind sustained calls or polls. A service's 429 wait applies to that shared budget,
+capped at ten minutes before a retry; another refusal starts another wait. A store's
+narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory
+count. These limits protect availability within one pool; they don't create a distributed service-wide counter.
+Socket Mode content delivery is disabled in pools until its routing can keep customers apart. Polling remains
+available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
+shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
+([40](40-oauth-app-use.md#the-steps)).
 
 ## Service revocation after workspace deletion
 

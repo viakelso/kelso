@@ -98,3 +98,6 @@ UPDATE managing_apps
 SET users_alerted_at = CASE WHEN @limited::text = 'users' THEN @now::timestamptz ELSE users_alerted_at END,
     destructions_alerted_at = CASE WHEN @limited = 'destructions' THEN @now ELSE destructions_alerted_at END
 WHERE id = @id AND coalesce(CASE WHEN @limited = 'users' THEN users_alerted_at ELSE destructions_alerted_at END, '-infinity') <= @since::timestamptz;
+
+-- name: GetManagedRestoreCutoff :one
+SELECT kelso_restored_at()::timestamptz AS restored_at;

@@ -208,7 +208,7 @@ func (p *pollRun) Do(ctx context.Context, r pollspec.Request) (pollspec.Response
 	ctx, cancel := context.WithTimeout(ctx, PollTimeout)
 	defer cancel()
 	// Steps 10 and 11.
-	resp, err := p.out.Do(ctx, verify.Call{Grant: g, Record: p.rec, Manifest: p.m, Route: &match, Slot: slot,
+	resp, err := p.out.Do(ctx, verify.Call{RateGroup: p.m.Manifest.CallRateGroup(match.Op, match.Route), Grant: g, Record: p.rec, Manifest: p.m, Route: &match, Slot: slot,
 		Method: r.Method, URL: url, Header: h, Body: r.Body, MaxResponseBytes: maxb})
 	if err != nil {
 		var oe *verify.OutboundError

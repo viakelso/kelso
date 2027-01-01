@@ -80,6 +80,8 @@ export const routes = {
   waitApproval: ["GET", "/v1/approvals/{approval}/wait"],
   cancelApproval: ["POST", "/v1/approvals/{approval}/cancel"],
   checkApprovalReturn: ["GET", "/v1/approvals/{approval}/return"],
+  listBrowserHosts: ["GET", "/v1/admin/browser-hosts"],
+  resumeBrowserHost: ["POST", "/v1/admin/browser-hosts/{host}/resume"],
   listBrowserProfiles: ["GET", "/v1/browser-profiles"],
   getBrowserProfileSignIn: ["GET", "/v1/browser-profiles/{profile}/sign-in"],
   beginBrowserProfileSignIn: ["POST", "/v1/browser-profiles/{profile}/sign-in"],
@@ -441,6 +443,8 @@ export class Api {
   checkApprovalReturn = (approval: string, to: string) => this.data<Schemas["ApprovalReturn"]>("checkApprovalReturn", { params: { approval }, query: { to } });
 
   // Connections
+  listBrowserHosts = () => this.data<Schemas["BrowserHostPage"]>("listBrowserHosts", { query: { include_removed: true } });
+  resumeBrowserHost = (host: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserHost"]>("resumeBrowserHost", { params: { host }, stepUp });
   listBrowserProfiles = () => this.data<Schemas["BrowserProfilePage"]>("listBrowserProfiles");
   getBrowserProfile = (profile: string) => this.data<Schemas["BrowserProfile"]>("getBrowserProfile", { params: { profile } });
   getBrowserProfileSignIn = (profile: string) => this.data<Schemas["BrowserPersonSession"]>("getBrowserProfileSignIn", { params: { profile } });

@@ -22,7 +22,7 @@ import (
 // to do.
 var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes agent_offers agents app_consents service_question_answers service_questions service_question_calls approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
-	broker_consents broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
+	broker_consents broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges connect_sessions
 	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events credential_consents
 	destroyed_connections device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
 	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs managed_work mcp_usage notify_settings notify_staged
@@ -87,6 +87,7 @@ var identityRemoval = map[string]string{
 	"managing_app_counts":  "stay for an hour: a hash that names nobody, and the managing app's limit goes on counting it",
 	"managing_app_jtis":    "stay until they expire: of the managing app",
 	"managing_app_keys":    "stay: of the managing app",
+	"managing_app_connect": "host settings remain with the managing app, outside every workspace",
 	"managing_apps":        "stay: of the operator",
 	"memberships":          "go",
 	"pool_stores":          "stay: a store that a backup brings back must be removed again",
@@ -109,8 +110,9 @@ var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.
 
 // identityOthers are all other columns there that could hold a name, by the reason why a deletion needn't look at them.
 var identityOthers = map[string]string{
-	"service ids, counts and release text, never workspace references": `workspace_removals.service_access`,
-	"connection ids and service outcomes, cleared at the seal":         `pool_stores.service_endings former_pool_stores.service_endings`,
+	"host settings name return addresses, connectors and branding, never a workspace": `managing_app_connect.settings`,
+	"service ids, counts and release text, never workspace references":                `workspace_removals.service_access`,
+	"connection ids and service outcomes, cleared at the seal":                        `pool_stores.service_endings former_pool_stores.service_endings`,
 	"the account, its sign-ins and its passkeys are the person's": `accounts.id accounts.display_name accounts.status account_emails.account_id
 		account_emails.address account_passkeys.id account_passkeys.account_id account_passkeys.credential_id account_passkeys.public_key
 		account_passkeys.transports account_passkeys.aaguid account_passkeys.name account_passkeys.provenance account_sessions.id
@@ -142,7 +144,7 @@ var identityOthers = map[string]string{
 		managing_apps.operations managing_apps.loosest_read managing_apps.loosest_write managing_apps.loosest_outward
 		managing_apps.loosest_high_risk managing_app_keys.app_id managing_app_keys.kid managing_app_keys.key_set
 		managing_app_keys.jwk managing_app_keys.thumbprint managing_app_jtis.app_id managing_app_jtis.kind managing_app_jtis.jti_hash
-		managing_app_counts.app_id managing_app_counts.limited managing_app_counts.counted`,
+		managing_app_counts.app_id managing_app_counts.limited managing_app_counts.counted managing_app_connect.app_id`,
 }
 
 // references are the foreign keys that the general rule in TestEveryReferenceHasItsRemoval doesn't cover, with what a
@@ -156,6 +158,7 @@ var references = map[string]string{
 	"managed_workspaces(app_id) -> managing_apps(id)":      "both stay",
 	"managing_app_counts(app_id) -> managing_apps(id)":     "neither is a workspace's",
 	"managing_app_jtis(app_id) -> managing_apps(id)":       "neither is a workspace's",
+	"managing_app_connect(app_id) -> managing_apps(id)":    "neither is a workspace's",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
 	"former_pool_stores(pool_id) -> broker_pools(id)":      "both stay",

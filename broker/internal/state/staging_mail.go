@@ -1,0 +1,185 @@
+package state
+
+import (
+	"context"
+	"maps"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	embedded "viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+var mailInputKeys = []string{"imap_host", "imap_port", "imap_tls", "smtp_host", "smtp_port", "smtp_tls", "login"}
+
+func (s *State) inputStagePolicy(expected brokerlocal.ConnectionRecord, m manifest.Manifest, admission func() error) store.StagePolicy {
+	return func(tx *store.Tx, rec brokerlocal.ConnectionRecord, activate bool) (brokerlocal.ConnectionRecord, error) {
+		if admission != nil {
+			if err := admission(); err != nil {
+				return rec, err
+			}
+		}
+		if rec.Connector == "mail" && !sameMailAuth(m, expected, rec) {
+			return rec, refuse(grant.RefusalBindingMismatch, "")
+		}
+		return s.StagingPolicy(tx, rec, activate)
+	}
+}
+
+func (s *State) mailInputRecord(before brokerlocal.ConnectionRecord, m manifest.Manifest, bindingReconnect string, in *brokerv1.StagingInput) (brokerlocal.ConnectionRecord, error) {
+	candidate := before
+	candidate.Config = maps.Clone(before.Config)
+	if candidate.Config == nil {
+		candidate.Config = map[string]string{}
+	}
+	for _, key := range mailInputKeys {
+		delete(candidate.Config, key)
+	}
+	for key, value := range in.Config {
+		if !slices.Contains(mailInputKeys, key) {
+			return candidate, refuse("input_invalid", "")
+		}
+		candidate.Config[key] = value
+	}
+	var target brokerlocal.ConnectionRecord
+	if bindingReconnect != "" {
+		var exists bool
+		var err error
+		target, exists, err = s.Record(bindingReconnect)
+		if err != nil {
+			return candidate, err
+		}
+		if !exists || target.Connector != before.Connector || target.Major != before.Major || target.Owner != before.Owner || target.Scope != brokerlocal.ScopePersonal || target.Status != brokerlocal.StatusActive {
+			return candidate, refuse("access_ended", "")
+		}
+		delete(candidate.Config, "tls_pin")
+		if pin := target.Config["tls_pin"]; pin != "" {
+			candidate.Config["tls_pin"] = pin
+		}
+	}
+	var err error
+	candidate.Fence, err = manifest.ResolveFence(m, candidate.Config)
+	if err != nil {
+		return candidate, refuse("input_invalid", "")
+	}
+	if login, ok := manifest.ConfigValue(m, candidate.Config, "login"); !ok || login == "" {
+		return candidate, refuse("input_invalid", "")
+	}
+	for _, key := range []string{"imap_tls", "smtp_tls"} {
+		value, _ := manifest.ConfigValue(m, candidate.Config, key)
+		if value != "implicit" && value != "starttls" {
+			return candidate, refuse("input_invalid", "")
+		}
+	}
+	if before.Account != "" && !sameMailAuth(m, before, candidate) || bindingReconnect != "" && !sameMailAuth(m, target, candidate) {
+		return candidate, refuse(grant.RefusalBindingMismatch, "")
+	}
+	return candidate, nil
+}
+
+func sameMailAuth(m manifest.Manifest, before, after brokerlocal.ConnectionRecord) bool {
+	if !slices.Equal(before.Servers(brokerlocal.SlotDefault, nil), after.Servers(brokerlocal.SlotDefault, nil)) {
+		return false
+	}
+	for _, key := range append(slices.Clone(mailInputKeys), "tls_pin") {
+		a, _ := manifest.ConfigValue(m, before.Config, key)
+		b, _ := manifest.ConfigValue(m, after.Config, key)
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *State) mailAdmission(rec brokerlocal.ConnectionRecord) (map[string]bool, error) {
+	l, err := s.HostList()
+	if err != nil {
+		return nil, err
+	}
+	proof := map[string]bool{}
+	for _, entry := range rec.Fence[brokerlocal.SlotDefault] {
+		if err := brokerlocal.ValidateMailFenceEntry(entry); err != nil {
+			return nil, refuse("input_invalid", "")
+		}
+		origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
+		allowed, private := l.AdmitsSignIn("mail", origin)
+		if !allowed {
+			return nil, refuse("destination_not_admitted", "")
+		}
+		proof[origin] = private
+	}
+	if len(proof) == 0 {
+		return nil, refuse("destination_not_admitted", "")
+	}
+	return proof, nil
+}
+
+// checkMailInput keeps DNS outside the state/store locks. The returned local-only check can run in a committing
+// transaction, so removal of a private exception while the service was being probed also wins there.
+func (s *State) checkMailInput(ctx context.Context, rec brokerlocal.ConnectionRecord) (func() error, error) {
+	if rec.Connector != "mail" {
+		return nil, nil
+	}
+	if s.checkInputServers == nil {
+		return nil, refuse(grant.RefusalStagingUnsupported, "")
+	}
+	proof, err := s.mailAdmission(rec)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := s.checkInputServers(ctx, rec); err != nil {
+		return nil, err
+	}
+	check := func() error {
+		current, err := s.mailAdmission(rec)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(proof, current) {
+			return refuse("destination_not_admitted", "")
+		}
+		return nil
+	}
+	return check, check()
+}
+
+func mailProvider(m manifest.Manifest, config map[string]string) string {
+	login, _ := manifest.ConfigValue(m, config, "login")
+	_, domain, ok := strings.Cut(login, "@")
+	if !ok || strings.Contains(domain, "@") {
+		return ""
+	}
+	rows, err := embedded.MailProviders()
+	if err != nil {
+		return ""
+	}
+	for _, row := range rows {
+		if row.PasswordUnavailable || !slices.Contains(row.Domains, strings.ToLower(domain)) {
+			continue
+		}
+		matches := true
+		for _, key := range []string{"imap_host", "imap_port", "imap_tls"} {
+			value, _ := manifest.ConfigValue(m, config, key)
+			matches = matches && value == row.Config[key]
+		}
+		if host, _ := manifest.ConfigValue(m, config, "smtp_host"); host != "" {
+			for _, key := range []string{"smtp_host", "smtp_port", "smtp_tls"} {
+				value, _ := manifest.ConfigValue(m, config, key)
+				matches = matches && value == row.Config[key]
+			}
+		}
+		if matches {
+			return row.ID
+		}
+	}
+	return ""
+}

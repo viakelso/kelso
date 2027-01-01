@@ -62,6 +62,7 @@ function Routes() {
   if ((m = match("/step-up/:id", path))) return <StepUpHandOffPage key={m.id} id={m.id!} />;
   if ((m = match("/confirm-connection/:id", path))) return <ConfirmConnectionPage key={m.id} id={m.id!} />;
   if (path === "/authorize") return <Consent />;
+  if (path === "/connections/website") return <BrowserProfiles website />;
   if (path === "/browser-profiles") return <BrowserProfiles />;
   if ((m = match("/browser-profiles/:id", path))) return <BrowserProfileDetail key={m.id} id={m.id!} />;
   if (path === "/connections") return <Connections />;

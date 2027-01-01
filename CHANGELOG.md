@@ -6,6 +6,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
+  return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
+  until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data
+  immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
+  an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
+
 - A person's response to a stateless MCP service confirmation can be given in approvals. The page shows the service's
   exact ordered choices as plain text; lasting choices also require connection-settings permission. Interrupted calls
   and requester-only results are sealed and retained for 24 hours by default, configurable with
@@ -20,8 +26,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
 
+- Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
+  optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
+  app-password help and a warning that personal Microsoft mail does not support password sign-in. The gateway's
+  customer-account Connect routes remain unavailable on a real gateway.
+
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
+
+- Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
+  provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.
+  Socket Mode content events remain unavailable in pools; connection abilities explain this in the API, page and CLI.
+  Polling watches retain their documented gaps. Ending one store's access leaves other stores' installation intact.
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
@@ -49,6 +65,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Connect website accounts from the account list, with the setup command when a worker is needed and the live
+  sign-in controls after creating a profile. The installer offers the same optional setup command.
+
+- Browser setup can carry the first CLI sign-in, open the profile page after enrolment, and wait for a person
+  to finish signing in before updating. An unknown sign-in count leaves the worker running; an unclean stop names
+  the risk to unsaved profiles. The handoff selects its worker in the form.
+
 - Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
   to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
   paste and coalesces pointer movement.
@@ -57,6 +80,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
   release, update all gateways of an installation together; running older and newer gateways together is not supported.
+
+- After restoring a gateway database that serves outside products, keep every gateway stopped and run
+  `kelso-gateway admin restored` before starting services. It changes both histories, revokes managed token families,
+  ends pending managed work and stops every managing app for review. It refuses to lower the recorded cutoff unless
+  the operator explicitly corrects a wrongly recorded time. Ordinary-workspace authority is unchanged.
+  Products must repeat their removals before serving customers under the new history; the operator and product guides
+  describe the sequence. Restoring only a pool store still catches up automatically.
 
 - Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
   The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or

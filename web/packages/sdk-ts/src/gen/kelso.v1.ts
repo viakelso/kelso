@@ -6336,6 +6336,8 @@ export interface components {
         /** @description On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use. */
         ConnectionAbilities: {
             history?: components["schemas"]["ConnectionAbility"];
+            /** @description Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps. */
+            socket_mode_events?: components["schemas"]["ConnectionAbility"];
         };
         /** @description history: reading everything from a date on in one go. Ordinary reads don't depend on it. */
         ConnectionAbility: {
@@ -8310,6 +8312,11 @@ export interface components {
             registered_from?: string;
             /** @description The machine that the local token of its last registration named. */
             machine?: string;
+            /**
+             * Format: int64
+             * @description The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named. Absence means unknown, not zero.
+             */
+            person_sign_ins?: number;
             /**
              * Format: int64
              * @description The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.

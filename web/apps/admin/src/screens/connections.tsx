@@ -25,6 +25,7 @@ import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { isWizard, type Kinds, kindsOf, mustChoose } from "../lib/oauth-wizard";
+import { BrowserProfileDetail } from "./browser-profiles";
 import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
 import { KeptNotice, PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
@@ -73,13 +74,13 @@ export function Connections() {
         description={t.listDescription}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline"><Link to="/browser-profiles">Browser profiles</Link></Button>
             <Button asChild>
               <Link to="/connections/new">{t.newConnection}</Link>
             </Button>
           </div>
         }
       >
+        <p><Link to="/connections/website" className="underline underline-offset-2">Website</Link> — sign in to a site without an API.</p>
         <ErrorAlert error={list.error} />
         {list.loading && !list.data ? <Loading what={t.loading} /> : null}
         {list.data && !items.length ? (
@@ -102,6 +103,12 @@ export function Connections() {
         ) : null}
         <ul className="grid gap-2 sm:grid-cols-2" aria-label={t.listLabel}>
           {items.map((c) => {
+            if (c.connector === "browser") return <li key={c.id}>
+              <Link to={(c.scope === "personal" && c.owner !== me?.principal ? p`/connections/${c.id}` : p`/browser-profiles/${c.id}`) + "?website=1"} className="flex flex-col gap-2 rounded-xl border p-4 hover:bg-accent/50" data-testid={`connection-${c.id}`} data-state={connState(c)}>
+                <span className="flex items-center justify-between gap-2"><PlainText text={c.label} max={64} /><StateBadge state={connState(c)} text={t.badge[connState(c)]} /></span>
+                <span className="text-sm text-muted-foreground">{c.scope === "personal" && c.owner !== me?.principal ? "Another person's website account. Open to manage access." : "Website account. Open to sign in or manage saved sign-ins."}</span>
+              </Link>
+            </li>;
             const st = connState(c);
             const access = c.status === "active" ? accessOf(c) : undefined;
             return (
@@ -285,6 +292,7 @@ export function NewConnection() {
     <div lang={lang} className="contents">
     <Page title={tc.title} description={tc.description} actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       <AppLinkNotice link={link} connector={c} lang={lang} />
+      <p><Link to="/connections/website" className="underline underline-offset-2">Website</Link> — sign in to a site without an API.</p>
       <Card>
         <form
           onSubmit={(e) => {
@@ -578,6 +586,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       </Page>
     );
   }
+  if (c.connector === "browser" && (c.scope !== "personal" || c.owner === me?.principal)) return <BrowserProfileDetail id={id} />;
   // Another member's personal connection: its metadata, and for an owner or admin disabling or removing it
   // (offboarding). Its credential, sign-in, settings, checks and held mail are its owner's alone.
   if (c.scope === "personal" && c.owner !== me?.principal) {
@@ -640,6 +649,14 @@ export function ConnectionDetail({ id }: { id: string }) {
                 <dt className="text-muted-foreground">{d.history}</dt>
                 <dd data-testid="connection-history">
                   {c.abilities?.history?.permitted ? d.historyOpen : <PlainText text={c.abilities?.history?.detail ?? ""} max={400} />}
+                </dd>
+              </>
+            ) : null}
+            {c.abilities?.socket_mode_events ? (
+              <>
+                <dt className="text-muted-foreground">{d.socketModeEvents}</dt>
+                <dd data-testid="connection-socket-mode-events">
+                  <PlainText text={c.abilities.socket_mode_events.detail ?? ""} max={400} />
                 </dd>
               </>
             ) : null}

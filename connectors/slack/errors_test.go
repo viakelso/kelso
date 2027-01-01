@@ -30,6 +30,8 @@ func TestErrorFor(t *testing.T) {
 	}{
 		{"invalid_auth", "", kit.ErrAuthInvalid, "invalid_auth"},
 		{"token_revoked", "", kit.ErrAuthInvalid, "token_revoked"},
+		{"account_inactive", "", kit.ErrAuthInvalid, "account_inactive"},
+		{"app_uninstalled", "", kit.ErrAuthInvalid, "app_uninstalled"},
 		{"not_authed", "", kit.ErrAuthInvalid, "not_authed"},
 		{"missing_scope", "chat:write", kit.ErrSourceForbidden, "missing_scope (needed: chat:write)"},
 		{"missing_scope", "channels:history,groups:history", kit.ErrSourceForbidden, "missing_scope (needed: channels:history,groups:history)"},

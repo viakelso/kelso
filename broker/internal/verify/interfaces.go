@@ -36,12 +36,13 @@ func (StaticKeys) Refresh(context.Context, string) bool { return false }
 // addresses, connect to the checked address, inject the slot's credential per the manifest's auth spec, follow no
 // cross-host redirects.
 type Call struct {
-	Grant    grant.Grant
-	Record   brokerlocal.ConnectionRecord
-	Manifest *state.Manifest
-	Route    *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
-	Scopes   []string             // what the op needs that a session with the connector's MCP server carries out; nil without one
-	Slot     string
+	RateGroup string // broker-resolved method group, also for raw calls
+	Grant     grant.Grant
+	Record    brokerlocal.ConnectionRecord
+	Manifest  *state.Manifest
+	Route     *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
+	Scopes    []string             // what the op needs that a session with the connector's MCP server carries out; nil without one
+	Slot      string
 	// For is whom a request without a grant serves: the consumers of its sources (brokerlocal.SourceRecord.Consumer).
 	For    []string
 	Method string

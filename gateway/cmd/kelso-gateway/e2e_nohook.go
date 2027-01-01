@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
@@ -14,3 +15,5 @@ import (
 func e2eAuditOptions(*audit.Config, *slog.Logger) error { return nil }
 
 func e2eHubOptions(*tunnelhub.Config, *slog.Logger) error { return nil }
+
+func e2eJobOptions([]jobs.Job, *slog.Logger) error { return nil }

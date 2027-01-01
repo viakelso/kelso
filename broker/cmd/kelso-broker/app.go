@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -104,7 +106,8 @@ type app struct {
 	in    *poolMember // nil: a broker of its own
 
 	// Rate group budgets, shared by calls and polls.
-	groups *ceiling.Groups
+	groups   *ceiling.Groups
+	rateKeys *ratekey.Keys
 
 	late sync.WaitGroup // what the tunnel left to be written; run waits for it
 
@@ -214,13 +217,42 @@ func (a *app) wire(ctx context.Context) error {
 	if app := a.st.ManagingApp(); a.in != nil && app != "" {
 		apps = a.in.host.signIn.Of(app)
 	}
-	ocfg := outbound.Config{Dialer: d, RootCAs: a.opts.outboundRoots, UserAgent: userAgent(), Apps: apps}
+	a.groups = ceiling.NewGroups()
+	if a.in != nil {
+		h := a.in.host
+		h.mu.Lock()
+		if h.groups == nil {
+			h.groups = ceiling.NewPoolGroups()
+		}
+		a.groups = h.groups.ForStore(cfg.Workspace)
+		h.mu.Unlock()
+	}
+	ocfg := outbound.Config{Groups: a.groups, Dialer: d, RootCAs: a.opts.outboundRoots, UserAgent: userAgent(), Apps: apps}
 	out, err := outbound.New(ocfg, a.st)
 	if err != nil {
 		return err
 	}
 	// The mail transport (ADR-0060): IMAP and SMTP through the same SSRF guard, credentials from the store.
-	mt, err := mail.New(mail.Config{Dialer: d, RootCAs: a.opts.outboundRoots, Credentials: a.st.Credential, Store: a.st, Log: a.log,
+	var admission func(string) mail.ServerAdmission
+	var checkInputServers func(context.Context, brokerlocal.ConnectionRecord) error
+	if a.in != nil {
+		admission = func(origin string) mail.ServerAdmission {
+			return poolInputServer{pool.SignInServer{Register: a.in.host.reg, Service: "mail", Origin: origin, Dialer: d}}
+		}
+		checkInputServers = func(ctx context.Context, rec brokerlocal.ConnectionRecord) error {
+			for _, entry := range rec.Fence[brokerlocal.SlotDefault] {
+				if entry.Port == nil {
+					return &state.ChangeError{Code: "input_invalid"}
+				}
+				origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
+				if err := admission(origin).Check(ctx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	mt, err := mail.New(mail.Config{Dialer: d, Admission: admission, RootCAs: a.opts.outboundRoots, Credentials: a.st.Credential, Store: a.st, Log: a.log,
 		MaxNesting: a.opts.mailNesting, MaxReply: a.opts.mailReply,
 		MaxAnswer: func() int64 { return min(cmp.Or(a.opts.mailAnswer, mail.DefaultMaxAnswer), a.exec.MaxResponse()) }})
 	if err != nil {
@@ -250,7 +282,7 @@ func (a *app) wire(ctx context.Context) error {
 			signIns = func() (*brokerv1.SignInOffers, error) { return offered.SignIns(manifests) }
 		}
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
@@ -305,7 +337,6 @@ func (a *app) wire(ctx context.Context) error {
 		return err
 	}
 	a.lim = ceiling.NewLimiter(time.Now, settings.MaxInflight)
-	a.groups = ceiling.NewGroups()
 	a.guard = streams.NewGuard(out)
 	ex, err := verify.New(verify.Config{BrokerID: cfg.BrokerID, Workspace: cfg.Workspace, Boot: a.boot, Keys: keys, State: s,
 		Limiter: a.lim, Groups: a.groups, ShareKey: a.shareKey, Outbound: a.guard, Mail: mt,
@@ -317,6 +348,7 @@ func (a *app) wire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.rateKeys = ratekey.New(s)
 	a.out, a.state, a.oauth, a.keys, a.exec, a.gw, a.rl, a.mail = out, s, om, keys, ex, gw, rl, mt
 	return nil
 }
@@ -417,6 +449,11 @@ func (a *app) shareKey(ctx context.Context, con string) {
 	a.mu.Unlock()
 	if sch != nil {
 		sch.ShareKey(ctx, con)
+	} else if a.in != nil && a.rateKeys != nil {
+		k := a.rateKeys.Of(ctx, con)
+		a.groups.SharedApp(con, k.App)
+		a.groups.Place(con, k.Place)
+		a.groups.Share(con, k.Limit)
 	}
 }
 
@@ -446,7 +483,7 @@ func (a *app) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	host, err := streams.New(streams.Config{State: a.state, Sources: a.srcs, Scheduler: sch, Emitter: sch.Emitter(),
+	host, err := streams.New(streams.Config{DisableSocketMode: a.in != nil, State: a.state, Sources: a.srcs, Scheduler: sch, Emitter: sch.Emitter(),
 		Clock:     a.opts.watchClock, // kelso_e2e watch clock (nil: real)
 		Summaries: sch.Summaries(), Outbound: a.out, Scanner: leakscan.Scanner{}, Receipts: a.rl, Guard: a.guard, Log: a.log})
 	if err != nil {

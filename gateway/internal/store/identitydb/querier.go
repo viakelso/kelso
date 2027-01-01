@@ -123,6 +123,7 @@ type Querier interface {
 	// membership index. Run only through Identity.WithIdentity, as the install's identity role, with the identity schema as
 	// the search path.
 	GetInstance(ctx context.Context) (Instance, error)
+	GetManagedRestoreCutoff(ctx context.Context) (time.Time, error)
 	// Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
 	// Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
 	// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
@@ -217,6 +218,7 @@ type Querier interface {
 	ManagedWorkspacesOf(ctx context.Context, appID string, after string, lim int32) ([]string, error)
 	// 1: the operator wasn't told of this limit within the hour, and is told now.
 	ManagingAppAlerted(ctx context.Context, limited string, now time.Time, iD string, since time.Time) (int64, error)
+	ManagingAppConnectSettings(ctx context.Context, appID string) (json.RawMessage, error)
 	// How many places are taken, and when the last of those was used that must end before one is free under the limit. The caller
 	// holds the app's row.
 	ManagingAppPlaces(ctx context.Context, most int32, appID string, limited string) (ManagingAppPlacesRow, error)
@@ -325,6 +327,7 @@ type Querier interface {
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
 	SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error)
+	SetManagingAppConnectSettings(ctx context.Context, appID string, settings json.RawMessage) error
 	// None when the app chose again meanwhile. One that isn't active stays unfinished: it still needs its store, now or after a restore.
 	SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error)
 	// 0: it was used before.

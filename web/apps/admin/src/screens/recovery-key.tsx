@@ -11,7 +11,7 @@ import { useEffect, useId, useState } from "react";
 import { useSession } from "../lib/session";
 import { Command, ErrorAlert, Loading, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { identityOf } from "./connect";
+import { identityOf } from "../lib/install";
 
 /** isOwner: only the workspace owner sets the recovery key (the API refuses anyone else). */
 export function isOwner(me: Schemas["Me"] | null | undefined): boolean {

@@ -33,6 +33,8 @@ type MailOptions struct {
 	SMTPMaxBytes int64
 	// NoIdle takes IDLE out of the IMAP capabilities (a server whose mail arrives by polling only).
 	NoIdle bool
+	// RejectSMTPAuth refuses submission authentication even when IMAP accepts the shared password.
+	RejectSMTPAuth bool
 	// Folders are created besides INBOX.
 	Folders []string
 	// Host is the loopback address both servers listen on (default 127.0.0.1).
@@ -54,16 +56,17 @@ type Submission struct {
 // MailServer is an IMAP server (go-imap's in-memory backend) and a submission server (go-smtp) on loopback, with
 // certificates from the test CA.
 type MailServer struct {
-	CA       *CA
-	IMAPAddr string // 127.0.0.1:port
-	SMTPAddr string
-	Login    string
-	Password string
-	user     *imapmemserver.User
-	imap     *imapserver.Server
-	smtp     *smtp.Server
-	mu       sync.Mutex
-	sent     []Submission
+	CA             *CA
+	IMAPAddr       string // 127.0.0.1:port
+	SMTPAddr       string
+	Login          string
+	Password       string
+	rejectSMTPAuth bool
+	user           *imapmemserver.User
+	imap           *imapserver.Server
+	smtp           *smtp.Server
+	mu             sync.Mutex
+	sent           []Submission
 	// RejectRcpt makes RCPT TO of this address fail with 550.
 	RejectRcpt string
 	conns      map[net.Conn]struct{} // the IMAP connections open now (DropIMAP)
@@ -93,7 +96,7 @@ func NewMailServer(o MailOptions) (*MailServer, error) {
 	if o.Password == "" {
 		o.Password = "app-password-1"
 	}
-	s := &MailServer{CA: ca, Login: o.Login, Password: o.Password}
+	s := &MailServer{CA: ca, Login: o.Login, Password: o.Password, rejectSMTPAuth: o.RejectSMTPAuth}
 
 	mem := imapmemserver.New()
 	s.user = imapmemserver.NewUser(o.Login, o.Password)
@@ -265,7 +268,7 @@ func (x *smtpSession) Auth(mech string) (sasl.Server, error) {
 		return nil, smtp.ErrAuthUnknownMechanism
 	}
 	return sasl.NewPlainServer(func(identity, username, password string) error {
-		if username != x.s.Login || password != x.s.Password {
+		if x.s.rejectSMTPAuth || username != x.s.Login || password != x.s.Password {
 			return smtp.ErrAuthFailed
 		}
 		x.authed = true

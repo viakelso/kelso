@@ -107,6 +107,7 @@ func (o *Outbound) Upload(ctx context.Context, c verify.UploadCall) (*verify.Res
 			Sent: sent.Load(), Err: classify(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	o.providerWait(c.Call, resp)
 	maxb := c.MaxResponseBytes
 	if maxb <= 0 {
 		maxb = tunnelwire.DefaultMaxResponse

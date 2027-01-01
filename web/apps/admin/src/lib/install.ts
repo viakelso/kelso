@@ -1,6 +1,6 @@
 // How this gateway is installed (Me.install), as far as the pages' commands and warnings depend on it.
 
-import type { Schemas } from "@kelso/sdk-ts";
+import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 
 type Install = Schemas["GatewayInstall"];
 
@@ -13,14 +13,32 @@ export function hostCommand(command: string, install: Install | undefined): stri
   return install?.compose && /^kelso-(gateway|broker) /.test(command) && !command.startsWith("kelso-broker join ") ? `./${command}` : command;
 }
 
+/** shellArgument keeps a displayed argument intact in a POSIX shell, including bracketed IPv6 hosts. */
+export function shellArgument(value: string): string {
+  return /^[a-zA-Z0-9._:/-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** loginCommand is the line that signs a CLI in. Without a public authority the identity alone vouches for the gateway. */
 export function loginCommand(origin: string, identity: string | undefined, install: Install | undefined): string {
-  if (!identity) return `kelso login --gateway ${origin}`;
-  return `kelso login --gateway ${origin} --gateway-identity ${identity}${install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : ""}`;
+  if (!identity) return `kelso login --gateway ${shellArgument(origin)}`;
+  return `kelso login --gateway ${shellArgument(origin)} --gateway-identity ${identity}${install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : ""}`;
 }
 
 /** onlyThisComputer reports whether an address leads every computer to itself. */
 export function onlyThisComputer(hostname: string): boolean {
   const h = hostname.toLowerCase();
   return h === "localhost" || h.endsWith(".localhost") || h === "[::1]" || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+/** browserSetupCommand carries the same public gateway trust details as ordinary CLI sign-in. */
+export function browserSetupCommand(origin: string, identity: string | undefined, install: Install | undefined): string {
+  return loginCommand(origin, identity, install).replace(/^kelso login/, "kelso browser setup");
+}
+
+/** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
+export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
+  if (!d.gateway_identity_pub) return undefined;
+  const pub = b64url.decode(d.gateway_identity_pub);
+  if (pub.length !== 32) return undefined;
+  return gatewayid.fingerprint(new Uint8Array(await crypto.subtle.digest("SHA-256", pub)));
 }

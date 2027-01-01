@@ -86,6 +86,8 @@ const (
 type Config struct {
 	// Dialer is the SSRF guard every connection goes through. Required.
 	Dialer *netguard.Dialer
+	// Admission is the current per-origin policy for managed staged passwords. Ordinary credentials keep Dialer.
+	Admission func(origin string) ServerAdmission
 	// RootCAs verifies server certificates when the connection pins none; nil uses the system roots.
 	RootCAs *x509.CertPool
 	// Credentials returns a slot's credential. Required.
@@ -319,6 +321,38 @@ func (t *Transport) tlsConfig(ep endpoint, alpn string) *tls.Config {
 // naming the endpoint and how, which the probe reports and a verb's refusal carries as its detail. Neither names the
 // login or the password.
 func (t *Transport) dial(ctx context.Context, ep endpoint) (net.Conn, error) {
+	if input, ok := ctx.Value(inputProbeKey{}).(*inputProbe); ok {
+		if t.c.Admission == nil {
+			return nil, fail(grant.RefusalSSRFBlocked, false, "server admission unavailable")
+		}
+		d := t.c.Admission(ep.target())
+		dctx, cancel := context.WithTimeout(ctx, t.connectTimeout(ep))
+		defer cancel()
+		conn, err := d.DialContext(dctx, "tcp", ep.addr())
+		if err != nil {
+			if !input.staged {
+				code := grant.RefusalEndpointUnreachable
+				if state.Code(err) == "destination_not_admitted" {
+					code = grant.RefusalSSRFBlocked
+				}
+				return nil, fail(code, false, "server admission refused")
+			}
+			failure := &state.ProbeFailure{Code: "server_unreachable", Class: "unavailable", Sent: input.sent.Load()}
+			if state.Code(err) == "destination_not_admitted" {
+				failure.Code, failure.Class = "destination_not_admitted", "configuration"
+			}
+			return nil, failure
+		}
+		if guard, ok := conn.(interface{ CheckAdmission() error }); ok {
+			input.admission = guard.CheckAdmission
+		} else {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return nil, fail(grant.RefusalSSRFBlocked, false, "server admission unavailable")
+		}
+		return conn, nil
+	}
 	unreachable := func(cause string) error {
 		u := &state.Unreachable{Target: ep.target(), Cause: cause}
 		return &verify.OutboundError{Code: grant.RefusalEndpointUnreachable, Err: u, Detail: u.Error() + state.UnreachableHint}
@@ -382,7 +416,7 @@ func (t *Transport) SetPermit(p Permit) { t.permits.Store(&p) }
 
 // credential reads the slot's password and the login, for a use by any of whom (grant.Action.Consumer). The secret is the password: an account password, an app
 // password or a Bridge password (32 Credentials and sign-in).
-func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string, whom []string) (string, store.Credential, error) {
+func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string, ep endpoint, whom []string) (string, store.Credential, error) {
 	login, ok := manifest.ConfigValue(*m, rec.Config, mailwire.ConfigLogin)
 	if !ok {
 		return "", store.Credential{}, fail(grant.RefusalCredentialMissing, false, "no login")
@@ -410,6 +444,12 @@ func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec br
 		cred.Secret.Clear()
 		return "", store.Credential{}, verify.NotPermitted(err)
 	}
+	if stagedPassword(cred) {
+		if err := t.checkAdmission(ctx, ep); err != nil {
+			cred.Secret.Clear()
+			return "", store.Credential{}, verify.NotPermitted(err)
+		}
+	}
 	return login, cred, nil
 }
 
@@ -432,6 +472,7 @@ func (t *Transport) openIMAP(ctx context.Context, ep endpoint, login string, cre
 // openIMAPWith is openIMAP with a handler of the server's unilateral data (an IDLE session's EXISTS).
 func (t *Transport) openIMAPWith(ctx context.Context, ep endpoint, login string, cred store.Credential,
 	h *imapclient.UnilateralDataHandler) (*client, error) {
+	ctx = admissionContext(ctx, cred)
 	password, err := cred.SecretFor(ep.server())
 	if err != nil {
 		return nil, movedPassword(err)
@@ -441,6 +482,9 @@ func (t *Transport) openIMAPWith(ctx context.Context, ep endpoint, login string,
 		return nil, err
 	}
 	c := &client{answer: &meter{limit: t.c.MaxAnswer}}
+	if input, ok := ctx.Value(inputProbeKey{}).(*inputProbe); ok {
+		c.admission = input.admission
+	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	var secured net.Conn
@@ -465,14 +509,20 @@ func (t *Transport) openIMAPWith(ctx context.Context, ep endpoint, login string,
 		_ = c.Close()
 		return nil, fail(RefusalAuthFailed, false, "the server sent PREAUTH")
 	}
+	if err := t.admitAuth(ctx, ep); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
 	caps := c.Caps()
 	pw := string(password)
 	switch {
 	case caps.Has(imap.AuthCap(sasl.Plain)):
+		markInputSent(ctx)
 		err = c.Authenticate(sasl.NewPlainClient("", login, pw))
 	case caps.Has(imap.CapLoginDisabled):
 		err = errors.New("no usable authentication")
 	default:
+		markInputSent(ctx)
 		err = c.Login(login, pw).Wait()
 	}
 	if err != nil {
@@ -568,7 +618,7 @@ func maxSessions(m *manifest.Manifest, rec brokerlocal.ConnectionRecord) int {
 // poolOf reads the slot's credential and returns the pool of sessions opened with it, the login and the credential.
 func (t *Transport) poolOf(ctx context.Context, m *manifest.Manifest, rec brokerlocal.ConnectionRecord, slot string,
 	ep endpoint, whom []string) (*pool, string, store.Credential, error) {
-	login, cred, err := t.credential(ctx, m, rec, slot, whom)
+	login, cred, err := t.credential(ctx, m, rec, slot, ep, whom)
 	if err != nil {
 		return nil, "", store.Credential{}, err
 	}
@@ -618,6 +668,12 @@ func (t *Transport) acquire(ctx context.Context, m *manifest.Manifest, rec broke
 			_ = s.c.Close()
 			continue
 		default:
+		}
+		if stagedPassword(cred) {
+			if err := checkConnectionAdmission(s.c.admission); err != nil {
+				release(s, false)
+				return nil, nil, injected, err
+			}
 		}
 		age := t.c.Now().Sub(s.last)
 		if age > idleMax {
