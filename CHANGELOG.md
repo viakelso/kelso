@@ -6,6 +6,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
+  cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
+  `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
+  cannot be taken back. The gateway names these pending deletions in its startup log before continuing them. There has been no
+  release yet. The database seal rechecks present and former pool stores; a return before it requires removal again and a
+  new confirmation or settlement, and the final credential outcome follows that decision. Earlier former-store records without
+  an epoch or an operator's settlement need a new confirmation or a fresh settlement after their pool is revoked.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
@@ -613,7 +621,10 @@ This will be the first public release. **There is no upgrade path from an instal
   `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
-  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). Each gets its store
+  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). A deleted one goes
+  for good after its grace period: kelso orders removal of its pool credentials and browser profiles, then removes its rows, and
+  its audit log later. The record distinguishes confirmed destruction from copies nobody confirmed. kelso doesn't end the access
+  at the services, which people do there. Each gets its store
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
   scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.

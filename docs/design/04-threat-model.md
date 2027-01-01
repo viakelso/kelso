@@ -310,13 +310,21 @@ power. It verifies the log by itself and records the decision first, but the nam
 who can only write to the database can do neither. What still proves a change is a checkpoint that a client or an
 export kept.
 
-**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done, about 15
-days in the worst case. This holds for every workspace, not only for a managed one. During these days it is as with a
+**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done; a missing
+confirmation or a failed step can keep it waiting. This holds for every workspace, not only for a managed one. During these days it is as with a
 suspended workspace: kelso refuses every call, but the refusal is the gateway's. Whoever controls the gateway can still use
 the connections within their ceilings, and whoever controls the broker can read the credentials. That is the price of a
 restore that gives the connections back. Who doesn't want to pay it disconnects the connections before the deletion, or has
 their credentials removed at the broker. For a managed workspace the product can also disconnect them during these days, or
 skip the grace period where the operator allows that.
+
+After the grace period the gateway now finishes the deletion, including orders held by an earlier build. An expired order
+cannot be restored. Before starting the upgraded gateway the operator can inspect these with `admin managed-workspaces list
+--state deleting`; startup logs name them. Confirmed pool credentials and browser profiles, workspace keys and rows go for
+good, and the audit log later. The seal rechecks present and former pool stores under row and epoch locks; a known return
+before it requires removal again and invalidates an earlier settlement. After the seal the record is history.
+An operator's settlement leaves destruction unconfirmed. Backups and copies people kept can
+remain, and access at the services is not revoked. No deletion route for an ordinary workspace owner is added.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
 in the same workspace widens nothing. One thing isn't proved: a sign-in in a slot without an identity probe, such as a

@@ -32,9 +32,9 @@ only pairs them.
   revoke      end a pool for good, with the tunnels of all its stores (--pool ID --yes), or take back a token that
               no pool has used (--pool join_… --yes, as list shows it)
   stores      list the stores that a pool still has to make or remove, and those that it says it doesn't have
-  settle      take one store for gone without its pool's word (--workspace ID --yes). Only for a store that is being
-              removed and that its pool doesn't have, or whose pool is revoked. Its credentials may still be in a
-              backup of the pool, or in another copy of its files`
+  settle      take a workspace's present store, and waiting former stores during deletion, for gone (--workspace ID --yes). For a store being
+              removed that its pool doesn't have, or whose pool is revoked; a former store requires a revoked pool.
+              Its credentials may still be in a backup of the pool, or in another copy of its files`
 
 // cmdBrokerPools opens the host and runs a broker-pools subcommand.
 func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -153,7 +153,7 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 		}
 	case "settle":
 		wsp := fs.String("workspace", "", "the workspace's id (wsp_…), as stores shows it")
-		yes := fs.Bool("yes", false, "confirm: nobody destroys what may be left of the store")
+		yes := fs.Bool("yes", false, "confirm: nobody destroys what may be left of the stores")
 		if err := parse(); err != nil {
 			return err
 		}
@@ -161,13 +161,13 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			return errors.New("--workspace must be a workspace's id (wsp_…), as kelso-gateway admin broker-pools stores shows it")
 		}
 		if !*yes {
-			return errors.New("kelso then takes the store and its keys for gone, though no pool said so; look first whether another copy of the pool's files has it, and add --yes to go on")
+			return errors.New("kelso then takes the workspace's pending stores and their keys for gone, though no pool said so; look first whether another copy of their pools' files has them, and add --yes to go on")
 		}
 		do = func(_ *host, idn *store.Identity) error {
 			if err := brokerpools.New(idn).Settle(ctx, core.WorkspaceID(*wsp), time.Now()); err != nil {
 				return fmt.Errorf("the store of %s isn't settled: %w", *wsp, err)
 			}
-			_, err := fmt.Fprintf(stdout, "The store of %s counts as gone, on your word.\n", *wsp)
+			_, err := fmt.Fprintf(stdout, "The pending stores of %s count as gone, on your word.\n", *wsp)
 			return err
 		}
 	default:

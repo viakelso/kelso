@@ -238,6 +238,14 @@ func (h *Hub) StoreEnded(ctx context.Context, wsp core.WorkspaceID) (*time.Time,
 	return h.cfg.Pools.Ended(ctx, wsp)
 }
 
+// WorkspaceStoresEnded is StoreEnded for a deletion, which also waits for every former store.
+func (h *Hub) WorkspaceStoresEnded(ctx context.Context, wsp core.WorkspaceID) (*time.Time, error) {
+	if h.cfg.Pools == nil {
+		return nil, errNoPools
+	}
+	return h.cfg.Pools.EndedAll(ctx, wsp)
+}
+
 // known reads what the store has to have heard, under the lock on its row.
 func known(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (store.StoreStanding, poolwire.List, error) {
 	rows, err := q.StoreStandingLock(ctx, string(wsp))

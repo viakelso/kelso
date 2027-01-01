@@ -336,7 +336,7 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	}
 	refused(post, "/restore", http.StatusForbidden, "workspace_deleting", "by_app")
 
-	// Nothing here can confirm what brokers have, so the end of the deletion is written by hand.
+	// No job runs here, so the end of the deletion is written by hand. TestAWorkspaceIsDeletedToTheEnd has the real one.
 	con := team.NewID("con_")
 	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now(), rows_removed_at = now(), final_at = now(), outside_at = now(), credentials = 'not_confirmed',
 		scheduled_left = 2, scheduled_items = jsonb_build_array(jsonb_build_object('connection', $2::text, 'acts_at', '2030-01-02T03:04:05Z'), jsonb_build_object('connection', $2::text))
@@ -507,6 +507,18 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 	refused("--users must say", "limit", "--workspace", wsp)
 	refused("no app runs", "limit", "--workspace", home, "--users", "5")
 	do(`state +deleting by the operator\n(.*\n)*can be restored +until 20`, "delete")
+	if out := list("--state", "deleting"); !strings.Contains(out, "CAN BE RESTORED") || !regexp.MustCompile(`deleting by the operator +until 20`).MatchString(out) {
+		t.Errorf("a deletion in its grace period: %s", out)
+	}
+	deadline := fix.Scalar(`SELECT restorable_until FROM `+fix.Ident("managed_workspaces")+` WHERE workspace_id = $1`, wsp)
+	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET restorable_until = now() - interval '1 second' WHERE workspace_id = $1`, wsp)
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET rows_after = now() - interval '1 second' WHERE workspace_id = $1`, wsp)
+	if out := list("--state", "deleting"); !regexp.MustCompile(`deleting by the operator +no more`).MatchString(out) {
+		t.Errorf("an expired deletion: %s", out)
+	}
+	refused("", "restore", "--workspace", wsp)
+	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET restorable_until = $2 WHERE workspace_id = $1`, wsp, deadline)
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET rows_after = $2 WHERE workspace_id = $1`, wsp, deadline)
 	do(`state +active\n`, "restore")
 	refused("add --yes", "delete", "--workspace", wsp, "--without-grace")
 	do(`state +active\n`, "show")

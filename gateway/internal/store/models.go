@@ -936,6 +936,9 @@ type FormerPoolStore struct {
 	BrokerID    string
 	State       string
 	ReplacedAt  time.Time
+	GoneEpoch   *int64
+	GoneAt      *time.Time
+	SettledAt   *time.Time
 }
 
 type GatewayInstance struct {
