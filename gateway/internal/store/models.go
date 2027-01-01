@@ -428,6 +428,7 @@ type BrowserProfile struct {
 	EverySite       bool
 	UnclearStart    *string
 	ReleasedAt      *time.Time
+	UncertainSince  *time.Time
 }
 
 type BrowserRun struct {

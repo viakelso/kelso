@@ -101,9 +101,9 @@ func (h *FakeHost) connect(ctx context.Context, c browserhostv1connect.LinkClien
 	h.cut = cancel
 	hello := &v1.Hello{Version: "0.0.0", FreeSlots: 2}
 	for id, p := range h.profiles {
-		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber()}
+		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber(), Presence: v1.Presence_PRESENCE_NONE}
 		if b := h.browsers[id]; b != nil {
-			st.SessionId = b.session
+			st.SessionId, st.Presence = b.session, v1.Presence_PRESENCE_RUNNING
 		}
 		hello.Profiles = append(hello.Profiles, st)
 	}
