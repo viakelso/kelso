@@ -676,3 +676,12 @@ func (h *Hub) presence(wsp core.WorkspaceID) {
 		h.cfg.Presence(wsp)
 	}
 }
+
+// StagingProtocol is the protocol of the connected pool store, zero when it is absent or not announced.
+func (h *Hub) StagingProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32 {
+	ss := h.live(wsp, brk)
+	if ss == nil {
+		return 0
+	}
+	return ss.hello.GetStagingProtocol()
+}

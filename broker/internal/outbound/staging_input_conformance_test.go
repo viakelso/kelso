@@ -29,7 +29,7 @@ func TestSealedStagingSessionConformance(t *testing.T) {
 		return pool.InputTarget{
 			Prepare: func(id string) pool.InputDecision {
 				a.StagingInput.TryId = id
-				r, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(a), a)
+				r, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 				if err == nil {
 					begun[id] = r
 				}
@@ -44,7 +44,7 @@ func TestSealedStagingSessionConformance(t *testing.T) {
 					submits[id] = sealInput(t, w, key, a, begun[id], secret)
 				}
 				r := submits[id]
-				return decision(w.oauth.ExecStaging(w.ctx, stagingUnsigned(r), r))
+				return decision(w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(r), r))
 			},
 			Restart: func() { reopenSealed(t, w, key, clock.Now) },
 			Advance: func(d time.Duration) { clock.Advance(d) },

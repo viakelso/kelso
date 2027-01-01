@@ -29,6 +29,9 @@ func TestStagingGrantsRequireTheirVersionedBindingAndGeneration(t *testing.T) {
 					a.SH = make([]byte, 31)
 				}
 			}} {
+				if name == "wrong generation" && op == OpStagingDrop {
+					continue
+				} // both known and unknown numbers are destructive
 				changed := g
 				change(&changed.Act)
 				if err := Validate(changed); err == nil {
@@ -52,5 +55,17 @@ func TestSealedStageGrantNeedsTheBodyBindingButNoOAuthState(t *testing.T) {
 	g.Act.Op = "oauth.complete"
 	if err := Validate(g); err == nil {
 		t.Fatal("ordinary OAuth accepted without its state hash")
+	}
+}
+
+// Only begin and destructive drop may omit the broker-assigned number.
+func TestStagingUnknownNumberOnlyBeginsOrDrops(t *testing.T) {
+	for _, op := range []string{OpStagingBegin, OpStagingDrop, OpStagingStage, OpStagingActivate} {
+		g := sampleGrant()
+		g.Act = Action{K: ActionCredential, Op: op, Slot: "default", StagingHash: make([]byte, 32)}
+		err := Validate(g)
+		if (err == nil) != (op == OpStagingBegin || op == OpStagingDrop) {
+			t.Error("wrong zero-number admission", op)
+		}
 	}
 }

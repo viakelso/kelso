@@ -101,7 +101,7 @@ credential-action = {
   ? staging_hash: bstr .size 32, ; staging_v1: the complete staging request; absent for every other action
   ? gen: uint .gt 0              ; destroy: retire up to this number (Hello.destroy_protocol = 1).
                                  ; staging.stage/activate/drop: this exact generation (Hello.staging_protocol = 1).
-                                 ; absent on staging.begin, which assigns the generation.
+                                 ; absent on staging.begin or an unknown-number staging.drop (bound cancellation).
 }
 
 ; csm, on every action: who uses the connection or begins the sign-in; absent when the gateway can't tell. Sent only to

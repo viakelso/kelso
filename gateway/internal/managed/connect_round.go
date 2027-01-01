@@ -31,7 +31,7 @@ func (s *ConnectSessions) Round(ctx context.Context, wsp core.WorkspaceID) error
 			return errors.Join(append(all, err)...)
 		}
 		for _, r := range rows {
-			if err = s.enforceLocal(ctx, wsp, r.ID); err != nil {
+			if err = s.enforceLocal(ctx, wsp, r); err != nil {
 				all = append(all, err)
 			}
 		}
@@ -99,14 +99,25 @@ dispatch:
 	return errors.Join(all...)
 }
 
-// Local enforcement takes no later user or connection lock and opens no private material. Bulk endings follow the same order.
-func (s *ConnectSessions) enforceLocal(ctx context.Context, wsp core.WorkspaceID, id string) error {
+// Local enforcement opens no private material. An unclaimed proposal is locked before its session, so expiry can
+// abandon it without a broker round. The page already carries the immutable binding and monotonic attempt count.
+func (s *ConnectSessions) enforceLocal(ctx context.Context, wsp core.WorkspaceID, beforeLock store.ConnectSession) error {
 	st := s.cfg.Standings.Standing(ctx, wsp)
 	if st.Refusal != nil && st.Refusal.Code == problem.CheckUnavailable {
 		return st.Refusal
 	}
 	return s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		r, err := q.ConnectSessionLock(ctx, string(wsp), id)
+		neverSent := beforeLock.Attempt == 0 && beforeLock.Generation == "0"
+		if neverSent {
+			b, e := connectBinding(beforeLock)
+			if e != nil {
+				return e
+			}
+			if _, e = q.ConnectionLockAll(ctx, string(wsp), []string{string(b.Connection)}); e != nil {
+				return e
+			}
+		}
+		r, err := q.ConnectSessionLock(ctx, string(wsp), beforeLock.ID)
 		if store.IsNotFound(err) {
 			return nil
 		}
@@ -116,6 +127,11 @@ func (s *ConnectSessions) enforceLocal(ctx context.Context, wsp core.WorkspaceID
 		before := r
 		if err = s.enforce(ctx, q, st, &r); err != nil {
 			return err
+		}
+		if neverSent {
+			if err = s.abandonProposal(ctx, q, &r); err != nil {
+				return err
+			}
 		}
 		connectScrub(&r)
 		if reflect.DeepEqual(before, r) {
@@ -227,7 +243,7 @@ func connectResultMatches(a StagingAction, r StagingResult) bool {
 }
 
 func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, a StagingAction, v StagingResult, r *store.ConnectSession, p *connectPrivate) error {
-	if a.Op == "staging.begin" {
+	if a.Generation == 0 {
 		r.Generation = strconv.FormatUint(v.Generation, 10)
 	}
 	// The request may have ended while its signed action was in flight. Its final state is immutable.
@@ -338,4 +354,22 @@ func connectFailure(v StagingResult) (state, reason string) {
 		}
 	}
 	return "failed", "kelso_error"
+}
+
+// Next is when a local deadline, broker retry, or readable-result retention needs another round. Zero means no work.
+func (s *ConnectSessions) Next(ctx context.Context, wsp core.WorkspaceID) (next time.Duration, err error) {
+	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		rows, e := q.ConnectSessionNext(ctx, string(wsp))
+		if e != nil {
+			return e
+		}
+		if len(rows) > 0 {
+			next = rows[0].Sub(s.now())
+			if next <= 0 {
+				next = -1
+			}
+		}
+		return nil
+	})
+	return
 }

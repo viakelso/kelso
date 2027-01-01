@@ -113,7 +113,7 @@ func (s *State) inputRecords(binding store.StageBinding, in *brokerv1.StagingInp
 }
 
 // PrepareStagedInput may replace an unspent try, but never changes its session generation or deadline.
-func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBinding, in *brokerv1.StagingInput) (*brokerv1.StagingResult, error) {
+func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBinding, in *brokerv1.StagingInput, validUntil time.Time) (*brokerv1.StagingResult, error) {
 	if !s.SealedStagingSupported() {
 		return nil, refuse(grant.RefusalStagingUnsupported, "")
 	}
@@ -134,7 +134,7 @@ func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBindi
 	}); err != nil {
 		return nil, err
 	}
-	out, _, err := s.beginStaging(binding, InputSessionTTL)
+	out, _, err := s.beginStaging(binding, InputSessionTTL, validUntil)
 	if err != nil {
 		return nil, err
 	}

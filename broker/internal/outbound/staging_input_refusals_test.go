@@ -120,11 +120,11 @@ func TestSealedStagingActivationAndDropKeepTheirFirstDecision(t *testing.T) {
 			submit := sealInput(t, w, key, a, begin, fakes.TelegramBotToken)
 			stagedResult(t, w.stagingCall(submit), "staged")
 			firstAction := inputNext(submit, first)
-			_, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(firstAction), firstAction)
+			_, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(firstAction), firstAction)
 			must(t, err)
 			m := reopenSealed(t, w, key, clock.Now)
 			activate := inputNext(submit, grant.OpStagingActivate)
-			result, err := m.ExecStaging(w.ctx, stagingUnsigned(activate), activate)
+			result, err := m.ExecStaging(w.ctx, w.stagingUnsigned(activate), activate)
 			must(t, err)
 			want := "activated"
 			if first == grant.OpStagingDrop {
@@ -133,7 +133,7 @@ func TestSealedStagingActivationAndDropKeepTheirFirstDecision(t *testing.T) {
 			if result.Status != want {
 				t.Fatalf("first decision lost: %s", result)
 			}
-			repeated, err := m.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+			repeated, err := m.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
 			must(t, err)
 			if repeated.Status != "staged" || first == grant.OpStagingDrop && (repeated.Account != nil || !repeated.AccessEnded) {
 				t.Fatalf("the first stage result was lost or restored its metadata: %s", repeated)

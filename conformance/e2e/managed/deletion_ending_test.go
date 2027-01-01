@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/stack"
+	"viakelso.com/kelso/conformance/testkit/team"
 )
 
 // Real pool and gateway processes exercise the entire deletion, including receipt retransmission after either stops.
@@ -106,36 +106,38 @@ func TestWorkspaceDeletionEndsItsIndependentGitHubToken(t *testing.T) {
 			if !strings.HasPrefix(callback, s.Origin+"/oauth/callback?") {
 				return fmt.Errorf("authorization returned an unexpected callback")
 			}
-			// Managed-workspace connect sessions will route the public callback. Until then, complete
-			// this local sign-in at the broker: the real exchange and issued-here provenance still run.
-			loc, err := url.Parse(callback)
+			// Wait for the local record's report, rather than spending anonymous callback attempts while it travels.
+			ready := team.New(t, s.DB)
+			until := time.NewTimer(10 * time.Second)
+			defer until.Stop()
+			tick := time.NewTicker(100 * time.Millisecond)
+			defer tick.Stop()
+			for ready.Count(`SELECT count(*) FROM connections c JOIN brokers b ON b.workspace_id=c.workspace_id AND b.id=c.broker_id WHERE c.workspace_id=$1 AND c.id=$2 AND c.status<>'removed' AND b.status='active' AND octet_length(c.record)>0 AND sha256(c.record)=c.record_digest`, workspace, record.ID) != 1 {
+				select {
+				case <-tick.C:
+				case <-until.C:
+					return fmt.Errorf("local connection report did not reach the gateway")
+				case <-t.Context().Done():
+					return t.Context().Err()
+				}
+			}
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback, nil)
 			if err != nil {
 				return err
 			}
-			conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", filepath.Join(h.Dir, "control.sock"))
+			response, err := target.HTTP.Do(request)
 			if err != nil {
 				return err
 			}
-			defer conn.Close()
-			if err = conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-				return err
+			_ = response.Body.Close()
+			location, err := url.Parse(response.Header.Get("Location"))
+			if err != nil || response.StatusCode != http.StatusSeeOther {
+				return fmt.Errorf("public callback status %d", response.StatusCode)
 			}
-			err = json.NewEncoder(conn).Encode(map[string]any{"cmd": "e2e.oauth.complete", "args": map[string]string{
-				"connection": record.ID, "state": loc.Query().Get("state"), "code": loc.Query().Get("code"), "issuer": loc.Query().Get("iss"),
-			}})
-			if err != nil {
-				return err
+			if location.Query().Get("result") != "connected" {
+				return fmt.Errorf("public callback refused: %s", location.Query().Get("reason"))
 			}
-			var answer struct {
-				OK   bool   `json:"ok"`
-				Code string `json:"code"`
-			}
-			if err = json.NewDecoder(conn).Decode(&answer); err != nil {
-				return err
-			}
-			if !answer.OK {
-				return fmt.Errorf("broker completion refused: %s", answer.Code)
-			}
+
 			return nil
 		}
 		connect := func(workspace string) error {

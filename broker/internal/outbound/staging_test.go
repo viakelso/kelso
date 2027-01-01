@@ -48,6 +48,10 @@ func (w *hostWorld) personal() string {
 }
 
 func (w *world) stagingCall(a *brokerv1.CredentialAction, mutate ...func(*grant.Grant)) *brokerv1.ExecResult {
+	return w.exec.Exec(w.ctx, w.stagingRequest(a, mutate...), nil).Frame
+}
+
+func (w *world) stagingRequest(a *brokerv1.CredentialAction, mutate ...func(*grant.Grant)) *brokerv1.ExecRequest {
 	w.t.Helper()
 	gid := make([]byte, 16)
 	_, _ = rand.Read(gid)
@@ -67,7 +71,7 @@ func (w *world) stagingCall(a *brokerv1.CredentialAction, mutate ...func(*grant.
 	}
 	signed, err := grant.Sign(w.ctx, w.gk, g)
 	must(w.t, err)
-	return w.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "staging", Grant: signed, Action: &brokerv1.ExecRequest_Credential{Credential: a}}, nil).Frame
+	return &brokerv1.ExecRequest{ExecId: "staging", Grant: signed, Action: &brokerv1.ExecRequest_Credential{Credential: a}}
 }
 
 func stagedResult(t *testing.T, frame *brokerv1.ExecResult, status string) *brokerv1.StagingResult {
@@ -266,9 +270,13 @@ func TestStagingDeadlineAndAppWithdrawal(t *testing.T) {
 	}
 }
 
-func stagingUnsigned(a *brokerv1.CredentialAction) grant.Grant {
+func (w *world) stagingUnsigned(a *brokerv1.CredentialAction) grant.Grant {
+	now := time.Now()
+	if w.storeOptions.Now != nil {
+		now = w.storeOptions.Now()
+	}
 	hash, _ := stagingwire.Hash(a)
-	g := grant.Grant{Con: a.Staging.Connection, Chain: grant.Chain{Root: a.StagingBegin.Owner}, Act: grant.Action{K: grant.ActionCredential, Op: a.Op, Slot: a.Staging.Slot, Gen: a.Staging.Generation, StagingHash: hash}}
+	g := grant.Grant{Iat: uint64(now.Unix()), Exp: uint64(now.Add(time.Duration(grant.MaxLifetimeSeconds) * time.Second).Unix()), Con: a.Staging.Connection, Chain: grant.Chain{Root: a.StagingBegin.Owner}, Act: grant.Action{K: grant.ActionCredential, Op: a.Op, Slot: a.Staging.Slot, Gen: a.Staging.Generation, StagingHash: hash}}
 	if a.Op == grant.OpStagingStage && a.StagingInput == nil {
 		sh := sha256.Sum256([]byte(a.OauthState))
 		g.Act.SH = sh[:]
@@ -299,7 +307,7 @@ func TestStagingLostPendingStateRequiresANewAttempt(t *testing.T) {
 			}
 			m := w.newStagingManager(nil, nil)
 			n := w.tokenRequests()
-			result, err := m.ExecStaging(w.ctx, stagingUnsigned(a), a)
+			result, err := m.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 			must(t, err)
 			if result.Status != "dropped" || result.Code != "exchange_lost" || result.Oauth != nil {
 				t.Fatalf("lost state: %s", result)
@@ -339,7 +347,7 @@ func TestStagingExchangeRacesEndAtTheStore(t *testing.T) {
 			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
 			defer cancel()
 			a := stageAction(w.personal(), "cse_inflight")
-			begun, err := m.ExecStaging(ctx, stagingUnsigned(a), a)
+			begun, err := m.ExecStaging(ctx, w.stagingUnsigned(a), a)
 			must(t, err)
 			code, st := w.consent(begun.Oauth.AuthorizeUrl)
 			a.Op, a.Staging.Generation, a.OauthState, a.OauthCode = grant.OpStagingStage, begun.Generation, st, code
@@ -348,7 +356,7 @@ func TestStagingExchangeRacesEndAtTheStore(t *testing.T) {
 				err    error
 			}
 			done := make(chan answer, 1)
-			go func() { r, err := m.ExecStaging(ctx, stagingUnsigned(a), a); done <- answer{r, err} }()
+			go func() { r, err := m.ExecStaging(ctx, w.stagingUnsigned(a), a); done <- answer{r, err} }()
 			select {
 			case <-entered:
 			case <-ctx.Done():
@@ -357,7 +365,7 @@ func TestStagingExchangeRacesEndAtTheStore(t *testing.T) {
 			switch retire {
 			case "drop":
 				drop := nextStageAction(a, grant.OpStagingDrop)
-				_, err = m.ExecStaging(ctx, stagingUnsigned(drop), drop)
+				_, err = m.ExecStaging(ctx, w.stagingUnsigned(drop), drop)
 				must(t, err)
 			case "destroy":
 				must(t, w.st.Update(func(tx *store.Tx) error {
@@ -491,13 +499,13 @@ func TestStagingRestartCanFinishAndReadALostActivation(t *testing.T) {
 	staged := w.stage(a)
 	activate := nextStageAction(a, grant.OpStagingActivate)
 	m := w.newStagingManager(nil, nil)
-	result, err := m.ExecStaging(w.ctx, stagingUnsigned(activate), activate)
+	result, err := m.ExecStaging(w.ctx, w.stagingUnsigned(activate), activate)
 	must(t, err)
 	if result.Status != "activated" || !proto.Equal(result.Account, staged.Account) {
 		t.Fatalf("restart after stage: %s", result)
 	}
 	m = w.newStagingManager(nil, nil)
-	again, err := m.ExecStaging(w.ctx, stagingUnsigned(activate), activate)
+	again, err := m.ExecStaging(w.ctx, w.stagingUnsigned(activate), activate)
 	must(t, err)
 	if !proto.Equal(result, again) {
 		t.Fatal("restart lost committed activation")

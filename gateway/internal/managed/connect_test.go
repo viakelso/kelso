@@ -74,7 +74,8 @@ func (p *connectPool) RetireActivated(ctx context.Context, q *store.Queries, wsp
 	p.mu.Lock()
 	p.retired++
 	p.mu.Unlock()
-	return q.ConnectionSetStatus(ctx, "disabled", p.clock.Now(), string(wsp), string(v.Connection))
+	// Retirement records destruction; session settlement decides the gateway row's status.
+	return nil
 }
 func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.StagingAction) (managed.StagingResult, error) {
 	p.mu.Lock()
@@ -98,7 +99,7 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 	}
 	f := p.sessions[a.Binding.Session]
 	if f == nil {
-		if a.Op != "staging.begin" {
+		if a.Op != "staging.begin" && (a.Op != "staging.drop" || a.Generation != 0) {
 			return managed.StagingResult{}, errors.New("no reservation")
 		}
 		p.next++
@@ -481,6 +482,11 @@ func TestConnectCancelDuringActivation(t *testing.T) {
 	if w.get(s.ID).State != "completed" {
 		t.Fatal("activation that won wasn't completed")
 	}
+	con := w.fix.Scalar(`SELECT canonical FROM connect_sessions WHERE workspace_id=$1 AND id=$2`, string(w.workspace.ID), s.ID)
+	if got := w.fix.Scalar(`SELECT status='active' AND label<>'' AND stops=0 AND end_stop IS NULL FROM connections WHERE workspace_id=$1 AND id=$2`, string(w.workspace.ID), con); got != true {
+		t.Fatal("activation won but its accepted connection was abandoned")
+	}
+
 }
 
 // User removal and a restore record the end before cleanup, and a late activation cannot change that final decision.
