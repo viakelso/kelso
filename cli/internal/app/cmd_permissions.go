@@ -390,7 +390,7 @@ func (inv *invocation) savePermissions(ctx context.Context, s *session, change f
 		return nil, err
 	}
 	pv := pr.JSON200
-	inv.note("%s", pv.Summary)
+	inv.note("If saved: %s", pv.Summary)
 	if pv.Widening {
 		inv.note("This loosens what agents may do: %s", strings.Join(pv.WideningReasons, "; "))
 	}

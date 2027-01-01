@@ -30,6 +30,9 @@ The root help starts with the Connect page or the installer's login line before 
 without an address gives the same direction. Command-specific help can explain its results; `kelso call --help`
 explains the `⟦untrusted:…⟧` markers, including service text written by the caller and read back.
 
+Before `kelso permissions set` saves, its summary begins **If saved**. A denied, held or dry-run change gets no
+saved message; a successful write names its saved version and prints the resulting settings.
+
 `kelso` (in `cli/`, built on `sdk/go`) is the reference client. Its use by agents (the `key=value` grammar, the agent
 catalog, profiles with a central folder map, several accounts per service, and `kelso mcp` per profile) is designed
 in [24](24-agent-interface.md):
