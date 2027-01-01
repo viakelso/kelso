@@ -62,9 +62,9 @@ var coverTable = map[string][]coverRow{
 		{"jira.attachment.upload", "", ownWords},
 		{"jira.issue.create", "", ownWords},
 		{"jira.issue.comment.create", "", ownWords},
-		{"jira.issue.transition", "", ""},
+		{"jira.issue.transition", "", itsItem + "; of the issue only its status"},
 		{"jira.issue.assign", "", ""},
-		{"jira.issue.labels.update", "", ""},
+		{"jira.issue.labels.update", "", itsItem + "; of the issue only its labels"},
 		{"jira.issue.update", "jira.issue.labels.update? jira.issue.assign?", ""},
 		{"confluence.space.list", "", namesOnly},
 		{"confluence.space.get", "", ""},
@@ -105,8 +105,8 @@ var coverTable = map[string][]coverRow{
 		{"issue.close", "", itsItem},
 		{"issue.reopen", "", itsItem},
 		{"issue.update", "issue.close? issue.reopen? issue.label.add? issue.label.remove? issue.assignee.add? issue.assignee.remove?", itsItem},
-		{"issue.label.add", "", "of the issue only its labels"},
-		{"issue.label.remove", "", "of the issue only its labels"},
+		{"issue.label.add", "", itsItem + "; of the issue only its labels"},
+		{"issue.label.remove", "", itsItem + "; of the issue only its labels"},
 		{"issue.assignee.add", "", itsItem},
 		{"issue.assignee.remove", "", itsItem},
 		{"issue.reaction.create", "", ""},
@@ -131,7 +131,7 @@ var coverTable = map[string][]coverRow{
 		{"milestone.get", "", ""},
 		{"issue.list", "issue.get", ""},
 		{"issue.get", "", ""},
-		{"issue.create", "", ownWords},
+		{"issue.create", "", itsItem + "; the call gives people and labels by id, and it names them"},
 		{"issue.close", "", itsItem},
 		{"issue.reopen", "", itsItem},
 		{"issue.update", "issue.close? issue.reopen? issue.labels.update? issue.assignees.update?", itsItem},
@@ -151,8 +151,8 @@ var coverTable = map[string][]coverRow{
 		{"mr.note.create", "", ownWords},
 		{"note.list", "issue.note.list mr.note.list", ""},
 		{"mr.approvals.get", "", "who approved, which no merge request read shows"},
-		{"mr.approve", "", ""},
-		{"mr.unapprove", "", ""},
+		{"mr.approve", "", itsItem + "; of the merge request only its approvals"},
+		{"mr.unapprove", "", itsItem + "; of the merge request only its approvals"},
 		{"mr.merge", "", noText},
 		{"todo.list", "issue.get mr.get issue.note.list mr.note.list", ""},
 		{"todo.done", "", itsItem},
@@ -176,7 +176,7 @@ var coverTable = map[string][]coverRow{
 		{"message.send", "", ""},
 		{"thread.get", "message.get", ""},
 		{"label.list", "", ""},
-		{"message.labels.update", "", noText},
+		{"message.labels.update", "", itsItem + "; of the message only its labels"},
 		{"history.list", "", "ids only"},
 		{"calendar.list", "", "names of calendars"},
 		{"calendar.event.list", "calendar.event.get", ""},
@@ -187,8 +187,8 @@ var coverTable = map[string][]coverRow{
 		{"drive.file.search", "drive.file.get", ""},
 		{"drive.file.get", "", ""},
 		{"drive.file.text.get", "drive.file.get", ""},
-		{"message.trash", "", noText},
-		{"message.untrash", "", noText},
+		{"message.trash", "", itsItem + "; of the message only its labels"},
+		{"message.untrash", "", itsItem + "; of the message only its labels"},
 		{"draft.list", "draft.get", ""},
 		{"draft.get", "", ""},
 		{"draft.raw.get", "draft.get", ""},
@@ -214,7 +214,7 @@ var coverTable = map[string][]coverRow{
 		{"comment.get", "", ""},
 		{"viewer.get", "", "the connected account itself"},
 		{"notification.list", "issue.get comment.get", ""},
-		{"issue.create", "", ownWords},
+		{"issue.create", "", itsItem + "; the call gives people and labels by id, and it names them"},
 		{"comment.create", "", ownWords},
 		{"issue.update", "issue.state.update? issue.assignee.update? issue.labels.update?", itsItem},
 		{"issue.state.update", "", itsItem},
@@ -235,7 +235,7 @@ var coverTable = map[string][]coverRow{
 		{"draft.list", "draft.get", "reads the drafts folder only"},
 		{"draft.get", "", "reads the drafts folder only"},
 		{"draft.raw.get", "draft.get", ""},
-		{"message.flags.update", "", noText},
+		{"message.flags.update", "", itsItem + "; of the message only its flags"},
 		{"message.move", "", noText},
 		{"message.trash", "", noText},
 		{"message.untrash", "", noText},
@@ -284,7 +284,7 @@ var coverTable = map[string][]coverRow{
 		{"block.get", "", "one block; a page read shows its properties"},
 		{"file.download", "", "a file's bytes"},
 		{"comment.create", "", ownWords},
-		{"page.status.update", "", ""},
+		{"page.status.update", "", itsItem + "; of the page only its status"},
 		{"page.update", "", itsItem + "; a property is a status only if its database says so"},
 		{"block.append", "", ownWords},
 		{"file.upload", "block.append", ownWords},
@@ -328,12 +328,12 @@ var coverTable = map[string][]coverRow{
 		{"chat.membership.get", "", "the bot's own rights in a chat"},
 		{"update.list", "", "the only read of messages"},
 		{"bot.membership.list", "", ""},
-		{"message.send", "", ownWords},
-		{"message.reply", "message.send", ""},
-		{"message.update", "", "changes a message that is there; message.send adds one"},
+		{"message.send", "", itsItem + "; of the chat its name"},
+		{"message.reply", "message.send", itsItem + "; of the chat its name"},
+		{"message.update", "", itsItem + "; of the chat its name. It changes a message that is there, message.send adds one"},
 		{"message.react", "", ""},
-		{"document.send", "message.send", ""},
-		{"media.group.send", "message.send", ""},
+		{"document.send", "message.send", itsItem + "; of the chat its name"},
+		{"media.group.send", "message.send", itsItem + "; of the chat its name"},
 		{"file.get", "", "a file's name and size"},
 		{"file.download", "", "a file's bytes"},
 	},
@@ -539,6 +539,91 @@ func TestItemAnswersAreDeclared(t *testing.T) {
 	if declared == 0 {
 		t.Error("no write that answers with an item was found")
 	}
+}
+
+// ownAnswers are the writes whose answer holds text or people without answers_with, each with why that shows a caller without the
+// right to read nothing it didn't bring.
+var ownAnswers = map[string]string{
+	"atlassian.jira.attachment.upload":       ownFile + ", and the connected account",
+	"atlassian.jira.issue.comment.create":    ownAccount,
+	"atlassian.confluence.attachment.upload": ownFile,
+	"github.issue.create":                    "a new issue has the labels the call gave",
+	"gitlab.issue.react":                     ownAccount,
+	"gitlab.issue.note.create":               ownAccount,
+	"gitlab.mr.react":                        ownAccount,
+	"gitlab.mr.note.create":                  ownAccount,
+	"gitlab.upload.create":                   ownFile + " and its note, and the connected account",
+	"gitlab.file.put":                        "the title is the first line of the call's message",
+	"linear.file.upload":                     ownFile + " and its comment",
+	"mattermost.post.create":                 ownAccount,
+	"mattermost.post.reply":                  ownAccount,
+	"mattermost.post.react":                  ownAccount,
+	"mattermost.file.upload":                 ownAccount,
+	"notion.comment.create":                  "the text is the call's body",
+	"notion.block.append":                    "the blocks the call gave",
+	"notion.file.upload":                     ownFile + " and its caption",
+	"slack.files.upload":                     ownFile,
+}
+
+const (
+	ownAccount = "the connected account, which wrote it"
+	ownFile    = "the file the call gave"
+)
+
+// TestAnswersWithContentAreDeclared: a write whose answer has a field of the content map that isn't the same field of its input says
+// in answers_with what stays for a caller that may not read, or is in ownAnswers. A list counts as somebody else's even when the
+// input has one of the same name: the answer can hold more than the call gave. What the content map doesn't name it can't find.
+func TestAnswersWithContentAreDeclared(t *testing.T) {
+	ops, used := shippedOps(t), map[string]bool{}
+	for _, c := range shippedConnectors() {
+		for _, o := range c.Ops {
+			d := o.Definition()
+			op := ops[d.ID]
+			if op.Kind != manifest.KindWrite || op.AnswersWith != nil || op.Content == nil {
+				continue
+			}
+			var in, out outputShape
+			if json.Unmarshal(d.InputSchema, &in) != nil || json.Unmarshal(d.OutputSchema, &out) != nil {
+				t.Fatalf("%s: no schemas", d.ID)
+			}
+			var theirs []string
+			for _, path := range slices.Concat(op.Content.FreeText, slices.Collect(maps.Keys(op.Content.PII))) {
+				if out.has(path) && (strings.Contains(path, "[*]") || !in.has(path)) {
+					theirs = append(theirs, path)
+				}
+			}
+			if len(theirs) == 0 {
+				continue
+			}
+			used[d.ID] = true
+			if ownAnswers[d.ID] == "" {
+				slices.Sort(theirs)
+				t.Errorf("%s answers with %v: declare answers_with, or say in ownAnswers why not", d.ID, theirs)
+			}
+		}
+	}
+	for id := range ownAnswers {
+		if !used[id] {
+			t.Errorf("%s is in ownAnswers and needs no reason", id)
+		}
+	}
+	if !slices.ContainsFunc(slices.Collect(maps.Values(ops)), func(o manifest.Op) bool { return o.ID == "github.issue.label.add" && o.AnswersWith != nil }) {
+		t.Error("github.issue.label.add answers with the issue's other labels and doesn't say so")
+	}
+}
+
+// has reports whether the object has a field at the path, its names joined by dots, [*] after the name of a list.
+func (s *outputShape) has(path string) bool {
+	for _, name := range strings.Split(strings.ReplaceAll(path, "[*]", ""), ".") {
+		for s != nil && s.Items != nil {
+			s = s.Items
+		}
+		if s == nil || s.Properties[name] == nil {
+			return false
+		}
+		s = s.Properties[name]
+	}
+	return true
 }
 
 // TestInboxesFollowTheItems: an inbox shows the titles of issues and pull requests, so a rule on reading those holds for it.

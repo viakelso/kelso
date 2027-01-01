@@ -432,7 +432,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - **A login can be limited to reading on one connection and do more on another.** `may`, beside `connections`, names what may be
   done there: `{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}`, in `kelso_constraints` and in
   `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`. Without `read` the login changes things
-  there and gets only the outcome of each. It holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
+  there and gets only the outcome of each; a few changes still need `read` and say so. It holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
   "Connect a CLI or agent" it is chosen beside each connection, and `kelso agent token --connections slack-a:read,slack-b` gives
   it in the CLI, also beside `--bundle` and with `--lent`. Devices and `kelso devices list` name it with the connection. A login
   without `may` works as before.

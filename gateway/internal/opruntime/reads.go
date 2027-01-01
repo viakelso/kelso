@@ -394,7 +394,7 @@ func (rd *reader) failedWith(ro *manifest.Op, layer string, err error) {
 	}
 	var ke *kelso.Error
 	if errors.As(err, &ke) && (ke.Code == problem.BrokerUpgradeNeeded || ke.Code == problem.WithheldByFilter || ke.Code == problem.ProviderRule ||
-		ke.Code == problem.PolicyDenied && ke.Detail == errWriteReadDenied ||
+		ke.Code == problem.PolicyDenied && (ke.Detail == errWriteReadDenied || ke.Rule == core.RuleMay) ||
 		ke.Code == problem.BrokerRefused && ke.Detail == errReadRouteRefused) {
 		f.final = ke
 	}
@@ -591,6 +591,11 @@ func (rd *reader) authorize(ctx context.Context, ro manifest.Op, input json.RawM
 		return ctx, nil
 	}
 	ke := asError(err)
+	if rd.write != nil && ke.Rule == core.RuleMay { // the caller's own limit, so it may be told what would help
+		return ctx, rd.refuseWith(ctx, &ro, reasonPolicy, ke.Code, ke.Rule, &kelso.Error{Code: problem.PolicyDenied, Rule: core.RuleMay,
+			Layer: ke.Layer, Detail: core.RuleMay + ": this change also reads something else on the connection (" + ro.ID +
+				"), and this login has no right to read there"})
+	}
 	return ctx, rd.refuseWith(ctx, &ro, reasonPolicy, ke.Code, ke.Rule, kelso.New(problem.PolicyDenied, "declared read"))
 }
 

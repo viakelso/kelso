@@ -56,7 +56,8 @@ export function ConnectionLimit({ label, choice, onChange }: { label: string; ch
             </span>
           ) : !choice.includes("read") ? (
             <span className="text-sm" role="status">
-              It gets only the outcome of each change, and can tell whether what it names exists.
+              It gets only the outcome of each change. From that it can tell whether what it names exists, its state, and whether a value it
+              gives is already there. A few changes still need reading, such as linking another page in Notion.
             </span>
           ) : null}
         </span>

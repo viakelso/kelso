@@ -729,7 +729,7 @@ type AgentLimitsView struct {
 	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
 
-	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. Refused without `connections`.
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.

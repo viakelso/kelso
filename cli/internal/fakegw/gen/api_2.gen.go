@@ -1410,7 +1410,7 @@ type CreateAgentLoginJSONBody struct {
 	// Follow Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this.
 	Follow *[]FollowBundle `json:"follow,omitempty"`
 
-	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.

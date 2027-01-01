@@ -410,9 +410,13 @@ type CommentCreateIn struct {
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read
   ([07](07-policy-model.md#covered-ops)). `keep` holds what says what was done: ids, state, times, the link. It holds no
-  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence). The manifest check
+  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence), and nothing that was there
+  before the change: no other labels or flags, no former status. A path may lead into a list and then holds for each of its
+  objects (`messages.message_id`). The manifest check
   refuses a field of the content map there, the connector check one the output doesn't have. A field added later is left
-  out until it is listed. A test finds a write that returns every field of a read's item and doesn't declare this.
+  out until it is listed. Tests find a write that returns every field of a read's item and doesn't declare this, and one whose content map names
+  a field that isn't the caller's own input. What the content map doesn't name (a mail's flags, a former status) the
+  author has to see.
 - **`raw_answers_with`**: some services answer a request with more than the op on its route returns, as GitLab does with
   the merge request when one is approved. The op, a read or a write, then names the read that shows this. A raw request
   on the route gets only the status when the policy doesn't allow that read; the op itself isn't affected. No check finds
