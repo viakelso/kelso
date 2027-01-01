@@ -84,7 +84,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
         </CardContent>
       </Card>}
-      {website ? null : <WorkerPause workers={knownWorkers.filter((w) => w.status === "active")} reload={() => { hostInfo.reload(); profiles.reload(); }} />}
+      {website ? null : <WorkerPause workers={knownWorkers} reload={() => { hostInfo.reload(); profiles.reload(); }} />}
     </Page>
   );
 }
@@ -109,16 +109,17 @@ function WorkerPause({ workers, reload }: { workers: Schemas["BrowserHost"][]; r
         { label: "Keeps", value: "The profiles and their saved sign-ins stay on its machine." },
       ],
     }));
-    if (r.unreached.length) setUnreached(w.name);
+    if (r.unreached.length) setUnreached(w.id);
     reload();
   });
-  const mine = workers.filter((w) => mayManageWorker(me, w));
-  if (!mine.length && !unreached && !pause.error) return null;
+  const mine = workers.filter((w) => w.status === "active" && mayManageWorker(me, w));
+  const ending = workers.find((w) => w.id === unreached && w.status === "paused");
+  if (!mine.length && !ending && !pause.error) return null;
   return <Card data-testid="worker-pause">
     <CardHeader><CardTitle>Browser workers</CardTitle></CardHeader>
     <CardContent className="flex flex-col gap-3">
       <ErrorAlert error={pause.error} />
-      {unreached ? <p role="status"><PlainText text={unreached} /> is paused. A part of the gateway has not confirmed it yet; connections there end within 30 seconds.</p> : null}
+      {ending ? <p role="status"><PlainText text={ending.name} /> is paused. A part of the gateway has not confirmed it yet; connections there end within 30 seconds.</p> : null}
       {mine.length ? <p>Pausing a worker stops every profile on it. To stop one account only, open its page and pause it there.</p> : null}
       {mine.map((w) => <div key={w.id}><Button variant="outline" disabled={pause.busy} onClick={() => void pause.run(w)}>Pause worker <PlainText text={w.name} /></Button></div>)}
     </CardContent>
@@ -251,7 +252,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
-      {v.status !== "removed" && install?.private_ca ? <p>This gateway&apos;s certificate is not from a public authority. If the client refuses it, put <code>NODE_EXTRA_CA_CERTS=FILE</code> in front of the command. <code>FILE</code> is the certificate authority, which the installer keeps as <code>ca/kelso-ca.pem</code> in its folder; copy it to the machine where the command runs.</p> : null}
+      {v.status !== "removed" && install?.private_ca ? <p>This gateway&apos;s certificate is not from a public authority. If the client refuses it, put <code>NODE_EXTRA_CA_CERTS=FILE</code> in front of the command. <code>FILE</code> is a copy, on the machine where the command runs, of the authority that signed the certificate. The installer keeps its own as <code>ca/kelso-ca.pem</code> in its folder. For a certificate of your own, take your authority&apos;s certificate, or the gateway&apos;s certificate itself if it is self-signed. The command then trusts that file for every site it visits.</p> : null}
       {v.deletion_requested_at ? (
         <p role="status">
           {v.deleted_at ? `The worker confirmed data deletion ${when(v.deleted_at)}.` : v.deletion_failed ? "The worker could not delete the data. Access is removed; retry deletion or ask its operator to delete it on the machine." : "Access is removed. Data deletion is unconfirmed until the worker answers."}

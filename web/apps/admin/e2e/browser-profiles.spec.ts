@@ -178,6 +178,31 @@ test("a worker is paused and resumed as a whole, apart from a profile's own Paus
   await expect(card.getByRole("button", { name: "Pause worker home", exact: true })).toBeVisible();
 });
 
+test("among several workers the button pauses its own, and the wait for the gateway shows only while that one is paused", async ({ signedIn: page, mockLog }) => {
+  const office = "brh_officeofficeofficeofficeof";
+  await page.request.post("/__mock/browser-profiles", { data: { hosts: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+    { id: office, name: "office", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await page.route("**/v1/admin/browser-hosts/*/pause", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: r.ok() ? { ...((await r.json()) as object), unreached: ["gateway-2"] } : await r.json() });
+  });
+  await go(page, "/browser-profiles");
+  const card = page.getByTestId("worker-pause");
+  await card.getByRole("button", { name: "Pause worker office", exact: true }).click();
+  await confirmStepUp(page, "Pause browser worker");
+  await expect(card.getByRole("status")).toContainText("office is paused. A part of the gateway has not confirmed it yet");
+  await expect(card.getByRole("button", { name: "Pause worker home", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Pause worker office", exact: true })).toHaveCount(0);
+  const { log } = await mockLog();
+  expect([...new Set(log.filter((r) => r.path.endsWith("/pause")).map((r) => r.path))]).toEqual([`/v1/admin/browser-hosts/${office}/pause`]);
+  await page.getByRole("button", { name: "Resume office", exact: true }).click();
+  await confirmStepUp(page, "Resume browser worker");
+  await expect(card.getByRole("button", { name: "Pause worker office", exact: true })).toBeVisible();
+  await expect(page.getByText(/is paused/)).toHaveCount(0);
+});
+
 test("a member isn't offered to pause a shared worker", async ({ signedIn: page }) => {
   await page.request.post(`${origin()}/__mock/team`, { data: { viewer: "member" }, headers: { "Kelso-Client": "web-admin" } });
   await page.reload(); // the page reads its session once
@@ -202,5 +227,6 @@ for (const local of [true, false]) {
     await go(page, "/browser-profiles/con_shopshopshopshopshopshopsh");
     await expect(page.getByText(/kelso browser open shop/)).toBeVisible();
     await expect(page.getByText("NODE_EXTRA_CA_CERTS=FILE")).toHaveCount(local ? 1 : 0);
+    await expect(page.getByText("For a certificate of your own, take your authority's certificate, or the gateway's certificate itself if it is self-signed.")).toHaveCount(local ? 1 : 0);
   });
 }
