@@ -406,17 +406,20 @@ func (s *OAuthServer) issue(c Client, account string, scopes []string) (access, 
 		access = canary.GitHubOAuth(name)
 	case ServiceSlack:
 		access = canary.SlackUser(name)
+		if account == SlackBotUserID {
+			access = canary.SlackBot(name)
+		}
 	case ServiceGoogle:
 		access = canary.GoogleAccess(name)
 	default:
 		access = canary.New(name)
 	}
 	if c.NoExpiry {
-		s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Bot: c.Service == ServiceSlack && account == SlackBotUserID, Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
 		return access, ""
 	}
 	refresh = canary.Refresh(name)
-	s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Expires: time.Now().Add(s.AccessTTL), Client: c.ID})
+	s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Bot: c.Service == ServiceSlack && account == SlackBotUserID, Expires: time.Now().Add(s.AccessTTL), Client: c.ID})
 	s.refresh[refresh] = &refreshToken{client: c.ID, account: account, scopes: scopes}
 	return access, refresh
 }
@@ -452,26 +455,31 @@ func (s *OAuthServer) respondSlack(w http.ResponseWriter, c Client, ac *authCode
 	s.issued++
 	body := map[string]any{"ok": true, "app_id": "A0KELSOAPP", "team": map[string]any{"id": SlackTeamID, "name": "Kelso Test"}}
 	if len(ac.scopes) > 0 || c.BotWithUser {
-		bot := canary.SlackBot(fmt.Sprintf("%s-%d", c.ID, s.issued))
-		s.tokens.Add(bot, Grant{Service: ServiceSlack, Account: SlackBotUserID, Scopes: ac.scopes, Bot: true,
-			Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		bot, refresh := s.issue(c, SlackBotUserID, ac.scopes)
+		if refresh != "" {
+			body["refresh_token"], body["expires_in"] = refresh, int(s.AccessTTL/time.Second)
+			ac.issued = append(ac.issued, refresh)
+		}
 		ac.issued = append(ac.issued, bot)
 		body["access_token"], body["token_type"], body["scope"] = bot, "bot", strings.Join(ac.scopes, ",")
 		body["bot_user_id"] = SlackBotUserID
 	}
 	if len(ac.userScopes) > 0 {
-		user := canary.SlackUser(fmt.Sprintf("%s-%d", c.ID, s.issued))
 		granted := slices.Clone(ac.userScopes)
 		for _, h := range c.HeldUserScopes {
 			if !slices.Contains(granted, h) {
 				granted = append(granted, h)
 			}
 		}
-		s.tokens.Add(user, Grant{Service: ServiceSlack, Account: ac.account, Scopes: granted,
-			Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		user, refresh := s.issue(c, ac.account, granted)
 		ac.issued = append(ac.issued, user)
 		body["authed_user"] = map[string]any{"id": ac.account, "scope": strings.Join(granted, ","),
 			"access_token": user, "token_type": "user"}
+		if refresh != "" {
+			body["authed_user"].(map[string]any)["refresh_token"] = refresh
+			body["authed_user"].(map[string]any)["expires_in"] = int(s.AccessTTL / time.Second)
+			ac.issued = append(ac.issued, refresh)
+		}
 	} else {
 		body["authed_user"] = map[string]any{"id": ac.account}
 	}

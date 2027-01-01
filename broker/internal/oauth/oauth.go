@@ -518,7 +518,9 @@ func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss str
 	if k, ok := oauthVariant(mf.Manifest, p.kind); ok {
 		kind = k
 	}
-	if extra := beyondVariant(mf.Manifest, kind, is.scopes); len(extra) > 0 {
+	// Slack accumulates earlier user grants; only a broker-enforced read ceiling can contain their write rights.
+	readOnlySlack := staging != nil && mf.Manifest.ID == "slack" && p.kind == "oauth_user_read" && p.rec.Ceiling.Access == brokerlocal.AccessRead
+	if extra := beyondVariant(mf.Manifest, kind, is.scopes); len(extra) > 0 && !readOnlySlack {
 		// Slack adds every user scope an app and user were ever granted to each later user token, and another service may
 		// too: a read-only variant can come back with write scopes. The token is not kept.
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the token holds scopes beyond the "+
@@ -533,7 +535,11 @@ func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss str
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
-	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
+	granted := is.grantedOr(p.scopes)
+	if staging != nil && mf.Manifest.ID == "slack" {
+		granted = is.scopes
+	}
+	scopes := is.shownScopes(mf.Manifest, false, nil, granted)
 	commit := state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
 		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes, ownScopes(mf.Manifest, nil)),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
