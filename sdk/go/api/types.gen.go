@@ -7681,6 +7681,15 @@ type FollowBundle struct {
 	Version int32 `json:"version"`
 }
 
+// GatewayInstall How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+type GatewayInstall struct {
+	// Compose kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name.
+	Compose bool `json:"compose"`
+
+	// PrivateCa No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
+	PrivateCa bool `json:"private_ca"`
+}
+
 // Hash SHA-256, base64url without padding (43 characters).
 type Hash = string
 
@@ -8544,8 +8553,11 @@ type Me struct {
 	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
 	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
 	Handle     *string         `json:"handle,omitempty"`
-	Kind       MeKind          `json:"kind"`
-	Level      Level           `json:"level"`
+
+	// Install How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+	Install *GatewayInstall `json:"install,omitempty"`
+	Kind    MeKind          `json:"kind"`
+	Level   Level           `json:"level"`
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.

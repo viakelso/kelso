@@ -39,6 +39,7 @@ kelso-gateway version
 | `KELSO_ORIGIN` | init | the public origin, `https://host[:port]` (or `--origin`) |
 | `KELSO_LISTEN` | serve | listen address (default `:8443`) |
 | `KELSO_TLS_CERT`, `KELSO_TLS_KEY` | serve | the gateway's TLS certificate chain and key (PEM) |
+| `KELSO_COMPOSE` | serve | `true` when `kelso-gateway` and `kelso-broker` are only in containers on this host, as with the installer's Compose file: the web admin then names the scripts in the install folder (default `false`) |
 | `KELSO_TUNNEL_LISTEN`, `KELSO_TUNNEL_ORIGIN` | serve | the broker tunnel on its own listener (see below) |
 | `KELSO_TUNNEL_SEND_TIMEOUT` | serve | how long the gateway waits for a broker to take one tunnel message (up to 64 KiB of a body, or a call with its headers, which `KELSO_MAX_HEADER_KIB` bounds), a Go duration above 0 (default `30s`; or `--tunnel-send-timeout`). A broker that reads nothing for longer loses its session and connects again |
 | `KELSO_CHECK_TIMEOUT` | serve | how long Check now waits for the broker's probe of a connection's credential before it reports the broker offline, a Go duration above 0 and at most `2m`, the longest a broker runs a request (a grant's largest `lim.tmo`) (default `25s`; or `--check-timeout`); a credential change waits the longer of it and 30 s, and its grant carries that wait as its `lim.tmo`. Keep it above twice a mail connection's `sign_in_timeout`, so a server the broker can't reach comes back as `endpoint_unreachable` ([32 Settings](../../../docs/design/32-mail.md#settings)) |

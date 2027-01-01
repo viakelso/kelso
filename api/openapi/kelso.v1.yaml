@@ -7762,6 +7762,24 @@ components:
           description: |
             The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
             right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
+        install: { $ref: "#/components/schemas/GatewayInstall" }
+    GatewayInstall:
+      type: object
+      required: [compose, private_ca]
+      description: >-
+        How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session
+        learns it.
+      properties:
+        compose:
+          type: boolean
+          description: >-
+            kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script
+            of each name.
+        private_ca:
+          type: boolean
+          description: >-
+            No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only
+            with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
     Passkey:
       type: object
       required: [id, name, created_at]

@@ -18,6 +18,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { describe } from "../lib/errors";
 import { useSession } from "../lib/session";
+import { onlyThisComputer } from "../lib/install";
 import { Loading, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { roleWords } from "./users";
@@ -198,6 +199,11 @@ export function InviteAccept() {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <Alert data-testid="invite-bearer">Anyone with this link can join as {o.role} until it is used or ends. If it didn't come from someone you know in this workspace, close this page.</Alert>
+            {onlyThisComputer(window.location.hostname) ? (
+              <Alert variant="warning" data-testid="invite-localhost">
+                This kelso runs at {window.location.host}, which only this computer reaches. A passkey you make here works at this address alone. To use kelso from another computer, ask whoever invited you for a link with another address.
+              </Alert>
+            ) : null}
             {me ? <Alert variant="warning">You're signed in here already. This invite is for someone who isn't a member yet: sign out first to join with another account.</Alert> : null}
             {ways.length > 1 ? (
               <fieldset className="flex flex-col gap-2">

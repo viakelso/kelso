@@ -26,6 +26,7 @@ test("an owner sees the members with their roles, and the team pages are axe cle
   await expect(page.getByTestId("two-person")).toContainText("On");
   await axe(page, "team");
   await go(page, "/team/invites");
+  await expect(page.getByTestId("invite-localhost")).toContainText("Nobody on another computer can open an invite");
   await expect(page.getByRole("heading", { name: "Invite someone" })).toBeVisible();
   await axe(page, "invites");
   await go(page, "/team/connections");

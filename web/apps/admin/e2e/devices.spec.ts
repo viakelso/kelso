@@ -237,6 +237,20 @@ test("connect shows the login command with the gateway identity and the download
   await axe(page, "connect");
 });
 
+test("with Compose and a private CA the pages give the commands that work there", async ({ signedIn: page }) => {
+  await page.route("**/v1/me", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
+  });
+  await go(page, "/brokers");
+  await page.reload();
+  await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Run it in kelso's install folder/).first()).toBeVisible();
+  // The mock speaks plain http, where there is no certificate: lib/install.test.ts has the line with a private CA.
+  await go(page, "/connect");
+  await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
+});
+
 test("devices shows when this browser's session ends and what a copied profile could do until then", async ({ signedIn: page }) => {
   await go(page, "/devices");
   const card = page.getByTestId("this-browser");

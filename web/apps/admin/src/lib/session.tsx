@@ -190,6 +190,9 @@ export function useSession(): Session {
   return s;
 }
 
+/** useInstall is how the gateway is installed; undefined while nobody is signed in, and outside a session. */
+export const useInstall = (): Schemas["GatewayInstall"] | undefined => useContext(Ctx)?.me?.install;
+
 function channel(): BroadcastChannel | undefined {
   try {
     return typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(channelName);

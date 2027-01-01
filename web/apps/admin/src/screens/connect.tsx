@@ -12,9 +12,10 @@ import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
+import { loginCommand } from "../lib/install";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
-import { useSession } from "../lib/session";
+import { useInstall, useSession } from "../lib/session";
 import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { ConnectionLimit } from "./agent-limits";
@@ -32,7 +33,7 @@ export function Connect() {
   const { api } = useSession();
   const identity = useLoad(async () => identityOf(await api.getDiscovery()), [api]);
   const origin = window.location.origin;
-  const login = identity.data ? `kelso login --gateway ${origin} --gateway-identity ${identity.data}` : `kelso login --gateway ${origin}`;
+  const login = loginCommand(origin, identity.data, useInstall());
   return (
     <Page title="Connect a CLI or agent" description="Sign in the kelso CLI on your machine, or give an agent a login of its own.">
       <Card>

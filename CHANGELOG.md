@@ -588,6 +588,9 @@ This will be the first public release. **There is no upgrade path from an instal
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
+- The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
+  CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
+  Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
 - A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
   and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
   one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.

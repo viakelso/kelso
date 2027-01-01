@@ -377,6 +377,7 @@ type gateway struct {
 	tunnelIdentity *system.Identity
 	tunnelHandler  http.Handler
 	ownSPKI        [][]byte
+	certPrivate    bool // no authority the system knows vouches for cert
 
 	certMu sync.RWMutex
 	cert   *tls.Certificate
@@ -982,7 +983,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+	compose, err := envBool("KELSO_COMPOSE")
+	if err != nil {
+		return err
+	}
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
 		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
@@ -1403,9 +1408,46 @@ func (g *gateway) loadCert(f serveFlags) error {
 		return err
 	}
 	g.certMu.Lock()
-	g.cert, g.ownSPKI = &c, [][]byte{system.SPKIHash(leaf)}
+	g.cert, g.ownSPKI, g.certPrivate = &c, [][]byte{system.SPKIHash(leaf)}, !vouched(c.Certificate, nil)
 	g.certMu.Unlock()
 	return nil
+}
+
+// vouched reports whether an authority in roots (nil: the system's) vouches for the leaf of chain. Only who signed it
+// counts: an expired certificate of a public authority is no reason to stop checking authorities.
+func vouched(chain [][]byte, roots *x509.CertPool) bool {
+	between := x509.NewCertPool()
+	var leaf *x509.Certificate
+	for i, der := range chain {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return false
+		}
+		if i == 0 {
+			leaf = c
+		} else {
+			between.AddCert(c)
+		}
+	}
+	if leaf == nil {
+		return false
+	}
+	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: between, CurrentTime: leaf.NotAfter})
+	return err == nil
+}
+
+// privateCA reports whether the web origin's certificate is the gateway's own and no public authority's. With a tunnel
+// listener of its own, or behind a proxy whose keys `tls bind` recorded, people see the proxy's certificate instead.
+func (g *gateway) privateCA() bool {
+	if g.tunnelHandler != nil {
+		return false
+	}
+	if recorded, err := g.bound.Load(); err != nil || len(recorded) > 0 {
+		return false
+	}
+	g.certMu.RLock()
+	defer g.certMu.RUnlock()
+	return g.certPrivate
 }
 
 // tlsConfig serves h2 (brokers require it) with the gateway certificate, reloaded from its files, and asks for a client
