@@ -124,3 +124,24 @@ func LoseCheckpoints(t testing.TB, db *testkit.DB) {
 		return err
 	})
 }
+
+// ChangeAuditEntry changes what the entry seq says, past the triggers that keep entries as they are, and not its hashes.
+func ChangeAuditEntry(t testing.TB, db *testkit.DB, seq uint64) {
+	t.Helper()
+	adminTx(t, db, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE audit_entries SET body = convert_to(replace(convert_from(body, 'UTF8'), '"event":"', '"event":"x.'), 'UTF8') WHERE seq = $1`, seq)
+		if err == nil && tag.RowsAffected() != 1 {
+			t.Errorf("%d entries changed", tag.RowsAffected())
+		}
+		return err
+	})
+}
+
+// LoseTreeHashes removes the stored hashes of the audit log's tree, or only the last one.
+func LoseTreeHashes(t testing.TB, db *testkit.DB, last bool) {
+	t.Helper()
+	adminTx(t, db, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM audit_tree_hashes WHERE NOT $1 OR idx = (SELECT max(idx) FROM audit_tree_hashes)`, last)
+		return err
+	})
+}

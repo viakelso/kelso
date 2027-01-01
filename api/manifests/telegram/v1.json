@@ -249,6 +249,21 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "message_id",
+          "thread_id",
+          "date",
+          "edit_date",
+          "reply_to",
+          "media",
+          "media_group_id",
+          "chat.id",
+          "chat.type",
+          "unchanged"
+        ],
+        "op": "telegram.chat.get"
+      },
       "bind": [
         "chat_id"
       ],
@@ -290,6 +305,21 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "message_id",
+          "thread_id",
+          "date",
+          "edit_date",
+          "reply_to",
+          "media",
+          "media_group_id",
+          "chat.id",
+          "chat.type",
+          "unchanged"
+        ],
+        "op": "telegram.chat.get"
+      },
       "bind": [
         "chat_id"
       ],
@@ -335,6 +365,21 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "message_id",
+          "thread_id",
+          "date",
+          "edit_date",
+          "reply_to",
+          "media",
+          "media_group_id",
+          "chat.id",
+          "chat.type",
+          "unchanged"
+        ],
+        "op": "telegram.chat.get"
+      },
       "bind": [
         "chat_id"
       ],
@@ -407,6 +452,21 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "message_id",
+          "thread_id",
+          "date",
+          "edit_date",
+          "reply_to",
+          "media",
+          "media_group_id",
+          "chat.id",
+          "chat.type",
+          "unchanged"
+        ],
+        "op": "telegram.chat.get"
+      },
       "bind": [
         "chat_id"
       ],
@@ -456,6 +516,19 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "messages.message_id",
+          "messages.thread_id",
+          "messages.date",
+          "messages.reply_to",
+          "messages.media",
+          "messages.media_group_id",
+          "messages.chat.id",
+          "messages.chat.type"
+        ],
+        "op": "telegram.chat.get"
+      },
       "bind": [
         "chat_id"
       ],
@@ -1448,7 +1521,7 @@
     }
   ],
   "title": "Telegram",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "watches": {
     "telegram.update.membership_changed": {
       "cadence": {

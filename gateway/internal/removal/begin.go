@@ -443,10 +443,14 @@ func (r *Remover) append(ctx context.Context, q *store.Queries, wsp core.Workspa
 
 // homeEntry is an entry about the workspace for the home workspace's log.
 func (r *Remover) homeEntry(wsp core.WorkspaceID, event string, fields map[string]any) (store.HomeEntry, error) {
+	return homeEntry(r.cfg.Home, wsp, event, fields)
+}
+
+func homeEntry(home, wsp core.WorkspaceID, event string, fields map[string]any) (store.HomeEntry, error) {
 	if fields == nil {
 		fields = map[string]any{}
 	}
 	fields["workspace"] = string(wsp)
-	raw, err := json.Marshal(core.AuditEntry{Workspace: r.cfg.Home, Time: time.Now().UTC(), Kind: core.AuditAdmin, Event: event, Fields: fields})
-	return store.HomeEntry{Home: r.cfg.Home, Entry: raw}, err
+	raw, err := json.Marshal(core.AuditEntry{Workspace: home, Time: time.Now().UTC(), Kind: core.AuditAdmin, Event: event, Fields: fields})
+	return store.HomeEntry{Home: home, Entry: raw}, err
 }

@@ -165,7 +165,8 @@ const (
 // RemovalNote is a step that is done, with what the record keeps of it.
 type RemovalNote struct {
 	Step RemovalStep `json:"-"`
-	// Of StepLogKept: the last checkpoint, a signed note, and the public keys it is checked with, a JSON list.
+	// Of StepLogKept: the last checkpoint, a signed note, and the public keys it is checked with, a JSON list. Both are empty for a
+	// log without an entry, and for one that the deletion went on without (UnsignRemoval).
 	Checkpoint *string         `json:"checkpoint,omitempty"`
 	Keys       json.RawMessage `json:"keys,omitempty"`
 	// HomeEntry is written once, together with the step.
@@ -446,6 +447,19 @@ func (i *Identity) DraftsEnded(ctx context.Context, wsp ids.WorkspaceID, gen int
 		}
 		return noteStep(ctx, tx, wsp, gen, StepDrafts, entries)
 	})
+}
+
+// UnsignRemoval lets the deletion gen end although the audit log can't be signed to its end, by the word of by and
+// because of why, and writes e with that. from is the first entry that no checkpoint vouches for. It answers whether it was this call that did.
+func (i *Identity) UnsignRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, by, why string, from uint64, e HomeEntry) (first bool, err error) {
+	err = i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		seq := int64(from) // #nosec G115 -- bounded by tlog.MaxTreeSize
+		if err := tx.QueryRow(ctx, `SELECT kelso_removal_unsigned($1, $2, $3, $4, $5)`, string(wsp), gen, by, why, seq).Scan(&first); err != nil || !first {
+			return err
+		}
+		return e.write(ctx, tx)
+	})
+	return first, err
 }
 
 // SealRemoval ends all writing for the workspace on the identity side for good.

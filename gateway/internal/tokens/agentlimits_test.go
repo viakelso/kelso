@@ -391,7 +391,6 @@ func TestAnAgentsLimitsAreReplacedAsAWhole(t *testing.T) {
 		"an unknown one":          {Connections: []string{"con_zzzzzzzzzzzzzzzzzzzzzzzzzz"}},
 		"a limit without a list":  {May: onlyRead},
 		"a limit for another one": {Connections: []string{"slack-b"}, May: onlyRead},
-		"writing without reading": {Connections: both, May: map[string][]string{"slack-a": {"write"}}},
 		"an unknown kind":         {Connections: both, May: map[string][]string{"slack-a": {"read", "fly"}}},
 	} {
 		if err := l.set(want, true); code(err) != problem.InvalidInput {

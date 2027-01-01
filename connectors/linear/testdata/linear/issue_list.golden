@@ -32,7 +32,7 @@
           "team": "ENG",
           "title": "Docs: setup guide",
           "updated_at": "2026-01-14T08:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-2"
+          "url": "https://linear.app/kelso-test/issue/eng-2/docs-setup-guide"
         },
         {
           "assignee": {
@@ -61,7 +61,7 @@
           "team": "ENG",
           "title": "Uploader drops the last chunk",
           "updated_at": "2026-01-14T07:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         },
         {
           "assignee": {
@@ -100,7 +100,7 @@
           "team": "ENG",
           "title": "Retry on 503",
           "updated_at": "2026-01-12T09:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-3"
+          "url": "https://linear.app/kelso-test/issue/eng-3/retry-on-503"
         }
       ],
       "team": "ENG"

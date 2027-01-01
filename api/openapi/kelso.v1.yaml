@@ -1479,9 +1479,10 @@ paths:
                 may:
                   description: >-
                     What the agent may do on some of these connections, each by an id or label named in `connections`; on
-                    the others it may do what the user may. `read` has to be among them today. Refused without
-                    `connections`. A connection named there is the login's own, also when a bundle in `follow` has it:
-                    it stays when the bundle loses it.
+                    the others it may do what the user may. Without `read` it changes things and gets only the outcome of each.
+                    From that it can tell whether what it names exists, its state, and whether a value it gives is already there.
+                    A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has
+                    it: it stays when the bundle loses it.
                   allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
                 follow:
                   type: array
@@ -8028,8 +8029,9 @@ components:
           items: { type: string, maxLength: 63 }
         may:
           description: >-
-            What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be
-            among them today. Refused without `connections`.
+            What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it
+            changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and
+            whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         read_only: { type: boolean, description: "The agent may change nothing, on any connection." }
     AgentLimitsView:

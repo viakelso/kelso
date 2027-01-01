@@ -226,6 +226,11 @@ type WorkspaceRemoval struct {
 	DraftsIn               *int64
 	ReopenedIn             *int64
 	Credentials            *string
+	UnsignedIn             *int64
+	UnsignedAt             *time.Time
+	UnsignedBy             *string
+	UnsignedWhy            *string
+	UnsignedFrom           *int64
 	ScheduledLeft          *int32
 	ScheduledItems         json.RawMessage
 }

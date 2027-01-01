@@ -80,6 +80,9 @@ commands:
   admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)
   admin browser-gone  list the browsers and browser workers that a workspace's deletion waits for, or say that one is
                     gone for good (--workspace W; --run RUN or --worker WORKER)
+  admin audit-pin   say whether a workspace's audit log can still be signed (--workspace W), and decide if it can't:
+                    take it as it is (--adopt), or let the workspace's deletion go on without it (--go-on-without);
+                    --by NAME goes into the record
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
   admin unreachable-accounts  list the accounts that seem to belong to no workspace and that nobody can sign in to,
                     and when each may be removed (--json)
@@ -148,6 +151,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		if len(args) > 1 && args[1] == "browser-gone" {
 			return cmdBrowserGone(ctx, args[2:], stdout, stderr)
+		}
+		if len(args) > 1 && args[1] == "audit-pin" {
+			return cmdAuditPin(ctx, args[2:], stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "managing-apps" {
 			return cmdManagingApps(ctx, args[2:], stdout, stderr)
