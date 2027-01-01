@@ -301,8 +301,8 @@ runs `init` (the identity is kept; new migrations run), keeps the secrets and th
 the services. It also keeps:
 
 - **the origin**: without `--origin`, the one the install serves (`KELSO_ORIGIN` in `etc/gateway/gateway.env`, or in
-  compose's `.env`), not the default `https://localhost:8443`. `--origin` with another origin moves it, with a
-  warning: passkeys are bound to the origin, and brokers and CLIs reach the gateway by it;
+  compose's `.env`), not the default `https://localhost:8443`. Another `--origin` is refused before files are written.
+  Today a different address needs a fresh installation;
 - **the listen address** (`--listen`, above) and **the certificate** it made or was given (until it nears expiry, see
   Renewal);
 - **every line you added to `gateway.env` and `broker.env`**, such as `KELSO_ADMIN_SESSION_MAX`, `KELSO_ACCESS_IDLE_DEFAULT` or
@@ -457,7 +457,8 @@ At a terminal a new install asks two things, both before it prints the enrol cod
 
 **Who will open kelso?** Only this computer (the default: `https://localhost:8443`, listening on loopback), or others too.
 For others it asks for the address they open it at, such as `https://kelso.example.org:8443`. Passkeys belong to that
-address, so after a change everybody needs new ones, and it must be a name: browsers give no passkeys to an IP address.
+address, which is kept for good. It must be a full DNS name: browsers give no passkeys to an IP address.
+Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation.
 `--origin` answers the question without asking. An install without a terminal isn't asked and serves only this computer
 unless `--origin` is given.
 

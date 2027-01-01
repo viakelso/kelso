@@ -33,7 +33,7 @@
 # may also change things. Without a terminal it asks neither: only this computer, and read-only.
 #
 # Running it again on an installed host upgrades: it installs the new release, runs init (the migrations), keeps
-# the identity, the secrets and the broker's enrolment, the origin (unless --origin names another), the listen
+# the identity, the secrets and the broker's enrolment, the origin, the listen
 # address, the certificate and every line an operator added to the env files, and restarts the services.
 #
 # Prompts read the terminal (/dev/tty), so `curl … | sh` works. --answers-from-stdin reads them from standard input
@@ -148,7 +148,7 @@ Usage: install.sh [options]
                               binary: the binaries and systemd units, with an existing Postgres
   --origin URL                the address people open kelso at, for example https://kelso.example.org:8443. Passkeys
                               belong to it. Asked for at a terminal; else https://localhost:8443, which only this
-                              computer can open. A re-run keeps the installed one unless this names another
+                              computer can open. A re-run keeps the installed address; another is refused
   --dir DIR                   where state, configuration and secrets go
                               (default: ~/kelso for compose; /var/lib/kelso as root, else ~/.local/share/kelso)
   --prefix DIR                binary: where the binaries go (default /usr/local/bin as root, else ~/.local/bin)
@@ -817,13 +817,13 @@ installed_origin() {
 
 # choose_origin: --origin when given, else the installed one (a re-run must not move the gateway: passkeys, brokers and
 # CLIs are bound to its address), else what the person answers, else the default.
-# INSTALLED_ORIGIN is the installed one; origin_changed warns, once --origin is validated, when it names another.
+# INSTALLED_ORIGIN is the installed one; origin_changed refuses another before any files are written.
 choose_origin() {
 	INSTALLED_ORIGIN=$(installed_origin)
 	[ -z "$ORIGIN" ] || return 0
 	ORIGIN=${INSTALLED_ORIGIN:-$DEFAULT_ORIGIN}
 	if [ -n "$INSTALLED_ORIGIN" ]; then
-		say "Keeping the installed origin $ORIGIN (--origin changes it)"
+		say "Keeping the installed origin $ORIGIN"
 	elif [ "$VERIFY_ONLY" = 0 ] && at_terminal; then
 		ask_origin
 	fi
@@ -833,7 +833,7 @@ choose_origin() {
 # is always "only this computer", so no wrong answer asks forever.
 ask_origin() {
 	section "Who will open kelso"
-	say "Only this computer, or others too, such as your team or your phone?"
+	say "Only this computer, or others too, such as your team or your phone? The address is kept for good."
 	while :; do
 		ask _w "this or others" this
 		case $_w in
@@ -842,7 +842,7 @@ ask_origin() {
 		*) say "Answer this or others." ;;
 		esac
 	done
-	say "Under which address will they open it? Passkeys belong to this address: after a change everybody needs new ones."
+	say "Under which address will they open it? Passkeys belong to this address, chosen when kelso is installed."
 	while :; do
 		ask _w "Address, for example https://kelso.example.org:8443 (empty: only this computer)"
 		if [ -z "$_w" ]; then
@@ -853,7 +853,7 @@ ask_origin() {
 		case $_w in *://*) ;; *) _w=https://$_w ;; esac
 		ORIGIN=$_w
 		if ! split_origin; then
-			say "That is no address for this: it takes https:// and a name, with a port if it isn't 443."
+			say "That is no address for this: it takes https:// and the full DNS name, with a port if it isn't 443."
 			continue
 		fi
 		case $HOST in
@@ -883,13 +883,16 @@ split_origin() {
 	ORIGIN_PROBLEM="--origin is https://host[:port]: a DNS name, an IPv4 address or a bracketed IPv6 address"
 	matches '^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]+\]$' "$HOST" ||
 		return 1
+	case $HOST in
+	localhost | LOCALHOST | Localhost | *.* | \[*) ;;
+	*) ORIGIN_PROBLEM="--origin needs the full DNS name, for example kelso.example.org"; return 1 ;;
+	esac
 	ORIGIN_PROBLEM="--origin has an invalid port"
 	matches '^[0-9]{1,5}$' "$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]
 }
 origin_changed() {
 	[ -n "$INSTALLED_ORIGIN" ] && [ "$ORIGIN" != "$INSTALLED_ORIGIN" ] || return 0
-	warn "WARNING: changing the origin from $INSTALLED_ORIGIN to $ORIGIN: passkeys enrolled at the old origin don't work at"
-	warn "the new one, and brokers and CLIs that reach the gateway by the old name must be pointed at the new one"
+	die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Today another address needs a fresh installation; nothing was written"
 }
 
 # default_listen: the gateway's listen address when --listen is not given. A re-run keeps what the installed gateway
@@ -2046,7 +2049,9 @@ main() {
 	# --- 4. the identity provider and the confirmations, before the gateway serves anyone ---
 	if [ "$SIGN_IN" = upstream ]; then setup_upstream; fi
 	setup_confirmations
-	if [ "$TLS" = self-signed ] && [ -n "$CODE$NEW_CA" ]; then trust_ca; fi
+	if [ "$TLS" = self-signed ]; then
+		if [ -n "$CODE$NEW_CA" ] || ! gw_admin enrol-code --check >/dev/null 2>&1; then trust_ca; fi
+	fi
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
 			section "Link the owner's sign-in at the identity provider"
@@ -2127,7 +2132,7 @@ finish() {
 	copy_block "Sign in with the CLI:" "$_login"
 	half_made
 	[ "$UPGRADE" = 1 ] || say "Add your first connection in the browser: $ORIGIN/connections/new"
-	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. For others, run the installer again with --origin and a name they reach; passkeys made until then are lost." ;; esac
+	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation." ;; esac
 	[ "$MODE" != compose ] || note "Commands for this host: $DIR/kelso-gateway and $DIR/kelso-broker. Where a page or a message names kelso-gateway or kelso-broker, run these."
 }
 

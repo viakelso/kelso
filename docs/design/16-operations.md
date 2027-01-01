@@ -53,7 +53,7 @@ The script is short and readable, and is published with its own signature. It:
 
    At a terminal a new install asks two questions, both before the enrol code sends the person to the browser. Who will
    open kelso: only this computer (the default), or others too, and then under which address? Passkeys belong to the
-   address, so the installer takes only a name there, not an IP address. `--origin` answers it; without a terminal the
+   address, chosen when kelso is installed and kept for good. The installer takes a full DNS name there, not an IP address. `--origin` answers it; without a terminal the
    answer is the default. And: may connections added in the browser also change things? Yes joins with
    `--allow-changes`, which raises the broker's creation cap
    ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)). Only a yes typed at a terminal counts. An

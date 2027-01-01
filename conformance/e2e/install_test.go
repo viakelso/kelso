@@ -600,6 +600,7 @@ case "$*" in
 		printf '{"gateway_identity":"%s","identity_created":false,"bootstrapped":false,"recovery_key_set":false}\n' "$FAKE_GID"
 	fi
 	touch "$log.init"
+	[ -z "${FAKE_INIT_INTERRUPTED:-}" ] || exit 1
 	exit 0 ;;
 *' run --rm -T gateway admin join-token --json')
 	stdin
@@ -689,6 +690,27 @@ func TestInstallerComposeFlow(t *testing.T) {
 				!strings.Contains(out, dir+"/kelso-broker connection delete --connection con_half") || strings.Contains(out, "con_whole") {
 				t.Fatalf("installer: %v\n%s", err, out)
 			}
+		}
+	})
+
+	t.Run("resume after init before the owner enrols", func(t *testing.T) {
+		env, dir, _ := setup(t, join(fakeGID, origin))
+		args := []string{"--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin"}
+		if out, err := runInstaller(t, append(slices.Clone(env), "FAKE_INIT_INTERRUPTED=1"), "\n", args...); err == nil || !strings.Contains(out, "kelso-gateway init failed") {
+			t.Fatalf("interrupted init: %v\n%s", err, out)
+		}
+		writeFile(t, filepath.Join(dir, "installed"), []byte("tls self-signed\n"))
+		cert, err := os.ReadFile(filepath.Join(dir, "secrets", "tls_cert.pem"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runInstaller(t, env, "\n", args...)
+		if err != nil || !strings.Contains(out, "Import it as an authority") || !strings.Contains(out, dir+"/ca/kelso-ca.pem") ||
+			!strings.Contains(out, "gets a new code with:") || strings.Contains(out, "ABCD-EFGH") {
+			t.Fatalf("resume without a new CA or enrol code: %v\n%s", err, out)
+		}
+		if after, err := os.ReadFile(filepath.Join(dir, "secrets", "tls_cert.pem")); err != nil || !bytes.Equal(cert, after) {
+			t.Fatalf("resume replaced the certificate: %v", err)
 		}
 	})
 
@@ -1853,8 +1875,8 @@ func TestInstallerUnverifiedDatabase(t *testing.T) {
 // TestInstallerRerunKeepsSettings: what a real upgrade in binary mode once lost on the
 // installer's re-run. The re-run keeps every line an operator added to gateway.env and broker.env (not only the web
 // session timeouts), keeps the installed origin when --origin is not given (it reset it to https://localhost:8443),
-// and warns when --origin moves it. A release directory without another platform's CLI build (an operator who copied
-// only this host's) installs with a warning instead of stopping. Without root and without a database, so init fails;
+// and refuses another --origin before writing files. A release directory without another platform's CLI build
+// (an operator who copied only this host's) installs with a warning instead of stopping. Without root and without a database, so init fails;
 // everything checked here is written before it runs.
 func TestInstallerRerunKeepsSettings(t *testing.T) {
 	t.Parallel()
@@ -1965,11 +1987,25 @@ func TestInstallerRerunKeepsSettings(t *testing.T) {
 		t.Fatalf("an invalid --origin on a re-run: %v\n%s", err, out)
 	}
 
-	// --origin still moves it, with a warning.
+	// Another origin is refused before rewriting the installed files.
 	const moved = "https://127.0.0.2:9443"
-	out, _ = runInstaller(t, env, "", append(args, "--origin", moved)...)
-	if !strings.Contains(out, "WARNING: changing the origin from "+origin+" to "+moved) || !strings.Contains(read(gwEnv), "KELSO_ORIGIN='"+moved+"'\n") {
-		t.Fatalf("--origin on a re-run:\n%s\n%s", out, read(gwEnv))
+	writeFile(t, filepath.Join(dir, "installed"), []byte("tls self-signed\n"))
+	before, state := read(gwEnv), read(filepath.Join(dir, "installed"))
+	out, err = runInstaller(t, env, "", append(args, "--origin", moved)...)
+	if err == nil || !strings.Contains(out, "--origin cannot change it") || read(gwEnv) != before || read(filepath.Join(dir, "installed")) != state {
+		t.Fatalf("--origin on a re-run: %v\n%s", err, out)
+	}
+}
+
+// TestInstallerRefusesShortDNSNames: --origin must not leave an installation the gateway cannot initialise.
+func TestInstallerRefusesShortDNSNames(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kelso")
+	out, err := runInstaller(t, os.Environ(), "", "--mode", "compose", "--dir", dir, "--origin", "https://kelso")
+	if err == nil || !strings.Contains(out, "full DNS name") {
+		t.Fatalf("short name: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("short name wrote the install directory: %v", err)
 	}
 }
 

@@ -136,6 +136,7 @@ func TestInstallerAsksWhoOpensKelso(t *testing.T) {
 		"end of input":     {typed: "\x04\x04", origin: local, bind: "127.0.0.1"},
 		"unclear":          {typed: "me\n\n\n", origin: local, bind: "127.0.0.1", says: "Answer this or others."},
 		"others":           {typed: "others\n" + team + "\n\n", origin: team, bind: "0.0.0.0"},
+		"a short name":     {typed: "others\nkelso\n" + team + "\n\n", origin: team, bind: "0.0.0.0", says: "full DNS name"},
 		"a name alone":     {typed: "others\nkelso.example.org:8443\n\n", origin: team, bind: "0.0.0.0"},
 		"others, no name":  {typed: "others\n\n\n", origin: local, bind: "127.0.0.1", says: "Only this computer can open kelso."},
 		"localhost":        {typed: "others\nhttps://localhost\n" + team + "\n\n", origin: team, bind: "0.0.0.0", says: "localhost is this computer alone."},

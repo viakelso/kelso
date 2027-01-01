@@ -590,7 +590,8 @@ This will be the first public release. **There is no upgrade path from an instal
   choice for a broker on another host. Connections that exist stay as they are.
 - At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
   `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
-  ends with the address to open and the CLI's sign-in line.
+  ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
+  refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.
 - With Docker Compose the install folder now has `kelso-gateway` and `kelso-broker`, scripts that run the commands the
   pages name in the containers.
 - A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
