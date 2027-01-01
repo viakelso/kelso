@@ -677,6 +677,38 @@ func (c *Client) SignIn(ctx context.Context, body SignInJSONRequestBody, reqEdit
 	return c.Client.Do(req)
 }
 
+// ListBrowserProfiles List a person's browser profiles and the workers available for a new one. Asks nobody for approval.
+//
+// Corresponds with GET /v1/browser-profiles (the `ListBrowserProfiles` operationId).
+func (c *Client) ListBrowserProfiles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBrowserProfilesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteBrowserProfile Remove access and request deletion of the worker's profile data (person and step-up).
+//
+// Cookies and site storage are deleted only once deleted_at is present. Worker tombstones and audit records stay. Backups and copies are not erased. Retrying requests deletion again if it was not confirmed.
+//
+// Corresponds with DELETE /v1/browser-profiles/{profile} (the `DeleteBrowserProfile` operationId).
+func (c *Client) DeleteBrowserProfile(ctx context.Context, profile string, params *DeleteBrowserProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteBrowserProfileRequest(c.Server, profile, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // InviteRegisterOptionsWithBody Start creating an account by invite with its first passkey.
 //
 // Checks the invite without spending it and answers creation options for the new account (29 Invitations,
@@ -2156,6 +2188,68 @@ func NewDescribeAuthorizationRequestWithBody(server string, contentType string, 
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewUpdateBrowserProfileRequest calls the generic UpdateBrowserProfile builder with application/json body
+func NewUpdateBrowserProfileRequest(server string, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateBrowserProfileRequestWithBody(server, profile, params, "application/json", bodyReader)
+}
+
+// NewUpdateBrowserProfileRequestWithBody constructs an http.Request for the UpdateBrowserProfile method, with any body, and a specified content type
+func NewUpdateBrowserProfileRequestWithBody(server string, profile string, params *UpdateBrowserProfileParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -3886,6 +3980,46 @@ func (r BeginUpstreamResponse) GetBody() []byte {
 }
 
 // Status returns HTTPResponse.Status
+func (r ListBrowserProfilesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteBrowserProfileResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteBrowserProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBrowserProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReleaseBrowserProfileResponse) GetJSON200() *BrowserProfile {
+	return r.JSON200
+}
+
+type UpdateBrowserProfileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserProfile
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
 func (r OpenBrowserSessionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
@@ -4765,6 +4899,32 @@ func (c *ClientWithResponses) GetConnectionConfirmationWithResponse(ctx context.
 		return nil, err
 	}
 	return ParseGetConnectionConfirmationResponse(rsp)
+}
+
+// CreateBrowserProfileWithResponse Make a browser profile (person, ordinary connection-management scope and step-up).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles (the `CreateBrowserProfile` operationId).
+func (c *ClientWithResponses) CreateBrowserProfileWithResponse(ctx context.Context, params *CreateBrowserProfileParams, body CreateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBrowserProfileResponse, error) {
+	rsp, err := c.CreateBrowserProfile(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserProfileResponse(rsp)
+}
+
+// GetBrowserProfileWithResponse A person's browser profile, including uncertain or unconfirmed deletion state.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/browser-profiles/{profile} (the `GetBrowserProfile` operationId).
+func (c *ClientWithResponses) GetBrowserProfileWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*GetBrowserProfileResponse, error) {
+	rsp, err := c.GetBrowserProfile(ctx, profile, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserProfileResponse(rsp)
 }
 
 // CreateConfirmationWithResponse Create a confirmation challenge, by the workspace's method (passkey or upstream).

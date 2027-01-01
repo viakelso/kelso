@@ -400,3 +400,40 @@ SELECT coalesce(c.owner_user_id, c.adopted_by,
    JOIN users u ON u.workspace_id = b.workspace_id AND u.id = b.user_id
    WHERE b.workspace_id = c.workspace_id AND o.name = 'owner' AND b.scope = 'workspace' AND u.status = 'active'), '')::text
 FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = @id;
+
+-- name: BrowserProfilesList :many
+SELECT c.id FROM connections c
+WHERE c.workspace_id = @workspace_id AND c.connector = 'browser' AND c.status <> 'pending'
+  AND NOT (c.status='removed' AND c.label=c.id)
+ORDER BY c.label;
+
+-- name: BrowserProfileWorkers :many
+-- A personal worker never holds another person's profile, or a shared profile.
+SELECT h.*, (CASE WHEN u.id IS NULL THEN '' WHEN u.display_name='' THEN u.handle ELSE u.display_name||' (@'||u.handle||')' END)::text AS operator_name
+FROM browser_hosts h LEFT JOIN users u ON u.workspace_id=h.workspace_id AND u.id=coalesce(h.owner_user_id,h.approved_by)
+WHERE h.workspace_id = @workspace_id AND h.status = 'active'
+  AND (h.scope = 'shared' OR h.owner_user_id = @owner::text AND @personal::boolean)
+ORDER BY h.name, h.id;
+
+-- name: BrowserProfileSettings :exec
+UPDATE browser_profiles SET hosts = @hosts, max_file_bytes = @max_file_bytes
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
+
+-- name: BrowserProfileStatus :exec
+UPDATE connections SET status = @status, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
+
+-- name: BrowserProfileDelete :exec
+UPDATE browser_profiles SET deletion_requested_at = coalesce(deletion_requested_at, @now::timestamptz), deletion_failed = false
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
+
+-- name: BrowserProfileDeleted :exec
+UPDATE browser_profiles SET deleted_at = CASE WHEN @confirmed::boolean THEN @now::timestamptz ELSE NULL END,
+  deletion_failed = NOT @confirmed::boolean
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL;
+
+-- name: BrowserSessionsToEnd :many
+-- Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
+SELECT * FROM browser_sessions
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND state IN ('asked','waiting')
+ORDER BY created_at,id;

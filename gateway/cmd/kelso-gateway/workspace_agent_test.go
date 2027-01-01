@@ -34,7 +34,8 @@ var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 		listWatchKinds listWatches createWatch getWatch updateWatch deleteWatch pauseWatch resumeWatch listSubscriptions createSubscription
 		getSubscription updateSubscription deleteSubscription listSubscriptionEvents listDeadLetters ackSubscription streamSubscription
 		openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession`,
-	personal: `stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
+	personal: `listBrowserProfiles getBrowserProfile createBrowserProfile updateBrowserProfile deleteBrowserProfile releaseBrowserProfile
+		stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
 		listSignedInDevices revokeSignedInDevice stateDeviceWithoutAgent withdrawDeviceWithoutAgent listAccessBundles createAccessBundle
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed
 		removeChosenEnd getNotificationSettings putNotificationSettings deleteNotificationSettings stageNotificationDestination
@@ -61,6 +62,9 @@ var noConnection, noGroup = ids.New(ids.PrefixConnection), ids.New(ids.PrefixBro
 
 // workspaceAgentBodies are for operations that look at the body before they look at the caller.
 var workspaceAgentBodies = map[string]string{
+	"createBrowserProfile": `{"label":"shop"}`,
+	"updateBrowserProfile": `{}`,
+	"releaseBrowserProfile": `{"run":"x","accept_risk":true}`,
 	"openBrowserSession": `{"purpose":"order paper"}`,
 	"callHTTP":           `{"method":"GET","path":"/x"}`,
 	"decideAuthorization": `{"client_id":"kelso-cli","redirect_uri":"http://127.0.0.1/cb","response_type":"code","code_challenge":"` +

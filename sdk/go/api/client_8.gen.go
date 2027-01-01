@@ -1854,6 +1854,40 @@ func NewGetStepUpHandOffRequest(server string, challengeId string) (*http.Reques
 	return req, nil
 }
 
+// NewGetBrowserProfileRequest constructs an http.Request for the GetBrowserProfile method
+func NewGetBrowserProfileRequest(server string, profile string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCallGraphQLRequest calls the generic CallGraphQL builder with application/json body
 func NewCallGraphQLRequest(server string, connection ConnectionPath, params *CallGraphQLParams, body CallGraphQLJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3375,6 +3409,44 @@ func (r CompleteStepUpHandOffResponse) StatusCode() int {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
+func (r ListBrowserProfilesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CreateBrowserProfileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *BrowserProfile
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBrowserProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserProfileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseBrowserProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
 func (r OpenBrowserSessionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -4565,6 +4637,32 @@ func (c *ClientWithResponses) BeginUpstreamWithBodyWithResponse(ctx context.Cont
 	return ParseBeginUpstreamResponse(rsp)
 }
 
+// ReleaseBrowserProfileWithBodyWithResponse Release an uncertain provider profile after acknowledging the risk (person and step-up).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/release (the `ReleaseBrowserProfile` operationId).
+func (c *ClientWithResponses) ReleaseBrowserProfileWithBodyWithResponse(ctx context.Context, profile string, params *ReleaseBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseBrowserProfileResponse, error) {
+	rsp, err := c.ReleaseBrowserProfileWithBody(ctx, profile, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBrowserProfileResponse(rsp)
+}
+
+// UpdateBrowserProfileWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
+func (c *ClientWithResponses) UpdateBrowserProfileWithResponse(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBrowserProfileResponse, error) {
+	rsp, err := c.UpdateBrowserProfile(ctx, profile, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBrowserProfileResponse(rsp)
+}
+
 // OpenBrowserSessionWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
 //
 // The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
@@ -5252,6 +5350,39 @@ func ParseSignInOptionsResponse(rsp *http.Response) (*SignInOptionsResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateBrowserProfileResponse parses an HTTP response from a UpdateBrowserProfileWithResponse call
+func ParseUpdateBrowserProfileResponse(rsp *http.Response) (*UpdateBrowserProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateBrowserProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserProfile
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

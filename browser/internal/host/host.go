@@ -86,14 +86,15 @@ type Host struct {
 
 // profile is what is wanted for a profile, and what there is.
 type profile struct {
-	id      string
-	want    *v1.Want
-	failure v1.Failure // why it can't be reached
-	run     *run       // the browser that runs, starts or ends
-	next    *run       // waits until run is gone
-	owed    bool       // the gateway waits for the answer to want
-	refused uint64     // a later number that couldn't be kept, and that the gateway waits for; 0: none
-	busy    bool       // settle is at work
+	id                   string
+	want                 *v1.Want
+	failure              v1.Failure // why it can't be reached
+	run                  *run       // the browser that runs, starts or ends
+	next                 *run       // waits until run is gone
+	owed                 bool       // the gateway waits for the answer to want
+	deleted, deleteTried uint64
+	refused              uint64 // a later number that couldn't be kept, and that the gateway waits for; 0: none
+	busy                 bool   // settle is at work
 }
 
 // run is the one browser of a session, from the moment it is wanted until it is certainly gone.
@@ -324,6 +325,7 @@ func (h *Host) want(w *v1.Want) error {
 			h.lose(p, v1.Failure_FAILURE_CONFLICT)
 		}
 		p.owed = true
+		p.deleteTried = 0
 		h.settle(p)
 		h.mu.Unlock()
 		return nil
@@ -540,6 +542,20 @@ func (h *Host) step(p *profile) bool {
 		until := r.until
 		wait(func() { _ = r.browser.Move(until) }) // after an error the browser ends, and watch sees that
 		r.moved = until
+	case r == nil && p.owed && p.want.GetDeleted() != nil && p.deleteTried != p.want.GetNumber():
+		id, number := p.want.GetProfileId(), p.want.GetNumber()
+		p.deleteTried = number
+		var err error
+		wait(func() { err = h.cfg.Backend.DeleteProfile(h.ctx, id) })
+		if p.want.GetNumber() != number {
+			return true
+		}
+		p.failure = v1.Failure_FAILURE_UNSPECIFIED
+		if err != nil {
+			p.failure = v1.Failure_FAILURE_DELETE
+		} else {
+			p.deleted = number
+		}
 	case p.refused != 0: // its browser has gone in the first case
 		h.reached(p.id, p.refused, v1.Failure_FAILURE_START)
 		p.refused = 0
@@ -580,7 +596,7 @@ func (h *Host) step(p *profile) bool {
 
 // reached answers a wanted state. The caller holds h.mu.
 func (h *Host) reached(id string, number uint64, f v1.Failure) {
-	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: id, Number: number, Failure: f}}})
+	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: id, Number: number, Failure: f, DataDeleted: f == 0 && h.profiles[id] != nil && h.profiles[id].deleted == number}}})
 }
 
 // running counts the browsers that aren't certainly gone. The caller holds h.mu.

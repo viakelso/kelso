@@ -800,6 +800,12 @@ type BrowserHostTokenRequest struct {
 	Scope BrowserHostTokenRequestScope `json:"scope"`
 }
 
+// BrowserProfilePage defines model for BrowserProfilePage.
+type BrowserProfilePage struct {
+	Items   []BrowserProfile       `json:"items"`
+	Workers []BrowserProfileWorker `json:"workers"`
+}
+
 // CallAccountChosenBy explicit - the request named it (connection in the body); env, folder, profile - the view's default for the service, with the source the view's defaults_from names (24 rules 2-4); only - the only usable account (rule 5).
 type CallAccountChosenBy string
 
@@ -2993,6 +2999,15 @@ type StepUpOptions200JSONResponse WebAuthnRequest
 
 type BeginUpstreamRequestObject struct {
 	Body *BeginUpstreamJSONRequestBody
+}
+
+type DeleteBrowserProfileRequestObject struct {
+	Profile string `json:"profile"`
+	Params  DeleteBrowserProfileParams
+}
+
+type ReleaseBrowserProfileResponseObject interface {
+	VisitReleaseBrowserProfileResponse(w http.ResponseWriter) error
 }
 
 type GetBrowserSessionResponseObject interface {

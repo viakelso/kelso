@@ -52,8 +52,6 @@ type Profile struct {
 // externalRe is what an id at a provider may look like. It goes into addresses.
 var externalRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-var hostRe = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))+(:[1-9][0-9]{0,4})?$`)
-
 // CreateProfile makes a profile. Whether opening it asks follows the permission settings. Only a person can make one.
 func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profile) (core.ConnectionID, error) {
 	if err := s.here(p); err != nil {
@@ -70,7 +68,7 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		return "", kelso.New(problem.InvalidInput, "a browser host or a provider")
 	case in.Provider != "" && (!externalRe.MatchString(in.External) || len(in.Hosts) > 0 || in.MaxFileBytes != 0):
 		return "", kelso.New(problem.InvalidInput, "a provider's profile has an id there, and no hosts or max_file_bytes")
-	case in.Provider == "" && (len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return h != "*" && !hostRe.MatchString(h) })):
+	case in.Provider == "" && !validHosts(in.Hosts):
 		return "", kelso.New(problem.InvalidInput, "hosts")
 	case in.MaxFileBytes < 0:
 		return "", kelso.New(problem.InvalidInput, "max_file_bytes")
@@ -90,6 +88,9 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 	}
 	// Pending until its policy is there, so that nobody opens it before.
 	if err := s.tx(ctx, func(q *store.Queries) error {
+		if err := s.profileMaker(ctx, q, p, in.Personal); err != nil {
+			return err
+		}
 		if in.Host != "" {
 			// Locked, so that a host that is given up meanwhile is seen gone here, and the list of profiles that the
 			// person who gave it up was shown can't change under the change (admin.GiveUpBrowserHost).
@@ -97,7 +98,7 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 			if err != nil {
 				return err
 			}
-			if len(hosts) != 1 || hosts[0].Status != "active" {
+			if len(hosts) != 1 || hosts[0].Status != "active" || hosts[0].Scope == "personal" && (!in.Personal || deref(hosts[0].OwnerUserID) != string(p.ID)) {
 				return notFound("browser host")
 			}
 		}
@@ -143,24 +144,31 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 	}); err != nil {
 		return "", err
 	}
-	if _, err := s.cfg.Policies.EnsureConnection(ctx, s.cfg.Workspace, ref, "", nil, p.ID); err != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	abandon := func() {
+		end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		_ = s.tx(ctx, func(q *store.Queries) error {
-			// The provider's profile stays taken until giveUp has looked at whose it is.
-			return q.ConnectionAbandon(ctx, s.now(), wsp, string(ref.ID))
-		})
+		_ = s.tx(end, func(q *store.Queries) error { return q.ConnectionAbandon(end, s.now(), wsp, string(ref.ID)) })
+	}
+	if _, err := s.cfg.Policies.EnsureConnection(ctx, s.cfg.Workspace, ref, "", nil, p.ID); err != nil {
+		abandon()
 		return "", err
 	}
-	return ref.ID, s.tx(ctx, func(q *store.Queries) error {
+	err := s.tx(ctx, func(q *store.Queries) error {
+		if err := s.profileMaker(ctx, q, p, in.Personal); err != nil {
+			return err
+		}
 		if n, err := q.BrowserProfileActivate(ctx, s.now(), wsp, string(ref.ID)); err != nil {
 			return err
 		} else if n != 1 {
 			return kelso.New(problem.Conflict, "the browser profile was removed while it was made")
 		}
-		return s.audit(ctx, q, core.AuditAdmin, EventProfileCreated, map[string]any{"connection": string(ref.ID), "label": in.Label,
-			"scope": ref.Scope, "host": in.Host, "provider": provider.ID, "hosts": in.Hosts, "actor": string(p.ID)})
+		return s.audit(ctx, q, core.AuditAdmin, EventProfileCreated, map[string]any{"connection": string(ref.ID), "label": in.Label, "scope": ref.Scope, "host": in.Host, "provider": provider.ID, "hosts": in.Hosts, "actor": string(p.ID)})
 	})
+	if err != nil {
+		abandon()
+		return "", err
+	}
+	return ref.ID, nil
 }
 
 // giveUp lets a provider's profile be connected again after its connection was removed, or was never finished. While a

@@ -11,6 +11,7 @@ const en = {
   nav: {
     "/approvals": "Approvals",
     "/connections": "Connections",
+    "/browser-profiles": "Browsers",
     "/health": "Health",
     "/brokers": "Brokers",
     "/apps": "Apps",

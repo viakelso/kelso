@@ -1,0 +1,193 @@
+package httpapi
+
+import (
+	"context"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/browsers"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+)
+
+// BrowserProfiles manages profile metadata; browser content never passes through these routes.
+type BrowserProfiles interface {
+	Profiles(context.Context, core.Principal) ([]browsers.ProfileView, error)
+	ProfileWorkers(context.Context, core.Principal) ([]browsers.ProfileWorker, error)
+	GetProfile(context.Context, core.Principal, string) (browsers.ProfileView, error)
+	MakeProfile(context.Context, core.Principal, browsers.Profile) (core.ConnectionID, error)
+	UpdateProfile(context.Context, core.Principal, string, browsers.ProfileSettings) error
+	DeleteProfile(context.Context, core.Principal, string) error
+	Free(context.Context, core.Principal, string, string) error
+}
+
+func (s *Server) browserProfiles(ctx context.Context, change bool, header *string) (context.Context, BrowserProfiles, core.Principal, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return ctx, nil, p, err
+	}
+	if p.ID.Kind() != ids.KindUser || p.Root() != p.ID {
+		return ctx, nil, p, kelso.New(problem.PolicyDenied, "only a person manages browser profiles")
+	}
+	if change {
+		if err = profileChangeScope(p); err != nil {
+			return ctx, nil, p, err
+		}
+		if ctx, err = s.steppedUp(ctx, p, header); err != nil {
+			return ctx, nil, p, err
+		}
+	}
+	if s.cfg.Profiles == nil {
+		return ctx, nil, p, unavailable("browser profiles")
+	}
+	return ctx, s.cfg.Profiles, p, nil
+}
+
+func (s *Server) ListBrowserProfiles(ctx context.Context, _ gen.ListBrowserProfilesRequestObject) (gen.ListBrowserProfilesResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	items, err := b.Profiles(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	workers, err := b.ProfileWorkers(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.BrowserProfilePage{Items: []gen.BrowserProfile{}, Workers: []gen.BrowserProfileWorker{}}
+	for _, v := range items {
+		out.Items = append(out.Items, genBrowserProfile(v))
+	}
+	for _, h := range workers {
+		out.Workers = append(out.Workers, gen.BrowserProfileWorker{Id: h.ID, Name: h.Name, Scope: h.Scope, Operator: h.Operator})
+	}
+	return gen.ListBrowserProfiles200JSONResponse(out), nil
+}
+func (s *Server) GetBrowserProfile(ctx context.Context, r gen.GetBrowserProfileRequestObject) (gen.GetBrowserProfileResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	v, err := b.GetProfile(ctx, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
+}
+func (s *Server) CreateBrowserProfile(ctx context.Context, r gen.CreateBrowserProfileRequestObject) (gen.CreateBrowserProfileResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, true, r.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	in := browsers.Profile{Label: r.Body.Label, Personal: r.Body.Shared == nil || !*r.Body.Shared}
+	if !in.Personal && !p.HasScope(core.ScopeAdminConnections) {
+		return nil, kelso.New(problem.InsufficientScope, "shared connection management")
+	}
+	if r.Body.Worker != nil {
+		in.Host = *r.Body.Worker
+	}
+	if r.Body.Hosts != nil {
+		in.Hosts = *r.Body.Hosts
+	}
+	id, err := b.MakeProfile(ctx, p, in)
+	if err != nil {
+		return nil, err
+	}
+	v, err := b.GetProfile(ctx, p, string(id))
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateBrowserProfile201JSONResponse(genBrowserProfile(v)), nil
+}
+func (s *Server) UpdateBrowserProfile(ctx context.Context, r gen.UpdateBrowserProfileRequestObject) (gen.UpdateBrowserProfileResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err = profileChangeScope(p); err != nil {
+		return nil, err
+	}
+	ctx, _, err = s.stepUpGiven(ctx, p, r.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	id, err := profileSharedScope(ctx, b, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	if err = b.UpdateProfile(ctx, p, id, browsers.ProfileSettings{Hosts: r.Body.Hosts, Paused: r.Body.Paused, Label: r.Body.Label}); err != nil {
+		return nil, err
+	}
+	v, err := b.GetProfile(ctx, p, id)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
+}
+func (s *Server) DeleteBrowserProfile(ctx context.Context, r gen.DeleteBrowserProfileRequestObject) (gen.DeleteBrowserProfileResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, true, r.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	id, err := profileSharedScope(ctx, b, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	if err = b.DeleteProfile(ctx, p, id); err != nil {
+		return nil, err
+	}
+	v, err := b.GetProfile(ctx, p, id)
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
+}
+func (s *Server) ReleaseBrowserProfile(ctx context.Context, r gen.ReleaseBrowserProfileRequestObject) (gen.ReleaseBrowserProfileResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, true, r.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	id, err := profileSharedScope(ctx, b, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	if !r.Body.AcceptRisk {
+		return nil, kelso.New(problem.InvalidInput, browsers.FreeRisk)
+	}
+	if err = b.Free(ctx, p, id, r.Body.Run); err != nil {
+		return nil, err
+	}
+	v, err := b.GetProfile(ctx, p, id)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ReleaseBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
+}
+func genBrowserProfile(v browsers.ProfileView) gen.BrowserProfile {
+	out := gen.BrowserProfile{Id: v.ID, Label: v.Label, Scope: v.Scope, Owner: v.Owner, Worker: v.Worker, WorkerName: v.WorkerName, Operator: v.Operator, Status: v.Status, Hosts: v.Hosts,
+		CanManage: v.CanManage, CanRelease: v.CanRelease, Uncertain: []gen.BrowserProfileUncertain{}, DeletionRequestedAt: v.DeletionRequestedAt, DeletedAt: v.DeletedAt, DeletionFailed: v.DeletionFailed}
+	for _, u := range v.Uncertain {
+		out.Uncertain = append(out.Uncertain, gen.BrowserProfileUncertain{Run: u.Run, ReleasedBy: nonEmpty(string(u.ReleasedBy)), Since: u.Since, Reason: u.Reason, Until: u.Until})
+	}
+	return out
+}
+
+func profileChangeScope(p core.Principal) error {
+	if !p.HasScope(core.ScopeAdminConnections) && !p.HasScope(core.ScopeAdminPersonalConnections) {
+		return kelso.New(problem.InsufficientScope, "connection management")
+	}
+	return nil
+}
+func profileSharedScope(ctx context.Context, b BrowserProfiles, p core.Principal, ref string) (string, error) {
+	v, err := b.GetProfile(ctx, p, ref)
+	if err != nil {
+		return "", err
+	}
+	if (v.Scope == "shared" || v.Owner != nil && *v.Owner != string(p.ID)) && !p.HasScope(core.ScopeAdminConnections) {
+		return "", kelso.New(problem.InsufficientScope, "shared connection management")
+	}
+	return v.ID, nil
+}

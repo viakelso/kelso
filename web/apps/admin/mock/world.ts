@@ -21,6 +21,7 @@ import linearSetup from "../../../../api/manifests/linear/setup.json" with { typ
 import slackManifest from "../../../../api/manifests/slack/v1.json" with { type: "json" };
 import slackSetup from "../../../../api/manifests/slack/setup.json" with { type: "json" };
 
+import { BrowserProfilesWorld, browserProfileRoutes } from "./browser-profiles";
 import { MockAuditLog } from "./audit";
 import { accessLimitRoutes, loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
@@ -288,6 +289,7 @@ export class World {
   opened: string[] = []; // SHA-256 (base64url) of credentials the broker key opened
   /** Apps, consents, watches and subscriptions (mock/apps.ts). */
   appsWorld = new AppsWorld();
+  browserProfiles = new BrowserProfilesWorld();
   /** Change sets and setup mode (mock/changesets.ts). */
   changeSets = new ChangeSetWorld();
   /** The confirmation method, the upstream provider and linked identities (mock/identity.ts). */
@@ -396,6 +398,7 @@ export class World {
     ];
     this.agents = new Map();
     this.appsWorld.seed(now);
+    this.browserProfiles.seed();
     this.changeSets.seed(now, this.user);
     this.identity.seed(now);
     this.team.seed(now);
@@ -1795,6 +1798,7 @@ export function handlers(w: World) {
     return { items, complete, pending: 0, ...(complete ? {} : { next: String(items[items.length - 1]!.seq) }) };
   });
 
+  browserProfileRoutes(w.browserProfiles,()=>w.user,route);
   appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true) || !!w.team.agents.get(agent)?.awaits_key);
   const team = teamRoutes(w.team, w, route);
   changeSetRoutes(
@@ -1811,6 +1815,12 @@ export function handlers(w: World) {
 
   // Test control, mock only.
   out.push(
+    http.post("*/__mock/browser-profiles",async({request})=>{
+      const b=await request.json() as {items?: S["BrowserProfile"][];workers?: S["BrowserProfileWorker"][]};
+      if(b.items)w.browserProfiles.items=new Map(b.items.map(v=>[v.id,v]));
+      if(b.workers)w.browserProfiles.workers=b.workers;
+      return json({ok:true});
+    }),
     http.get("*/__mock/log", () => json({ log: w.log, stepUps: w.stepUps, opened: w.opened, consent: w.appsWorld.lastConsent, decidedTTL: w.decidedTTL ?? null })),
     http.post("*/__mock/audit", async ({ request }) => {
       const log = await w.auditLog();

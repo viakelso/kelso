@@ -451,7 +451,7 @@ hold high-value credentials should run tier-2 servers on a separate broker group
 
 ### A signed-in browser
 
-Planned ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
+([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
 profile can do everything the accounts signed in there can do, and the rules for single operations don't apply. kelso
 decides who opens it, for how long, and ends it. A page can steer the agent, and kelso doesn't see the page.
 With "Full access" nobody is asked before an agent opens one ([38](38-browser-sessions.md#settings)).
@@ -489,6 +489,15 @@ nor descendants of a command without a controlling terminal can keep cancellatio
 The terminal's foreground group keeps shell job control intact, including with piped input. Normal completion leaves
 intentional background work alone; on Windows descendants are not stopped, but their browser access ends with the
 session. Diagnostic masking treats only the address's scheme and host as public; private path/query prefixes stay masked.
+
+Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
+membership and current roles are held before the profile lock for mutations, including activation after policy creation.
+Worker selection never borrows another person's personal worker. Metadata lists ask nobody for approval. Create, delete,
+resume, wider sites and explicit uncertain-provider release require a touch; existing connection permissions still govern
+agents. Site settings are snapshots for each session, not a way to alter a browser already running. A numbered deletion
+state stops that browser first, deletes only its profile and retains a tombstone. The gateway records destruction only
+on an explicit successful answer at the current number, not on a stopped browser or a delayed older answer. Providers,
+backups and an unavailable worker can retain data; the page and CLI name what is unconfirmed.
 
 ### Upstream confirmations
 

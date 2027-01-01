@@ -3593,6 +3593,27 @@ func (r BeginUpstreamResponse) ContentType() string {
 	return ""
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateBrowserProfileResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteBrowserProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateBrowserProfileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CloseBrowserSessionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -4759,6 +4780,32 @@ func (c *ClientWithResponses) BeginUpstreamWithResponse(ctx context.Context, bod
 		return nil, err
 	}
 	return ParseBeginUpstreamResponse(rsp)
+}
+
+// ReleaseBrowserProfileWithResponse Release an uncertain provider profile after acknowledging the risk (person and step-up).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/release (the `ReleaseBrowserProfile` operationId).
+func (c *ClientWithResponses) ReleaseBrowserProfileWithResponse(ctx context.Context, profile string, params *ReleaseBrowserProfileParams, body ReleaseBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBrowserProfileResponse, error) {
+	rsp, err := c.ReleaseBrowserProfile(ctx, profile, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBrowserProfileResponse(rsp)
+}
+
+// UpdateBrowserProfileWithBodyWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
+func (c *ClientWithResponses) UpdateBrowserProfileWithBodyWithResponse(ctx context.Context, profile string, params *UpdateBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBrowserProfileResponse, error) {
+	rsp, err := c.UpdateBrowserProfileWithBody(ctx, profile, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateBrowserProfileResponse(rsp)
 }
 
 // OpenBrowserSessionWithBodyWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
@@ -6011,6 +6058,39 @@ func ParseBeginUpstreamResponse(rsp *http.Response) (*BeginUpstreamResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest UpstreamBeginResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReleaseBrowserProfileResponse parses an HTTP response from a ReleaseBrowserProfileWithResponse call
+func ParseReleaseBrowserProfileResponse(rsp *http.Response) (*ReleaseBrowserProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReleaseBrowserProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserProfile
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

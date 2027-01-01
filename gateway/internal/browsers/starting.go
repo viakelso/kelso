@@ -489,13 +489,13 @@ func (p *profile) run(id string) (*store.BrowserRun, error) {
 type Uncertain struct {
 	// Run is what Free and SayEnded take. Empty for a browser on kelso's own worker: nobody can release its profile, because a new
 	// browser would have to wait for the same worker.
-	Run string
+	Run string `json:"run"`
 	// ReleasedBy is who has freed the profile from it. Empty for the one that keeps the profile from everybody.
-	ReleasedBy core.PrincipalID
-	Since      time.Time
-	Reason     string
+	ReleasedBy core.PrincipalID `json:"released_by,omitempty"`
+	Since      time.Time `json:"since"`
+	Reason     string `json:"reason"`
 	// Until is when it is over by itself, nil if only the provider's word or a person says so.
-	Until *time.Time
+	Until *time.Time `json:"until,omitempty"`
 }
 
 // uncertain is nil while the provider has answered lately, or the profile's worker can still give its word in time.

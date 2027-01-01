@@ -282,6 +282,8 @@ type Querier interface {
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
+	BrowserProfileDelete(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
+	BrowserProfileDeleted(ctx context.Context, confirmed bool, now time.Time, workspaceID string, connectionID string) error
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
 	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
@@ -297,12 +299,17 @@ type Querier interface {
 	BrowserProfileRelease(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
+	BrowserProfileSettings(ctx context.Context, hosts []string, maxFileBytes int64, workspaceID string, connectionID string) error
+	BrowserProfileStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
+	// A personal worker never holds another person's profile, or a shared profile.
+	BrowserProfileWorkers(ctx context.Context, workspaceID string, owner string, personal bool) ([]BrowserProfileWorkersRow, error)
 	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)
 	// Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
 	// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.
 	BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLeftParams) ([]string, error)
+	BrowserProfilesList(ctx context.Context, workspaceID string) ([]string, error)
 	BrowserProfilesOfHost(ctx context.Context, workspaceID string, hostID string) ([]string, error)
 	// Profiles whose turn it is for a session that no browser has been asked for, or for which nothing was started.
 	BrowserProfilesToStart(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
@@ -360,6 +367,8 @@ type Querier interface {
 	BrowserSessionsQueued(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
+	// Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
+	BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
 	// KeptHoldsStop for browsers alone.
