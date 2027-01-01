@@ -40,7 +40,7 @@ func TestChildProfileInFolder(t *testing.T) {
 	if r := u.run(acme, false, "profile", "init", "acme-ro"); r.code == 0 || !strings.Contains(r.stderr, "terminal") {
 		t.Fatalf("kelso profile init without a terminal: %s", r)
 	}
-	r := u.run(acme, true, "profile", "init", "acme-ro", "--json")
+	r := u.run(acme, true, "profile", "init", "acme-ro", "--lent", "--json")
 	var minted struct {
 		Profile     string            `json:"profile"`
 		Parent      string            `json:"parent"`

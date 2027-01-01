@@ -649,8 +649,8 @@ the person and not a device, so signing out the device or signing in again doesn
   [ADR-0027](../adr/0027-confirmations-without-passkeys.md) allows. If nobody confirms, the command removes the agent it
   registered, fails and names both ways, so no agent is lent by accident and then stops after hours. An
   app's agents are always lent. A lent agent ends with the access it hangs on, and its session keeps its limits.
-- A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` offers
-  its own access first too, and with it the child needs no person each week.
+- A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` gives
+  it its own access too, unless told to lend, and with it the child needs no person each week.
 
 What ends what:
 

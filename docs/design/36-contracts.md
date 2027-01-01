@@ -192,8 +192,10 @@ must pass `api/testvectors/cli-items.json`.
 A profile directory holds the CLI's `config.json`, `tokens.json`, `audit.json`, `notice.json` and key, and `profile.json`
 (`api/schemas/profile-dir.v1.json`): `version` 1, `name`, `kind`, a login profile's `login_id` (new at every
 `kelso login`), and for a child profile `child.parent`, `child.connections` (each connection as `config.toml` wrote it →
-the id it resolved to at the first mint) and `child.session` (`wsid`, `parent_login_id`, `created_at`). A directory
-without `profile.json` reads as a login profile.
+the id it resolved to at the first mint), `child.session` (`wsid`, `parent_login_id`, `created_at`) and, for a child with [a login of its
+own](24-agent-interface.md#soft-and-hard-limits-per-folder), `child.own`: its `agent`, and what a person confirmed for it
+besides the connections (`ops` as `config.toml` had them, `ttl` or `until_ended`). A directory without `profile.json` reads as
+a login profile.
 
 `config.toml` decodes to `api/schemas/cli-config.v1.json`; unknown and duplicate keys are refused. The schema's
 description lists the rules JSON Schema can't state.

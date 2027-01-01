@@ -407,6 +407,12 @@ This will be the first public release. **There is no upgrade path from an instal
   it. In the output, `expires_at` is there
   only with a chosen end, `lent` says which of the two it is, and `connections` and `ops` take the place of `constraints` for a login
   of its own. Agents set up before go on as they are.
+- `kelso profile init` gives a child profile a login of its own too. You confirm it once in a browser, and the child then goes on
+  without you and without its parent's sign-in, where it needed `kelso session new` at least every 7 days. **This breaks scripts:**
+  `--lent` makes a child as before. When you change the child's `connections` or `ops` in `config.toml`, run the command again;
+  until then kelso refuses the child. `kelso init` asks for such a login as well and no longer asks for a token lifetime;
+  `--child-ttl` lends. In the output of both, `lent` or an absent `ttl` say which it is. A child without a `ttl` in `config.toml`
+  that never had a login isn't lent one at its first use on a terminal any more. Children that exist go on as they are.
 - `kelso agent list` and `kelso agent remove` also cover your agents with a login of their own, whichever way they were made.
 - A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
   --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso
