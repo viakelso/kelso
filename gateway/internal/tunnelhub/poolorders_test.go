@@ -1431,3 +1431,37 @@ func TestOAuthLocatorNamesOnlyTheLivePoolStore(t *testing.T) {
 		t.Fatalf("removing store located: %v", err)
 	}
 }
+
+// Refused callbacks for a real slot cannot consume a new durable place on every try.
+func TestRefusedSignInsKeepOnePlaceAndNoWorkUnderWay(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	for range 64 {
+		began := p.begins(wsp, brk)
+		if err := p.hub.SignInRefused(p.ctx, wsp, brk, conA, "default", *began); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.underWay(0)
+	if n := storetest.Count(t, p.db, "sign_in_places"); n != 1 {
+		t.Fatalf("%d places after refused callbacks, want 1", n)
+	}
+}
+
+// A host-begun sign-in keeps its broker generation: reserving at its return cannot escape an earlier retirement.
+func TestACallbackCannotPublishARetiredSignIn(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	_, _, wsp, brk := p.inUse(true)
+	const generation = 5
+	if err := p.hub.RecordOrder(p.ctx, wsp, conA, "default", generation); err != nil {
+		t.Fatal(err)
+	}
+	began := p.begins(wsp, brk)
+	if err := p.hub.SignInNumbered(p.ctx, wsp, brk, conA, "default", began, generation); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("retired callback: %s", kelso.CodeOf(err))
+	}
+	p.underWay(0)
+	if orders := p.open(string(wsp)); len(orders) != 1 || orders[0].UpTo != generation {
+		t.Fatal("the return changed the retirement boundary")
+	}
+}

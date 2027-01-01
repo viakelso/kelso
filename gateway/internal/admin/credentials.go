@@ -1218,10 +1218,9 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			return nil, kelso.New(problem.OAuthStateUnknown, "")
 		}
 		var err error
-		if f, err = a.brokerFlow(ctx, brk, con); err != nil {
+		if f, err = a.brokerFlow(ctx, brk, con, stateSlot(state)); err != nil {
 			return nil, err
 		}
-		f.slot = stateSlot(state)
 		// Begun by another instance (or before a restart): its row has the scopes asked for, for scopes_missing, and who began it.
 		f.scopes, signedIn = a.flowBegun(ctx, sh[:], con)
 	}
@@ -1373,7 +1372,7 @@ func brokerRefusal(err error) string {
 // brokerFlow is the flow for a callback whose state this instance didn't hand out: the connection must exist and be
 // held by the broker the state names, and that broker must be active. Every refusal is oauth_state_unknown: the
 // caller is anonymous, and which of these failed is not theirs to learn.
-func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, error) {
+func (a *Admin) brokerFlow(ctx context.Context, brk, con, slot string) (oauthFlow, error) {
 	unknown := kelso.New(problem.OAuthStateUnknown, "")
 	var c store.Connection
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
@@ -1388,6 +1387,11 @@ func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, err
 	if c.BrokerID == nil || *c.BrokerID != brk || c.ID != con {
 		return oauthFlow{}, unknown
 	}
+	// An anonymous callback may reserve only a slot this connection really uses. A refused state must not
+	// leave an invented slot in the store's durable room for destruction orders.
+	if !slices.Contains(a.credentialSlots(c), slot) || !recordHasSlot(c, slot) {
+		return oauthFlow{}, unknown
+	}
 	if _, err := a.holder(ctx, c); err != nil {
 		if code := kelso.CodeOf(err); code == problem.Conflict || code == problem.NotFound || code == problem.BrokerUnavailable {
 			return oauthFlow{}, unknown
@@ -1395,7 +1399,7 @@ func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, err
 		return oauthFlow{}, err
 	}
 	return oauthFlow{who: actor{chain: []string{brk}, id: core.PrincipalID(brk)}, brk: core.BrokerID(brk), con: con,
-		slot: brokerlocal.SlotDefault}, nil
+		slot: slot}, nil
 }
 
 // stateSlot is the slot a state names ("<brk>.<con>.<slot>~<random>": a sign-in to another slot than the default,
