@@ -2,16 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
-	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +14,8 @@ import (
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/containers"
 	"viakelso.com/kelso/browser/internal/host"
-	"viakelso.com/kelso/browser/internal/memory"
+	"viakelso.com/kelso/conformance/browserhost"
+	"viakelso.com/kelso/pkg/clock"
 )
 
 // A second worker with the state of one that runs ends at once: it opens no backend, which would end the first one's
@@ -32,38 +27,44 @@ func TestASecondWorkerTouchesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened := false
-	o := options{gateway: "https://gateway.test", state: state, sockets: sockets, name: "test",
+	g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
+	o := options{state: state, sockets: sockets, name: "test",
 		limits: limits{streams, window, window}, writeTime: time.Second, stopTime: time.Second, viewers: host.DefaultViewers, rate: host.DefaultRate,
 		open: func(context.Context, containers.Config) (backend.Backend, error) {
 			opened = true
 			return nil, errors.New("no backend in this test")
 		}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	enrol(t, state)
-
-	if err := run(o, log); opened || err == nil {
+	if err := os.WriteFile(filepath.Join(state, rootsFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: g.CA().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enrolNow(t, g, state)
+	if err := os.Rename(filepath.Join(state, memoryDir), filepath.Join(state, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(o, log, nil, io.Discard); opened || err == nil {
 		t.Fatalf("without a memory: %v, and the backend was opened: %v", err, opened)
 	}
-	if err := memory.Create(filepath.Join(state, "memory")); err != nil {
+	if err := os.Rename(filepath.Join(state, "away"), filepath.Join(state, memoryDir)); err != nil {
 		t.Fatal(err)
 	}
 	first, err := own(state) // the worker that runs
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run(o, log); !errors.Is(err, errOwned) || opened {
+	if err := run(o, log, nil, io.Discard); !errors.Is(err, errOwned) || opened {
 		t.Errorf("a second worker: %v, and the backend was opened: %v", err, opened)
 	}
-	create := o
-	create.create = true
-	if err := run(create, log); !errors.Is(err, errOwned) {
-		t.Errorf("a new memory beside a worker: %v", err)
+	key := o
+	key.key = true
+	if err := run(key, log, nil, io.Discard); !errors.Is(err, errOwned) {
+		t.Errorf("a key beside a worker: %v", err)
 	}
 	if _, err := os.Stat(socket); err != nil {
 		t.Errorf("the first worker's socket: %v", err)
 	}
 	_ = first.Close()
-	if err := run(o, log); !opened || errors.Is(err, errOwned) {
+	if err := run(o, log, nil, io.Discard); !opened || errors.Is(err, errOwned) {
 		t.Errorf("once the first has ended: %v, and the backend was opened: %v", err, opened)
 	}
 }
@@ -87,32 +88,6 @@ func TestLimits(t *testing.T) {
 	} {
 		if err := c.l.check(); (err == nil) != c.ok {
 			t.Errorf("%+v: %v", c.l, err)
-		}
-	}
-}
-
-// enrol puts a CA and a certificate of the worker into the state, as an enrolment does.
-func enrol(t *testing.T, state string) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now(),
-		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
-	cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})
-	for name, data := range map[string][]byte{"ca.pem": certPEM, "cert.pem": certPEM,
-		"key.pem": pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})} {
-		if err := os.WriteFile(filepath.Join(state, name), data, 0o600); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

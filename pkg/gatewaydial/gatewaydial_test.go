@@ -57,7 +57,7 @@ func (g *gateway) wellKnown(w http.ResponseWriter, _ *http.Request) {
 	if !g.bound.Load() {
 		spki = sha256.Sum256([]byte("another key"))
 	}
-	now := uint64(time.Now().Unix()) //nolint:gosec // after 1970
+	now := uint64(time.Now().Unix())
 	b, err := gatewayid.SignBinding(context.Background(), gatewayid.NewSigner(g.key), gatewayid.Binding{V: 1, Origin: origin,
 		SPKI: [][]byte{spki[:]}, Iat: now - 60, Exp: now + 3600})
 	if err != nil {

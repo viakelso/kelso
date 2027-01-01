@@ -4,9 +4,9 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, enrolment, setup and
-> presence are planned or in review, and so are the tests this text names for them. No worker can enrol yet, and no image
-> is published.
+> Pictures and input, the lease from the gateway's settings, setup and
+> presence are planned or in review, and so are the tests this text names for them. A worker enrols itself
+> (`kelso-browserd -enrol`), and no image is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
 streams, files and the journal holds for this provider only. Who may open a profile, the queue and the approval are the same
@@ -495,6 +495,15 @@ Two things don't carry over from a broker, and one does:
   new code.
 - **Its certificate renews itself however long it was off,** as a broker's does. It lapses for good only when the
   workspace's broker CA was replaced.
+
+**The worker's side.** `kelso-browserd -key` makes the worker's key on its state volume, once, and prints its id, which a
+local token names; the key is never replaced, also not by an update. `kelso-browserd -enrol` takes the token on standard
+input, so that it is in no list of processes, and writes the join down before it registers: a restart while it waits for
+its code goes on with the same token, so with the same key and code, as long as the token lets it. It shows the code while
+it waits, and ends with one sentence, not trying again, when the gateway refuses the token. It sends the token only over a
+connection whose TLS key the gateway's pinned identity vouches for, as a broker does, and its link checks that on every
+connection too. The first enrolment makes the memory. A worker that was enrolled before and finds its memory missing says
+so and starts nothing; it doesn't go on as a new one ([What the host remembers](#what-the-host-remembers)).
 
 There are two ways in, and each protects somebody else:
 
