@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -125,6 +126,8 @@ type fakeBroker struct {
 	ordered      error                // SignInNumbered answers this
 	orders       tunnelhub.StoreOrders
 	refuses      map[string]string // a connection's order to destroy is refused with this
+	noOrder      error             // OrderDestroyed answers this
+	orderNumber  uint64            // the last one that it gave
 }
 
 func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (core.SignInStart, error) {
@@ -160,6 +163,24 @@ func (f *fakeBroker) Orders(context.Context, core.WorkspaceID) (tunnelhub.StoreO
 	return out, nil
 }
 
+func (f *fakeBroker) OrderDestroyed(_ context.Context, _ *store.Queries, _ core.WorkspaceID, brk core.BrokerID, con string, slots []string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.noOrder != nil {
+		return false, f.noOrder
+	}
+	if brk != f.brk {
+		return false, nil
+	}
+	f.orders.Broker, f.orders.Epoch = f.brk, 4
+	for _, s := range slots {
+		f.orderNumber++
+		o := tunnelhub.Order{Connection: con, Slot: s, UpTo: f.orderNumber, Since: f.now(), Unheard: true, Stands: true}
+		f.orders.Orders = append(slices.DeleteFunc(f.orders.Orders, func(h tunnelhub.Order) bool { return h.Connection == con && h.Slot == s }), o)
+	}
+	return true, nil
+}
+
 func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -174,6 +195,15 @@ func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tu
 			}
 			now := f.now()
 			h.ConfirmedAt, h.Unheard = &now, false
+			if _, was := f.orders.Destroyed[o.Connection]; !was && !slices.ContainsFunc(f.orders.Orders, func(h tunnelhub.Order) bool {
+				return h.Connection == o.Connection && h.ConfirmedAt == nil
+			}) {
+				f.orders.Destroyed = maps.Clone(f.orders.Destroyed)
+				if f.orders.Destroyed == nil {
+					f.orders.Destroyed = map[string]time.Time{}
+				}
+				f.orders.Destroyed[o.Connection] = now
+			}
 			return true, nil
 		}
 	}

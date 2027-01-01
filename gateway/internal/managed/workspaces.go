@@ -137,6 +137,7 @@ type Workspaces struct {
 	policies  Policies
 	removals  Removals
 	people    People
+	conns     Connections
 	stores    Stores
 	jobs      Background
 }

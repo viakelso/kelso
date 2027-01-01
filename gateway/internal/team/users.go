@@ -70,6 +70,9 @@ type Config struct {
 	Drafts interface {
 		End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, lim keeper.Limits) (core.KeptEnded, error)
 	}
+	// Destroy orders the credentials of connections destroyed in the transaction that ends them (*admin.Admin.OrderDestroyed). It is
+	// asked only for the users of a managed workspace: an ordinary one's host destroys them.
+	Destroy func(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons []store.Connection) error
 	// Reassigner moves a leaving member's pending approvals; optional.
 	Reassigner core.ApprovalReassigner
 	// TwoPerson holds the member changes the two-person rule covers (twoperson.go); optional.

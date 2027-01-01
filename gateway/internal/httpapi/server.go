@@ -103,6 +103,8 @@ type Config struct {
 	Managing          ManagingTokens
 	ManagingApps      ManagingApps
 	ManagedWorkspaces ManagedWorkspaces
+	// BackupDays is how long the operator keeps backups of the stores or of their keys; nil: they say nothing.
+	BackupDays *int
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error

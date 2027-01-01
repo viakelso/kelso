@@ -267,7 +267,7 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 			in.broker = &b
 		}
 		if in.online = hs.online[core.BrokerID(*c.BrokerID)]; !in.online {
-			in.refused = a.cfg.Hub.Refused(a.cfg.Workspace, core.BrokerID(*c.BrokerID))
+			in.refused = a.cfg.Hub.Refused(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))
 		}
 		if mcp := a.ownMCPSlot(c); mcp != "" {
 			mgmt, _ := a.cfg.Hub.Management(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))

@@ -20,7 +20,10 @@ UPDATE store_standings SET permit = @permit::bytea, epoch = @epoch::bigint
 WHERE workspace_id = @workspace_id AND (epoch IS NULL OR epoch <= @epoch);
 
 -- name: CredentialOrders :many
-SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = @workspace_id ORDER BY connection_id, slot;
+-- stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
+SELECT o.connection_id, o.slot, o.up_to, o.changed_at, o.confirmed_epoch, o.confirmed_at, (o.ordered > coalesce(p.after, 0))::boolean AS stands
+FROM credential_orders o LEFT JOIN sign_in_places p USING (workspace_id, connection_id, slot)
+WHERE o.workspace_id = @workspace_id ORDER BY o.connection_id, o.slot;
 
 -- name: CredentialOrderGet :many
 SELECT up_to, ordered FROM credential_orders WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;
@@ -48,10 +51,12 @@ WHERE o.workspace_id = @workspace_id AND o.ordered > 0 AND o.up_to < @up_to
     AND u.slot = o.slot AND u.ordered = o.ordered AND u.begun_at > @open_since::timestamptz);
 
 -- name: CredentialOrdersConfirm :exec
--- The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
--- (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
+-- The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting, NULL for none.
+-- The first confirmation of an epoch stays. Where a sign-in is under way (CredentialOrdersRaise), the order stays open: it is sent
+-- again until it is known whether what the slot holds is that sign-in's.
 UPDATE credential_orders o SET confirmed_epoch = @epoch::bigint, confirmed_at = @now::timestamptz
 WHERE o.workspace_id = @workspace_id AND o.confirmed_epoch IS DISTINCT FROM @epoch::bigint
+  AND NOT (o.confirmed_at IS NULL AND o.connection_id = ANY(coalesce(@waiting::text[], '{}')))
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p JOIN sign_ins_under_way u USING (workspace_id, connection_id, slot)
     WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot AND p.after < o.ordered
       AND u.ordered = o.ordered AND u.begun_at > @open_since::timestamptz);
@@ -60,6 +65,20 @@ WHERE o.workspace_id = @workspace_id AND o.confirmed_epoch IS DISTINCT FROM @epo
 -- The store carried out one order that was sent to it. No row when a higher one came meanwhile.
 UPDATE credential_orders SET confirmed_epoch = @epoch::bigint, confirmed_at = @now::timestamptz
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot AND up_to = @up_to;
+
+-- name: ConnectionsDestroyed :exec
+-- Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
+-- time stays.
+INSERT INTO destroyed_connections (workspace_id, connection_id, destroyed_at)
+SELECT o.workspace_id, o.connection_id, @now::timestamptz FROM credential_orders o
+JOIN connections c ON c.workspace_id = o.workspace_id AND c.id = o.connection_id AND (c.end_stop IS NOT NULL OR c.status = 'removed')
+LEFT JOIN sign_in_places p ON p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot
+WHERE o.workspace_id = @workspace_id AND (@connection_id::text = '' OR o.connection_id = @connection_id) AND o.ordered > coalesce(p.after, 0)
+GROUP BY o.workspace_id, o.connection_id HAVING bool_and(o.confirmed_epoch IS NOT DISTINCT FROM @epoch::bigint)
+ON CONFLICT (workspace_id, connection_id) DO NOTHING;
+
+-- name: DestroyedConnections :many
+SELECT connection_id, destroyed_at FROM destroyed_connections WHERE workspace_id = @workspace_id;
 
 -- name: SignInPlaces :many
 SELECT connection_id, slot, after FROM sign_in_places WHERE workspace_id = @workspace_id;

@@ -1019,11 +1019,18 @@ type ItemRef struct {
 // LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
 type LeavingConnectionReason string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedOutcomeState defines model for ManagedOutcome.State.
@@ -2909,6 +2916,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.GetManagedUser)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.PutManagedUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/outcome", wrapper.GetManagedOutcome)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/connections", wrapper.ListManagedConnections)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/connections/{connection}", wrapper.DeleteManagedConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
@@ -3463,6 +3472,17 @@ type CreateManagedWorkspaceRequestObject struct {
 type UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
+}
+
+type ListManagedConnectionsRequestObject struct {
+	Ws     ManagedWorkspacePath `json:"ws"`
+	Params ListManagedConnectionsParams
+}
+
+type DeleteManagedConnectionRequestObject struct {
+	Ws         ManagedWorkspacePath `json:"ws"`
+	Connection string               `json:"connection"`
+	Params     DeleteManagedConnectionParams
 }
 
 type GetManagedOutcome200JSONResponse ManagedOutcome
