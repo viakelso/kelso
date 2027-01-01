@@ -189,6 +189,17 @@ type Class struct {
 	// Template is the path template that classified a raw request: the first matched route's path, or the path glob
 	// of an HTTP pattern; empty for the protocol default. It names the request without its values (a summary).
 	Template string
+	// Near is the class of a raw request's path without the "/" at its end, when no op route takes the path as it is and read
+	// ops alone take it without. Services may answer both alike, or not: the request counts as both, and each has to be allowed.
+	Near *Class
+}
+
+// OnRoute is the part of a raw request's class that op routes gave: Near where the path has a "/" too many.
+func (c Class) OnRoute() Class {
+	if c.Near != nil {
+		return *c.Near
+	}
+	return c
 }
 
 // RawAllowed reports whether a list of allowed ops lets a raw request run. Where a matched route names the reads it returns
@@ -452,6 +463,9 @@ func (r *Router) MatchOp(ref, method, path string) (RouteMatch, error) {
 //     so that the write never runs as a read, a write so that it carries the op's class and effects as the same
 //     request spelt the route's way does.
 //
+// A request that a pattern or the default classified, and that read ops' routes take without the "/" at its end, counts as
+// those ops too (Class.Near).
+//
 // Classify refuses a request that matches a typed_only op, or a pattern naming one (Pattern.TypedOnly).
 func (r *Router) Classify(method, path string) (Class, error) {
 	if !slices.Contains(Methods, method) {
@@ -468,6 +482,15 @@ func (r *Router) Classify(method, path string) (Class, error) {
 	}
 	base := rawBaseOf(r.raws, path)
 	c := r.matchRoutes(method, path, base)
+	var near *Class
+	if trimmed := strings.TrimSuffix(path, "/"); !c.Known && trimmed != path {
+		if n := r.matchRoutes(method, trimmed, base); n.Known && n.Kind == KindRead {
+			if n.TypedOnly {
+				return n, ErrTypedOnly
+			}
+			near = &n
+		}
+	}
 	if c.Known {
 		if c.TypedOnly {
 			return c, ErrTypedOnly
@@ -488,13 +511,16 @@ func (r *Router) Classify(method, path string) (Class, error) {
 				}
 			}
 		}
-		return PatternClassOf(p), nil
+		c = PatternClassOf(p)
+		c.Near = near
+		return c, nil
 	}
-	c = Class{Kind: KindWrite, By: ByDefault}
+	c = Class{Kind: KindWrite, By: ByDefault, Near: near}
 	if (method == "GET" || method == "HEAD") && r.getReads {
 		c.Kind = KindRead
 	}
 	if w, ok := r.looseWrite(method, path, base); ok {
+		w.Near = near
 		if w.TypedOnly {
 			return w, ErrTypedOnly
 		}

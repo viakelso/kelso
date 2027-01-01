@@ -1468,7 +1468,11 @@ flowchart LR
   Patterns match exactly, and a HEAD matches patterns naming GET; a request the default classifies takes the class
   of a write op route or write pattern that names it with a spelling services route alike (a trailing `/`, or letter
   case for a pattern): another spelling never runs a write as a read, and an unknown write spelt that way carries
-  the op's class and effects, as the route's own spelling does. When several ops share a route (`github.issue.close`
+  the op's class and effects, as the route's own spelling does. A read that misses a read op's route only by a `/` at its end
+  counts as both: as what the path itself is (unknown, or a pattern's), and as that op. kelso can't tell whether the service
+  answers it like the path without the `/` or has something else there. So the policy decides it as each and the strictest
+  decision stands, a ceiling must have the op too, the audit's `class` names the op in `near`, and a refusal says to write the
+  path without the `/`. When several ops share a route (`github.issue.close`
   and `github.issue.reopen` both `PATCH` an issue) and the request carries nothing that picks one, the class is
   their union and every one of them is a candidate: the policy decides the request as each and the strictest
   decision stands, so a rule or per-action override on any of them reaches it; when it asks, every candidate that
