@@ -278,14 +278,28 @@ func (g *Gateway) CreateAccessBundle(_ context.Context, req gen.CreateAccessBund
 	return gen.CreateAccessBundle201JSONResponse(b), nil
 }
 
-// UpdateAccessBundle replaces a bundle that is still at the version named.
+// UpdateAccessBundle replaces a bundle that is still at the version named. Adding to one that logins follow takes a step-up.
 func (g *Gateway) UpdateAccessBundle(_ context.Context, req gen.UpdateAccessBundleRequestObject) (gen.UpdateAccessBundleResponseObject, error) {
+	var h *string
+	if req.Params.KelsoStepUp != nil {
+		h = ptr(string(*req.Params.KelsoStepUp))
+	}
+	var body any
+	raw, _ := json.Marshal(req.Body)
+	_ = json.Unmarshal(raw, &body)
+	confirmed := g.checkStepUp(h, kelso.StepUpRequest{Method: http.MethodPut, Route: "/v1/me/access-bundles/{bundle}", Params: map[string]string{"bundle": req.Bundle}, Body: body})
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for i := range g.Policy.Bundles {
 		b := &g.Policy.Bundles[i]
 		if b.Id != req.Bundle || b.Version != req.Body.Version {
 			continue
+		}
+		adds := slices.ContainsFunc(g.bundleEntries(req.Body.Entries), func(e gen.AccessBundleEntry) bool {
+			return !slices.ContainsFunc(b.Entries, func(was gen.AccessBundleEntry) bool { return was.Connection == e.Connection })
+		})
+		if adds && len(b.Followers) > 0 && !confirmed {
+			return gen.UpdateAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 403, ""), StatusCode: 403}, nil
 		}
 		b.Name, b.Description, b.Entries, b.Version = req.Body.Name, req.Body.Description, g.bundleEntries(req.Body.Entries), b.Version+1
 		return gen.UpdateAccessBundle200JSONResponse(*b), nil
@@ -362,7 +376,24 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 	a := &g.Policy.Agents[i]
 	a.Parent = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	g.Policy.Logins = append(g.Policy.Logins, AgentLogin{Agent: a.Id, Body: *req.Body})
-	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, RefreshTokens: map[string]string{},
+	reach := gen.All
+	if req.Body.Connections != nil {
+		reach = gen.Fixed
+	}
+	var follows *[]gen.NamedRef
+	if req.Body.Follow != nil {
+		reach, follows = gen.Bundles, &[]gen.NamedRef{}
+		for _, f := range *req.Body.Follow {
+			j := slices.IndexFunc(g.Policy.Bundles, func(b gen.AccessBundle) bool { return b.Id == f.Bundle && b.Version == f.Version })
+			if j < 0 {
+				return refuse("conflict", http.StatusConflict)
+			}
+			b := &g.Policy.Bundles[j]
+			b.Followers = append(b.Followers, gen.BundleFollower{Id: a.Id, Name: a.Name, OnlyThis: req.Body.Connections == nil && len(*req.Body.Follow) == 1})
+			*follows = append(*follows, gen.NamedRef{Id: b.Id, Name: b.Name})
+		}
+	}
+	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, Reach: reach, Follows: follows, RefreshTokens: map[string]string{},
 		Scopes: []string{"ops:read"}, Session: ptr("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"), UntilEnded: req.Body.UntilEnded != nil && *req.Body.UntilEnded}
 	if !g.Policy.NoLimits {
 		out.May = req.Body.May

@@ -164,3 +164,70 @@ func TestBundleEdit(t *testing.T) {
 		t.Fatalf("delete: %d %s", r.code, r.err)
 	}
 }
+
+// With --follow the login asks for the bundles at the version that was shown, never for a copy of what is in them: a copy would
+// keep a connection that is taken out later.
+func TestAgentTokenFollowsBundles(t *testing.T) {
+	h := bundleHarness(t)
+	h.run("bundle", "create", "work", "--connections", "github,slack")
+	work := h.g.Policy.Bundles[0].Id
+	token := func(args ...string) result {
+		return h.run(append([]string{"agent", "token", "a", "--resource", "api", "--out", filepath.Join(t.TempDir(), "a")}, args...)...)
+	}
+	r := token("--bundle", "work", "--follow")
+	if r.code != 0 || !strings.Contains(r.err, "The agent can use: github, slack (in work now), and what you add there later.") {
+		t.Fatalf("own: %d %s", r.code, r.err)
+	}
+	body := h.g.Policy.Logins[0].Body
+	if body.Connections != nil || body.Follow == nil || len(*body.Follow) != 1 || (*body.Follow)[0] != (gen.FollowBundle{Bundle: work, Version: 1}) {
+		t.Fatalf("own asked for %+v", body)
+	}
+	if h.g.Policy.MadeFrom[h.g.Policy.Agents[0].Id] != nil {
+		t.Error("a login that follows is also noted as a copy")
+	}
+	// One named beside the bundle stays when the bundle loses it, so it is asked for although the bundle holds it now.
+	if r = token("--bundle", "work", "--follow", "--connections", "github", "--lent"); r.code != 0 || !strings.Contains(r.err, "Beside that, always: github.") {
+		t.Fatalf("lent: %d %s", r.code, r.err)
+	}
+	var asked struct {
+		Connections []string
+		Follow      []gen.FollowBundle
+	}
+	if err := json.Unmarshal([]byte(h.g.Exchanges[len(h.g.Exchanges)-1].Constraints), &asked); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked.Connections, []string{"github"}) || !slices.Equal(asked.Follow, []gen.FollowBundle{{Bundle: work, Version: 1}}) {
+		t.Fatalf("lent asked for %+v", asked)
+	}
+	agents := len(h.g.Policy.Agents)
+	if r = token("--follow", "--connections", "github"); r.code != 2 || !strings.Contains(r.err, "--follow needs --bundle") || len(h.g.Policy.Agents) != agents {
+		t.Fatalf("without a bundle: %d %s", r.code, r.err)
+	}
+}
+
+// Who follows a bundle is said before it is deleted, and more connections for them are confirmed; taking away asks nothing.
+func TestAFollowedBundle(t *testing.T) {
+	h := bundleHarness(t)
+	h.run("bundle", "create", "work", "--connections", "github,slack")
+	h.g.Policy.Bundles[0].Followers = []gen.BundleFollower{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "builder", OnlyThis: true}, {Id: "agt_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "tester"}}
+	before := h.g.StepUps()
+	if r := h.run("bundle", "edit", "work", "--remove", "slack"); r.code != 0 || h.g.StepUps() != before {
+		t.Fatalf("take away: %d %s, %d confirmations", r.code, r.err, h.g.StepUps()-before)
+	}
+	if r := h.run("bundle", "edit", "work", "--add", "linear"); r.code != 0 || h.g.StepUps() != before+1 || len(h.g.Policy.Bundles[0].Entries) != 2 ||
+		!strings.Contains(r.err, "follow the access bundle work: builder, tester") {
+		t.Fatalf("add: %d %s, %d confirmations", r.code, r.err, h.g.StepUps()-before)
+	}
+	h.tty = true // what a person reads, not JSON
+	if r := h.run("bundle", "show", "work"); r.code != 0 || !strings.Contains(r.err, "Logins that follow it: builder, tester.") {
+		t.Fatalf("show: %d %s", r.code, r.err)
+	}
+	h.tty = false
+	r := h.run("bundle", "delete", "work")
+	if r.code == 0 || !strings.Contains(r.err, "builder, tester. These then reach nothing: builder") || len(h.g.Policy.Bundles) != 1 {
+		t.Fatalf("delete without --yes: %d %s", r.code, r.err)
+	}
+	if r = h.run("bundle", "delete", "work", "--yes"); r.code != 0 || len(h.g.Policy.Bundles) != 0 {
+		t.Fatalf("delete: %d %s", r.code, r.err)
+	}
+}

@@ -53,6 +53,7 @@ func init() {
 			"kelso agent token my-agent --bundle work --bundle private --connections linear --out ./agent",
 			"kelso agent token triage --connections all --read-only --out ./agent",
 			"kelso agent token triage --connections slack:read,github:read+write,linear --out ./agent",
+			"kelso agent token my-agent --bundle work --follow --out ./agent",
 			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 48h --out ./agent",
 			"kelso agent token job --connections github --lent --ttl 1h --out ./job",
 		},
@@ -62,6 +63,7 @@ func init() {
 				"slack:read limits it to reading there, slack:read+write to these of read, write, outward and high_risk"},
 			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "bundle", Kind: argv.Each, Help: "one access bundle, by its name or id (`kelso bundle list`), whose connections the agent may use, as they are now; repeat it for several, also beside --connections"},
+			{Name: "follow", Kind: argv.Bool, Help: "let the login follow the bundles of --bundle: what you add to one later reaches the agent, and what you take out is gone at once"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
 				"or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set); with --lent at most 168h, default 8h"},
@@ -271,13 +273,16 @@ func withAllConnections(args []string) string {
 }
 
 // agentConstraints is the kelso_constraints JSON of a lent login's flags, and its lifetime.
-func agentConstraints(inv *invocation, conns []string, may api.ConnectionRights) (json.RawMessage, time.Duration, error) {
+func agentConstraints(inv *invocation, conns []string, may api.ConnectionRights, follow []api.FollowBundle) (json.RawMessage, time.Duration, error) {
 	c := map[string]any{}
 	if conns != nil {
 		c["connections"] = conns
 	}
 	if len(may) > 0 {
 		c["may"] = may
+	}
+	if follow != nil {
+		c["follow"] = follow
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		c["ops"] = v
@@ -310,6 +315,8 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 	lent := inv.flag("lent")
 	switch {
+	case inv.flag("follow") && len(fromBundle) == 0:
+		return clierr.Usage("--follow needs --bundle: it names the access bundle to follow")
 	case lent && inv.flag("until_ended"):
 		return clierr.Usage("--until-ended is for a login of the agent's own; what is lent ends with your sign-in")
 	case inv.str("ttl") != "" && inv.flag("until_ended"):
@@ -319,7 +326,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	var ttl time.Duration
 	if lent {
 		// Checked before anything is asked of the gateway; the bundles' connections are added below.
-		if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
+		if cons, ttl, err = agentConstraints(inv, conns, may, nil); err != nil {
 			return err
 		}
 	} else if f := inv.str("ttl"); f != "" {
@@ -363,17 +370,22 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 
 	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()}
+	var follow []api.FollowBundle
 	if len(fromBundle) > 0 {
-		bundles, err := inv.fromBundles(ctx, s, fromBundle, &conns, may)
+		from, err := inv.fromBundles(ctx, s, fromBundle, conns, may)
 		if err != nil {
 			return err
 		}
+		if conns = from.connections; inv.flag("follow") {
+			follow = from.follow
+		} else {
+			body.Bundles = &from.bundles
+		}
 		if lent {
-			if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
+			if cons, ttl, err = agentConstraints(inv, conns, may, follow); err != nil {
 				return err
 			}
 		}
-		body.Bundles = &bundles
 	}
 	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, body)
 	if err := check(ar, err, http.StatusCreated); err != nil {
@@ -384,7 +396,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	if lent {
 		res, err = inv.lendAgent(ctx, n, scopes, cons, ttl)
 	} else {
-		res, err = inv.agentOwnLogin(ctx, n, scopes, conns, may)
+		res, err = inv.agentOwnLogin(ctx, n, scopes, conns, may, follow)
 	}
 	if err == nil {
 		// The agent's login is saved and works: from here nothing takes it back.
@@ -471,7 +483,7 @@ func (n newAgent) saveTokens(ctx context.Context, toks *kelso.Tokens) error {
 
 // agentOwnLogin gives the agent a login of its own, which the person confirms, and returns what to print. An error means that the
 // agent has none.
-func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, conns []string, may api.ConnectionRights) (map[string]any, error) {
+func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, conns []string, may api.ConnectionRights, follow []api.FollowBundle) (map[string]any, error) {
 	// Before the person is asked, so that a directory that can't be written doesn't cost them a confirmation.
 	if err := n.save(); err != nil {
 		return nil, err
@@ -483,6 +495,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	}
 	if len(may) > 0 {
 		body.May = &may
+	}
+	if follow != nil {
+		body.Follow = &follow
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		body.Ops = &v
@@ -513,7 +528,10 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
 		dir, n.Id)
 	res := map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "resources": resources,
-		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session)}
+		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session), "reach": l.Reach}
+	if l.Follows != nil {
+		res["follows"] = *l.Follows
+	}
 	if l.Connections != nil {
 		res["connections"] = *l.Connections
 	}

@@ -1,8 +1,8 @@
 // Access bundles (05 Access bundles): a person's saved selections of connections, kept on the Devices page and chosen from
-// when an agent gets a login. A bundle gives no access: the login copies its connections.
+// when an agent gets a login. The login copies its connections, or follows the bundle: then each change here reaches it.
 
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, Field, Input, PlainText } from "@kelso/ui";
-import type { Schemas } from "@kelso/sdk-ts";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Dialog, Field, Input, PlainText, useStepUp } from "@kelso/ui";
+import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
 import { allConnections } from "../lib/connection-names";
@@ -15,6 +15,8 @@ type Entry = Schemas["AccessBundleEntry"];
 
 /** usableIds are the connections of a bundle that a login can get now. */
 export const usableIds = (b: Bundle) => b.entries.filter((e) => e.state === "usable").map((e) => e.connection);
+
+const names = (of: { name: string }[]) => of.map((x) => x.name).join(", ");
 
 const stateText: Record<Entry["state"], string> = { usable: "", unavailable: "not available to you now", removed: "removed" };
 
@@ -89,7 +91,12 @@ export function Bundles() {
                   <Entries b={b} />
                   {b.agents.length ? (
                     <p className="text-muted-foreground">
-                      Agents made from it: <PlainText escaped={b.agents.map((a) => a.name).join(", ")} max={400} />
+                      Agents made from it: <PlainText escaped={names(b.agents)} max={400} />
+                    </p>
+                  ) : null}
+                  {b.followers.length ? (
+                    <p>
+                      Followed by: <PlainText escaped={names(b.followers)} max={400} />
                     </p>
                   ) : null}
                 </CardContent>
@@ -109,7 +116,8 @@ export function Bundles() {
           }}
         />
       ) : null}
-      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={`Delete the bundle ${deleting?.name ?? ""}?`} description="Agents made from it keep the connections they have.">
+      <Dialog open={deleting !== null} onClose={() => setDeleting(null)} title={`Delete the bundle ${deleting?.name ?? ""}?`} description="Agents that got a copy of it keep the connections they have.">
+        {deleting?.followers.length ? <Losing b={deleting} /> : null}
         <ErrorAlert error={remove.error} />
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={() => setDeleting(null)}>
@@ -124,17 +132,60 @@ export function Bundles() {
   );
 }
 
+/** Losing says which logins lose the connections of a bundle that is deleted, and which of them then reach nothing. */
+function Losing({ b }: { b: Bundle }) {
+  const nothing = b.followers.filter((f) => f.only_this);
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <p>
+        These follow it and lose its connections at once: <PlainText escaped={names(b.followers)} max={2000} />.
+      </p>
+      {nothing.length ? (
+        <p className="font-medium">
+          These then reach nothing: <PlainText escaped={names(nothing)} max={2000} />.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function Edit({ bundle, onClose, onDone }: { bundle: Bundle | undefined; onClose: () => void; onDone: () => void }) {
   const { api } = useSession();
+  const stepUp = useStepUp();
   const conns = useLoad(() => allConnections(api), [api]);
   const [name, setName] = useState(bundle?.name ?? "");
   const [description, setDescription] = useState(bundle?.description ?? "");
   const [picked, setPicked] = useState<string[]>(bundle?.entries.map((e) => e.connection) ?? []);
   const kept = (bundle?.entries ?? []).filter((e) => e.state !== "usable");
   const usable = (conns.data ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending") && !kept.some((e) => e.connection === c.id));
+  // One passkey for all logins that follow. Who they are is read again when one began to follow after this page was loaded.
+  const update = async (was: Bundle, body: Schemas["AccessBundleUpdate"]) => {
+    const added = picked.filter((id) => !was.entries.some((e) => e.connection === id)).map((id) => usable.find((c) => c.id === id)?.label ?? id);
+    let followers = was.followers;
+    if (!added.length || !followers.length) {
+      try {
+        return await api.updateAccessBundle(was.id, body);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "step_up_required")) throw e;
+        followers = (await api.listAccessBundles()).items.find((b) => b.id === was.id)?.followers ?? [];
+      }
+    }
+    return api.updateAccessBundle(
+      was.id,
+      body,
+      stepUp({
+        title: "Add to a bundle that logins follow",
+        lines: [
+          { label: "Bundle", value: was.name },
+          { label: "Added", value: added.join(", ") },
+          { label: "Reaches at once", value: names(followers) },
+        ],
+      }),
+    );
+  };
   const save = useAction(async () => {
     const body = { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}), entries: picked.map((connection) => ({ connection })) };
-    if (bundle) await api.updateAccessBundle(bundle.id, { ...body, version: bundle.version });
+    if (bundle) await update(bundle, { ...body, version: bundle.version });
     else await api.createAccessBundle(body, newKey());
     onDone();
   });
@@ -146,7 +197,7 @@ function Edit({ bundle, onClose, onDone }: { bundle: Bundle | undefined; onClose
       title={bundle ? `Edit ${bundle.name}` : "New access bundle"}
       description={
         bundle
-          ? "Changes apply to agents you give a login from now on. Agents made earlier keep what they have. To take a connection from all agents at once, disable it."
+          ? `${bundle.followers.length ? `Changes reach these at once, and you confirm what you add: ${names(bundle.followers)}. ` : ""}Agents that got a copy keep what they have. To take a connection from all agents at once, disable it.`
           : "A bundle gives no access by itself. You choose it when you give an agent a login."
       }
     >

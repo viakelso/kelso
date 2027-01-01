@@ -274,6 +274,8 @@ export class World {
   /** The user's signed-in devices and agents (Devices page). */
   signedIn: S["SignedInDevice"][] = [];
   bundles: S["AccessBundle"][] = [];
+  /** The single connections of a login that follows bundles, by agent. */
+  beside = new Map<string, string[]>();
   /** Agents registered from the web session, with their key thumbprint. */
   agents = new Map<string, S["Agent"]>();
   /** Policy versions (mock/policy.ts): version 2 is active and version 3 widens it. */
@@ -415,6 +417,8 @@ export class World {
     this.enrolCodes = new Set(["ENR-MOCK-CODE"]);
     this.log = [];
     this.stepUps = [];
+    this.bundles = [];
+    this.beside.clear();
     this.opened = [];
     this.decidedTTL = undefined;
     this.seed();
@@ -542,7 +546,7 @@ interface Opts {
   auth?: boolean;
   stepUp?: boolean;
   /** stepUpExcept: a body that carries its own proof instead (an owner confirmation, 26). */
-  stepUpExcept?: (body: unknown) => boolean;
+  stepUpExcept?: (body: unknown, params: Record<string, string>) => boolean;
   status?: number;
 }
 
@@ -620,7 +624,7 @@ export function handlers(w: World) {
       const x = w.connections.get(ref) ?? [...w.connections.values()].find((y) => y.label === ref);
       if (x?.scope === "personal" && x.owner !== w.sessions.get(session)?.user) throw new MockError(403, "personal_connection");
     }
-    if (opts.stepUp && !opts.stepUpExcept?.(body)) {
+    if (opts.stepUp && !opts.stepUpExcept?.(body, params)) {
       const h = request.headers.get(stepup.stepUpHeader);
       if (!h) throw new MockError(401, "step_up_required");
       const a = JSON.parse(new TextDecoder().decode(b64url.decode(h))) as stepup.StepUpAssertion & { method?: string };
@@ -1597,6 +1601,22 @@ export function handlers(w: World) {
     const from = w.bundles.filter((x) => x.agents.some((a) => a.id === agent)).map((x) => ({ id: x.id, name: x.name }));
     return from.length ? { bundles: from } : {};
   };
+  // What the logins that follow bundles reach now: written into the list of devices, where the gateway reads it at each use.
+  const refollow = () => {
+    for (const d of w.signedIn) {
+      if (d.reach !== "bundles") continue;
+      const follows = w.bundles.filter((x) => x.followers.some((f) => f.id === d.id));
+      const ids = new Set([...(w.beside.get(d.id) ?? []), ...follows.flatMap((x) => x.entries.filter((e) => e.state === "usable").map((e) => e.connection))]);
+      d.follows = follows.map((x) => ({ id: x.id, name: x.name }));
+      d.connections = [...ids];
+      d.connection_labels = Object.fromEntries(d.connections.map((x) => [x, w.connections.get(x)?.label ?? x]));
+      for (const x of follows) for (const f of x.followers) if (f.id === d.id) f.only_this = follows.length === 1 && !w.beside.get(d.id)?.length;
+    }
+  };
+  const addsToFollowed = (body: unknown, ref: string | undefined) => {
+    const was = w.bundles.find((x) => x.id === ref);
+    return !!was?.followers.length && ((body as S["AccessBundleUpdate"]).entries ?? []).some((e) => !was.entries.some((y) => y.connection === e.connection));
+  };
   const bundleEntries = (in_: S["AccessBundleItem"][], had: S["AccessBundleEntry"][]) => {
     if (!in_.length) throw new MockError(400, "invalid_input", "choose at least one connection");
     return in_.map((it) => {
@@ -1615,7 +1635,7 @@ export function handlers(w: World) {
     w.bundles.push(made);
     return made;
   });
-  route("PUT", "/v1/me/access-bundles/{bundle}", {}, (c) => {
+  route("PUT", "/v1/me/access-bundles/{bundle}", { stepUp: true, stepUpExcept: (b, p) => !addsToFollowed(b, p.bundle) }, (c) => {
     const was = bundle(c.params.bundle);
     const b = B<S["AccessBundleUpdate"]>(c);
     if (b.version !== was.version) throw new MockError(409, "conflict", "the bundle was changed since you read it");
@@ -1623,10 +1643,12 @@ export function handlers(w: World) {
     if (b.description) now.description = b.description;
     else delete now.description;
     w.bundles[w.bundles.indexOf(was)] = now;
+    refollow();
     return now;
   });
   route("DELETE", "/v1/me/access-bundles/{bundle}", { status: 204 }, (c) => {
     w.bundles.splice(w.bundles.indexOf(bundle(c.params.bundle)), 1);
+    refollow();
     return new HttpResponse(null, { status: 204 });
   });
   route("POST", "/v1/agents", { status: 201 }, (c) => {
@@ -1640,7 +1662,7 @@ export function handlers(w: World) {
   route("POST", "/v1/agents/{agent}/login", { stepUp: true, status: 201 }, (c) => {
     const a = w.agents.get(c.params.agent!);
     if (!a) throw new MockError(404, "not_found");
-    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
+    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; follow?: S["FollowBundle"][]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
     const m = /^(\d+)(m|h)$/.exec(b.ttl ?? "");
     const ms = m ? Number(m[1]) * (m[2] === "h" ? 3600e3 : 60e3) : 0;
     if (b.ttl !== undefined && (ms < 60e3 || ms > 720 * 3600e3)) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
@@ -1652,15 +1674,27 @@ export function handlers(w: World) {
       return x;
     });
     if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.includes("read"))) throw new MockError(400, "invalid_input", "may: refused");
-    const reach = { ...(picked ? { connections: picked.map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
+    const followed = b.follow?.map((f) => {
+      const x = bundle(f.bundle);
+      if (x.version !== f.version) throw new MockError(409, "conflict", "the bundle was changed since you read it");
+      return x;
+    });
+    const word = followed ? "bundles" : picked ? "fixed" : "all";
+    const reach: { connections?: string[]; may?: S["ConnectionRights"] } = { ...(picked || followed ? { connections: (picked ?? []).map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
     const end = ms ? { expires_at: iso(Date.now() + ms) } : {};
     const kept = b.until_ended ?? false;
     const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept, chosen: true } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
-    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: picked ? "fixed" : "all", ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
-    return { agent: a, scopes, reach: picked ? "fixed" : "all", ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
+    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: word, ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
+    if (followed) {
+      w.beside.set(a.id, reach.connections ?? []);
+      for (const x of followed) x.followers.push({ id: a.id, name: a.name, only_this: false });
+      refollow();
+      reach.connections = w.signedIn.at(-1)!.connections!;
+    }
+    return { agent: a, scopes, reach: word, ...reach, ...(followed ? { follows: followed.map((x) => ({ id: x.id, name: x.name })) } : {}), session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
   route("POST", "/v1/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
     const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent");

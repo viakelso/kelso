@@ -220,6 +220,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
   const [from, setFrom] = useState<string[]>([]); // ids of the bundles ticked; their connections count beside picked
   const [choices, setChoices] = useState<Readonly<Record<string, Choice | undefined>>>({}); // by connection id
   const [wasAll, setWasAll] = useState(false); // the list was made from all connections, to limit one
+  const [follow, setFollow] = useState(false); // the login follows the bundles ticked, rather than getting a copy of them
   const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
@@ -233,29 +234,41 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
   const chosen = (bundles.data?.items ?? []).filter((b) => from.includes(b.id));
   // The list the person sees is the list sent: a bundle changed meanwhile changes nothing here.
   const sum = usable.filter((c) => picked.includes(c.id) || chosen.some((b) => usableIds(b).includes(c.id)));
+  const held = (c: { id: string }) => chosen.some((b) => usableIds(b).includes(c.id));
+  const follows = !all && follow && chosen.length > 0;
+  const beside = sum.filter((c) => !held(c));
   const readOnly = !scopes.includes("ops:write");
   // Without any of these the login can't even read, so "only read" would promise too much.
   const reads = scopes.some((s) => s === "ops:read" || s === "http:raw" || s === "graphql:raw");
-  const chosenLimits = readOnly ? [] : sum.flatMap((c) => (limitOf(choices[c.id]) ? [{ ...c, limit: limitOf(choices[c.id])! }] : []));
+  // A limit stands in the login's own list, and what a followed bundle holds isn't in it.
+  const chosenLimits = readOnly ? [] : (follows ? beside : sum).flatMap((c) => (limitOf(choices[c.id]) ? [{ ...c, limit: limitOf(choices[c.id])! }] : []));
   const limited = all ? [] : chosenLimits;
-  const reach = all ? "all you can use, also ones added later" : sum.map((c) => c.label).join(", ");
-  const reachLimited = all ? reach : sum.map((c) => withLimit(c.label, limited.find((l) => l.id === c.id)?.limit)).join(", ");
+  const may = Object.fromEntries(limited.map((c) => [c.id, c.limit]));
+  const reaches = (may?: Readonly<Record<string, readonly string[]>>) => {
+    const labels = (of: typeof sum) => of.map((c) => withLimit(c.label, may?.[c.id])).join(", ");
+    if (all) return "all you can use, also ones added later";
+    if (!follows) return labels(sum);
+    return `${labels(sum.filter(held))} (in ${chosen.map((b) => b.name).join(", ")} now), and what you add there later${beside.length ? `; always: ${labels(beside)}` : ""}`;
+  };
+  // A following login is given no list of what the bundles hold: it would keep what is taken out of them later.
+  const own = follows ? beside : sum;
+  const reached = all ? {} : { ...(follows ? { follow: chosen.map((b) => ({ bundle: b.id, version: b.version })) } : {}), ...(own.length ? { connections: own.map((c) => c.id) } : {}), ...(limited.length ? { may } : {}) };
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
-    const agent = await api.createAgent(n, key.jkt, newKey(), all ? [] : from);
+    const agent = await api.createAgent(n, key.jkt, newKey(), all || follows ? [] : from);
     let made = false;
     try {
       const res = resources === "both" ? undefined : ([resources] as ("api" | "mcp")[]);
       const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
       const l = await api.createAgentLogin(
         agent.id,
-        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: sum.map((c) => c.id) }), ...(limited.length ? { may: Object.fromEntries(limited.map((c) => [c.id, c.limit])) } : {}), scopes: ordered, ...(res ? { resources: res } : {}) },
+        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...reached, scopes: ordered, ...(res ? { resources: res } : {}) },
         stepUp({
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
-            { label: "Connections", value: reach },
+            { label: "Connections", value: reaches() },
             ...limited.map((c) => ({ label: c.label, value: limitText(c.limit) })),
             ...(readOnly ? [{ label: "It may", value: reads ? "only read" : "neither read nor change anything through connections" }] : []),
             { label: "Scopes", value: ordered.join(" ") },
@@ -266,7 +279,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
       made = true;
       if (!keeps(limited, l.may)) throw new Error("This gateway doesn't know limits for single connections, and made a login without them. Update the gateway, or choose “only read”.");
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued(() => ({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: all ? reach : sum.map((c) => withLimit(c.label, l.may?.[c.id])).join(", "), resources }));
+      setIssued(() => ({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reaches(l.may), resources }));
       // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
       // wait for it.
       void api.listSignedInDevices().then(
@@ -280,6 +293,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
       } catch {
         throw new Error(`${describe(e)} The agent “${n}” couldn't be removed again${made ? " and has that login: remove it on Devices." : ": if Devices shows it, remove it there."}`, { cause: e });
       }
+      if (follows) bundles.reload(); // one that changed since it was shown is refused: show it as it is now
       throw e;
     }
   });
@@ -353,21 +367,43 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
                           <input
                             type="checkbox"
                             checked={sum.includes(c)}
-                            disabled={chosen.some((b) => usableIds(b).includes(c.id))}
+                            disabled={held(c)}
                             onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))}
                           />
                           <span className="font-mono">{c.label}</span>
                         </label>
-                        {sum.includes(c) && !readOnly ? <ConnectionLimit label={c.label} choice={choices[c.id]} onChange={(x) => setChoices({ ...choices, [c.id]: x })} /> : null}
+                        {sum.includes(c) && !readOnly && !(follows && held(c)) ? <ConnectionLimit label={c.label} choice={choices[c.id]} onChange={(x) => setChoices({ ...choices, [c.id]: x })} /> : null}
                       </li>
                     ))}
                   </ul>
                   {chosen.length ? (
-                    <p className="ms-6 text-sm" role="status" data-testid="agent-sum">
-                      It can use: {reachLimited || "nothing"}. Later changes of a bundle don't reach it.
-                    </p>
+                    <>
+                      <fieldset className="ms-6 flex flex-col gap-1" data-testid="agent-follow">
+                        <legend className="mb-1 text-sm text-muted-foreground">When you change a bundle later</legend>
+                        <label className="flex items-start gap-2 text-sm">
+                          <input type="radio" name="agent-follow" className="mt-0.5" checked={!follow} onChange={() => setFollow(false)} />
+                          <span>
+                            <span className="font-medium">Stays as it is</span> <span className="text-muted-foreground">The agent keeps what the bundle holds now.</span>
+                          </span>
+                        </label>
+                        <label className="flex items-start gap-2 text-sm">
+                          <input type="radio" name="agent-follow" className="mt-0.5" checked={follow} onChange={() => setFollow(true)} />
+                          <span>
+                            <span className="font-medium">Follows its bundle</span> <span className="text-muted-foreground">What you add reaches the agent, and what you take out is gone at once.</span>
+                          </span>
+                        </label>
+                      </fieldset>
+                      <p className="ms-6 text-sm" role="status" data-testid="agent-sum">
+                        It can use: {reaches(may) || "nothing"}.
+                      </p>
+                      {follows && !readOnly ? (
+                        <p className="ms-6 text-sm text-muted-foreground" data-testid="agent-follow-limits">
+                          What comes from the bundle can&apos;t be limited one by one. “Only read” for everything can be chosen below.
+                        </p>
+                      ) : null}
+                    </>
                   ) : null}
-                  {sum.length && (limited.length || wasAll) ? (
+                  {!follows && sum.length && (limited.length || wasAll) ? (
                     <p className="ms-6 text-sm" role="status" data-testid="agent-exactly">
                       This agent gets exactly {sum.length === 1 ? "this connection" : `these ${sum.length} connections`}. Ones you add later aren&apos;t included.
                     </p>

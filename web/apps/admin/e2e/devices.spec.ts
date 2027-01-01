@@ -450,6 +450,7 @@ test("a bundle is saved on Devices, and an agent's login gets its connections as
   await page.getByTestId("agent-bundles").getByRole("checkbox", { name: "work" }).check();
   await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toBeChecked();
   await expect(page.getByTestId("agent-sum")).toContainText("It can use: work-github.");
+  await expect(page.getByRole("radio", { name: /Stays as it is/ })).toBeChecked();
   await axe(page, "a login from a bundle");
   await create.click();
   await confirmStepUp(page, "Give an agent a login");
@@ -466,12 +467,72 @@ test("a bundle is saved on Devices, and an agent's login gets its connections as
   const bundle = page.getByTestId("bundle");
   await expect(bundle).toContainText("Agents made from it: Bundle bot");
   await bundle.getByRole("button", { name: "Edit work" }).click();
-  await expect(edit).toContainText("Agents made earlier keep what they have");
+  await expect(edit).toContainText("Agents that got a copy keep what they have");
   await edit.getByRole("button", { name: "Cancel" }).click();
   await bundle.getByRole("button", { name: "Delete work" }).click();
   await edit.getByRole("button", { name: "Delete bundle" }).click();
   await expect(bundle).toHaveCount(0);
   await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github");
+});
+
+test("a login that follows its bundle gets what is added after a passkey, loses what is taken out, and is named before a deletion", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  await page.getByRole("button", { name: "New bundle" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("work");
+  await dialog.getByRole("checkbox", { name: "work-github" }).check();
+  await dialog.getByRole("button", { name: "Save bundle" }).click();
+  await expect(page.getByTestId("bundle")).toBeVisible();
+
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Follower");
+  await page.getByTestId("agent-bundles").getByRole("checkbox", { name: "work" }).check();
+  await page.getByRole("radio", { name: /Follows its bundle/ }).check();
+  await expect(page.getByTestId("agent-sum")).toContainText("It can use: work-github (in work now), and what you add there later.");
+  await axe(page, "a login that follows a bundle");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  // Sent as a copy beside the bundle, the connection would stay when it is taken out.
+  const { log, stepUps } = await mockLog();
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(sent.connections).toBeUndefined();
+  expect(sent.follow).toEqual([{ bundle: expect.stringMatching(/^bdl_/), version: 1 }]);
+  expect(stepUps.at(-1)?.summary).toContain("and what you add there later");
+
+  await go(page, "/devices");
+  const login = page.getByTestId("signed-in").filter({ hasText: "Follower" });
+  const bundle = page.getByTestId("bundle");
+  await expect(login).toContainText("work-github (follows work");
+  await expect(bundle).toContainText("Followed by: Follower");
+
+  // Adding is confirmed once and names who gets it; taking out asks nothing.
+  const before = stepUps.length;
+  await bundle.getByRole("button", { name: "Edit work" }).click();
+  const other = dialog.getByRole("checkbox").and(dialog.locator(":not(:checked)")).first();
+  await other.check();
+  await dialog.getByRole("button", { name: "Save bundle" }).click();
+  await confirmStepUp(page, "Add to a bundle that logins follow");
+  await expect(dialog).toHaveCount(0);
+  const confirmed = (await mockLog()).stepUps;
+  expect(confirmed).toHaveLength(before + 1);
+  expect(confirmed.at(-1)?.summary).toContain("Reaches at once: Follower");
+  await bundle.getByRole("button", { name: "Edit work" }).click();
+  await dialog.getByRole("checkbox", { name: "work-github" }).uncheck();
+  await dialog.getByRole("button", { name: "Save bundle" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(login).toContainText("(follows work");
+  await expect(login).not.toContainText("work-github");
+  expect((await mockLog()).stepUps).toHaveLength(before + 1);
+
+  await bundle.getByRole("button", { name: "Delete work" }).click();
+  await expect(dialog).toContainText("These then reach nothing: Follower");
+  await axe(page, "deleting a bundle that a login follows");
+  await dialog.getByRole("button", { name: "Delete bundle" }).click();
+  await expect(bundle).toHaveCount(0);
+  await page.reload();
+  await expect(login).toContainText("it reaches no connection");
 });
 
 test("what a bundle holds but nobody can use now is named and not given", async ({ signedIn: page }) => {
