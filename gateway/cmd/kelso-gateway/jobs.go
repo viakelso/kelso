@@ -146,14 +146,19 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			return sweep, nil
 		}}),
 		// Access to a browser ends with its lease also when nobody asks any more. The short delay is how late that may be.
-		{Name: browsersJob, Active: true, Delay: 10 * time.Second, Limit: 1, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+		// One that fails is tried again within a minute, and so is whatever became due meanwhile.
+		{Name: browsersJob, Active: true, Delay: 10 * time.Second, Limit: 1, MaxPause: time.Minute, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 			if wsp != g.cfg.Workspace {
 				return 0, nil // no other one has browsers
 			}
-			if err := g.browsers.Sweep(ctx); err != nil {
-				return 0, err
+			round, cancel := context.WithTimeout(ctx, 50*time.Second) // the rest of its minute is for what is due next
+			defer cancel()
+			failed := g.browsers.Sweep(round)
+			next, err := g.nextDue(ctx, wsp, dues{"browser_profiles.lease_end": 0, "browser_sessions.queued_at": browsers.MaxWait})
+			if failed != nil {
+				return 0, &jobs.Partly{Next: next, Err: errors.Join(failed, err)}
 			}
-			return g.nextDue(ctx, wsp, dues{"browser_profiles.lease_end": 0, "browser_sessions.queued_at": browsers.MaxWait})
+			return next, err
 		}},
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL, "sign_ins_under_way.begun_at": tunnelhub.SignInTime},
 			func(ctx context.Context, wsp core.WorkspaceID) error {

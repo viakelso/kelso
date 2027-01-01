@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -300,6 +301,20 @@ func TestABrowsersLeaseIsDue(t *testing.T) {
 	due("it has waited too long", 0, 0)
 	if n := fix.Count(`SELECT count(*) FROM browser_sessions WHERE workspace_id = $1 AND id = 'brs_b' AND end_reason = 'waited_too_long'`, wsp); n != 1 {
 		t.Error("it still waits")
+	}
+
+	// One that can't be ended is told of, and the job can still be woken for the others.
+	fix.Exec(session+`now())`, wsp, "brs_c", "ready")
+	for _, sql := range []string{
+		`UPDATE browser_profiles SET session_id = 'brs_c', lease_end = now() - interval '1 second', uncertain_since = NULL WHERE connection_id = 'con_b'`,
+		`CREATE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it stays'; END $$`,
+		`CREATE TRIGGER stays BEFORE UPDATE ON browser_sessions FOR EACH ROW EXECUTE FUNCTION stays()`,
+	} {
+		fix.Exec(sql)
+	}
+	var p *jobs.Partly
+	if _, err := job.Run(t.Context(), home.cfg.Workspace); !errors.As(err, &p) || p.Next >= 0 || !strings.Contains(err.Error(), "con_b") {
+		t.Errorf("a profile that fails: %v", err)
 	}
 }
 

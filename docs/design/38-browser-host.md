@@ -182,6 +182,11 @@ the profile as `none`, also much later, when the worker is back and has cleaned 
 **uncertain**, and every page says so. **No time frees it,** neither the lease nor any time added to it: the rules on
 time in [38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile) are for other providers.
 
+The gateway ends the access of a lease that ran out also when nobody asks, by a job of its own. The gateway that gave the
+lease knows when that is due. If it is lost together with the worker, another one on the same database notices after the
+next audit entry, or within the hour. Nobody has access meanwhile: the worker's own lease has run out, and a late question
+is refused.
+
 A profile of this provider lives on one worker's disk, and a new browser for it always waits for that worker, which stops
 the old one first. So releasing an uncertain profile gives nobody a browser while the worker is away, and the page doesn't
 offer it: it says that nobody gets this profile until the worker is back. (At a provider where another browser really could

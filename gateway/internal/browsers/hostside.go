@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"slices"
@@ -426,6 +427,9 @@ func originOf(s string) string {
 // Sweep ends what only time ends: the access of sessions whose lease has run out, those that have waited too long, and requests
 // that nobody can approve any more. Time frees no profile: a machine that sleeps, or was taken over, stops nothing in time.
 // Only the statement that its host doesn't come back does.
+//
+// A profile that fails or hangs holds up no other one: each has a time of its own, and a round begins behind the last one that was
+// tried. The error names all that failed.
 func (s *Service) Sweep(ctx context.Context) error {
 	var due []string
 	now := s.now()
@@ -441,38 +445,66 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	for _, con := range due {
-		if err := s.change(ctx, con, func(p *profile) error {
-			queue, err := p.q.BrowserSessionsQueued(p.ctx, p.row.WorkspaceID, con)
-			if err != nil {
-				return err
-			}
-			for i := range queue {
-				if p.waited(&queue[i]) {
-					if err := p.ended(&queue[i], "waited_too_long"); err != nil {
-						return err
-					}
-				}
-			}
-			switch {
-			case p.hostGone && (p.cur != nil || p.uncertainHere()):
-				return p.finish("host_gone") // nobody else will ever say so
-			case p.cur == nil:
-			case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
-				if p.atProvider() {
-					return p.end(p.cur, "time_up") // a provider's browser doesn't stop because kelso's time is over
-				}
-				if err := p.end(p.cur, "lease_ended"); err != nil {
-					return err
-				}
-				return p.unsure()
-			case p.waited(p.cur):
-				return p.end(p.cur, "waited_too_long") // its turn, but the host never answered
-			}
-			return nil
-		}); err != nil {
-			return err
+	slices.Sort(due) // as Go does, not by the database's collation
+	s.mu.Lock()
+	behind, found := slices.BinarySearch(due, s.swept)
+	s.mu.Unlock()
+	if found {
+		behind++
+	}
+	var errs []error
+	for _, con := range slices.Concat(due[behind:], due[:behind]) {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err()) // the rest is still due
+			break
+		}
+		s.mu.Lock()
+		s.swept = con
+		s.mu.Unlock()
+		if err := s.sweep(ctx, con); err != nil {
+			errs = append(errs, fmt.Errorf("browser profile %s: %w", con, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// sweep is Sweep for one profile.
+func (s *Service) sweep(ctx context.Context, con string) error {
+	ctx, cancel := context.WithTimeout(ctx, sweepTime)
+	defer cancel()
+	return s.change(ctx, con, func(p *profile) error {
+		queue, err := p.q.BrowserSessionsQueued(p.ctx, p.row.WorkspaceID, con)
+		if err != nil {
+			return err
+		}
+		for i := range queue {
+			if p.waited(&queue[i]) {
+				if err := p.ended(&queue[i], "waited_too_long"); err != nil {
+					return err
+				}
+			}
+		}
+		switch {
+		case p.hostGone && (p.cur != nil || p.uncertainHere()):
+			if p.cur == nil { // else the session's end tells it
+				if err := p.s.audit(p.ctx, p.q, core.AuditConfig, EventProfileFreed, map[string]any{"connection": con,
+					"host": deref(p.con.BrowserHostID)}); err != nil {
+					return err
+				}
+			}
+			return p.finish("host_gone") // nobody else will ever say so
+		case p.cur == nil:
+		case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
+			if p.atProvider() {
+				return p.end(p.cur, "time_up") // a provider's browser doesn't stop because kelso's time is over
+			}
+			if err := p.end(p.cur, "lease_ended"); err != nil {
+				return err
+			}
+			return p.unsure()
+		case p.waited(p.cur):
+			return p.end(p.cur, "waited_too_long") // its turn, but the host never answered
+		}
+		return nil
+	})
 }

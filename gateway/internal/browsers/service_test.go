@@ -1406,7 +1406,85 @@ func TestHostGivenUp(t *testing.T) {
 		w.hello(con, &v1.ProfileState{Number: 9, Presence: v1.Presence_PRESENCE_RUNNING})
 		status(w, "gone")
 		free(w, con)
+		n := 0
+		for _, e := range w.audit.Entries() {
+			if e.Event == EventProfileFreed && e.Fields["connection"] == con && e.Fields["host"] == w.host {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the audit log tells %d times that the profile is free", n)
+		}
 	})
+}
+
+// lock holds the profile's row until the test ends.
+func (w *world) lock(con string) {
+	w.Helper()
+	held, release, over := make(chan error, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		_ = w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			_, err := q.BrowserProfileLock(w.ctx, string(w.wsp), con)
+			held <- err
+			<-release
+			return err
+		})
+	}()
+	w.Cleanup(func() { close(release); <-over })
+	if err := <-held; err != nil {
+		w.Fatal(err)
+	}
+}
+
+// One profile that can't be changed, or whose row somebody holds, keeps the access of no other one going. What failed is told.
+func TestOneProfileHoldsUpNoOther(t *testing.T) {
+	for name, block := range map[string]func(w *world, con string){
+		"it fails": func(w *world, con string) {
+			w.exec(`CREATE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it stays'; END $$`)
+			w.exec(`CREATE TRIGGER stays BEFORE UPDATE ON browser_profiles FOR EACH ROW WHEN (OLD.connection_id = '%s') EXECUTE FUNCTION stays()`, con)
+		},
+		"it is locked": (*world).lock,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			cons := []string{w.profile("shop"), w.profile("bank")}
+			slices.Sort(cons) // the order of a round
+			var ids []string
+			for _, con := range cons {
+				ids = append(ids, w.ran(w.agent(w.owner.ID), con))
+			}
+			w.clock.Advance(Lease)
+			block(w, cons[0])
+			ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+			defer cancel()
+			if err := w.s().Sweep(ctx); err == nil || !strings.Contains(err.Error(), cons[0]) || strings.Contains(err.Error(), cons[1]) {
+				t.Errorf("what failed is told as %v", err)
+			}
+			w.isOver(ids[0], stateReady, "")
+			w.isOver(ids[1], stateEnding, "lease_ended")
+		})
+	}
+}
+
+// A round may be used up before it has come to every profile. The next one goes on behind the last it tried, or the first few slow
+// ones would use up each.
+func TestTheNextRoundGoesOnBehind(t *testing.T) {
+	w := testWorld(t)
+	cons := []string{w.profile("shop"), w.profile("bank")}
+	slices.Sort(cons)
+	w.ran(w.agent(w.owner.ID), cons[0])
+	id := w.ran(w.agent(w.owner.ID), cons[1])
+	w.clock.Advance(Lease)
+	w.lock(cons[0])
+	for range 2 {
+		ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second) // less than one profile may take
+		if err := w.s().Sweep(ctx); err == nil {
+			t.Error("a round that was used up says nothing")
+		}
+		cancel()
+	}
+	w.isOver(id, stateEnding, "lease_ended")
 }
 
 // No time frees a profile whose host is away, whoever asks for it.
