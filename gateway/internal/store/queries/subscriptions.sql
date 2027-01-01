@@ -194,13 +194,14 @@ WHERE q.workspace_id = @workspace_id AND q.subscription_id = s.id AND q.position
 RETURNING q.position;
 
 -- name: EventTakeBack :exec
--- Undoes what EventHandOut counted for @positions. The subscription's row comes first here too.
+-- Undoes what EventHandOut counted for @events, by their ids: another reader may have moved them since. The subscription's row
+-- comes first here too.
 WITH s AS (
   SELECT id FROM subscriptions WHERE workspace_id = @workspace_id AND id = @subscription_id FOR UPDATE
 )
 UPDATE event_queue q SET deliveries = q.deliveries - 1
 FROM s
-WHERE q.workspace_id = @workspace_id AND q.subscription_id = s.id AND q.position = ANY(@positions::bigint[]);
+WHERE q.workspace_id = @workspace_id AND q.subscription_id = s.id AND q.event_id = ANY(@events::text[]);
 
 -- name: EventDeletePositions :exec
 DELETE FROM event_queue

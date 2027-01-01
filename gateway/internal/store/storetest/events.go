@@ -176,9 +176,9 @@ func SlowHandOut(t testing.TB, db *testkit.DB, by time.Duration) {
 	}
 }
 
-// Deliveries is how many deliveries of a queued event are counted, or -1 when it isn't queued.
+// Deliveries is how many deliveries of a queued event are counted, or -1 when it isn't queued. It waits for a count under way.
 func (d *DB) Deliveries(wsp ids.WorkspaceID, event string) int {
 	d.t.Helper()
-	return d.count(wsp, `SELECT coalesce((SELECT deliveries FROM event_queue WHERE workspace_id = $1 AND event_id = $2), -1)`,
+	return d.count(wsp, `SELECT coalesce((SELECT deliveries FROM event_queue WHERE workspace_id = $1 AND event_id = $2 FOR UPDATE), -1)`,
 		string(wsp), event)
 }

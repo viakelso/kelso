@@ -712,6 +712,39 @@ func TestATokenThatExpiresDuringTheCommitGetsNothing(t *testing.T) {
 	}
 }
 
+// Another reader may hold the event back and release it, which moves it to the end of the queue, before the count is taken back.
+func TestACountIsTakenBackAfterAMove(t *testing.T) {
+	w := newWorld(t, nil)
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	src := newSource()
+	moved, stays := w.event(src, "1", "v1", "a", core.TaintNone), w.event(newSource(), "2", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, moved, stays)
+	wsp, id := string(w.wsp), string(sub.ID)
+	w.tx(func(q *store.Queries) error {
+		out, err := q.EventHandOut(w.ctx, store.EventHandOutParams{WorkspaceID: wsp, SubscriptionID: id, Positions: []int64{1, 2}, Max: events.MaxDeliveries})
+		if err != nil || len(out) != 2 {
+			return fmt.Errorf("%d counted, %w", len(out), err)
+		}
+		if err := q.EventHold(w.ctx, wsp, id, []int64{1}); err != nil {
+			return err
+		}
+		first, err := q.SubReserve(w.ctx, 1, wsp, id)
+		if err != nil {
+			return err
+		}
+		if err := q.EventRelease(w.ctx, first, wsp, id, []string{string(src)}); err != nil {
+			return err
+		}
+		return q.EventTakeBack(w.ctx, wsp, []string{string(moved.ID)}, id)
+	})
+	if n := w.sdb.Deliveries(w.wsp, string(moved.ID)); n != 0 {
+		t.Errorf("%d deliveries of the event that moved are counted, want none", n)
+	}
+	if n := w.sdb.Deliveries(w.wsp, string(stays.ID)); n != 1 {
+		t.Errorf("%d deliveries of the other are counted, want 1", n)
+	}
+}
+
 // One reader has only prepared an event when another asks for it: the other gets it, and nothing is lost. With one delivery
 // allowed the first reader then has nothing to answer, whether it still could or not.
 func TestTwoReadersPrepareTheLastDelivery(t *testing.T) {
