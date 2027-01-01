@@ -106,6 +106,16 @@ func SetManaged(t testing.TB, db *testkit.DB, wsp, set string) {
 	execAdmin(t, db, `UPDATE `+identityTable(db, "managed_workspaces")+` SET `+set+` WHERE workspace_id = $1`, wsp)
 }
 
+// CreationsDue returns how many managed workspaces that are being created the next round takes up.
+func CreationsDue(t testing.TB, db *testkit.DB) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM `+identityTable(db, "managed_workspaces")+`
+		WHERE state = 'creating' AND next_settle < now() + interval '1 minute'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // LoseManager removes what one side knows of who runs the workspace, and returns the statement's undoing.
 func LoseManager(t testing.TB, db *testkit.DB, wsp string, identity bool) (undo func()) {
 	t.Helper()

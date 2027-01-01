@@ -37,10 +37,16 @@ func (o Operator) List(ctx context.Context, app core.AppID, state string) (out [
 			var page []Workspace
 			if err := o.w.r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
 				rows, err := q.ListManagedWorkspaces(ctx, identitydb.ListManagedWorkspacesParams{AppID: string(a.ID), State: state, After: after, Lim: maxWorkspacePage})
-				for _, r := range rows {
-					page = append(page, workspaceOf(r, now))
+				if err != nil {
+					return nil, err
 				}
-				return nil, err
+				at := make([]*Workspace, len(rows))
+				page = make([]Workspace, len(rows))
+				for i, r := range rows {
+					page[i] = workspaceOf(r, now)
+					at[i] = &page[i]
+				}
+				return nil, storesOf(ctx, q, at...)
 			}); err != nil {
 				return nil, err
 			}
@@ -67,7 +73,11 @@ func (o Operator) on(ctx context.Context, id core.WorkspaceID, event string,
 		if err != nil {
 			return nil, err
 		}
-		if out = workspaceOf(row, now); !changed {
+		out = workspaceOf(row, now)
+		if err := storesOf(ctx, q, &out); err != nil {
+			return nil, err
+		}
+		if !changed {
 			return nil, removed(ctx, q, &out)
 		}
 		return &core.AuditEntry{Event: event, Fields: map[string]any{"app": row.AppID, "workspace": string(id)}}, nil

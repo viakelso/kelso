@@ -144,6 +144,55 @@ func (h *Hub) WantStore(ctx context.Context, wsp core.WorkspaceID, pool core.Bro
 	return nil
 }
 
+// ErrNoPool is returned while no pool is there that could make a store.
+var ErrNoPool = errors.New("tunnelhub: no broker pool is paired and approved (kelso-gateway admin broker-pools)")
+
+// ProvideStore sees to it that a workspace gets a store, and reports whether it has one that is enrolled. It asks the pool that was
+// paired first. Once a pool is asked the workspace waits for that one, however long it is away: only after its pool was revoked another
+// one is asked.
+func (h *Hub) ProvideStore(ctx context.Context, wsp core.WorkspaceID) (ready bool, err error) {
+	if h.cfg.Pools == nil {
+		return false, errNoPools
+	}
+	pools, err := h.cfg.Pools.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	have, err := h.cfg.Pools.Store(ctx, wsp)
+	if err != nil {
+		return false, err
+	}
+	var pool core.BrokerID
+	for _, p := range pools { // the oldest first
+		if p.Status != brokerpools.Active {
+			continue
+		}
+		if its := have != nil && have.PoolID == *p.ID; its || pool == "" {
+			if pool = core.BrokerID(*p.ID); its {
+				break
+			}
+		}
+	}
+	if pool == "" {
+		return false, ErrNoPool
+	}
+	if have == nil || have.PoolID != string(pool) || have.State != brokerpools.StoreActive {
+		if have == nil || have.PoolID != string(pool) {
+			h.cfg.Log.InfoContext(ctx, "asking a broker pool for a workspace's store", "workspace", string(wsp), "pool", string(pool))
+		}
+		return false, h.WantStore(ctx, wsp, pool)
+	}
+	switch row, err := h.brokerRow(ctx, wsp, core.BrokerID(*have.BrokerID)); {
+	case kelso.CodeOf(err) == problem.NotFound: // its enrolment broke off; the pool offers it again
+		return false, nil
+	case err != nil:
+		return false, err
+	case row.Status != "active":
+		return false, kelso.New(problem.Conflict, "the workspace's store was revoked")
+	}
+	return true, nil
+}
+
 // EndStore orders the workspace's store in a pool removed for good, with every credential and key in it, and doesn't wait for that.
 // The store of an ordinary workspace is its host's to remove. The caller has made sure that nothing begins in the workspace any
 // more. It can be repeated, and is while StoreEnded has no answer: a pool that connected again since it called the store gone is

@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -726,6 +727,98 @@ func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
 	}
 	if _, err := p.hub.SignInBegins(p.ctx, wsp, brk, conA, "default"); err == nil {
 		t.Error("a sign-in begins at the old store")
+	}
+}
+
+// A workspace gets its store from the pool that was paired first, and waits for that one however long it is away. Only when the pool is
+// revoked another one is asked. The creation goes on as soon as there is a pool, and as soon as the store is there.
+func TestAWorkspaceIsGivenAStore(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	wsp, app := storetest.NewWorkspace(t, p.db, p.st, "given", p.km.Provision).ID, ids.New(ids.PrefixApp)
+	storetest.ManagingApp(t, p.db, app)
+	storetest.Manage(t, p.db, string(wsp), app)
+	waits := func() {
+		t.Helper()
+		storetest.SetManaged(t, p.db, string(wsp), `state = 'creating', unsettled_since = now(), next_settle = now() + interval '1 hour', settle_tries = 9`)
+	}
+	provide := func(want bool) {
+		t.Helper()
+		if ready, err := p.hub.ProvideStore(p.ctx, wsp); err != nil || ready != want {
+			t.Fatalf("ready %v %v, want %v", ready, err, want)
+		}
+	}
+	at := func(pool *fakeBroker) {
+		t.Helper()
+		if st, err := p.pools().Store(p.ctx, wsp); err != nil || st == nil || st.PoolID != string(pool.id) {
+			t.Fatalf("%+v %v, want it at %s", st, err, pool.id)
+		}
+	}
+	if _, err := p.hub.ProvideStore(p.ctx, wsp); !errors.Is(err, tunnelhub.ErrNoPool) {
+		t.Fatalf("without a pool: %v", err)
+	}
+	waits()
+	p.due(0)
+	first := p.joinPool()
+	p.due(1)
+	second := p.joinPool()
+	provide(false)
+	at(first)
+	p.connectPool(second)
+	provide(false) // the first one is away
+	at(first)
+	if err := p.pools().Revoke(p.ctx, first.id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	provide(false)
+	at(second)
+	waits()
+	p.due(0)
+	c := p.connectPool(second)
+	c.wanted(string(wsp))
+	s := newBroker(t)
+	c.offer(s.poolKeys(t), enrolment, string(wsp), app)
+	c.binding()
+	p.due(1)
+	provide(true)
+	p.qIn(wsp, func(q *store.Queries) error {
+		return q.BrokerRevoke(p.ctx, string(wsp), string(s.id))
+	})
+	if _, err := p.hub.ProvideStore(p.ctx, wsp); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("with a revoked store: %v, want a conflict", err)
+	}
+}
+
+// A store that is enrolled while a deletion can still be taken back is there after the restore, and the creation goes on at once.
+func TestAStoreEnrolledDuringADeletion(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	c := p.connectPool(p.joinPool())
+	workspace, app := p.want(t, true)
+	c.wanted(workspace)
+	wsp := core.WorkspaceID(workspace)
+	storetest.SetManaged(t, p.db, workspace, `state = 'creating', unsettled_since = now(), next_settle = now() + interval '1 hour'`)
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.idn.MarkDeleting(p.ctx, wsp, 1, false, store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	c.offer(newBroker(t).poolKeys(t), enrolment, workspace, app)
+	c.binding()
+	p.due(0)
+	if err := errors.Join(p.idn.UndoRemoval(p.ctx, wsp, 2, nil, store.HomeEntry{}), p.idn.MarkRestored(p.ctx, wsp, 2)); err != nil {
+		t.Fatal(err)
+	}
+	p.due(1)
+	if ready, err := p.hub.ProvideStore(p.ctx, wsp); err != nil || !ready {
+		t.Errorf("restored: ready %v %v", ready, err)
+	}
+}
+
+// due checks how many creations the next round takes up.
+func (p *poolWorld) due(want int) {
+	p.t.Helper()
+	if n := storetest.CreationsDue(p.t, p.db); n != want {
+		p.t.Fatalf("%d creations are due, want %d", n, want)
 	}
 }
 

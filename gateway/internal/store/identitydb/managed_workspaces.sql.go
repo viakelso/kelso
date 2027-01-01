@@ -10,6 +10,36 @@ import (
 	"time"
 )
 
+const activateManagedWorkspace = `-- name: ActivateManagedWorkspace :many
+UPDATE managed_workspaces w SET state = 'active', changed_at = $1, next_settle = $1, settle_tries = 0
+FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE w.workspace_id = $2 AND w.state = 'creating' AND w.unsettled_since IS NOT NULL
+  AND s.workspace_id = w.workspace_id AND s.app_id = w.app_id AND s.state = 'active' AND p.status = 'active'
+RETURNING s.pool_id
+`
+
+// None when it isn't being created any more, or has no store in a pool that stands. It stays unfinished until its policy is
+// looked at once more.
+func (q *Queries) ActivateManagedWorkspace(ctx context.Context, now time.Time, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, activateManagedWorkspace, now, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var pool_id string
+		if err := rows.Scan(&pool_id); err != nil {
+			return nil, err
+		}
+		items = append(items, pool_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const anyManagedWorkspace = `-- name: AnyManagedWorkspace :one
 SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 FOR UPDATE
 `
@@ -41,6 +71,18 @@ func (q *Queries) AnyManagedWorkspace(ctx context.Context, workspaceID string) (
 		&i.SettleTries,
 	)
 	return i, err
+}
+
+const finishCreatingNow = `-- name: FinishCreatingNow :exec
+UPDATE managed_workspaces SET next_settle = $1::timestamptz, settle_tries = 0
+WHERE state IN ('creating', 'deleting') AND next_settle > $1::timestamptz AND ($2::text = '' OR workspace_id = $2::text)
+`
+
+// Something that creations wait for is there: a store for this workspace, or a pool for all (no @workspace_id).
+// One in deletion can be restored, and goes on then.
+func (q *Queries) FinishCreatingNow(ctx context.Context, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, finishCreatingNow, now, workspaceID)
+	return err
 }
 
 const getIdentityHistory = `-- name: GetIdentityHistory :one
@@ -644,17 +686,58 @@ func (q *Queries) SetManagedPolicy(ctx context.Context, arg SetManagedPolicyPara
 }
 
 const settleManagedWorkspace = `-- name: SettleManagedWorkspace :execrows
-UPDATE managed_workspaces SET unsettled_since = NULL, next_settle = NULL, settle_tries = 0
+UPDATE managed_workspaces SET unsettled_since = CASE WHEN state <> 'active' THEN unsettled_since END,
+  next_settle = CASE WHEN state <> 'active' THEN next_settle END, settle_tries = CASE WHEN state <> 'active' THEN settle_tries ELSE 0 END
 WHERE workspace_id = $1 AND policy_seq = $2
 `
 
-// None when the app chose again meanwhile.
+// None when the app chose again meanwhile. One that isn't active stays unfinished: it still needs its store, now or after a restore.
 func (q *Queries) SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error) {
 	result, err := q.db.Exec(ctx, settleManagedWorkspace, workspaceID, policySeq)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storesOfManaged = `-- name: StoresOfManaged :many
+SELECT s.workspace_id, s.pool_id, s.state, p.status AS pool_status, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE s.workspace_id = ANY($1::text[])
+`
+
+type StoresOfManagedRow struct {
+	WorkspaceID string
+	PoolID      string
+	State       string
+	PoolStatus  string
+	ConnectedAt *time.Time
+}
+
+// Which pool has, or is to make, the stores of these workspaces.
+func (q *Queries) StoresOfManaged(ctx context.Context, workspaces []string) ([]StoresOfManagedRow, error) {
+	rows, err := q.db.Query(ctx, storesOfManaged, workspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StoresOfManagedRow{}
+	for rows.Next() {
+		var i StoresOfManagedRow
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.State,
+			&i.PoolStatus,
+			&i.ConnectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const suspendManagedByApp = `-- name: SuspendManagedByApp :one

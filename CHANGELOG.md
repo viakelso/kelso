@@ -523,7 +523,9 @@ This will be the first public release. **There is no upgrade path from an instal
   `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
-  suspends, resumes, deletes and restores these workspaces. Such a workspace can't be used yet: it stays `creating`.
+  suspends, resumes, deletes and restores these workspaces. Each gets its store
+  from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
+  connected there.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
   that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool.
 

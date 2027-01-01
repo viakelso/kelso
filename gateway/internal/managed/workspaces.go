@@ -21,6 +21,7 @@ import (
 const (
 	EventWorkspaceCreated = "managed_workspace.created"        // app, workspace, policy, with_kid
 	EventPolicyChanged    = "managed_workspace.policy_changed" // app, workspace, policy, before, with_kid
+	EventWorkspaceReady   = "managed_workspace.ready"          // app, workspace, pool: the broker pool that has its store
 )
 
 const (
@@ -54,6 +55,37 @@ type Workspace struct {
 	Delayed         bool       // it is taking longer than it should to become ready
 	Created         time.Time
 	Policy          Loosest // the permissions as the app set them
+	Store           *Store  // for the operator alone; nil when no broker pool was asked for one
+}
+
+// Store is where a workspace's credentials are: the broker pool that has its store, or is to make it.
+type Store struct {
+	Pool          core.BrokerID
+	State         string // wanted, active, removing or removed
+	PoolRevoked   bool
+	PoolConnected *time.Time // when the pool last connected
+}
+
+// Waits says what a store that isn't there yet waits for, "" for one that is.
+func (s *Store) Waits() string {
+	switch {
+	case s == nil:
+		return "no broker pool was asked for its store yet; one has to be paired and approved (admin broker-pools list)"
+	case s.PoolRevoked:
+		return fmt.Sprintf("broker pool %s was revoked", s.Pool)
+	case s.State == "active":
+		return ""
+	case s.State != "wanted":
+		return fmt.Sprintf("its store at broker pool %s is being removed", s.Pool)
+	case s.PoolConnected == nil:
+		return fmt.Sprintf("broker pool %s has to make its store, and has never connected", s.Pool)
+	}
+	return fmt.Sprintf("broker pool %s has to make its store; it last connected at %s", s.Pool, s.PoolConnected.UTC().Format(time.RFC3339))
+}
+
+// Stores sees to it that a workspace gets a store in a broker pool, and says whether it has one (*tunnelhub.Hub).
+type Stores interface {
+	ProvideStore(ctx context.Context, wsp core.WorkspaceID) (ready bool, err error)
 }
 
 // Choice is what an app says of the four permissions. Empty ones are left out; Shortcut sets those.
@@ -76,6 +108,7 @@ type Workspaces struct {
 	policies  Policies
 	removals  Removals
 	people    People
+	stores    Stores
 }
 
 // NewWorkspaces returns the workspaces of r's apps. provision gives a new one its keys.
@@ -85,6 +118,9 @@ func NewWorkspaces(r *Registry, st *store.Store, provision store.Provision, poli
 
 // UsePeople gives w what keeps its users (*team.Service), which is made after it. Without it no user is added or removed.
 func (w *Workspaces) UsePeople(p People) { w.people = p }
+
+// UseStores gives w what gets a store for each workspace, which is made after it. Without it a workspace stays creating.
+func (w *Workspaces) UseStores(s Stores) { w.stores = s }
 
 // as runs fn for the calling app with the live check in the same transaction, and answers the history it was read from.
 func (w *Workspaces) as(ctx context.Context, by core.ManagingCaller,
@@ -147,7 +183,7 @@ func (w *Workspaces) Create(ctx context.Context, by core.ManagingCaller, externa
 		return Workspace{}, false, "", err
 	}
 	if unsettled {
-		if err := w.settle(ctx, out.ID); err != nil {
+		if err := w.finish(ctx, out.ID); err != nil {
 			w.r.cfg.Log.WarnContext(ctx, "managed workspace: not finished yet; tried again later", "workspace", out.ID, "err", err)
 		}
 	}
@@ -403,6 +439,70 @@ func (w *Workspaces) settle(ctx context.Context, id core.WorkspaceID) error {
 	return core.CheckUnavailable(errors.New("managed: the policy changes too often to be carried out"))
 }
 
+// finish settles a workspace, and makes one that is being created active once it has its store.
+func (w *Workspaces) finish(ctx context.Context, id core.WorkspaceID) error {
+	if err := w.settle(ctx, id); err != nil || w.stores == nil {
+		return err
+	}
+	var row identitydb.ManagedWorkspace
+	err := w.r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) (err error) {
+		row, err = q.GetUnsettledWorkspace(ctx, string(id))
+		return err
+	})
+	if store.IsNotFound(err) || err == nil && row.State != "creating" {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("managed: finish: %w", err)
+	}
+	ready, err := w.stores.ProvideStore(ctx, id)
+	if err != nil {
+		return fmt.Errorf("managed: store: %w", err)
+	}
+	if !ready {
+		return w.overdue(ctx, row)
+	}
+	var active bool
+	if err := w.r.txIn(ctx, w.r.lineOf(core.AppID(row.AppID)), func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+		pool, err := q.ActivateManagedWorkspace(ctx, now, string(id))
+		if active = len(pool) == 1; err != nil || !active {
+			return nil, err
+		}
+		return &core.AuditEntry{Event: EventWorkspaceReady, Fields: map[string]any{"app": row.AppID, "workspace": string(id), "pool": pool[0], "via": "kelso"}}, nil
+	}); err != nil || !active {
+		return err
+	}
+	return w.settle(ctx, id)
+}
+
+// overdue is the error for a workspace that has waited too long for its store.
+func (w *Workspaces) overdue(ctx context.Context, row identitydb.ManagedWorkspace) error {
+	out := workspaceOf(row, w.r.now())
+	if !out.Delayed {
+		return nil
+	}
+	if err := w.r.cfg.Identity.WithIdentity(ctx, func(q *identitydb.Queries) error { return storesOf(ctx, q, &out) }); err != nil {
+		return fmt.Errorf("managed: finish: %w", err)
+	}
+	if why := out.Store.Waits(); why != "" {
+		return errors.New("managed: " + why)
+	}
+	return nil // made since
+}
+
+// storesOf fills in where the workspaces' stores are.
+func storesOf(ctx context.Context, q *identitydb.Queries, ws ...*Workspace) error {
+	by := make(map[string]*Workspace, len(ws))
+	ids := make([]string, len(ws))
+	for i, w := range ws {
+		ids[i], by[string(w.ID)] = string(w.ID), w
+	}
+	rows, err := q.StoresOfManaged(ctx, ids)
+	for _, r := range rows {
+		by[r.WorkspaceID].Store = &Store{Pool: core.BrokerID(r.PoolID), State: r.State, PoolRevoked: r.PoolStatus == "revoked", PoolConnected: r.ConnectedAt}
+	}
+	return err
+}
+
 // make makes the workspace unless it is there.
 func (w *Workspaces) make(ctx context.Context, id core.WorkspaceID, app string) error {
 	there, err := w.st.WorkspaceExists(ctx, id)
@@ -476,5 +576,5 @@ func (w *Workspaces) retry(ctx context.Context, d identitydb.ListUnsettledWorksp
 	}
 	ctx, cancel := context.WithTimeout(ctx, settleTime)
 	defer cancel()
-	return w.settle(ctx, core.WorkspaceID(d.WorkspaceID))
+	return w.finish(ctx, core.WorkspaceID(d.WorkspaceID))
 }

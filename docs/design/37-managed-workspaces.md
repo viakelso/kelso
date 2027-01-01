@@ -9,7 +9,7 @@
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
 > remove their users, and ask what became of a request.
-> A workspace stays `creating`, because nothing gives it a broker yet, and a deletion doesn't get past its grace period:
+> A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` then. A deletion doesn't get past its grace period:
 > the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
 > The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
 > period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
@@ -1237,8 +1237,13 @@ The pool has one connection of its own to the gateway, the service `Pool` (`pool
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
 are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
 before a store is used, the numbers of the sign-ins, the orders to [destroy a credential](#destroying-a-credential), and a
-workspace's next store. But nothing at the gateway asks a pool for a store, and nothing a person does orders a credential destroyed or
-a store removed yet. So a pool can be paired, and then holds nothing.
+workspace's next store. The gateway asks a pool for the store of each managed workspace. But no account can be connected there yet, and nothing
+a person does orders a credential destroyed or a store removed.
+
+**Which pool.** The gateway asks the pool that was paired first and is approved. The workspace then waits for that pool, however long it is
+away: no other one is asked unless the operator revokes it. `kelso-gateway admin managed-workspaces show` names the pool and what
+the workspace waits for. The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
+workspace is active. Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the

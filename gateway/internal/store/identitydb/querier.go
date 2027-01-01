@@ -11,6 +11,9 @@ import (
 )
 
 type Querier interface {
+	// None when it isn't being created any more, or has no store in a pool that stands. It stays unfinished until its policy is
+	// looked at once more.
+	ActivateManagedWorkspace(ctx context.Context, now time.Time, workspaceID string) ([]string, error)
 	ActiveAccount(ctx context.Context, id string) ([]Account, error)
 	ActiveMembershipsOfWorkspace(ctx context.Context, workspaceID string) ([]Membership, error)
 	// The workspaces of this install (29 The identity schema, workspace_directory).
@@ -81,6 +84,9 @@ type Querier interface {
 	EnqueueAuditEntry(ctx context.Context, workspaceID string, entry json.RawMessage, passkeyID *string, now time.Time) (int64, error)
 	ExpireCredentialLocator(ctx context.Context, expiresAt time.Time, kind string, publicID string) error
 	FindUnreachable(ctx context.Context) (int64, error)
+	// Something that creations wait for is there: a store for this workspace, or a pool for all (no @workspace_id).
+	// One in deletion can be restored, and goes on then.
+	FinishCreatingNow(ctx context.Context, now time.Time, workspaceID string) error
 	// Accounts that belong to no workspace and that nobody can sign in to (29 Accounts nobody can reach). Run only through
 	// Identity.WithIdentity. All times are the database's, so that gateways whose clocks differ count one time.
 	// Also when what kept the account came and went between two rounds: then the time starts again.
@@ -302,7 +308,7 @@ type Querier interface {
 	// When the rows of deleted workspaces were removed, of those that are.
 	RowsRemovedAt(ctx context.Context, workspaces []string) ([]RowsRemovedAtRow, error)
 	SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error)
-	// None when the app chose again meanwhile.
+	// None when the app chose again meanwhile. One that isn't active stays unfinished: it still needs its store, now or after a restore.
 	SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error)
 	// 0: it was used before.
 	SpendManagingAppJTI(ctx context.Context, appID string, kind string, jtiHash []byte, expiresAt time.Time) (int64, error)
@@ -311,6 +317,8 @@ type Querier interface {
 	StillUnreachable(ctx context.Context, accountID string, waitSecs float64) (bool, error)
 	// The number grows with the stop, in one statement. No row: the app is stopped already.
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
+	// Which pool has, or is to make, the stores of these workspaces.
+	StoresOfManaged(ctx context.Context, workspaces []string) ([]StoresOfManagedRow, error)
 	// A higher number of stops ends for good what began before (37 The ceiling and the stop).
 	SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
 	// As SuspendManagedByApp.

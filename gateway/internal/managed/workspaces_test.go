@@ -384,3 +384,74 @@ func TestFailingOnesDontKeepTheOthers(t *testing.T) {
 		t.Errorf("it counts as unfinished since %v, was %v", still, since)
 	}
 }
+
+// stores is a hub that says that the store is there when ready says so.
+type stores struct{ ready bool }
+
+func (s *stores) ProvideStore(context.Context, core.WorkspaceID) (bool, error) { return s.ready, nil }
+
+// A workspace becomes active with its store and not before. While it waits, the operator sees for which pool, and the log says so
+// once it takes too long. Nothing is active because somebody only says that the store is there.
+func TestReadyWithItsStore(t *testing.T) {
+	m := newMaking(t)
+	s := &stores{}
+	m.ws.UseStores(s)
+	round := func(want string) {
+		t.Helper()
+		m.clock.Advance(2 * time.Hour)
+		err := m.ws.Round(t.Context())
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Fatalf("the round said %v, want %q", err, want)
+		}
+	}
+	is := func(w managed.Workspace, want string) managed.Workspace {
+		t.Helper()
+		got, err := m.ws.Operator().Get(t.Context(), w.ID)
+		if err != nil || got.State != want {
+			t.Fatalf("%+v %v, want it %s", got, err, want)
+		}
+		return got
+	}
+	w, _ := m.create("a", managed.Choice{})
+	m.clock.Advance(time.Minute)
+	if err := m.ws.Round(t.Context()); err != nil {
+		t.Errorf("it has only begun to wait: %v", err)
+	}
+	round("no broker pool was asked")
+	m.fix.Exec(`INSERT INTO ` + m.fix.Ident("broker_pools") + ` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,
+		sealing_pub, sas, created_at) VALUES ('join_a', 'wsp_home', '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', now())`)
+	m.fix.Exec(`INSERT INTO `+m.fix.Ident("pool_stores")+` (workspace_id, pool_id, app_id, state, created_at, changed_at)
+		VALUES ($1, 'brk_pool', $2, 'wanted', now(), now())`, string(w.ID), string(m.by.App))
+	round("brk_pool has to make its store, and has never connected")
+	if got := is(w, "creating"); got.Store == nil || got.Store.Pool != "brk_pool" {
+		t.Errorf("the operator sees no pool: %+v", got)
+	}
+
+	s.ready = true // and the records don't say so
+	m.clock.Advance(2 * time.Hour)
+	_ = m.ws.Round(t.Context())
+	is(w, "creating")
+	m.fix.Exec(`UPDATE ` + m.fix.Ident("pool_stores") + ` SET state = 'active', enrolment_id = 'enr_a', broker_id = 'brk_a', sealing_pub = '\x00'`)
+	m.fix.Exec(`UPDATE ` + m.fix.Ident("broker_pools") + ` SET status = 'revoked'`)
+	m.clock.Advance(2 * time.Hour)
+	_ = m.ws.Round(t.Context())
+	is(w, "creating")
+	m.fix.Exec(`UPDATE ` + m.fix.Ident("broker_pools") + ` SET status = 'active'`)
+
+	// One that is deleted while it waits, and restored, still becomes active.
+	m.row(w.ID, "state = 'deleting', deleted_by = 'by_app'")
+	round("")
+	is(w, "deleting")
+	m.row(w.ID, "state = 'creating', deleted_by = NULL")
+	for range 2 {
+		round("")
+		is(w, "active")
+	}
+	if n := m.logged(managed.EventWorkspaceReady); n != 1 {
+		t.Errorf("%d entries, want 1", n)
+	}
+	m.clock.Advance(2 * time.Hour)
+	if again, err := m.ws.Waiting(t.Context()); err != nil || again {
+		t.Errorf("an active one is still unfinished: %v", err)
+	}
+}

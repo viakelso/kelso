@@ -149,7 +149,7 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 		t.Errorf("listed %v", seen)
 	}
 
-	// The gateway's job finishes one that a request left behind.
+	// The gateway's job finishes one that a request left behind. Without a pool it stays creating, and the job says why.
 	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET policy_read = 'ask', policy_seq = policy_seq + 1, unsettled_since = now() - interval '1 minute',
 		next_settle = now() - interval '1 second'
 		WHERE workspace_id = $1`, w.ID)
@@ -159,11 +159,29 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	if err != nil || !slices.Equal(found, []core.WorkspaceID{home.cfg.Workspace}) {
 		t.Fatalf("found %v %v", found, err)
 	}
-	if _, err := job.Run(t.Context(), home.cfg.Workspace); err != nil {
-		t.Fatal(err)
+	if _, err := job.Run(t.Context(), home.cfg.Workspace); err == nil || !strings.Contains(err.Error(), "no broker pool is paired") {
+		t.Fatalf("a round without a pool: %v", err)
 	}
 	if s := inForce(); !strings.Contains(s, `"read":"ask"`) {
 		t.Errorf("in force after the round: %s", s)
+	}
+	fix.Exec(`INSERT INTO `+fix.Ident("broker_pools")+` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,
+		sealing_pub, sas, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', now())`, string(home.cfg.Workspace))
+	fix.Exec(`INSERT INTO `+fix.Ident("pool_stores")+` (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
+		VALUES ($1, 'brk_pool', $2, 'active', 'enr_a', 'brk_a', '\x00', now(), now())`, w.ID, string(p.app.ID))
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name, labels, auto_approve, required_assurance, created_at)
+		VALUES ($1, 'bgr_a', 'default', '{}', false, 'none', now())`, w.ID)
+	fix.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, 'brk_a', 'bgr_a', '\x00', '\x00', '\x00', 'active', 'sas', 'enr_a')`, w.ID)
+	fix.Exec(`UPDATE `+fix.Ident("managed_workspaces")+` SET next_settle = now() - interval '1 second' WHERE workspace_id = $1`, w.ID)
+	if _, err := job.Run(t.Context(), home.cfg.Workspace); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(p.send(tok, http.MethodGet, path+"/"+w.ID, ""), http.StatusOK); got.State != "active" {
+		t.Errorf("with its store: %+v", got)
+	}
+	if may, err := home.live.MayUse(t.Context(), wsp); err != nil || !may {
+		t.Errorf("may not be used once it is active: %v %v", may, err)
 	}
 	if found, err := job.Find(t.Context(), nil); err != nil || len(found) != 0 {
 		t.Errorf("still found: %v %v", found, err)
@@ -418,6 +436,16 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 	do(`state +active\n`, "restore")
 	refused("add --yes", "delete", "--workspace", wsp, "--without-grace")
 	do(`state +active\n`, "show")
+	fix.Exec(`INSERT INTO `+db.IdentitySchema+`.broker_pools (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,
+		sealing_pub, sas, connected_at, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', '2026-12-01', now())`, home)
+	fix.Exec(`INSERT INTO `+db.IdentitySchema+`.pool_stores (workspace_id, pool_id, app_id, state, created_at, changed_at)
+		VALUES ($1, 'brk_pool', $2, 'wanted', now(), now())`, wsp, app)
+	storetest.SetManaged(t, db, wsp, `state = 'creating'`)
+	do(`broker pool +brk_pool\nwaits +broker pool brk_pool has to make its store; it last connected at 2026-12-01`, "show")
+	if out := list(); !strings.Contains(out, "brk_pool") {
+		t.Errorf("list doesn't name the pool:\n%s", out)
+	}
+	storetest.SetManaged(t, db, wsp, `state = 'active'`)
 	do(`can be restored +no more`, "delete", "--without-grace", "--yes")
 	refused("", "restore", "--workspace", wsp)
 	refused("wsp_…", "suspend", "--workspace", "Board")

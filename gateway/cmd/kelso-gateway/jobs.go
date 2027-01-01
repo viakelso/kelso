@@ -34,7 +34,7 @@ const (
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
-	// managedJob finishes the managed workspaces whose creation or change of policy broke off.
+	// managedJob finishes the managed workspaces whose creation or change of policy broke off, or that wait for their store.
 	managedJob  = "managed workspaces"
 	browsersJob = "browser sessions"
 )
