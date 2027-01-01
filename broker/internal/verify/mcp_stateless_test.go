@@ -1,6 +1,7 @@
 package verify_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -77,5 +78,46 @@ func TestRemoteMCPStatelessUnreadableAnswer(t *testing.T) {
 		if n := w.env.GitHubMCP.CallCount(tool); n != 1 {
 			t.Errorf("%s ran %d times, want once", tool, n)
 		}
+	}
+}
+
+// The negotiated version is kept with the connection: modern calls no longer repeat discovery, and legacy sessions
+// keep their original initialize/initialized path. Definition checks still list the tools on every action.
+func TestRemoteMCPRemembersTheProtocolPerConnection(t *testing.T) {
+	for _, stateless := range []bool{false, true} {
+		name := "legacy"
+		if stateless {
+			name = "stateless"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newMCPWorld(t, nil)
+			if stateless {
+				w.env.GitHubMCP.SetStateless()
+			}
+			next := w.out.answer
+			methods := map[string]int{}
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				var m struct {
+					Method string `json:"method"`
+				}
+				if len(c.Body) > 0 {
+					if err := json.Unmarshal(c.Body, &m); err != nil {
+						t.Fatal(err)
+					}
+					methods[m.Method]++
+				}
+				return next(c, secret)
+			}
+			for range 2 {
+				expectStatus(t, w.exec(w.cons["read"], manifest.ToolsList, manifest.KindRead, nil, `{}`), brokerv1.ExecResult_OK, "")
+			}
+			wantInit, wantDiscover, wantNotify := 2, 0, 2
+			if stateless {
+				wantInit, wantDiscover, wantNotify = 1, 1, 0
+			}
+			if methods["initialize"] != wantInit || methods["server/discover"] != wantDiscover || methods["notifications/initialized"] != wantNotify || methods["tools/list"] != 4 {
+				t.Fatalf("methods %v; want initialize=%d discover=%d initialized=%d and two two-page tool listings", methods, wantInit, wantDiscover, wantNotify)
+			}
+		})
 	}
 }

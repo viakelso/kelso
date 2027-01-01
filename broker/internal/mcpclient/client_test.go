@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func TestSessionListsAndCalls(t *testing.T) {
 		return sseAnswer(id, `{"content":[{"type":"text","text":"hi"}],"isError":false}`)
 	}
 	ctx := context.Background()
-	sess, info, err := Open(ctx, s.do, "kelso-broker", "1", 0)
+	sess, info, err := Open(ctx, s.do, Options{ClientName: "kelso-broker", ClientVersion: "1", Budget: 0})
 	if err != nil || info.ProtocolVersion != "2025-06-18" || info.ServerName != "x" {
 		t.Fatalf("open: %+v %v", info, err)
 	}
@@ -134,7 +135,7 @@ func TestSessionRefusals(t *testing.T) {
 	for name, setup := range cases {
 		s := newServer(t)
 		setup(s)
-		if _, _, err := Open(ctx, s.do, "c", "1", 0); !IsError(err) {
+		if _, _, err := Open(ctx, s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0}); !IsError(err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -143,7 +144,7 @@ func TestSessionRefusals(t *testing.T) {
 	s.answers["tools/list"] = func(id, _ json.RawMessage) *Response {
 		return jsonAnswer(id, `{"tools":[{"name":"a"}],"nextCursor":"again"}`)
 	}
-	sess, _, err := Open(ctx, s.do, "c", "1", 0)
+	sess, _, err := Open(ctx, s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestSessionRefusals(t *testing.T) {
 	s.answers["tools/list"] = func(id, _ json.RawMessage) *Response {
 		return jsonAnswer(id, `{"tools":[{"name":"`+strings.Repeat("a", 500)+`"}]}`)
 	}
-	sess, _, err = Open(ctx, s.do, "c", "1", 300)
+	sess, _, err = Open(ctx, s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 300})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestSessionRefusals(t *testing.T) {
 		return &Response{Status: 200, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: []byte(`{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":-32602,"message":"unknown tool"}}`)}
 	}
-	sess, _, _ = Open(ctx, s.do, "c", "1", 0)
+	sess, _, _ = Open(ctx, s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
 	out, err := sess.CallTool(ctx, "x", nil, false)
 	if err != nil || !strings.Contains(string(out), `"error":{"code":-32602`) {
 		t.Errorf("refused call: %s %v", out, err)
@@ -180,7 +181,7 @@ func TestSessionRefusals(t *testing.T) {
 func TestSessionClose(t *testing.T) {
 	s := newServer(t)
 	ctx := context.Background()
-	sess, _, err := Open(ctx, s.do, "kelso-broker", "1", 0)
+	sess, _, err := Open(ctx, s.do, Options{ClientName: "kelso-broker", ClientVersion: "1", Budget: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestSessionClose(t *testing.T) {
 	s.answers["initialize"] = func(id, _ json.RawMessage) *Response {
 		return jsonAnswer(id, `{"protocolVersion":"2025-06-18","capabilities":{}}`)
 	}
-	sess, _, _ = Open(ctx, s.do, "kelso-broker", "1", 0)
+	sess, _, _ = Open(ctx, s.do, Options{ClientName: "kelso-broker", ClientVersion: "1", Budget: 0})
 	n = len(s.requests)
 	if err := sess.Close(ctx); err != nil || len(s.requests) != n {
 		t.Fatalf("close without an id: %v, %d requests", err, len(s.requests)-n)
@@ -216,5 +217,29 @@ func TestSessionClose(t *testing.T) {
 		if err := sess.Close(ctx); (err != nil) != wantErr {
 			t.Fatalf("status %d: %v", status, err)
 		}
+	}
+}
+
+// A server chooses the newest version both sides speak: offering an older version can hide a newer transport.
+// A legacy server's answer still uses the ordinary initialize/initialized path, without a discovery request.
+func TestOpenOffersNewestVersion(t *testing.T) {
+	s := newServer(t)
+	_, _, err := Open(t.Context(), s.do, Options{ClientName: "client", ClientVersion: "1", Budget: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var init struct {
+		Params struct {
+			Version string `json:"protocolVersion"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(s.requests[0].Body, &init); err != nil {
+		t.Fatal(err)
+	}
+	if init.Params.Version != "2026-07-28" {
+		t.Fatalf("offered %q, want newest supported version", init.Params.Version)
+	}
+	if got := s.methods(); !slices.Equal(got, []string{"initialize", "notifications/initialized"}) {
+		t.Fatalf("legacy path: %v", got)
 	}
 }

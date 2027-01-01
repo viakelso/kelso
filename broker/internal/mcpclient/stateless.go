@@ -85,12 +85,16 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 	return Info{ProtocolVersion: StatelessVersion, ServerName: res.Meta[metaPrefix+"serverInfo"].Name}, true, nil
 }
 
-// meta is the _meta of a stateless request. It declares no capability: kelso can't put a server's question to a person.
+// meta is the _meta of a stateless request. Ordinary callers declare no answering capability.
 func (s *Session) meta() map[string]any {
+	capabilities := map[string]any{}
+	if s.confirmation != nil {
+		capabilities["elicitation"] = map[string]any{"form": map[string]any{}}
+	}
 	return map[string]any{
 		metaPrefix + "protocolVersion":    s.version,
 		metaPrefix + "clientInfo":         s.client,
-		metaPrefix + "clientCapabilities": map[string]any{},
+		metaPrefix + "clientCapabilities": capabilities,
 	}
 }
 

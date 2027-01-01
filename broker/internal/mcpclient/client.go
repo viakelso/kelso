@@ -5,11 +5,11 @@
 // the server only as any other request of the connection does.
 //
 // One Session is one MCP session: initialize, the initialized notification, then requests. A session lives for one
-// broker action (a tool listing or a tool call); the broker keeps no MCP state between actions, and ends a session
+// broker action (a tool listing or a tool call); the broker remembers the negotiated protocol between actions, and ends a session
 // the server gave an id with an HTTP DELETE (Close), so the server can let its state go at once.
 //
 // A server without sessions (StatelessVersion, stateless.go) refuses initialize. Only then does Open ask it for its
-// versions, so a server that opens sessions gets the same requests as ever. A Session then stands for one broker action
+// versions. A remembered stateless version skips both requests on later actions. A Session then stands for one broker action
 // all the same, with nothing to end at the server.
 package mcpclient
 
@@ -28,7 +28,7 @@ import (
 )
 
 // ProtocolVersion is the MCP version the broker asks for.
-const ProtocolVersion = "2025-06-18"
+const ProtocolVersion = StatelessVersion
 
 // supported are the versions the broker accepts from a server: the methods it uses (initialize, tools/list,
 // tools/call) are alike in all of them.
@@ -86,9 +86,10 @@ type Session struct {
 	version string
 	next    int
 
-	stateless bool
-	client    map[string]any
-	mirror    map[string][]mirrored // by tool, from the last listing
+	stateless    bool
+	confirmation *ConfirmationLimits
+	client       map[string]any
+	mirror       map[string][]mirrored // by tool, from the last listing
 	// Budget bounds the bytes of every answer of the session together (the broker's response limit); 0 means none.
 	Budget int64
 	used   int64
@@ -102,11 +103,43 @@ type Info struct {
 	ServerName      string
 }
 
-// Open starts a session: initialize and the initialized notification, or server/discover at a server without sessions.
-func Open(ctx context.Context, t Transport, client, version string, budget int64) (*Session, Info, error) {
-	s := &Session{t: t, Budget: budget, client: map[string]any{"name": client, "version": version},
+// Options are the client identity, response budget and protocol already learned for the connection's endpoint.
+// An empty Protocol learns the newest version both sides speak.
+type Options struct {
+	ClientName    string
+	ClientVersion string
+	Protocol      string
+	Budget        int64
+	// Confirmations is set only by a caller that can hold the call and obtain a person's bound answer. It enables
+	// finite-choice form elicitation for the stateless protocol; it never enables legacy server requests.
+	Confirmations *ConfirmationLimits
+}
+
+// Open starts one action's session. A remembered stateless version needs no initialize or discovery request;
+// a legacy version still initializes the action's session, using its remembered preference.
+func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error) {
+	var confirmations *ConfirmationLimits
+	if opts.Confirmations != nil {
+		limits := *opts.Confirmations
+		if limits.Bytes <= 0 || limits.Questions <= 0 || limits.Choices <= 0 {
+			return nil, Info{}, &Error{Reason: "invalid confirmation limits"}
+		}
+		confirmations = &limits
+	}
+	s := &Session{t: t, Budget: opts.Budget, confirmation: confirmations, client: map[string]any{"name": opts.ClientName, "version": opts.ClientVersion},
 		mirror: map[string][]mirrored{}}
-	params := map[string]any{"protocolVersion": ProtocolVersion, "capabilities": map[string]any{}, "clientInfo": s.client}
+	if opts.Protocol == StatelessVersion {
+		s.version, s.stateless = opts.Protocol, true
+		return s, Info{ProtocolVersion: opts.Protocol}, nil
+	}
+	if opts.Protocol != "" && !slices.Contains(supported, opts.Protocol) {
+		return nil, Info{}, &Error{Reason: "protocol version not supported"}
+	}
+	preferred := opts.Protocol
+	if preferred == "" {
+		preferred = ProtocolVersion
+	}
+	params := map[string]any{"protocolVersion": preferred, "capabilities": map[string]any{}, "clientInfo": s.client}
 	var res struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
@@ -345,6 +378,9 @@ func answer(resp *Response, id int) (*message, error) {
 		if err := json.Unmarshal(resp.Body, &m); err != nil {
 			return nil, &Error{Sent: true, Reason: "answer is not a JSON-RPC message"}
 		}
+		if m.JSONRPC == "2.0" && m.Method == "elicitation/create" && m.ID != nil {
+			return nil, &Error{Sent: true, Reason: "live-session elicitation is not supported"}
+		}
 		if !isAnswer(&m, id) {
 			return nil, &Error{Sent: true, Reason: "answer to another request"}
 		}
@@ -354,6 +390,9 @@ func answer(resp *Response, id int) (*message, error) {
 			var m message
 			if json.Unmarshal(data, &m) != nil {
 				continue
+			}
+			if m.JSONRPC == "2.0" && m.Method == "elicitation/create" && m.ID != nil {
+				return nil, &Error{Sent: true, Reason: "live-session elicitation is not supported"}
 			}
 			if isAnswer(&m, id) {
 				return &m, nil

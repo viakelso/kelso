@@ -66,7 +66,7 @@ func TestVersionPerServer(t *testing.T) {
 		if tc.discover != nil {
 			s.answers["server/discover"] = tc.discover
 		}
-		_, _, err := Open(context.Background(), s.do, "c", "1", 0)
+		_, _, err := Open(context.Background(), s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
 		e, ok := errors.AsType[*Error](err)
 		if !ok || e.Reason != tc.reason || e.Status != tc.status {
 			t.Errorf("%s: %v", name, err)
@@ -95,7 +95,7 @@ func TestStatelessRequests(t *testing.T) {
 		return sseAnswer(id, `{"resultType":"complete","content":[]}`)
 	}
 	ctx := context.Background()
-	sess, info, err := Open(ctx, s.do, "kelso-broker", "1", 0)
+	sess, info, err := Open(ctx, s.do, Options{ClientName: "kelso-broker", ClientVersion: "1", Budget: 0})
 	if err != nil || info.ProtocolVersion != "2026-07-28" || info.ServerName != "new" {
 		t.Fatalf("open: %+v %v", info, err)
 	}
@@ -169,7 +169,7 @@ func TestStatelessAnswers(t *testing.T) {
 	} {
 		s := newStateless(t)
 		s.answers["tools/call"] = tc.answer
-		sess, _, err := Open(context.Background(), s.do, "c", "1", 0)
+		sess, _, err := Open(context.Background(), s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestStatelessAnswers(t *testing.T) {
 	}
 	s := newStateless(t)
 	s.answers["tools/list"] = result(`{"resultType":"input_required","inputRequests":{}}`)
-	sess, _, _ := Open(context.Background(), s.do, "c", "1", 0)
+	sess, _, _ := Open(context.Background(), s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
 	if _, err := sess.ListTools(context.Background()); !IsError(err) {
 		t.Errorf("a listing answered with a question: %v", err)
 	}
@@ -220,5 +220,30 @@ func TestHeaderValue(t *testing.T) {
 		if got := headerValue(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A protocol learned for this endpoint is enough for its later stateless calls. Discovery is not repeated.
+func TestRememberedStatelessVersionNeedsNoHandshake(t *testing.T) {
+	s := newStateless(t)
+	s.answers["tools/list"] = result(`{"resultType":"complete","tools":[]}`)
+	sess, info, err := Open(t.Context(), s.do, Options{ClientName: "client", ClientVersion: "1", Protocol: "2026-07-28"})
+	if err != nil || info.ProtocolVersion != "2026-07-28" {
+		t.Fatalf("open: %+v %v", info, err)
+	}
+	if _, err := sess.ListTools(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.methods(); !slices.Equal(got, []string{"tools/list"}) {
+		t.Fatalf("sent %v", got)
+	}
+}
+
+// A damaged or unrecognised cached version sends nothing, rather than inventing a protocol or a downgrade.
+func TestUnknownRememberedVersionSendsNothing(t *testing.T) {
+	s := newServer(t)
+	_, _, err := Open(t.Context(), s.do, Options{ClientName: "client", ClientVersion: "1", Protocol: "2099-01-01"})
+	if !IsError(err) || len(s.requests) != 0 {
+		t.Fatalf("open: %v, sent %d", err, len(s.requests))
 	}
 }
