@@ -1059,13 +1059,19 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 
 // apiServer serves the API, the web admin and, without a listener of its own, the tunnel.
 func (g *gateway) apiServer(l requestLimits) *http.Server {
-	return g.server(g.bodies.Handler(withHSTS(g.cfg.Origin, g.handler), g.proxies...), l)
+	srv := g.server(g.bodies.Handler(withHSTS(g.cfg.Origin, g.handler), g.proxies...), l)
+	if g.tunnelHandler == nil {
+		browsers.Windows(srv)
+	}
+	return srv
 }
 
 // tunnelServer serves the tunnel's own listener. Its connections come straight from brokers, or with a PROXY header, so
 // an X-Forwarded-For there names nobody.
 func (g *gateway) tunnelServer(l requestLimits) *http.Server {
-	return g.server(g.bodies.Handler(g.tunnelHandler), l)
+	srv := g.server(g.bodies.Handler(g.tunnelHandler), l)
+	browsers.Windows(srv)
+	return srv
 }
 
 // server is an http.Server for h, which the request body guard wraps whole: every request a server takes is under the
