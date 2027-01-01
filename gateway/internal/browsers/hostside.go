@@ -144,6 +144,25 @@ func (s *Service) reached(ctx context.Context, f from, r *v1.Reached) error {
 		if number, ok := numberOf(r.GetNumber()); !ok || number != p.row.Number {
 			return nil
 		}
+		if p.row.DeletionRequestedAt != nil {
+			if p.row.DeletedAt != nil {
+				return nil
+			}
+			if !r.GetDataDeleted() && r.GetFailure() != v1.Failure_FAILURE_DELETE {
+				return nil
+			}
+			confirmed := r.GetDataDeleted() && r.GetFailure() == v1.Failure_FAILURE_UNSPECIFIED
+			if err := p.q.BrowserProfileDeleted(p.ctx, confirmed, p.now, p.row.WorkspaceID, p.row.ConnectionID); err != nil {
+				return err
+			}
+			if confirmed {
+				if err := p.finish("profile_removed"); err != nil {
+					return err
+				}
+				return s.audit(p.ctx, p.q, core.AuditConfig, "browser.profile_deleted", map[string]any{"connection": p.con.ID, "host": f.host})
+			}
+			return nil
+		}
 		if r.GetFailure() == v1.Failure_FAILURE_CONFLICT {
 			return p.stop(p.row.Number, "conflict") // whatever ran, nothing goes on
 		}

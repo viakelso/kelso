@@ -822,6 +822,17 @@ type BrowserHostCut struct {
 	Unreached []string `json:"unreached"`
 }
 
+// BrowserProfileUncertain defines model for BrowserProfileUncertain.
+type BrowserProfileUncertain struct {
+	Reason     string  `json:"reason"`
+	ReleasedBy *string `json:"released_by,omitempty"`
+
+	// Run Empty for an own-worker profile: it waits for that worker and cannot be released to another.
+	Run   string `json:"run"`
+	Since Time   `json:"since"`
+	Until *Time  `json:"until,omitempty"`
+}
+
 // BrowserSessionAddress defines model for BrowserSessionAddress.
 type BrowserSessionAddress struct {
 	// Url A WebSocket address for the Chrome DevTools Protocol, with what opens it.
@@ -1604,6 +1615,21 @@ type ExtendSetupModeParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// UpdateBrowserProfileJSONBody defines body for UpdateBrowserProfile for application/json ContentType.
+type UpdateBrowserProfileJSONBody struct {
+	// Dismiss True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings.
+	Dismiss *bool     `json:"dismiss,omitempty"`
+	Hosts   *[]string `json:"hosts,omitempty"`
+	Label   *string   `json:"label,omitempty"`
+	Paused  *bool     `json:"paused,omitempty"`
+}
+
+// UpdateBrowserProfileParams defines parameters for UpdateBrowserProfile.
+type UpdateBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // CallHTTPParams defines parameters for CallHTTP.
 type CallHTTPParams struct {
 	KelsoDryRun *bool `json:"Kelso-Dry-Run,omitempty"`
@@ -1662,6 +1688,9 @@ type EnrolCompleteJSONRequestBody = WebAuthnAttestation
 
 // SignOutJSONRequestBody defines body for SignOut for application/json ContentType.
 type SignOutJSONRequestBody SignOutJSONBody
+
+// CreateBrowserProfileJSONRequestBody defines body for CreateBrowserProfile for application/json ContentType.
+type CreateBrowserProfileJSONRequestBody = BrowserProfileCreate
 
 // PutPersonalPolicyJSONRequestBody defines body for PutPersonalPolicy for application/json ContentType.
 type PutPersonalPolicyJSONRequestBody = PersonalPolicy
@@ -2408,6 +2437,73 @@ func (siw *ServerInterfaceWrapper) DecideAuthorization(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// CreateBrowserProfile operation middleware
+func (siw *ServerInterfaceWrapper) CreateBrowserProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateBrowserProfileParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBrowserProfile(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBrowserProfile operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserProfile(w, r, profile)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateConfirmation operation middleware
 func (siw *ServerInterfaceWrapper) CreateConfirmation(w http.ResponseWriter, r *http.Request) {
 
@@ -2894,6 +2990,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/rename", wrapper.RenameBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/move", wrapper.MoveBroker)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/brokers/{broker}/settings", wrapper.NarrowBrokerSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles", wrapper.ListBrowserProfiles)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles", wrapper.CreateBrowserProfile)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/browser-profiles/{profile}", wrapper.DeleteBrowserProfile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}", wrapper.GetBrowserProfile)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/settings", wrapper.UpdateBrowserProfile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}/uncertain", wrapper.GetBrowserProfileUncertain)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/release", wrapper.ReleaseBrowserProfile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions", wrapper.OpenBrowserSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-sessions/{session}", wrapper.GetBrowserSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions/{session}/address", wrapper.GetBrowserSessionAddress)
@@ -3528,6 +3631,33 @@ type GetStepUpHandOffdefaultApplicationProblemPlusJSONResponse struct {
 
 type BeginUpstreamResponseObject interface {
 	VisitBeginUpstreamResponse(w http.ResponseWriter) error
+}
+
+func (response CreateBrowserProfile201JSONResponse) VisitCreateBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBrowserProfileResponseObject interface {
+	VisitDeleteBrowserProfileResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type ReleaseBrowserProfileRequestObject struct {
+	Profile string `json:"profile"`
+	Params  ReleaseBrowserProfileParams
+	Body    *ReleaseBrowserProfileJSONRequestBody
 }
 
 type GetBrowserSessionRequestObject struct {
@@ -4249,6 +4379,65 @@ func (sh *strictHandler) DecideAuthorization(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DecideAuthorizationResponseObject); ok {
 		if err := validResponse.VisitDecideAuthorizationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateBrowserProfile operation middleware
+func (sh *strictHandler) CreateBrowserProfile(w http.ResponseWriter, r *http.Request, params CreateBrowserProfileParams) {
+	var request CreateBrowserProfileRequestObject
+
+	request.Params = params
+
+	var body CreateBrowserProfileJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateBrowserProfile(ctx, request.(CreateBrowserProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateBrowserProfile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateBrowserProfileResponseObject); ok {
+		if err := validResponse.VisitCreateBrowserProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserProfile operation middleware
+func (sh *strictHandler) GetBrowserProfile(w http.ResponseWriter, r *http.Request, profile string) {
+	var request GetBrowserProfileRequestObject
+
+	request.Profile = profile
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserProfile(ctx, request.(GetBrowserProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserProfile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserProfileResponseObject); ok {
+		if err := validResponse.VisitGetBrowserProfileResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

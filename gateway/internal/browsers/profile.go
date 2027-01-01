@@ -107,6 +107,14 @@ func (p *profile) session(id string) (*store.BrowserSession, error) {
 func (p *profile) want(viewer string) error {
 	run := &v1.Running{SessionId: p.cur.ID, Hosts: p.row.Hosts, StartUrl: p.cur.StartUrl, MaxFileBytes: p.row.MaxFileBytes,
 		Control: &v1.Running_Agent{Agent: &v1.Agent{}}}
+	previous, err := runningOf(p.row)
+	if err != nil {
+		return err
+	}
+	if previous != nil && previous.GetSessionId() == p.cur.ID {
+		// A control change keeps this session's immutable settings; profile changes apply to the next session.
+		run.Hosts, run.MaxFileBytes, run.StartUrl = previous.Hosts, previous.MaxFileBytes, previous.StartUrl
+	}
 	if viewer != "" {
 		run.Control = &v1.Running_ViewerId{ViewerId: viewer}
 	}

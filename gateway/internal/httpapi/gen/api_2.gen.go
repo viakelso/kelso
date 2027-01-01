@@ -572,6 +572,11 @@ type BrowserHost struct {
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
 
+// BrowserProfileReleaseReview defines model for BrowserProfileReleaseReview.
+type BrowserProfileReleaseReview struct {
+	Uncertain []BrowserProfileUncertain `json:"uncertain"`
+}
+
 // BrowserSession defines model for BrowserSession.
 type BrowserSession struct {
 	// Approval The approval it waits for, while it is asked.
@@ -1524,6 +1529,12 @@ type StartRemoteSignInJSONBody struct {
 	CodeChallenge string `json:"code_challenge"`
 }
 
+// DeleteBrowserProfileParams defines parameters for DeleteBrowserProfile.
+type DeleteBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // CloseBrowserSessionParams defines parameters for CloseBrowserSession.
 type CloseBrowserSessionParams struct {
 	// OnlyWithoutPerson Automatic cleanup leaves a session with person control alone, checked under the profile lock.
@@ -2147,6 +2158,27 @@ type ServerInterface interface {
 	// BeginUpstream Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
 	// (POST /v1/auth/upstream/begin)
 	BeginUpstream(w http.ResponseWriter, r *http.Request)
+	// ListBrowserProfiles List a person's browser profiles and the workers available for a new one. Asks nobody for approval.
+	// (GET /v1/browser-profiles)
+	ListBrowserProfiles(w http.ResponseWriter, r *http.Request)
+	// CreateBrowserProfile Make a browser profile (person, ordinary connection-management scope and step-up).
+	// (POST /v1/browser-profiles)
+	CreateBrowserProfile(w http.ResponseWriter, r *http.Request, params CreateBrowserProfileParams)
+	// DeleteBrowserProfile Remove access and request deletion of the worker's profile data (person and step-up).
+	// (DELETE /v1/browser-profiles/{profile})
+	DeleteBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params DeleteBrowserProfileParams)
+	// GetBrowserProfile A person's browser profile, including uncertain or unconfirmed deletion state.
+	// (GET /v1/browser-profiles/{profile})
+	GetBrowserProfile(w http.ResponseWriter, r *http.Request, profile string)
+	// ReleaseBrowserProfile Release an uncertain provider profile after acknowledging the risk (person and step-up).
+	// (POST /v1/browser-profiles/{profile}/release)
+	ReleaseBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params ReleaseBrowserProfileParams)
+	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
+	// (POST /v1/browser-profiles/{profile}/settings)
+	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params UpdateBrowserProfileParams)
+	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+	// (GET /v1/browser-profiles/{profile}/uncertain)
+	GetBrowserProfileUncertain(w http.ResponseWriter, r *http.Request, profile string)
 	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
 	// (POST /v1/browser-sessions)
 	OpenBrowserSession(w http.ResponseWriter, r *http.Request)
@@ -4512,6 +4544,24 @@ type GetStepUpHandOff200JSONResponse StepUpHandOff
 type CompleteStepUpHandOffRequestObject struct {
 	ChallengeId string `json:"challenge_id"`
 	Body        *CompleteStepUpHandOffJSONRequestBody
+}
+
+type ListBrowserProfilesRequestObject struct {
+}
+
+type CreateBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type GetBrowserProfile200JSONResponse BrowserProfile
+
+type UpdateBrowserProfileResponseObject interface {
+	VisitUpdateBrowserProfileResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserProfileUncertainResponseObject interface {
+	VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error
 }
 
 type OpenBrowserSessionRequestObject struct {

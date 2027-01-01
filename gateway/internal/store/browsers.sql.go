@@ -1025,8 +1025,44 @@ func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID stri
 	return items, nil
 }
 
+const browserProfileDelete = `-- name: BrowserProfileDelete :exec
+UPDATE browser_profiles SET deletion_requested_at = coalesce(deletion_requested_at, $1::timestamptz), deletion_failed = false
+WHERE workspace_id = $2 AND connection_id = $3
+`
+
+func (q *Queries) BrowserProfileDelete(ctx context.Context, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileDelete, now, workspaceID, connectionID)
+	return err
+}
+
+const browserProfileDeleted = `-- name: BrowserProfileDeleted :exec
+UPDATE browser_profiles SET deleted_at = CASE WHEN $1::boolean THEN $2::timestamptz ELSE NULL END,
+  deletion_failed = NOT $1::boolean
+WHERE workspace_id = $3 AND connection_id = $4 AND deletion_requested_at IS NOT NULL AND deleted_at IS NULL
+`
+
+func (q *Queries) BrowserProfileDeleted(ctx context.Context, confirmed bool, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileDeleted,
+		confirmed,
+		now,
+		workspaceID,
+		connectionID,
+	)
+	return err
+}
+
+const browserProfileDismiss = `-- name: BrowserProfileDismiss :exec
+UPDATE browser_profiles SET dismissed_at = coalesce(dismissed_at, $1::timestamptz)
+WHERE workspace_id = $2 AND connection_id = $3
+`
+
+func (q *Queries) BrowserProfileDismiss(ctx context.Context, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileDismiss, now, workspaceID, connectionID)
+	return err
+}
+
 const browserProfileGet = `-- name: BrowserProfileGet :many
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed, dismissed_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
 `
 
 func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error) {
@@ -1054,6 +1090,10 @@ func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, con
 			&i.UnclearStart,
 			&i.ReleasedAt,
 			&i.UncertainSince,
+			&i.DeletionRequestedAt,
+			&i.DeletedAt,
+			&i.DeletionFailed,
+			&i.DismissedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1137,7 +1177,7 @@ func (q *Queries) BrowserProfileLabels(ctx context.Context, workspaceID string) 
 
 const browserProfileLock = `-- name: BrowserProfileLock :many
 
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed, dismissed_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
 `
 
 // Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
@@ -1167,6 +1207,10 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 			&i.UnclearStart,
 			&i.ReleasedAt,
 			&i.UncertainSince,
+			&i.DeletionRequestedAt,
+			&i.DeletedAt,
+			&i.DeletionFailed,
+			&i.DismissedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1260,6 +1304,117 @@ func (q *Queries) BrowserProfileSet(ctx context.Context, arg BrowserProfileSetPa
 		arg.ConnectionID,
 	)
 	return err
+}
+
+const browserProfileSettings = `-- name: BrowserProfileSettings :exec
+UPDATE browser_profiles SET hosts = $1, max_file_bytes = $2
+WHERE workspace_id = $3 AND connection_id = $4
+`
+
+func (q *Queries) BrowserProfileSettings(ctx context.Context, hosts []string, maxFileBytes int64, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileSettings,
+		hosts,
+		maxFileBytes,
+		workspaceID,
+		connectionID,
+	)
+	return err
+}
+
+const browserProfileStatus = `-- name: BrowserProfileStatus :exec
+UPDATE connections SET status = $1, updated_at = $2
+WHERE workspace_id = $3 AND id = $4 AND status <> 'removed'
+`
+
+func (q *Queries) BrowserProfileStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, browserProfileStatus,
+		status,
+		now,
+		workspaceID,
+		iD,
+	)
+	return err
+}
+
+const browserProfileWorkers = `-- name: BrowserProfileWorkers :many
+SELECT h.workspace_id, h.id, h.name, h.status, h.events_stored, h.connection, h.created_at, h.key_id, h.identity_pub, h.scope, h.owner_user_id, h.join_token_id, h.join_gid, h.sas, h.version, h.registered_from, h.cert_not_after, h.approved_by, h.approved_at, h.withdrawn_by, h.withdrawn_at, h.profiles_deleted_at, h.last_connection, (CASE WHEN u.id IS NULL THEN '' WHEN u.display_name='' THEN u.handle ELSE u.display_name||' (@'||u.handle||')' END)::text AS operator_name
+FROM browser_hosts h LEFT JOIN users u ON u.workspace_id=h.workspace_id AND u.id=coalesce(h.owner_user_id,h.approved_by)
+WHERE h.workspace_id = $1 AND h.status = 'active'
+  AND (h.scope = 'shared' OR h.owner_user_id = $2::text AND $3::boolean)
+ORDER BY h.name, h.id
+`
+
+type BrowserProfileWorkersRow struct {
+	WorkspaceID       string
+	ID                string
+	Name              string
+	Status            string
+	EventsStored      int64
+	Connection        int64
+	CreatedAt         time.Time
+	KeyID             *string
+	IdentityPub       []byte
+	Scope             string
+	OwnerUserID       *string
+	JoinTokenID       *string
+	JoinGid           []byte
+	Sas               string
+	Version           string
+	RegisteredFrom    string
+	CertNotAfter      *time.Time
+	ApprovedBy        *string
+	ApprovedAt        *time.Time
+	WithdrawnBy       *string
+	WithdrawnAt       *time.Time
+	ProfilesDeletedAt *time.Time
+	LastConnection    int64
+	OperatorName      string
+}
+
+// A personal worker never holds another person's profile, or a shared profile.
+func (q *Queries) BrowserProfileWorkers(ctx context.Context, workspaceID string, owner string, personal bool) ([]BrowserProfileWorkersRow, error) {
+	rows, err := q.db.Query(ctx, browserProfileWorkers, workspaceID, owner, personal)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserProfileWorkersRow{}
+	for rows.Next() {
+		var i BrowserProfileWorkersRow
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.EventsStored,
+			&i.Connection,
+			&i.CreatedAt,
+			&i.KeyID,
+			&i.IdentityPub,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.JoinTokenID,
+			&i.JoinGid,
+			&i.Sas,
+			&i.Version,
+			&i.RegisteredFrom,
+			&i.CertNotAfter,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.WithdrawnBy,
+			&i.WithdrawnAt,
+			&i.ProfilesDeletedAt,
+			&i.LastConnection,
+			&i.OperatorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const browserProfilesAtProviders = `-- name: BrowserProfilesAtProviders :many
@@ -1359,6 +1514,34 @@ func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLe
 			return nil, err
 		}
 		items = append(items, connection_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserProfilesList = `-- name: BrowserProfilesList :many
+SELECT c.id FROM connections c JOIN browser_profiles p ON p.workspace_id=c.workspace_id AND p.connection_id=c.id
+WHERE c.workspace_id = $1 AND c.connector = 'browser' AND c.status <> 'pending'
+  AND p.deleted_at IS NULL AND p.dismissed_at IS NULL
+  AND NOT (c.status='removed' AND c.label=c.id)
+ORDER BY c.label
+`
+
+func (q *Queries) BrowserProfilesList(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, browserProfilesList, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2298,6 +2481,57 @@ func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID strin
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const browserSessionsToEnd = `-- name: BrowserSessionsToEnd :many
+SELECT b.workspace_id, b.id, b.connection_id, b.place, b.family_id, b.work_session_id, b.approval_id, b.purpose, b.start_url, b.length_s, b.state, b.end_reason, b.created_at, b.queued_at, b.turn_at, b.active_at, b.person_since, b.person_ms, b.ended_at, b.agent_token, b.agent_number FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
+WHERE b.workspace_id = $1 AND b.connection_id = $2
+  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
+ORDER BY b.created_at,b.id
+`
+
+// Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
+// An ended request with a pending approval retries a withdrawal that failed after the earlier commit.
+func (q *Queries) BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error) {
+	rows, err := q.db.Query(ctx, browserSessionsToEnd, workspaceID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserSession{}
+	for rows.Next() {
+		var i BrowserSession
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.ConnectionID,
+			&i.Place,
+			&i.FamilyID,
+			&i.WorkSessionID,
+			&i.ApprovalID,
+			&i.Purpose,
+			&i.StartUrl,
+			&i.LengthS,
+			&i.State,
+			&i.EndReason,
+			&i.CreatedAt,
+			&i.QueuedAt,
+			&i.TurnAt,
+			&i.ActiveAt,
+			&i.PersonSince,
+			&i.PersonMs,
+			&i.EndedAt,
+			&i.AgentToken,
+			&i.AgentNumber,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const browserUnclearStart = `-- name: BrowserUnclearStart :one

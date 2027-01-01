@@ -72,9 +72,12 @@ export function Connections() {
         title={t.listTitle}
         description={t.listDescription}
         actions={
-          <Button asChild>
-            <Link to="/connections/new">{t.newConnection}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline"><Link to="/browser-profiles">Browser profiles</Link></Button>
+            <Button asChild>
+              <Link to="/connections/new">{t.newConnection}</Link>
+            </Button>
+          </div>
         }
       >
         <ErrorAlert error={list.error} />

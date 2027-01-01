@@ -48,7 +48,9 @@ type Gateway struct {
 	Now     func() time.Time
 
 	// Browser is its browser session (browser_sessions.go).
-	Browser Browser
+	Profiles       []gen.BrowserProfile
+	ProfileWorkers []gen.BrowserProfileWorker
+	Browser        Browser
 	// BrowserHostConnection reports accepted worker connections in machine-backed CLI tests.
 	BrowserHostConnection func(id string) int64
 

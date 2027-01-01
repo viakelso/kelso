@@ -34,6 +34,7 @@ CreateAgent -
 CreateAgentLogin -
 CreateBrokerGroup admin:brokers
 CreateBrowserHostToken admin:brokers admin:personal_connections
+CreateBrowserProfile -
 CreateConfirmation -
 CreateConnection admin:connections admin:personal_connections
 CreateIdentityProvider admin:users
@@ -55,6 +56,7 @@ DecideDeviceAuthorization -
 DeclineAgentOffer admin:users
 DeleteAccessBundle -
 DeleteAgent -
+DeleteBrowserProfile -
 DeleteIdentityProvider admin:users
 DeleteManagedConnection workspaces:manage
 DeleteManagedUser workspaces:manage
@@ -85,6 +87,8 @@ GetApproval -
 GetApprovalEvidence audit:read
 GetBroker admin:brokers
 GetBrowserHost admin:brokers admin:personal_connections
+GetBrowserProfile -
+GetBrowserProfileUncertain -
 GetBrowserSession -
 GetBrowserSessionAddress ops:write
 GetCatalog catalog:read ops:read
@@ -139,6 +143,7 @@ ListAuditEntries audit:read
 ListBrokerGroups admin:brokers
 ListBrokers admin:brokers
 ListBrowserHosts admin:brokers admin:personal_connections
+ListBrowserProfiles -
 ListChangeSets admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 ListConnectionHealth admin:connections admin:personal_connections
 ListConnections catalog:read ops:read audit:read
@@ -193,6 +198,7 @@ PutPersonalPolicy admin:connections admin:personal_connections
 PutTeamSettings admin:users
 RefreshConnection admin:connections admin:personal_connections
 RegisterApp admin:apps
+ReleaseBrowserProfile -
 ReleaseHeldMail admin:connections admin:personal_connections
 RemoveChosenEnd -
 RemoveConnection admin:connections admin:personal_connections
@@ -234,6 +240,7 @@ UnlinkIdentity -
 UpdateAccessBundle -
 UpdateApp admin:apps
 UpdateBrokerGroup admin:brokers
+UpdateBrowserProfile -
 UpdateIdentityProvider admin:users
 UpdateManagedWorkspace workspaces:manage
 UpdateSubscription events:read

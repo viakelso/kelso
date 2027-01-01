@@ -8,6 +8,7 @@ import { AppDetail, Apps, NewApp } from "./screens/apps";
 import { ApprovalDetail, Inbox } from "./screens/approvals";
 import { Audit } from "./screens/audit";
 import { SignIn } from "./screens/auth";
+import { BrowserProfileDetail, BrowserProfiles } from "./screens/browser-profiles";
 import { BrokerDetail, Brokers } from "./screens/brokers";
 import { ConnectionDetail, Connections, NewConnection } from "./screens/connections";
 import { ConfirmProvider } from "./screens/confirm";
@@ -61,6 +62,8 @@ function Routes() {
   if ((m = match("/step-up/:id", path))) return <StepUpHandOffPage key={m.id} id={m.id!} />;
   if ((m = match("/confirm-connection/:id", path))) return <ConfirmConnectionPage key={m.id} id={m.id!} />;
   if (path === "/authorize") return <Consent />;
+  if (path === "/browser-profiles") return <BrowserProfiles />;
+  if ((m = match("/browser-profiles/:id", path))) return <BrowserProfileDetail key={m.id} id={m.id!} />;
   if (path === "/connections") return <Connections />;
   if (path === "/connections/new") return <NewConnection />;
   if ((m = match("/connections/:id/members", path))) return <ConnectionMembers key={m.id} id={m.id!} />;
