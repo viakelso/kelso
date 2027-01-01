@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	bolterrors "go.etcd.io/bbolt/errors"
 
@@ -435,6 +436,11 @@ func (p *Pool) permit(l *link, t *member, word uint64, permit []byte) {
 	t.end, t.ended = end, ended
 	go func() {
 		defer close(ended)
+		cleanupCtx, stopCleanup := context.WithCancel(ctx)
+		cleaned := make(chan struct{})
+		st := t.st
+		go func() { defer close(cleaned); p.expireStages(cleanupCtx, st) }()
+		defer func() { stopCleanup(); <-cleaned }()
 		err := r.Run(ctx)
 		if ctx.Err() != nil {
 			return
@@ -594,4 +600,18 @@ type files struct {
 	bundle []byte
 	certs  *tunnel.Certificates
 	repin  bool // the store takes the bundle over when it opens
+}
+
+// Expiration does not depend on the gateway keeping its tunnel connected.
+func (p *Pool) expireStages(ctx context.Context, st *store.Store) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			_ = st.ExpireStaged(ctx)
+		}
+	}
 }
