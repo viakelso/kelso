@@ -46,8 +46,8 @@ type question struct {
 	Message string `json:"message,omitempty"`
 }
 
-// initializeRejected reports whether a server refused initialize in a way one without sessions does. A server that
-// needs a sign-in, is down or answers something else isn't asked again.
+// initializeRejected allows a strict legacy server to reject an unfamiliar version offer before the compatibility
+// offer. Authentication errors, outages and malformed answers do not trigger another handshake.
 func initializeRejected(m *message, err error) bool {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Status == http.StatusBadRequest || e.Status == http.StatusNotFound
@@ -55,21 +55,53 @@ func initializeRejected(m *message, err error) bool {
 	return err == nil && m.Error != nil
 }
 
-// discover asks a server that refused initialize for its versions. known is false when the server doesn't speak a
-// version without sessions at all, so that its refusal of initialize stands.
+// discover probes the modern era first. known identifies a modern answer with either a usable version or a refusal
+// that must stand. A legacy-only endpoint falls back to its ordinary initialize handshake.
 func (s *Session) discover(ctx context.Context) (info Info, known bool, err error) {
 	s.version, s.stateless = StatelessVersion, true
 	unsupported := &Error{Sent: true, Reason: "protocol version not supported"}
+	// Only an actual response can identify an older server. A transport failure, or a reply requiring access or
+	// rate recovery, stands without another request. Retain the response locally to recognize modern protocol words
+	// even when an endpoint uses an unexpected HTTP status.
+	transport := s.t
+	var response *Response
+	s.t = func(ctx context.Context, request Request) (*Response, error) {
+		reply, err := transport(ctx, request)
+		if err == nil {
+			response = reply
+		}
+		return reply, err
+	}
+	defer func() { s.t = transport }()
 	m, _, err := s.request(ctx, "server/discover", map[string]any{}, false)
 	if err != nil {
-		return Info{}, false, err
+		if response == nil || response.Status == http.StatusUnauthorized || response.Status == http.StatusForbidden || response.Status == http.StatusTooManyRequests || s.Budget > 0 && s.used > s.Budget {
+			return Info{}, false, err
+		}
+		if clearModernProbe(response, s.next) {
+			return Info{}, true, err
+		}
+		return Info{}, false, nil
 	}
 	if m.Error != nil {
-		var e struct {
-			Code int `json:"code"`
+		failure := rpcFailure("server/discover refused", m.Error, m.status)
+		if failure.Code == codeUnsupportedVersion {
+			var data struct {
+				Data struct {
+					Supported []string `json:"supported"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(m.Error, &data) == nil && supportsLegacy(data.Data.Supported) {
+				return Info{}, false, nil
+			}
+			return Info{}, true, unsupported
 		}
-		return Info{}, json.Unmarshal(m.Error, &e) == nil && e.Code == codeUnsupportedVersion, unsupported
+		if failure.Code == -32020 || failure.Code == -32021 {
+			return Info{}, true, failure
+		}
+		return Info{}, false, nil
 	}
+
 	var res struct {
 		Versions []string `json:"supportedVersions"`
 		Meta     map[string]struct {
@@ -77,20 +109,60 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 		} `json:"_meta"`
 	}
 	if json.Unmarshal(m.Result, &res) != nil || len(res.Versions) == 0 {
-		return Info{}, false, &Error{Sent: true, Reason: "server/discover answer"}
+		return Info{}, false, nil
 	}
 	if !slices.Contains(res.Versions, StatelessVersion) {
+		if supportsLegacy(res.Versions) {
+			return Info{}, false, nil
+		}
 		return Info{}, true, unsupported
 	}
 	return Info{ProtocolVersion: StatelessVersion, ServerName: res.Meta[metaPrefix+"serverInfo"].Name}, true, nil
 }
 
-// meta is the _meta of a stateless request. It declares no capability: kelso can't put a server's question to a person.
+func clearModernProbe(response *Response, id int) bool {
+	message, err := answer(response, id)
+	if err != nil {
+		return false
+	}
+	if message.Error != nil {
+		failure := rpcFailure("server/discover refused", message.Error, response.Status)
+		if failure.Code == codeUnsupportedVersion {
+			var data struct {
+				Data struct {
+					Supported []string `json:"supported"`
+				} `json:"data"`
+			}
+			return json.Unmarshal(message.Error, &data) != nil || !supportsLegacy(data.Data.Supported)
+		}
+		return failure.Code == -32020 || failure.Code == -32021
+	}
+
+	var result struct {
+		Versions []string `json:"supportedVersions"`
+	}
+	return json.Unmarshal(message.Result, &result) == nil && len(result.Versions) > 0 && (slices.Contains(result.Versions, StatelessVersion) || !supportsLegacy(result.Versions))
+}
+
+func supportsLegacy(versions []string) bool {
+	for _, version := range versions {
+		if slices.Contains(supported, version) {
+			return true
+		}
+	}
+	return false
+}
+
+// meta is the _meta of a stateless request. Ordinary callers declare no answering capability.
 func (s *Session) meta() map[string]any {
+	capabilities := map[string]any{}
+	if s.confirmation != nil {
+		capabilities["elicitation"] = map[string]any{"form": map[string]any{}}
+	}
 	return map[string]any{
 		metaPrefix + "protocolVersion":    s.version,
 		metaPrefix + "clientInfo":         s.client,
-		metaPrefix + "clientCapabilities": map[string]any{},
+		metaPrefix + "clientCapabilities": capabilities,
 	}
 }
 

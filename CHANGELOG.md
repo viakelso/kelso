@@ -6,6 +6,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
+  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
+  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
+
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
   `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
