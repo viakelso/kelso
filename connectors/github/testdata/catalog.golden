@@ -3205,9 +3205,9 @@
       "additionalProperties": false,
       "properties": {
         "link": {
-          "description": "An https://github.com/… link to a repository, or to an issue, pull request, comment or review in one. It is not opened.",
+          "description": "A link (URL) to a repository on github.com, or to an issue, pull request, comment or review in one, as the browser shows it. It must begin with https:// and the repository's owner and name: https://github.com/owner/name/… . It is not opened.",
           "maxLength": 2048,
-          "pattern": "^https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?$",
+          "pattern": "^\\s*<?https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?>?\\s*$",
           "type": "string",
           "x-kelso": [
             "free_text"
@@ -3231,15 +3231,27 @@
           "type": "integer"
         },
         "item_id": {
+          "description": "The id of the comment, review or review comment. No operation takes it: find it in github.issue.comment.list (comment) or github.pull.review.list (review) of number; review comments are in github.repo.activity.list.",
           "type": "integer"
         },
         "kind": {
+          "description": "What the link points to, as its text says: repo, issue, pull, comment (on an issue or a pull request), review, review_comment (on code), or other: something else in the repository that isn't told here, such as a file, a commit or a discussion. An issue may be a pull request, because GitHub opens either by the same link. Only the repository was read, so the item may not exist.",
+          "enum": [
+            "repo",
+            "issue",
+            "pull",
+            "comment",
+            "review",
+            "review_comment",
+            "other"
+          ],
           "type": "string"
         },
         "name": {
           "type": "string"
         },
         "number": {
+          "description": "The issue's or pull request's number, also for a comment or review on it. Read it with github.issue.get or github.pull.get.",
           "type": "integer"
         },
         "owner": {
@@ -3260,7 +3272,7 @@
       "type": "object"
     },
     "risk": 1,
-    "summary": "Find what a GitHub link points to",
+    "summary": "Find what a link into {repo} points to",
     "version": 1
   },
   {

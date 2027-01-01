@@ -27,7 +27,7 @@
       "url": "https://api.github.com/repos/kelso-test/widgets"
     }
   ],
-  "summary": "Find what a GitHub link points to",
+  "summary": "Find what a link into kelso-test/widgets points to",
   "targets": {
     "name": [
       "widgets"

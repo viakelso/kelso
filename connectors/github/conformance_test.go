@@ -80,6 +80,8 @@ func TestConformance(t *testing.T) {
 			{Name: "link_port", Op: "github.link.resolve", Input: `{"link":"https://github.com:8443/kelso-test/widgets"}`, WantError: "invalid_input"},
 			{Name: "link_plain_http", Op: "github.link.resolve", Input: `{"link":"http://github.com/kelso-test/widgets"}`, WantError: "invalid_input"},
 			{Name: "link_no_repo", Op: "github.link.resolve", Input: `{"link":"https://github.com/kelso-test"}`, WantError: "invalid_input"},
+			{Name: "link_no_owner", Op: "github.link.resolve", Input: `{"link":"https://github.com/orgs/kelso-test/projects/1"}`, WantError: "invalid_input"},
+			{Name: "link_dots", Op: "github.link.resolve", Input: `{"link":"https://github.com/kelso-test/widgets/%2E./other/issues/7"}`, WantError: "invalid_input"},
 			{Name: "link_dot_name", Op: "github.link.resolve", Input: `{"link":"https://github.com/kelso-test/.."}`, WantError: "target_unresolved"},
 			{Name: "collaborator_permission_admin", Op: "github.repo.collaborator.permission", Input: `{` + widgets + `,"username":"kelso-octo"}`},
 			{Name: "collaborator_permission_triage", Op: "github.repo.collaborator.permission", Input: `{` + widgets + `,"username":"kelso-other"}`},

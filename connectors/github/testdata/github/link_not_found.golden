@@ -23,7 +23,7 @@
       "url": "https://api.github.com/repos/kelso-test/nope"
     }
   ],
-  "summary": "Find what a GitHub link points to",
+  "summary": "Find what a link into kelso-test/nope points to",
   "targets": {
     "name": [
       "nope"
