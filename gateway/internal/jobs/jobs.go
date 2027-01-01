@@ -98,6 +98,9 @@ type Runner struct {
 	mu     sync.Mutex
 	known  map[ids.WorkspaceID]bool
 	listed bool // the directory was read once
+	// early holds, for each workspace that isn't known yet, the jobs something woke and when first: a gateway that starts serves
+	// requests while it still looks through very many workspaces.
+	early map[ids.WorkspaceID]map[*lane]time.Time
 }
 
 // New returns a Runner of jobs. It does nothing before Run.
@@ -108,7 +111,8 @@ func New(cfg Config, jobs ...Job) (*Runner, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	r := &Runner{cfg: cfg, list: make(chan struct{}, 1), known: map[ids.WorkspaceID]bool{}}
+	r := &Runner{cfg: cfg, list: make(chan struct{}, 1), known: map[ids.WorkspaceID]bool{},
+		early: map[ids.WorkspaceID]map[*lane]time.Time{}}
 	for _, j := range jobs {
 		if j.Name == "" || j.Run == nil || (j.Find != nil && j.FindEvery <= 0) || r.lane(j.Name) != nil {
 			return nil, fmt.Errorf("jobs: job %q needs a name of its own, Run, and FindEvery with Find", j.Name)
@@ -144,19 +148,41 @@ func (r *Runner) Run(ctx context.Context) {
 // Wake makes the job run for wsp soon. It is cheap and never waits: it is called after every commit that leaves work.
 func (r *Runner) Wake(job string, wsp ids.WorkspaceID) {
 	if l := r.lane(job); l != nil && !l.wake(wsp) {
-		r.Created()
+		r.wokenEarly(wsp, l)
 	}
 }
 
 // Happened makes every Active job run for wsp within its Delay. The audit log reports each entry here: what changes a
 // workspace is audited, so a job needs a Wake or a due time only for what isn't.
 func (r *Runner) Happened(wsp ids.WorkspaceID) {
+	var missed []*lane
 	for _, l := range r.lanes {
 		if l.job.Active && !l.wake(wsp) {
-			r.Created()
-			return
+			missed = append(missed, l)
 		}
 	}
+	if len(missed) > 0 {
+		r.wokenEarly(wsp, missed...)
+	}
+}
+
+// wokenEarly keeps a wake for a workspace the lanes didn't know, until it is added, and has the directory read.
+func (r *Runner) wokenEarly(wsp ids.WorkspaceID, lanes ...*lane) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, l := range lanes {
+		if r.known[wsp] { // added meanwhile
+			l.wake(wsp)
+			continue
+		}
+		if r.early[wsp] == nil {
+			r.early[wsp] = map[*lane]time.Time{}
+		}
+		if r.early[wsp][l].IsZero() {
+			r.early[wsp][l] = time.Now()
+		}
+	}
+	r.Created()
 }
 
 // Created tells the runner that a workspace was made, so it isn't found only at the next look into the directory.
@@ -254,19 +280,26 @@ func (r *Runner) follow(ctx context.Context) {
 	}
 }
 
-// refresh adds the workspaces new in the directory and drops those that left it. One that doesn't exist gets no round,
-// and its row goes once it is old enough. An error leaves the others served.
+// refresh adds the workspaces new in the directory, those something woke first, and drops those that left it. One that doesn't exist
+// gets no round, and its row goes once it is old enough. An error leaves the others served.
 func (r *Runner) refresh(ctx context.Context) error {
+	began := time.Now()
 	listed, err := r.cfg.Directory.Workspaces(ctx)
 	if err != nil {
 		return err
 	}
-	keep := map[ids.WorkspaceID]bool{r.cfg.Home: true}
-	var errs []error
+	left := map[ids.WorkspaceID]bool{} // still to be looked at
 	for _, wsp := range listed {
-		keep[wsp] = true
+		left[wsp] = true
+	}
+	var errs []error
+	admit := func(wsp ids.WorkspaceID) {
+		if !left[wsp] {
+			return
+		}
+		delete(left, wsp)
 		if r.knows(wsp) {
-			continue
+			return
 		}
 		ok, err := r.cfg.Exists(ctx, wsp)
 		if err == nil && !ok {
@@ -279,13 +312,45 @@ func (r *Runner) refresh(ctx context.Context) error {
 			r.add(wsp, !r.listed)
 		}
 	}
+	for _, wsp := range listed {
+		for _, woken := range r.awaited() {
+			admit(woken)
+		}
+		admit(wsp)
+	}
 	r.listed = true
+	keep := map[ids.WorkspaceID]bool{r.cfg.Home: true}
+	for _, wsp := range listed {
+		keep[wsp] = true
+	}
 	for _, wsp := range r.workspaces() {
 		if !keep[wsp] {
 			r.remove(wsp)
 		}
 	}
+	if len(errs) == 0 {
+		r.forgetEarly(began)
+	}
 	return errors.Join(errs...)
+}
+
+// awaited returns the workspaces something woke that aren't known yet.
+func (r *Runner) awaited() []ids.WorkspaceID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Collect(maps.Keys(r.early))
+}
+
+// forgetEarly drops the wakes from before a complete look into the directory that found no such workspace, or they would pile up.
+func (r *Runner) forgetEarly(before time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for wsp, lanes := range r.early {
+		maps.DeleteFunc(lanes, func(_ *lane, at time.Time) bool { return at.Before(before) })
+		if len(lanes) == 0 {
+			delete(r.early, wsp)
+		}
+	}
 }
 
 func (r *Runner) knows(wsp ids.WorkspaceID) bool {
@@ -300,7 +365,8 @@ func (r *Runner) workspaces() []ids.WorkspaceID {
 	return slices.Collect(maps.Keys(r.known))
 }
 
-// add starts the jobs for wsp: at once, or each within its Delay and spreadOver when a gateway starts and has them all to do.
+// add starts the jobs for wsp: at once, or each within its Delay and spreadOver when a gateway starts and has them all to do. A job
+// that was woken for it before keeps its place ahead.
 func (r *Runner) add(wsp ids.WorkspaceID, spread bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -310,8 +376,9 @@ func (r *Runner) add(wsp ids.WorkspaceID, spread bool) {
 		if spread {
 			at = at.Add(share(wsp, min(l.job.Delay, spreadOver)))
 		}
-		l.add(wsp, at)
+		l.add(wsp, at, r.early[wsp][l])
 	}
+	delete(r.early, wsp)
 }
 
 func (r *Runner) remove(wsp ids.WorkspaceID) {
@@ -562,16 +629,20 @@ func (l *lane) guard(ctx context.Context, wsp ids.WorkspaceID, s *state, overdue
 // passes reports that the lane has no rounds for wsp, because the home workspace's serve it.
 func (l *lane) passes(wsp ids.WorkspaceID) bool { return l.job.Home && wsp != l.home }
 
-func (l *lane) add(wsp ids.WorkspaceID, at time.Time) {
+// add queues wsp's first round for at. woken is when something woke the job for it before, or zero.
+func (l *lane) add(wsp ids.WorkspaceID, at, woken time.Time) {
 	if l.passes(wsp) {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.items[wsp] == nil {
-		it := &item{wsp: wsp, at: at, added: time.Now()}
+		it := &item{wsp: wsp, at: at, added: time.Now(), ahead: !woken.IsZero()}
+		if by := woken.Add(l.job.Delay); it.ahead && by.Before(at) {
+			it.at = by
+		}
 		l.items[wsp] = it
-		heap.Push(&l.order, it)
+		heap.Push(l.queue(it), it)
 		signal(l.kick)
 	}
 }

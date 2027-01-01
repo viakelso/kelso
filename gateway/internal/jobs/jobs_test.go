@@ -26,6 +26,7 @@ type directory struct {
 	missing map[ids.WorkspaceID]bool
 	dropped map[ids.WorkspaceID]time.Duration
 	err     error
+	slow    time.Duration // how long it takes to say whether one exists
 }
 
 func (d *directory) Workspaces(context.Context) ([]ids.WorkspaceID, error) {
@@ -47,6 +48,7 @@ func (d *directory) DropWorkspace(_ context.Context, wsp ids.WorkspaceID, age ti
 func (d *directory) exists(_ context.Context, wsp ids.WorkspaceID) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	time.Sleep(d.slow)
 	return !d.missing[wsp], nil
 }
 
@@ -576,6 +578,58 @@ func TestAWokenWorkspaceGoesAheadOfTheFirstRounds(t *testing.T) {
 		synctest.Wait()
 		if w.of(served) != 2 || w.of(waiting) != 1 {
 			t.Errorf("rounds within 20 s: %d of the one that had its first, want 2; %d of the other, want 1", w.of(served), w.of(waiting))
+		}
+	})
+}
+
+// A gateway serves requests while it still looks through its workspaces. What happens then in one it hasn't come to isn't forgotten,
+// for none of its jobs, and waits neither for the rest of the look nor behind the first rounds.
+func TestAWakeBeforeTheWorkspaceIsFoundIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{slow: 50 * time.Millisecond} // 50 s for all
+		var wsps []ids.WorkspaceID
+		for i := range 1000 {
+			wsps = append(wsps, ids.WorkspaceID(fmt.Sprintf("wsp_%04d", i)))
+		}
+		d.set(wsps...)
+		second := func(context.Context, ids.WorkspaceID) (time.Duration, error) { time.Sleep(time.Second); return 0, nil }
+		a, b := &rounds{do: second}, &rounds{do: second}
+		r := start(t, d, nil, jobs.Job{Name: "a", Active: true, Delay: 15 * time.Second, Limit: 1, Run: a.run},
+			jobs.Job{Name: "b", Active: true, Delay: 15 * time.Second, Limit: 1, Run: b.run})
+		time.Sleep(10 * time.Second)
+		happened, woken := wsps[998], wsps[999]
+		r.Happened(happened)
+		r.Wake("b", woken)
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if a.of(happened) != 1 || b.of(happened) != 1 || b.of(woken) != 1 {
+			t.Errorf("rounds within 20 s: %d and %d where something happened, %d of the job that was woken; want 1 each", a.of(happened), b.of(happened), b.of(woken))
+		}
+		if n := a.of(woken); n != 0 {
+			t.Errorf("%d rounds of the job nobody woke: it went ahead too", n)
+		}
+	})
+}
+
+// A wake is kept while the directory can't be read, and not for ever when there is no such workspace.
+func TestAWakeForNoWorkspaceIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{err: errors.New("down")}
+		r := start(t, d, nil, jobs.Job{Name: "a", Active: true, Run: (&rounds{}).run})
+		r.Happened("wsp_none")
+		r.Wake("a", "wsp_none")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if n := r.Early(); n != 1 {
+			t.Errorf("%d kept while the directory is down, want 1", n)
+		}
+		d.mu.Lock()
+		d.err = nil
+		d.mu.Unlock()
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if n := r.Early(); n != 0 {
+			t.Errorf("%d still kept", n)
 		}
 	})
 }
