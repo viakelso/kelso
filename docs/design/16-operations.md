@@ -169,7 +169,7 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `install.sh` stops the gateway of its own host before it runs the migrations of another release. With `--systemd none` it
   asks for that, waits until the gateway doesn't answer any more, and then for the calls that still run in it. If the
   upgrade fails after that, it says that the gateway is stopped and how to go on. It doesn't know gateways on other hosts
-  ([steps](../../deploy/README.md#the-release-that-records-calls)).
+  ([steps](../../deploy/upgrades.md#the-release-that-records-calls)).
 - **The release that stores [connections by id](07-policy-model.md#connections-by-id) in the policy.** The migration
   converts the active policy, the personal entries and nothing else, in its own transaction: a new version by the
   gateway, with the audit entry `policy.converted`. Older versions stay as they were; they can be read, and not
