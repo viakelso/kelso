@@ -47,14 +47,19 @@ func TestBrowserOpenRunsACommand(t *testing.T) {
 	}
 	golden(t, "browser-open-wait", []byte(strings.ReplaceAll(r.err, h.g.URL(), "https://kelso.example")))
 	canary.AssertAbsent(t, "command output", []byte(r.out+r.err))
-	if err := filepath.WalkDir(h.dir, func(path string, entry fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := root.ReadFile(path)
 		if err == nil && bytes.Contains(data, []byte(h.g.Browser.URL)) {
 			t.Error("stored the browser address")
 		}
