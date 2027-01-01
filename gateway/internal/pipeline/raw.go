@@ -198,10 +198,11 @@ func (r *run) rawScope() error {
 }
 
 // countsAs adds to a refusal of a raw request that counts as several operations, by the policy or a ceiling, which they are. Who may
-// do one of them learns that way what to call instead: the path is refused for the sake of another.
+// do one of them learns that way what to call instead: the path is refused for the sake of another. Not where the login's own limit
+// on the connection refuses (core.RuleMay): that is about what kind of action the request is, whichever operation it is called as.
 func (r *run) countsAs(err error) error {
 	var ke *kelso.Error
-	if !isRaw(r.desc.Tier) || r.desc.Op == nil || len(r.desc.Op.Candidates) < 2 || !errors.As(err, &ke) ||
+	if !isRaw(r.desc.Tier) || r.desc.Op == nil || len(r.desc.Op.Candidates) < 2 || !errors.As(err, &ke) || ke.Rule == core.RuleMay ||
 		ke.Code != problem.PolicyDenied && ke.Code != problem.CeilingDenied && ke.Refusal != grant.RefusalCeilingDenied {
 		return err
 	}
