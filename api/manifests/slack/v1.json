@@ -396,6 +396,67 @@
       "version": 1
     },
     {
+      "background": true,
+      "content": {
+        "authors": {
+          "items[*].text": "items[*].author",
+          "items[*].title": "items[*].author"
+        },
+        "free_text": [
+          "items[*].text",
+          "items[*].title"
+        ],
+        "scope": {
+          "channel": "place.id"
+        }
+      },
+      "covers": [
+        "slack.message.list",
+        "slack.thread.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "slack.channel.activity.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "slack.message",
+        "version": "/version",
+        "version_order": "equality"
+      },
+      "kind": "read",
+      "long_read": true,
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/conversations.history",
+          "rate_group": "history",
+          "raw_reads": [
+            "slack.message.list"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/conversations.replies",
+          "rate_group": "replies",
+          "raw_reads": [
+            "slack.thread.get"
+          ]
+        }
+      ],
+      "scopes": [
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history"
+      ],
+      "version": 1
+    },
+    {
       "content": {
         "authors": {
           "items[*].files[*].name": "items[*].user",
@@ -2320,7 +2381,7 @@
     "history"
   ],
   "title": "Slack",
-  "version": "1.36.0",
+  "version": "1.37.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

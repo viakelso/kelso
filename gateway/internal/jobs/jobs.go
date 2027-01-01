@@ -81,12 +81,14 @@ type Directory interface {
 	DropWorkspace(ctx context.Context, wsp ids.WorkspaceID, age time.Duration) (bool, error)
 }
 
-// Config configures a Runner. All but Log are required.
+// Config configures a Runner. Home, Directory and Exists are required.
 type Config struct {
 	Home      ids.WorkspaceID // the gateway's own workspace, served whatever the directory says
 	Directory Directory
 	Exists    func(ctx context.Context, wsp ids.WorkspaceID) (bool, error) // store.WorkspaceExists
 	Log       *slog.Logger
+	// Readied runs when first rounds or recovery make a workspace ready. It must not block.
+	Readied func(ids.WorkspaceID)
 }
 
 // Runner runs jobs. Its methods are safe for concurrent use.
@@ -126,7 +128,11 @@ func New(cfg Config, jobs ...Job) (*Runner, error) {
 		if j.MaxPause <= 0 {
 			j.MaxPause = defaultMaxPause
 		}
-		r.lanes = append(r.lanes, &lane{job: j, home: cfg.Home, log: cfg.Log, items: map[ids.WorkspaceID]*item{}, kick: make(chan struct{}, 1)})
+		r.lanes = append(r.lanes, &lane{readied: func(wsp ids.WorkspaceID) {
+			if r.cfg.Readied != nil && r.Ready(wsp) == nil {
+				r.cfg.Readied(wsp)
+			}
+		}, job: j, home: cfg.Home, log: cfg.Log, items: map[ids.WorkspaceID]*item{}, kick: make(chan struct{}, 1)})
 	}
 	return r, nil
 }
@@ -417,10 +423,11 @@ func (r *Runner) find(ctx context.Context, l *lane) {
 // lane is one job with its workspaces. Those something woke wait in a queue of their own, so that they don't stand behind every
 // first round of a gateway that starts with very many workspaces.
 type lane struct {
-	job  Job
-	home ids.WorkspaceID
-	log  *slog.Logger
-	kick chan struct{} // the next round may be an earlier one
+	readied func(ids.WorkspaceID)
+	job     Job
+	home    ids.WorkspaceID
+	log     *slog.Logger
+	kick    chan struct{} // the next round may be an earlier one
 
 	mu        sync.Mutex
 	items     map[ids.WorkspaceID]*item
@@ -549,12 +556,19 @@ func (l *lane) round(ctx context.Context, it *item) {
 		return err
 	})
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	notify := false
+	defer func() {
+		l.mu.Unlock()
+		if notify && l.readied != nil {
+			l.readied(it.wsp)
+		}
+	}()
 	leave()
 	defer signal(l.kick)
 	if it.removed || ctx.Err() != nil { // a gateway that stops hasn't failed
 		return
 	}
+	notify = err == nil && (!it.served || it.fails > 0)
 	var p *Partly
 	it.ahead = false
 	switch pause := it.done(l, it.wsp, err); {

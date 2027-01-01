@@ -22,7 +22,10 @@ var structured = []string{"id", "ts", "thread_ts", "time", "edited", "created", 
 	"op", "file_ref", "type", "key", "deliver", "handle", "url", "expires_at", "class", "fallback", "path", "sha256",
 	"file_id",               // uploads: the id of the shared file
 	"posts_at", "renews_at", // drafts (1.23.0): when Slack posts a scheduled message, when kelso renews a draft
-	"digest", "released"} // a draft's text digest (hex) and a renewal's fixed reason for releasing one
+	"digest", "released", // a draft's text digest (hex) and a renewal's fixed reason for releasing one
+	// Whole-history ids, timestamps, cursors and fixed gap enums; title and text remain mapped.
+	"continues", "covered_until", "at", "author_association", "changed_at", "parent", "state", "version",
+	"ids", "kinds", "what", "resume", "since", "threads_from", "until"}
 
 // stringLeaves lists the paths of every string in an output schema, in the field-map grammar ("items[*].text").
 func stringLeaves(t *testing.T, s map[string]any, path string, out map[string]bool) {

@@ -28,6 +28,7 @@ type ctx struct {
 	answer  func(n int) (*kit.Response, error)
 	sent    int
 	startBy time.Time
+	readEnd time.Time
 }
 
 func (c *ctx) Request(method, path string, opts ...kit.RequestOption) *kit.Request {
@@ -42,6 +43,7 @@ func (c *ctx) DoRaw(*kit.Request) (*kit.Response, error) {
 	return &kit.Response{Status: http.StatusOK}, nil
 }
 func (c *ctx) Connection() kit.Connection { return kit.Connection{ID: "con_x"} }
+func (c *ctx) ReadEnd() time.Time         { return c.readEnd }
 func (c *ctx) Now() time.Time             { return now }
 func (c *ctx) StartBy(t time.Time)        { c.startBy = t }
 
@@ -68,6 +70,60 @@ func code(err error) problem.Code {
 		return ce.Code
 	}
 	return ""
+}
+
+// A fixed end is shown before approval, survives a page boundary and caps a reader that asks to finish at the moving horizon.
+func TestFixedEnd(t *testing.T) {
+	c := &ctx{Context: t.Context()}
+	in := since()
+	in.Limit = 1
+	r := reader(func(t *turn) error {
+		if err := ask(t); err != nil {
+			return err
+		}
+		if t.State() == 1 {
+			t.End(t.Horizon())
+			return nil
+		}
+		return t.Give(longread.Item{Type: "demo", ID: "one", Kind: "message", At: t.Window().Since}, 1, "")
+	})
+	r.End = &longread.EndInput{Until: "2026-02-20T12:00:00Z"}
+	want, _ := time.Parse(time.RFC3339, r.End.Until)
+	p, err := longread.Preview(c, in, r)
+	if err != nil || p.Names["until"] != r.End.Until || c.sent != 0 {
+		t.Fatalf("preview: %+v, %v, sent %d", p, err, c.sent)
+	}
+	out, err := longread.Read(c, in, r)
+	if err != nil || out.Next == "" || !out.Window().Until.Equal(want) {
+		t.Fatalf("first page: %+v, %v", out, err)
+	}
+	in.Cursor = out.Next
+	r.End.Until = "2026-02-25T00:00:00Z"
+	out, err = longread.Read(c, in, r)
+	if err != nil || out.Next != "" || out.Resume == "" || !out.CoveredUntil.Equal(want) || !out.Window().Until.Equal(want) {
+		t.Fatalf("last page moved its end: %+v, %v", out, err)
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil || strings.Contains(string(encoded), "window") {
+		t.Fatalf("internal bounds became output fields: %s, %v", encoded, err)
+	}
+}
+
+// A reader opts in explicitly; an invalid end is refused and an end in the future stops at the read's initial tolerance.
+func TestFixedEndBounds(t *testing.T) {
+	for _, until := range []string{"not a time", "2026-01-01T00:00:00Z"} {
+		r := reader(func(t *turn) error { t.End(t.Horizon()); return nil })
+		r.End = &longread.EndInput{Until: until}
+		if _, err := longread.Read(&ctx{Context: t.Context()}, since(), r); code(err) != problem.InvalidInput {
+			t.Errorf("%q: %v", until, err)
+		}
+	}
+	r := reader(func(t *turn) error { t.End(t.Horizon()); return nil })
+	r.End = &longread.EndInput{Until: "2027-01-01T00:00:00Z"}
+	out, err := longread.Read(&ctx{Context: t.Context()}, since(), r)
+	if err != nil || !out.CoveredUntil.Equal(now.Add(-longread.Tolerance)) {
+		t.Fatalf("future end: %+v, %v", out, err)
+	}
 }
 
 // Looking through old entries may give nothing for a whole page. It ends after its requests with a next that goes on.
@@ -382,5 +438,18 @@ func TestPreview(t *testing.T) {
 	}
 	if c.sent != 0 {
 		t.Errorf("%d requests", c.sent)
+	}
+}
+
+// A delayed execution cannot widen the fixed end its approver saw, including an omitted or future until.
+func TestFixedEndKeepsApprovalBound(t *testing.T) {
+	for _, supplied := range []string{"", "2027-01-01T00:00:00Z"} {
+		c := &ctx{Context: t.Context(), readEnd: now.Add(-time.Hour)}
+		r := reader(func(t *turn) error { t.End(t.Horizon()); return nil })
+		r.End = &longread.EndInput{Until: supplied}
+		out, err := longread.Read(c, since(), r)
+		if err != nil || !out.CoveredUntil.Equal(c.readEnd) {
+			t.Fatalf("%q: %+v %v", supplied, out, err)
+		}
 	}
 }

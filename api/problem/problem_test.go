@@ -13,3 +13,12 @@ func TestRegistryComplete(t *testing.T) {
 		t.Fatal("unknown code found")
 	}
 }
+
+// A malformed or mismatched assertion cannot pass unchanged; omitting the boolean breaks the managed refusal contract.
+func TestAssertionRefusalsCannotPass(t *testing.T) {
+	for _, code := range []Code{AssertionInvalid, KeysDiffer} {
+		if can := CanPass(code); can == nil || *can {
+			t.Errorf("%s needs can_pass:false", code)
+		}
+	}
+}

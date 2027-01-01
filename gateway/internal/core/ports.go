@@ -1299,6 +1299,8 @@ type RunRequest struct {
 	Broker  BrokerID // set when an approval statement named the broker
 	// Read is the approval the pages of this call's long read are covered by: the cursor for the next one names it.
 	Read ApprovalID
+	// ReadUntil is the fixed end signed by the approver; zero for a reader without a fixed end.
+	ReadUntil time.Time
 	// Raw is the request of a raw call (tiers http and graphql): the op runtime sends it as one request under a grant
 	// for Raw.GrantOp instead of running op code. Op is nil then.
 	Raw *RawRequest

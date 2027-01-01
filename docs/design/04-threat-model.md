@@ -93,6 +93,7 @@ document: a design change that touches a boundary updates this file in the same 
 | D | a service stops reading its WebSocket stream | a write it doesn't take within the read timeout closes the stream, which reconnects |
 | E | a read op or a read-only connection used to write | ceiling and manifest routes: the broker refuses non-read methods/paths on `read` connections whatever the grant says |
 | E | a typed history is requested without the app permission it needs | the broker decides the manifest's tied use from the credential's app and consumer; hosted own use needs the operator's entry, and outside products stay closed through a customer's app. The gateway makes the same decision before approval ([40](40-oauth-app-use.md#permitted-use)) |
+| T | a Slack history page changes or cannot be read faithfully | timestamp positions rather than service offsets; bounded pages, safe errors for unreadable lists, fixed approved end, and `complete` beside the applicable `not_covered` warnings ([39](39-long-reads.md)) |
 
 ### Content (TB4 → TB1): what services return
 
@@ -302,6 +303,10 @@ before issuing a token. New assertions keep separate reader and agent work and n
 A copied database backup still forgets later replay records and state: the restore barrier is required before the first
 customer-connect release, as design 37 states.
 
+Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
+only a request to recheck readiness: activation still verifies the committed pool store and every background job.
+Periodic discovery recovers a lost wake after a gateway stops.
+
 Managed client approvals use the same statement and decision checks as ordinary client approvals
 ([35](35-client-approvals.md#in-a-managed-workspace)). The operator's approval scope and live act keys replace a
 workspace registration's setting and keys. Global replay is spent before the workspace commit, which also keeps its
@@ -316,6 +321,13 @@ the identity and workspace sides. A stop or narrowing continues to invalidate he
 | A product that skips that check | put one person's account into another person's workspace | do it in another product's workspaces |
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; choose or set the OAuth app that people sign in with; read a credential |
+
+The pool store separates staged ciphertext from live credentials. Calls, checks, refresh and ordinary reports read only
+the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
+expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
+hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
+access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
+routes are not exposed yet.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
@@ -695,3 +707,15 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
+
+
+### Staged pool sign-in orders
+
+A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash
+binds the session, original connection/owner/authorization/scopes, generation and callback inputs; unknown orders and
+fields are refused. The host chooses the OAuth app and may withdraw it before activation. Ordinary OAuth completion
+cannot consume a staged authorization. An exchange-start marker is committed before the one-use code leaves the
+broker: losing its in-memory state requires a new attempt, never an uncertain second exchange. Private identity
+metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
+the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
+generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
