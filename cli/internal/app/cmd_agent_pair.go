@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	register(&command{name: "agent pair", summary: "Give this machine's agent its own login, with one browser confirmation and no personal CLI login", examples: []string{"kelso agent pair triage --out ~/.config/kelso-agent --gateway https://… --gateway-identity kelso-gw:…"}, spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
+	register(&command{name: "agent pair", summary: "Give this machine's agent its own login, with one browser confirmation and no personal CLI login", examples: []string{"kelso agent pair triage --out ~/.config/kelso-agent --gateway https://… --gateway-identity kelso-gw:…", "kelso agent pair triage --out ~/.config/kelso-agent --gateway https://… --gateway-identity kelso-gw:… --connection con_… --no-browser"}, spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 		{Name: "out", Kind: argv.String, Required: true, Help: "the agent's separate config directory; an interrupted pairing resumes here"},
 		{Name: "gateway", Kind: argv.String, Help: "gateway address from Connect"},
 		{Name: "gateway-identity", Kind: argv.String, Help: "gateway identity from Connect"},

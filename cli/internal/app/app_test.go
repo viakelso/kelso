@@ -67,7 +67,6 @@ type harness struct {
 	client *http.Client
 	// clock, when set by fakeClock, is the CLI's time: its sleeps advance it instead of returning at once, so a poll
 	// that never ends runs into its deadline at once instead of hanging the test.
-	sleep func(context.Context, time.Duration) error
 	clock *fakeClock
 	sleep func(context.Context, time.Duration) error
 	// machine, when set, is the machine that `kelso browser` works on.
