@@ -2600,6 +2600,21 @@ func (e ExplainPrincipalKind) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExplanationOutcome.
 const (
 	ExplanationOutcomeAllow    ExplanationOutcome = "allow"
@@ -4920,6 +4935,9 @@ type AccessLimitsPreview struct {
 
 	// Own The caller's own, the nearest end first.
 	Own []EndingAccess `json:"own"`
+
+	// WorkspaceAgents How many agents of the workspace, which are no member's.
+	WorkspaceAgents int `json:"workspace_agents"`
 }
 
 // AccessLimitsView defines model for AccessLimitsView.
@@ -7565,11 +7583,17 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // ExplainPrincipalKind defines model for ExplainPrincipal.Kind.
 type ExplainPrincipalKind string
+
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
 
 // ExplainRequest defines model for ExplainRequest.
 type ExplainRequest struct {

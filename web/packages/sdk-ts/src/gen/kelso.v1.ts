@@ -5401,6 +5401,8 @@ export interface components {
             own: components["schemas"]["EndingAccess"][];
             /** @description Other members, with how many each. Which ones is only for them to see. */
             others: components["schemas"]["ReachedMember"][];
+            /** @description How many agents of the workspace, which are no member's. */
+            workspace_agents: number;
         };
         ReachedMember: {
             user: string;
@@ -7345,6 +7347,11 @@ export interface components {
             /** @description An app id (app_...), never a name. */
             app?: string;
             roles?: string[];
+            /**
+             * @description As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+             * @enum {string}
+             */
+            of?: "workspace";
         };
         Explanation: {
             /** @enum {string} */

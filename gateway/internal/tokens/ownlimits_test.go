@@ -200,8 +200,15 @@ func TestAChangeCountsWhatOthersGave(t *testing.T) {
 	}
 	c, err := e.limiter().PreviewOwnLimits(e.ctx, e.web(e.owner), tokens.WorkspaceLimits{IdleMax: 10 * dayS})
 	if err != nil || len(c.Reached.Own) != 1 || c.Reached.Own[0].Holder != string(mine.ID) || c.Reached.Own[0].Name == "" ||
-		len(c.Reached.Others) != 1 || c.Reached.Others[bob] != 2 {
+		len(c.Reached.Others) != 1 || c.Reached.Others[bob] != 2 || c.Reached.WorkspaceAgents != 0 {
 		t.Errorf("reached: %+v %v", c.Reached, err)
+	}
+	// An agent of the workspace is no member's, and is counted apart.
+	_, login, wk := e.workspaceAgent(true)
+	e.usedBefore(e.mustVerify(login.AccessToken, wk).Family, 20*day, 1)
+	c, err = e.limiter().PreviewOwnLimits(e.ctx, e.web(e.owner), tokens.WorkspaceLimits{IdleMax: 10 * dayS})
+	if err != nil || len(c.Reached.Others) != 1 || c.Reached.Others[bob] != 2 || c.Reached.WorkspaceAgents != 1 {
+		t.Errorf("with an agent of the workspace: %+v %v", c.Reached, err)
 	}
 }
 

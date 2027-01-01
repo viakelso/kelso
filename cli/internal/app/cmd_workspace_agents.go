@@ -53,12 +53,12 @@ func init() {
 		run: runWorkspaceAgentAdd,
 	})
 	register(&command{
-		name:     "team agent connections",
-		summary:  "Replace what an agent of the workspace may use (step-up); it holds from its next use on",
+		name:    "team agent connections",
+		summary: "Replace what an agent of the workspace may use (step-up); it holds from its next use on",
 		examples: []string{"kelso team agent connections nightly --connections github,jira --read-only jira",
 			"kelso team agent connections agt_… --connections all-shared"},
-		spec:     argv.Spec{Args: agentArg, Flags: append([]argv.Flag{noBrowser}, givenFlags...)},
-		run:      runWorkspaceAgentConnections,
+		spec: argv.Spec{Args: agentArg, Flags: append([]argv.Flag{noBrowser}, givenFlags...)},
+		run:  runWorkspaceAgentConnections,
 	})
 	register(&command{
 		name:     "team agent key",

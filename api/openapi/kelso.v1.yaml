@@ -8208,7 +8208,7 @@ components:
     AccessLimitsPreview:
       type: object
       description: The accesses that would end within 7 days under the limits if nobody used them or gave them again.
-      required: [loosens, own, others]
+      required: [loosens, own, others, workspace_agents]
       properties:
         loosens: { type: boolean, description: "A time gets longer or goes away, so PUT needs step-up." }
         own:
@@ -8219,6 +8219,7 @@ components:
           type: array
           description: Other members, with how many each. Which ones is only for them to see.
           items: { $ref: "#/components/schemas/ReachedMember" }
+        workspace_agents: { type: integer, description: "How many agents of the workspace, which are no member's." }
     ReachedMember:
       type: object
       required: [user, count]
@@ -10779,6 +10780,12 @@ components:
         level: { $ref: "#/components/schemas/Level" }
         app: { type: string, description: "An app id (app_...), never a name." }
         roles: { type: array, maxItems: 16, items: { type: string, maxLength: 64 } }
+        of:
+          type: string
+          enum: [workspace]
+          description: >-
+            As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them
+            may be given with it. Which connections such an agent was given isn't looked at.
     Explanation:
       type: object
       required: [outcome, rules, matched]
