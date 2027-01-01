@@ -33,7 +33,7 @@ var Routes = kinds(map[Kind][]string{
 		GetDiscovery GetAuthorizationServerMetadata GetProtectedResourceMetadata OauthDeviceAuthorization OauthToken
 		OauthAuthorize OauthRevoke OauthJWKS OauthCallback EnrolOptions EnrolComplete SignInOptions SignIn SignOut
 		StepUpOptions GetStepUp GetStepUpHandOff CompleteStepUpHandOff DenyStepUpHandOff GetConnectionConfirmation
-		ListCLIDownloads GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
+		ListCLIDownloads BindAgentKey GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
 		GetDeviceAuthorization StartRemoteSignIn DescribeAuthorization ListTokenFamilies ListAgents GetSession
 		GetCatalog ListConnectors ListConnections GetConnection RequestContentRelease CheckApprovalReturn
 		ListPolicyVersions CheckPolicy DraftPolicyRule PolicyCoverage GetActivePolicy GetPolicyVersion GetPermissions
@@ -44,10 +44,11 @@ var Routes = kinds(map[Kind][]string{
 		ListAuditEntries GetLatestCheckpoint GetInclusionProof GetConsistencyProof GetHealth GetReadiness
 		ListWatchKinds ListWatches GetWatch ListSubscriptions GetSubscription ListDeadLetters GetRecoveryKey ListApps
 		GetApp ListMyApps CheckAppReturn UpstreamCallback ListIdentities ListIdentityProviders GetIdentityProvider
-		GetConfirmationSettings GetTeamSettings CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
+		GetConfirmationSettings GetTeamSettings GetAccessLimits PreviewAccessLimits CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
 		LookupInvite AcceptInvite InviteRegisterOptions InviteRegister GetConnectionMembers GetPersonalPolicy
 		ListManagedWorkspaces ListManagedConnectors GetManagedWorkspace GetManagedUser GetManagedOutcome
-		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent`},
+		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent
+		ListAccessBundles GetAccessBundle`},
 
 	Answered: {
 		// They hand out what kelso keeps, or ask a service.
@@ -60,7 +61,7 @@ var Routes = kinds(map[Kind][]string{
 		KeepAccessUntilEnded KeepAccessWhileUsed RemoveChosenEnd StateDeviceWithoutAgent WithdrawDeviceWithoutAgent
 		SeeEndedAccess PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
-		DecideAuthorization CreateAgent CreateAgentLogin DeleteAgent CreateSession DecideApproval DecideApprovalBatch
+		DecideAuthorization CreateAgent CreateAgentLogin ResetAgentKey DeleteAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions
 		ProposeChangeSet ConfirmChangeSet DenyChangeSet NarrowChangeSet UndoChangeSet OpenSetupMode ExtendSetupMode
 		EndSetupMode CreateConnection AdoptConnection RenameConnection RefreshConnection CheckConnection
@@ -70,8 +71,9 @@ var Routes = kinds(map[Kind][]string{
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
-		PutTeamSettings ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
-		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy`},
+		PutTeamSettings PutAccessLimits ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
+		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy CreateAccessBundle UpdateAccessBundle
+		DeleteAccessBundle`},
 
 	Told: {
 		// A call counts when kelso signs its first order to a broker (WhenSigned), and when the result of an earlier one is
@@ -104,9 +106,9 @@ var Jobs = map[string]Kind{
 	// kelso's own work. A call that another gateway left was counted when its request left.
 	"audit log": Never, "sources": Never, "notifications": Never, "interrupted calls": Never, "approvals": Never,
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
-	"kept items": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
-	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "workspace deletion": Never,
-	"unreachable accounts": Never,
+	"kept items": Never, "orders to destroy": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
+	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "MCP usage": Never, "workspace deletion": Never,
+	"unreachable accounts": Never, "managed workspaces": Never,
 }
 
 func kinds(m map[Kind][]string) map[string]Kind {

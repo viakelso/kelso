@@ -48,6 +48,8 @@ const (
 	LinkConnectProcedure = "/kelso.browserhost.v1.Link/Connect"
 	// LinkCarryProcedure is the fully-qualified name of the Link's Carry RPC.
 	LinkCarryProcedure = "/kelso.browserhost.v1.Link/Carry"
+	// LinkRenewCertificateProcedure is the fully-qualified name of the Link's RenewCertificate RPC.
+	LinkRenewCertificateProcedure = "/kelso.browserhost.v1.Link/RenewCertificate"
 )
 
 // LinkClient is a client for the kelso.browserhost.v1.Link service.
@@ -68,6 +70,10 @@ type LinkClient interface {
 	//
 	// Data that nobody reads never stops control: see Limits.
 	Carry(context.Context) *connect.BidiStreamForClient[v1.CarryUp, v1.CarryDown]
+	// RenewCertificate renews the host's 24-hour certificate, like Tunnel.RenewCertificate a broker's: from 12 hours before
+	// it expires, and also after, however long ago. The private key never leaves the host. A host that was withdrawn, or
+	// whose key is no longer its host's, is refused.
+	RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
 }
 
 // NewLinkClient constructs a client for the kelso.browserhost.v1.Link service. By default, it uses
@@ -93,13 +99,20 @@ func NewLinkClient(httpClient connect.HTTPClient, baseURL string, opts ...connec
 			connect.WithSchema(linkMethods.ByName("Carry")),
 			connect.WithClientOptions(opts...),
 		),
+		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResult](
+			httpClient,
+			baseURL+LinkRenewCertificateProcedure,
+			connect.WithSchema(linkMethods.ByName("RenewCertificate")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // linkClient implements LinkClient.
 type linkClient struct {
-	connect *connect.Client[v1.HostFrame, v1.GatewayFrame]
-	carry   *connect.Client[v1.CarryUp, v1.CarryDown]
+	connect          *connect.Client[v1.HostFrame, v1.GatewayFrame]
+	carry            *connect.Client[v1.CarryUp, v1.CarryDown]
+	renewCertificate *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResult]
 }
 
 // Connect calls kelso.browserhost.v1.Link.Connect.
@@ -110,6 +123,11 @@ func (c *linkClient) Connect(ctx context.Context) *connect.BidiStreamForClient[v
 // Carry calls kelso.browserhost.v1.Link.Carry.
 func (c *linkClient) Carry(ctx context.Context) *connect.BidiStreamForClient[v1.CarryUp, v1.CarryDown] {
 	return c.carry.CallBidiStream(ctx)
+}
+
+// RenewCertificate calls kelso.browserhost.v1.Link.RenewCertificate.
+func (c *linkClient) RenewCertificate(ctx context.Context, req *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	return c.renewCertificate.CallUnary(ctx, req)
 }
 
 // LinkHandler is an implementation of the kelso.browserhost.v1.Link service.
@@ -130,6 +148,10 @@ type LinkHandler interface {
 	//
 	// Data that nobody reads never stops control: see Limits.
 	Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error
+	// RenewCertificate renews the host's 24-hour certificate, like Tunnel.RenewCertificate a broker's: from 12 hours before
+	// it expires, and also after, however long ago. The private key never leaves the host. A host that was withdrawn, or
+	// whose key is no longer its host's, is refused.
+	RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
 }
 
 // NewLinkHandler builds an HTTP handler from the service implementation. It returns the path on
@@ -151,12 +173,20 @@ func NewLinkHandler(svc LinkHandler, opts ...connect.HandlerOption) (string, htt
 		connect.WithSchema(linkMethods.ByName("Carry")),
 		connect.WithHandlerOptions(opts...),
 	)
+	linkRenewCertificateHandler := connect.NewUnaryHandler(
+		LinkRenewCertificateProcedure,
+		svc.RenewCertificate,
+		connect.WithSchema(linkMethods.ByName("RenewCertificate")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/kelso.browserhost.v1.Link/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LinkConnectProcedure:
 			linkConnectHandler.ServeHTTP(w, r)
 		case LinkCarryProcedure:
 			linkCarryHandler.ServeHTTP(w, r)
+		case LinkRenewCertificateProcedure:
+			linkRenewCertificateHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -172,4 +202,8 @@ func (UnimplementedLinkHandler) Connect(context.Context, *connect.BidiStream[v1.
 
 func (UnimplementedLinkHandler) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("kelso.browserhost.v1.Link.Carry is not implemented"))
+}
+
+func (UnimplementedLinkHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kelso.browserhost.v1.Link.RenewCertificate is not implemented"))
 }

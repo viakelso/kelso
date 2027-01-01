@@ -32,13 +32,16 @@ import (
 
 // The refusals and answers that every gateway must give a broker pool. The pool's side of them is tested in broker/cmd/kelso-broker.
 func TestPoolCases(t *testing.T) {
-	poolcases.RunGateway(t, func(t *testing.T) poolcases.Target { return newPoolWorld(t).target() })
+	soon := func(c *tunnelhub.Config) { c.AskAgain = time.Second } // the cases wait less than the default
+	poolcases.RunGateway(t, func(t *testing.T) poolcases.Target { return newPoolWorld(t, soon).target() })
 }
 
 // poolWorld is a gateway that takes pools.
 type poolWorld struct {
 	*world
 	pool string // the newest one that joined
+
+	offerAgain func(*poolClient) // offers the newest store in use once more
 }
 
 func newPoolWorld(t *testing.T, opts ...func(*tunnelhub.Config)) *poolWorld {
@@ -58,7 +61,10 @@ func (p *poolWorld) target() poolcases.Target {
 			return p.hub.RecordOrder(p.ctx, core.WorkspaceID(workspace), connection, slot, upTo)
 		},
 		Remove: func(_ testing.TB, workspace string) error {
-			return p.hub.RemoveStore(p.ctx, core.WorkspaceID(workspace))
+			return p.hub.EndStore(p.ctx, core.WorkspaceID(workspace))
+		},
+		Again: func(_ testing.TB, workspace string) error {
+			return p.hub.WantStore(p.ctx, core.WorkspaceID(workspace), core.BrokerID(p.pool))
 		},
 		Restart: func(testing.TB) poolcases.Target {
 			p.start(func(c *tunnelhub.Config) { c.Pools = brokerpools.New(p.idn) })
@@ -162,13 +168,19 @@ func (w *world) poolClient(b *fakeBroker) brokerv1connect.PoolClient {
 	return brokerv1connect.NewPoolClient(&http.Client{Transport: tr}, w.srv.URL)
 }
 
+// connectPool connects a process of the pool that has just started.
 func (w *world) connectPool(b *fakeBroker) *poolClient {
+	w.t.Helper()
+	return w.connectPoolRun(b, rand.Text())
+}
+
+func (w *world) connectPoolRun(b *fakeBroker, run string) *poolClient {
 	w.t.Helper()
 	ctx, end := context.WithCancel(w.ctx)
 	w.t.Cleanup(end)
 	c := &poolClient{t: w.t, keys: b.poolKeys(w.t), stream: w.poolClient(b).Connect(ctx), frames: make(chan *brokerv1.PoolGatewayFrame, 100)}
 	_ = c.stream.Send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Hello{Hello: &brokerv1.PoolHello{PoolId: string(b.id), Version: "1.0.0",
-		Protocol: poolwire.Protocol, Run: rand.Text()}}}) // a refusal shows when it reads
+		Protocol: poolwire.Protocol, Run: run}}}) // a refusal shows when it reads
 	go func() {
 		defer close(c.frames)
 		for {
@@ -579,6 +591,69 @@ func TestRevokingAPool(t *testing.T) {
 	}
 }
 
+// storeInUse is a store's tunnel, and what its pool connects again with.
+func (p *poolWorld) storeInUse(run string) (pool, s *fakeBroker, workspace core.WorkspaceID, ended <-chan error) {
+	p.t.Helper()
+	pool, s = p.joinPool(), newBroker(p.t)
+	c := p.connectPoolRun(pool, run)
+	ws, app := p.want(p.t, true)
+	c.wanted(ws)
+	ref := c.offer(s.poolKeys(p.t), enrolment, ws, app)
+	s.cert = c.binding().GetCertificate()
+	ended, err := p.storeTunnel(s, c.catchUp(ref))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	eventually(p.t, 10*time.Second, func() bool { return len(p.hub.Connected(core.WorkspaceID(ws))) == 1 }) // the Welcome comes before
+	return pool, s, core.WorkspaceID(ws), ended
+}
+
+// A copy of the pool that was started from the same files, or from a backup, takes its place. What the older one still does
+// isn't done in the store that counts.
+func TestAnOlderCopyOfAPoolLosesItsTunnels(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, _, _, ended := p.storeInUse("one")
+	p.connectPoolRun(pool, "one") // the same process: its stores are the same
+	select {
+	case err := <-ended:
+		t.Fatalf("the store's tunnel ends when its pool connects again: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	p.connectPoolRun(pool, "another")
+	select {
+	case err := <-ended:
+		if connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the older copy's tunnel goes on")
+	}
+}
+
+// The gateway looks at its tunnels only now and then, and an order must not go to the older copy before it does.
+func TestAnOlderCopyOfAPoolGetsNoOrder(t *testing.T) {
+	p := newPoolWorld(t, func(c *tunnelhub.Config) { c.Recheck = time.Hour })
+	pool, s, wsp, ended := p.storeInUse("one")
+	send := func(ctx context.Context) error {
+		ctx, end := context.WithTimeout(ctx, 2*time.Second)
+		defer end()
+		_, err := p.hub.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: s.id, Exec: &brokerv1.ExecRequest{ExecId: rand.Text()}})
+		return err
+	}
+	if err := send(core.WithDestroying(p.ctx)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v, want an order on its way to a store that doesn't answer", err)
+	}
+	p.connectPoolRun(pool, "another")
+	if err := send(core.WithDestroying(p.ctx)); kelso.CodeOf(err) != problem.BrokerUnavailable {
+		t.Errorf("an order to the older copy: %v", err)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the tunnel ended, which proves nothing: %v", err)
+	default:
+	}
+}
+
 // Two gateway processes serve one database. The pool's newest connection counts, wherever it is.
 func TestAPoolAtTwoGateways(t *testing.T) {
 	p := newPoolWorld(t, quick)
@@ -686,7 +761,7 @@ func TestNoStoreForAWorkspaceBeingDeleted(t *testing.T) {
 	if st, err := p.pools().Store(p.ctx, core.WorkspaceID(workspace)); err != nil || st == nil || st.State != brokerpools.StoreWanted || st.EnrolmentID != nil {
 		t.Errorf("%+v %v, want it without a store", st, err)
 	}
-	if err := p.hub.RemoveStore(p.ctx, core.WorkspaceID(workspace)); err != nil {
+	if err := p.hub.EndStore(p.ctx, core.WorkspaceID(workspace)); err != nil {
 		t.Errorf("a store can't be ordered away any more: %v", err)
 	}
 	c.offer(newBroker(t).poolKeys(t), enrolment, workspace, app)

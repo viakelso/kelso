@@ -6,13 +6,15 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
-import { accessEndText, endText } from "../lib/access-end-i18n";
+import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
+import { inEffect } from "../lib/access-limits";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
 import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { usableIds } from "./bundles";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
 export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
@@ -170,48 +172,67 @@ const ttls = [
   { value: "24h", label: "1 day" },
   { value: "168h", label: "7 days" },
 ];
-/** ends are the ways a login ends (05 The clock). The first is what happens when nobody chooses. */
-const ends = [
-  { value: "unused", title: "When it isn't used", detail: "After 30 days without use, unless whoever runs this gateway set another time. An agent that works goes on." },
-  { value: "kept", title: "Only when I end it", detail: "For an agent that works rarely, such as once a quarter." },
+/** ends are the ways a login ends (05 The clock), under the limits l where the reader may know them. The first is what happens when
+ * nobody chooses. */
+const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
+  {
+    value: "unused",
+    title: "When it isn't used",
+    detail: l
+      ? `${l.unused ? `After ${spanText(l.unused)} without use.` : "No time without use is set here, so it stays until you end it."}${l.age ? ` After ${spanText(l.age)} in any case.` : ""}`
+      : "After 30 days without use, unless whoever runs this gateway or your workspace set another time. An agent that works goes on.",
+  },
+  {
+    value: "kept",
+    title: "Only when I end it",
+    detail: `For an agent that works rarely, such as once a quarter.${l?.kept ? ` Here it still ends after ${spanText(l.kept)} without use.` : ""}${l?.age ? ` ${l.kept ? "It" : "Here it"} ends after ${spanText(l.age)} in any case.` : ""}`,
+  },
   { value: "chosen", title: "At a time I choose", detail: "For one job: it stops then, used or not." },
-] as const;
+] as const satisfies readonly { value: string; title: string; detail: string }[];
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
 type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const stepUp = useStepUp();
   const conns = useLoad(() => api.listConnections(), [api]);
+  const mayRead = !!me?.scopes.includes("admin:policy");
+  const limits = useLoad(async () => (mayRead ? inEffect((await api.getAccessLimits()).data) : undefined), [api, mayRead]);
+  const ends = endsUnder(limits.data);
+  const bundles = useLoad(() => api.listAccessBundles(), [api]);
   const [name, setName] = useState("");
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<string[]>([]); // connection ids: a login keeps them, whatever the connections are called later
+  const [from, setFrom] = useState<string[]>([]); // ids of the bundles ticked; their connections count beside picked
   const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
   const [issued, setIssued] = useState<Issued | null>(null);
   const usable = (conns.data?.items ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending"));
-  const reach = all ? "all you can use" : usable.filter((c) => picked.includes(c.id)).map((c) => c.label).join(", ");
+  const chosen = (bundles.data?.items ?? []).filter((b) => from.includes(b.id));
+  // The list the person sees is the list sent: a bundle changed meanwhile changes nothing here.
+  const sum = usable.filter((c) => picked.includes(c.id) || chosen.some((b) => usableIds(b).includes(c.id)));
+  const reach = all ? "all you can use, also ones added later" : sum.map((c) => c.label).join(", ");
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
-    const agent = await api.createAgent(n, key.jkt, newKey());
+    const agent = await api.createAgent(n, key.jkt, newKey(), all ? [] : from);
     try {
       const res = resources === "both" ? undefined : ([resources] as ("api" | "mcp")[]);
       const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
       const l = await api.createAgentLogin(
         agent.id,
-        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: picked }), scopes: ordered, ...(res ? { resources: res } : {}) },
+        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: sum.map((c) => c.id) }), scopes: ordered, ...(res ? { resources: res } : {}) },
         stepUp({
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
             { label: "Connections", value: reach },
             { label: "Scopes", value: ordered.join(" ") },
-            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway" : "when it isn't used, if this gateway sets a time for that" },
+            { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway or your workspace" : "when it isn't used, if this gateway or your workspace sets a time for that" },
           ],
         }),
       );
@@ -230,7 +251,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
       throw e;
     }
   });
-  const valid = name.trim() !== "" && (all || picked.length > 0) && scopes.length > 0;
+  const valid = name.trim() !== "" && (all || sum.length > 0) && scopes.length > 0;
   if (issued) return <IssuedLogin issued={issued} onDone={() => setIssued(null)} />;
   return (
     <Card>
@@ -259,16 +280,53 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
               conns.loading && !conns.data ? (
                 <Loading what="connections" />
               ) : usable.length ? (
-                <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
-                  {usable.map((c) => (
-                    <li key={c.id}>
-                      <label className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={picked.includes(c.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))} />
-                        <span className="font-mono">{c.label}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  {bundles.data?.items.length ? (
+                    <fieldset className="ms-6 flex flex-col gap-1" data-testid="agent-bundles">
+                      <legend className="mb-1 text-sm text-muted-foreground">From your bundles</legend>
+                      {bundles.data.items.map((b) => {
+                        const left = b.entries.filter((e) => e.state !== "usable");
+                        return (
+                          <label key={b.id} className="flex items-start gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              disabled={!usableIds(b).length}
+                              checked={from.includes(b.id)}
+                              onChange={(e) => setFrom(e.target.checked ? [...from, b.id] : from.filter((x) => x !== b.id))}
+                            />
+                            <span>
+                              <span className="font-medium">{b.name}</span>
+                              {left.length ? (
+                                <span className="text-muted-foreground"> {usableIds(b).length ? `without ${left.map((e) => e.label ?? e.connection).join(", ")}, which can't be used now` : "nothing in it can be used now"}</span>
+                              ) : null}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                  ) : null}
+                  <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
+                    {usable.map((c) => (
+                      <li key={c.id}>
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={sum.includes(c)}
+                            disabled={chosen.some((b) => usableIds(b).includes(c.id))}
+                            onChange={(e) => setPicked(e.target.checked ? [...picked, c.id] : picked.filter((x) => x !== c.id))}
+                          />
+                          <span className="font-mono">{c.label}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  {chosen.length ? (
+                    <p className="ms-6 text-sm" role="status" data-testid="agent-sum">
+                      It can use: {reach || "nothing"}. Later changes of a bundle don't reach it.
+                    </p>
+                  ) : null}
+                </>
               ) : (
                 <p className="ms-6 text-sm text-muted-foreground">
                   No connections yet.{" "}
@@ -313,7 +371,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </label>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">You can end it on Devices at any time, and change this choice there. Whoever runs this gateway may set a maximum that ends any login.</p>
+            <p className="text-xs text-muted-foreground">You can end it on Devices at any time, and change this choice there. Whoever runs this gateway, and your workspace, may set a maximum that ends any login.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             {end === "chosen" ? (

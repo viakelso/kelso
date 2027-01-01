@@ -276,6 +276,9 @@ func TestAStopEndsWhatIsInHand(t *testing.T) {
 	}
 	signs("stopped", run, problem.AppStopped)
 	signs("stopped, the home workspace", own, "")
+	if _, err := run.Sign(core.WithDestroying(t.Context()), []byte("grant")); err != nil {
+		t.Errorf("stopped, an order to destroy a credential: %v", err)
+	}
 	if _, err := reg.Start(t.Context(), app.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -458,6 +461,7 @@ func TestTheSignerAsksBeforeEachOrder(t *testing.T) {
 		{"a call that is refused", judged(denied), nil, problem.PolicyDenied, 0},
 		{"a renewal of the keeper", core.WithRenewal(t.Context()), ended, "", 0},
 		{"the end of a kept item", core.WithEnding(t.Context()), ended, "", 0},
+		{"an order to destroy a credential", core.WithDestroying(t.Context()), ended, "", 0},
 	} {
 		asked, lives = 0, c.lives
 		if _, err := s.Sign(c.ctx, []byte("grant")); (err == nil) != (c.want == "") || err != nil && kelso.CodeOf(err) != c.want || asked != c.asked {

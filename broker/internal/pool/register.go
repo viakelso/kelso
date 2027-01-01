@@ -2,19 +2,24 @@
 package pool
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
 
@@ -37,6 +42,8 @@ var (
 	ErrRemoved = errors.New("pool: the store is removed")
 	// ErrNotFound is returned for a workspace without an enrolment.
 	ErrNotFound = errors.New("pool: no such enrolment")
+	// ErrListChanged is returned for a host's list that should replace another one than the present.
+	ErrListChanged = errors.New("pool: the host's list was changed meanwhile")
 )
 
 // State is how far an enrolment is. It only moves on.
@@ -78,12 +85,15 @@ const formatRegister = 1
 var (
 	bucketMeta   = []byte("meta")
 	bucketApps   = []byte("apps")
-	bucketStores = []byte("stores") // by workspace
+	bucketStores = []byte("stores")     // by workspace
+	bucketFormer = []byte("former")     // by workspace and enrolment: what bucketStores had before the workspace got its next store
+	bucketLists  = []byte("host_lists") // the last changes of the host's list, by number (8 bytes, big-endian)
 
 	keyFormat   = []byte("format")
 	keyPool     = []byte("pool")
 	keyLimits   = []byte("limits")
 	keyOrdinary = []byte("ordinary")
+	keyHostList = []byte("host_list") // dCBOR host-list, as a broker keeps its own (api/cddl/broker-local.cddl)
 )
 
 var (
@@ -181,6 +191,114 @@ func (r *Register) AllowOrdinary(allow bool) error {
 	})
 }
 
+// HostList returns the list of the pool's host, by which all its stores go (docs/design/40, The host's list). It is always a hosted
+// one, with no product as long as none is set.
+func (r *Register) HostList() (l brokerlocal.HostList, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketMeta).Get(keyHostList)
+		if b == nil {
+			l = brokerlocal.HostList{V: brokerlocal.Version, Hosted: true}
+			return nil
+		}
+		l, err = brokerlocal.DecodeHostList(b)
+		return err
+	})
+	if err != nil {
+		return brokerlocal.HostList{}, fmt.Errorf("pool: the host's list: %w", err)
+	}
+	return l, nil
+}
+
+// keptLists is how many changes of the host's list stay for the stores that haven't noted them yet.
+const keptLists = 100
+
+type listChange struct {
+	Prev []byte `cbor:"prev"`
+	Next []byte `cbor:"next"`
+}
+
+// HostListNumber returns the number of the last change of the host's list, 0 before the first, also when the list can't be read.
+func (r *Register) HostListNumber() (n uint64, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { n, _, err = lastList(tx); return err })
+	return n, err
+}
+
+// HostListChanges returns the last changes of the host's list, the oldest first.
+func (r *Register) HostListChanges() (out []store.ListChange, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketLists)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			c, err := readList(k, v)
+			out = append(out, c)
+			return err
+		})
+	})
+	return out, err
+}
+
+func lastList(tx *bolt.Tx) (n uint64, digest []byte, err error) {
+	if b := tx.Bucket(bucketLists); b != nil {
+		if k, v := b.Cursor().Last(); k != nil {
+			c, err := readList(k, v)
+			return c.Number, c.Next, err
+		}
+	}
+	none, err := brokerlocal.HostListDigest(brokerlocal.HostList{Hosted: true})
+	return 0, none, err
+}
+
+func readList(k, v []byte) (store.ListChange, error) {
+	var c listChange
+	if err := dcbor.Unmarshal(v, &c); err != nil || len(k) != 8 || len(c.Prev) != sha256.Size || len(c.Next) != sha256.Size {
+		return store.ListChange{}, errors.New("pool: a change of the host's list can't be read")
+	}
+	return store.ListChange{Number: binary.BigEndian.Uint64(k), Prev: c.Prev, Next: c.Next}, nil
+}
+
+// SetHostList replaces the host's list whose last change has the number at, one that can't be read too, and says whether that
+// changed it. The change gets the next number in the same step, for the stores' change logs.
+func (r *Register) SetHostList(l brokerlocal.HostList, at uint64) (changed bool, err error) {
+	l.V, l.Hosted = brokerlocal.Version, true
+	next, err := brokerlocal.MarshalHostList(l)
+	if err != nil {
+		return false, err
+	}
+	err = r.update(func(tx *bolt.Tx) error {
+		n, prev, err := lastList(tx)
+		if err != nil {
+			return err
+		}
+		if n != at {
+			return ErrListChanged
+		}
+		m := tx.Bucket(bucketMeta)
+		old := m.Get(keyHostList)
+		if bytes.Equal(old, next) || old == nil && len(l.Products) == 0 {
+			return nil
+		}
+		changed = true
+		digest := sha256.Sum256(next)
+		v, err := dcbor.Marshal(listChange{Prev: prev, Next: digest[:]})
+		if err != nil {
+			return err
+		}
+		lists, err := tx.CreateBucketIfNotExists(bucketLists)
+		if err != nil {
+			return err
+		}
+		if n >= keptLists {
+			if err := lists.Delete(binary.BigEndian.AppendUint64(nil, n+1-keptLists)); err != nil {
+				return err
+			}
+		}
+		return errors.Join(lists.Put(binary.BigEndian.AppendUint64(nil, n+1), v), m.Put(keyHostList, next))
+	})
+	return changed && err == nil, err
+}
+
 // SetLimits replaces the host's limits. What is enrolled stays.
 func (r *Register) SetLimits(l Limits) error {
 	return r.update(func(tx *bolt.Tx) error { return putLimits(tx, l) })
@@ -195,8 +313,8 @@ func putLimits(tx *bolt.Tx, l Limits) error {
 }
 
 // Reserve returns the workspace's enrolment, and takes a place for a new one if there is none. app is empty for an ordinary
-// workspace.
-func (r *Register) Reserve(workspace, app string) (Entry, error) {
+// workspace. After a removed enrolment there is another one only for who names that one in after.
+func (r *Register) Reserve(workspace, app, after string) (Entry, error) {
 	if !workspaceForm.MatchString(workspace) || app != "" && !appForm.MatchString(app) {
 		return Entry{}, ErrInvalid
 	}
@@ -207,11 +325,11 @@ func (r *Register) Reserve(workspace, app string) (Entry, error) {
 		switch {
 		case err != nil:
 			return err
-		case ok && have.State >= Removing:
+		case ok && (have.State == Removing || have.State == Removed && have.ID != after):
 			return ErrRemoved
-		case ok && have.App != app:
+		case ok && (have.App != app || have.State != Removed && have.ID == after):
 			return ErrConflict
-		case ok:
+		case ok && have.State != Removed:
 			e = have
 			return nil
 		case app == "" && tx.Bucket(bucketMeta).Get(keyOrdinary) == nil, app != "" && tx.Bucket(bucketApps).Get([]byte(app)) == nil:
@@ -219,8 +337,18 @@ func (r *Register) Reserve(workspace, app string) (Entry, error) {
 		case freeErr != nil:
 			return fmt.Errorf("pool: free disk space: %w", freeErr)
 		}
+		if former, err := formerOf(tx, workspace); err != nil {
+			return err
+		} else if !ok && len(former) > 0 && !slices.ContainsFunc(former, func(f Entry) bool { return f.ID == after }) {
+			return ErrRemoved // the next one was dropped
+		}
 		if err := room(tx, free); err != nil {
 			return err
+		}
+		if ok {
+			if err := putFormer(tx, have); err != nil {
+				return err
+			}
 		}
 		e = Entry{V: 1, Workspace: workspace, ID: newID(), App: app, Ordinary: app == "", KeySpace: store.NewKeySpace(), State: Reserved}
 		return put(tx, e)
@@ -287,6 +415,40 @@ func put(tx *bolt.Tx, e Entry) error {
 	return tx.Bucket(bucketStores).Put([]byte(e.Workspace), b)
 }
 
+func putFormer(tx *bolt.Tx, e Entry) error {
+	former, err := tx.CreateBucketIfNotExists(bucketFormer)
+	if err != nil {
+		return err
+	}
+	b, err := dcbor.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return former.Put([]byte(e.Workspace+"/"+e.ID), b)
+}
+
+func formerOf(tx *bolt.Tx, workspace string) (out []Entry, err error) {
+	former := tx.Bucket(bucketFormer)
+	if former == nil {
+		return nil, nil
+	}
+	c, prefix := former.Cursor(), []byte(workspace+"/")
+	for k, v := c.Seek(prefix); bytes.HasPrefix(k, prefix); k, v = c.Next() {
+		var e Entry
+		if err := dcbor.Unmarshal(v, &e); err != nil || e.V != 1 || string(k) != e.Workspace+"/"+e.ID {
+			return nil, errors.New("pool: a former enrolment in the register is damaged")
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// Former returns the removed enrolments that the workspace had before its present one.
+func (r *Register) Former(workspace string) (out []Entry, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { out, err = formerOf(tx, workspace); return err })
+	return out, err
+}
+
 // Get returns a workspace's enrolment, a removed one too.
 func (r *Register) Get(workspace string) (e Entry, ok bool, err error) {
 	err = r.db.View(func(tx *bolt.Tx) error { e, ok, err = get(tx, workspace); return err })
@@ -322,6 +484,11 @@ func (r *Register) Adopt(e Entry) error {
 			case have.State != Reserved || have.ID == e.ID && e.State != Bound:
 				return ErrConflict
 			}
+		}
+		if former, err := formerOf(tx, e.Workspace); err != nil {
+			return err
+		} else if slices.ContainsFunc(former, func(f Entry) bool { return f.ID == e.ID }) {
+			return ErrRemoved
 		}
 		return put(tx, e)
 	})

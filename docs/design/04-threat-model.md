@@ -174,6 +174,9 @@ split exists for. Here is what the design does and doesn't deliver against it.
    ([26](26-owner-confirmed-connections.md#security-analysis)).
 11. **Deny service.** It can narrow ceilings and disable connections. All of that is narrowing, so
    brokers accept it, log it and the admin can reverse it locally.
+12. **Get round a provider's rule about AI agents.** Whether an agent is behind a call is the gateway's word in the grant; the
+   broker refuses an agent's call by its own manifest, but can't tell a false word
+   ([09](09-connectors.md#a-providers-rule)). It widens nothing else.
 
 Two planned parts of [27](27-platforms-and-tenancy.md) would change this list: remote widening lets the gateway raise a
 ceiling that only the tunnel ever set, up to the creation cap, and an admin window lets a stolen web session make
@@ -288,13 +291,21 @@ workspaces for customers who have no kelso account.
 | Attacker | Can | Can't |
 |---|---|---|
 | The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |
-| Whoever holds its **manage** key | suspend its workspaces; delete them and destroy credentials, up to the operator's hourly limit; run connect sessions; retire the product's keys | call operations or approve; read a credential; raise the ceiling |
+| Whoever holds its **manage** key | create workspaces; change their policy within the ceiling; suspend its workspaces; delete them and destroy credentials, up to the operator's hourly limit; run connect sessions; retire the product's keys | call operations or approve; read a credential; raise the ceiling |
 | Someone who sends their own connect link to a victim | get the victim to sign in at the service | use the account, if the product completes the session only for the user signed in to it: until then the broker keeps the credential unusable, then deletes it |
 | A product that skips that check | put one person's account into another person's workspace | do it in another product's workspaces |
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; read a credential |
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`.
+
+**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done, about 15
+days in the worst case. This holds for every workspace, not only for a managed one. During these days it is as with a
+suspended workspace: kelso refuses every call, but the refusal is the gateway's. Whoever controls the gateway can still use
+the connections within their ceilings, and whoever controls the broker can read the credentials. That is the price of a
+restore that gives the connections back. Who doesn't want to pay it disconnects the connections before the deletion, or has
+their credentials removed at the broker. For a managed workspace the product can also disconnect them during these days, or
+skip the grace period where the operator allows that.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
 in the same workspace widens nothing. One thing isn't proved: a sign-in in a slot without an identity probe, such as a
@@ -305,6 +316,13 @@ every credential there, and nothing brings them back. A grant is no protection a
 grants; it only keeps an order from another workspace or broker out. A broker that people run themselves refuses the
 order, and so does the store of an ordinary workspace in a pool. Such a broker's keys are out of reach of a pool's store,
 and no command opens a pool's store yet.
+
+Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
+is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
+**manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them, and making the
+app's workspaces, reading them and setting their policy, never looser than the ceiling. A thief of the key can therefore
+loosen a workspace as far as the ceiling allows, and make workspaces without a limit. Each is in the operator's log, with
+the app and the key.
 
 ### Compromised broker
 
@@ -317,6 +335,9 @@ and no command opens a pool's store yet.
   and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
   revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.
   The gateway lets in only the one that connected last and logs each such renewal, and revoking the pool ends both.
+  With `pool repin --grant-keys` the pool's host has every store trust the grant keys that the gateway has at that moment. Whoever
+  has the gateway's identity key then too can give all of them keys of their own, so that key is replaced first. The gateway can't
+  start this itself.
 - **Limits by design:** keep groups small (one per network or person); scope service tokens narrowly at the
   service; prefer short-lived OAuth over long-lived PATs; broker store KEK in OS keychain, TPM or KMS rather than
   a file where possible ([11](11-data-model-and-keys.md#key-hierarchy)).
@@ -484,11 +505,13 @@ Watches make the broker poll on standing authority, and events carry service con
 | a program says that no AI agent is behind it, though one is | only an admin (for an app) or the person (for a device of their own) can state it, with a step-up, never the program; never for an agent's login, an agent in the chain or `/mcp`; shown with who and when, and logged. kelso can't check it: a false statement stays unnoticed ([05](05-identity-and-tokens.md#the-use-of-a-caller)) |
 | an app, or an agent with an access of its own, waits for its work session to end, to write untainted after what it read | the session goes on with the old one's taint and confidentiality mark; a taint raised later by a call of the old one reaches the new one; a lent agent gets no next session at all; a token of an ended session can't be exchanged ([ADR-0063](../adr/0063-an-app-outlives-its-work-session.md)) | a person who connects the app again, or gives the agent a new login, gives it a clean session |
 | a connected app is taken for its user, whose principal it acts with | of the user's agents it sees and removes only those it registered itself, and the audit log names it; the user's passkeys, devices, other apps, what ends soon and the start of a link are for the person only; it holds no admin scope and doesn't count as the person's own session | a check that looks only at the principal takes an app for the person, so each new one has to look at the app as well |
-| a forgotten app keeps its access | the grant ends when nobody has [used](05-identity-and-tokens.md#whose-use-it-is) it for 30 days or the time that whoever runs kelso set, for which a renewal doesn't count, on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on working has no absolute end unless whoever runs kelso sets one (`KELSO_ACCESS_AGE_MAX`); a workspace's or a person's own is proposed ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)). A longer limit, or `never`, keeps a forgotten one for longer |
+| a forgotten app keeps its access | the grant ends when nobody has [used](05-identity-and-tokens.md#whose-use-it-is) it for 30 days or the time that whoever runs kelso set, for which a renewal doesn't count, on revocation, when an admin stops the app, or when its session is closed; `session.created` with `continues` shows every new session | an app that goes on working has no absolute end unless whoever runs kelso sets one (`KELSO_ACCESS_AGE_MAX`) or [the workspace](05-identity-and-tokens.md#a-workspaces-own-limits) does. A longer limit, or `never`, keeps a forgotten one for longer |
 | whoever has a stolen refresh token, or an access token that still lives, with its key and, for an app, the app's credentials keeps the access alive: one exchange gives them a token that renews itself, and what they do with it counts as use | each request and renewal reads the whole lineage, so revoking the app's grant or signing out the device ends it at once, and so do disabling the app and closing its session; a call that already runs is judged again before each further order to a broker, so it sends nothing more ([05](05-identity-and-tokens.md#the-live-check)); a disabled user pauses it; two holders of one refresh token meet reuse detection, but not a thief who exchanged once for a token of their own; an exchange never adds rights and is limited in depth; a ceiling (`not_after`) holds | with no ceiling, waiting doesn't end it: a person or an admin has to revoke the login or the app's grant; revoking one exchanged token leaves the others. The device stays in the list of signed-in devices, and the app among the connected ones |
 | an agent with an access of its own works on when nobody looks after it any more (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | a person confirms each such access, so a stolen sign-in can't make one; it ends without use after 30 days, unless the person confirmed that they keep it until they end it (a later login of the same agent or app is then kept without another question, and still takes the person's confirmation or consent to be made), with the person's removal, or when somebody ends it; it keeps its taint for as long as it lives, and a clean session takes a confirmation where the protection against steering is on; the page shows its last use, and before the end the person is told on the page, by the CLI and through their own channel, and afterwards what ended and why, so each of their devices learns the names of what ends soon and what ended, and an app or an agent learns only when its own access ends | a watch on a timer is use, so an agent that still runs doesn't end by itself; whoever stole its key can use it until the person resets it or ends the access |
+| an admin's session that was taken over lifts the workspace's limits on accesses, or shortens them to stop everybody's agents | a longer time, or none, takes the admin's passkey, waits for a second person where the two-person rule is on, and brings nothing back that has ended; a shorter one ends no access sooner than in 7 days, unless it had less left, and each person is told; both are in the audit log with who did it | a shorter time takes no passkey, so agents can be stopped after a week if nobody looks; without the two-person rule the admin's passkey alone lifts a limit |
+| a program or an agent on the person's machine runs `kelso agent token` and hopes that they confirm a login of its own without reading | the request is made with the person's sign-in, but nothing is given before their confirmation; that names the agent, the machine whose sign-in asks, what it may do, each connection and the end, also where the request leaves them out, and holds for this one request; a denial or no answer leaves nothing | who confirms without reading gives the access; it is on the Devices page and in the audit log, and can be ended there |
 | a person was removed at the sign-in provider, and their agents and apps work on (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | what the provider says stops them all: a refused token, asked for at most once an hour, or a deprovisioning event; so does disabling or removing the person in kelso; whoever runs kelso can demand a fresh sign-in every 7 days for agents and apps too | where kelso has no refresh token from the provider (`--offline-access` is off by default) and gets no events, it hears nothing: by default the agents and apps go on until the person is disabled in kelso as well |
-| whoever has an agent's key goes on after a reset (proposed) | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key carries an older number and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
+| whoever has an agent's key goes on after a reset | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key belongs to a revoked access and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
 | an operation of many requests goes on after its access was taken away (today; the check before each signed order is proposed) | rights are read when a request comes in; grants live 60 seconds | until it is built, the call's further requests are signed from the first decision |
 | a stream delivers content nobody watched | the broker filters stream messages by the watched targets and the ceiling before batching | — |
 | one app, a PAT or an agent reads another chain's queue | subscriptions belong to their creating chain; cursors are bound to their subscription | — |

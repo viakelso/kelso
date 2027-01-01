@@ -190,6 +190,15 @@ func TestValidate(t *testing.T) {
 		"mcp": {func(g *Grant) {
 			g.Act = Action{K: ActionMCP, Srv: "s", Tool: "t", TDH: h32("t"), AH: h32("a"), Egress: "read"}
 		}, true},
+		"mcp for an op": {func(g *Grant) {
+			g.Act = Action{K: ActionMCP, Op: "x.file.search@1", DH: h32("d"), Srv: "s", Tool: "t", AH: h32("a"), Egress: "read"}
+		}, true},
+		"mcp for an op and pinned": {func(g *Grant) {
+			g.Act = Action{K: ActionMCP, Op: "x.file.search@1", Srv: "s", Tool: "t", TDH: h32("t"), AH: h32("a"), Egress: "read"}
+		}, false},
+		"mcp neither for an op nor pinned": {func(g *Grant) {
+			g.Act = Action{K: ActionMCP, Srv: "s", Tool: "t", AH: h32("a"), Egress: "read"}
+		}, false},
 		"mcp bad egress": {func(g *Grant) {
 			g.Act = Action{K: ActionMCP, Srv: "s", Tool: "t", TDH: h32("t"), AH: h32("a"), Egress: "all"}
 		}, false},
@@ -225,6 +234,8 @@ func TestValidate(t *testing.T) {
 		}, true},
 		"a call for an app":             {func(g *Grant) { g.Act.Consumer = "app_01" }, true},
 		"a call for nobody that exists": {func(g *Grant) { g.Act.Consumer = "planner" }, false},
+		"a use without an agent":        {func(g *Grant) { g.Act.Use = UseWithoutAgent }, true},
+		"a use nobody knows":            {func(g *Grant) { g.Act.Use = "Agent" }, false},
 		"credential destroy": {func(g *Grant) {
 			g.Act = Action{K: ActionCredential, Op: "destroy", Slot: "default", Gen: 7}
 		}, true},

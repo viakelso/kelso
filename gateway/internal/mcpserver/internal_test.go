@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"reflect"
@@ -17,7 +18,9 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 )
 
 func decode(t testing.TB, raw []byte) map[string]any {
@@ -502,6 +505,39 @@ func TestGuardLogsNoPanicValue(t *testing.T) {
 	b, _ := json.Marshal(res)
 	if strings.Contains(logs.String()+string(b), canary.Marker) {
 		t.Fatal("panic value logged or returned")
+	}
+}
+
+// A call tool says that nothing was sent only until the pipeline has the call. After that the agent is told to look
+// before it calls again, also where the gateway's own code failed.
+func TestCallToolSaysWhetherTheServiceWasReached(t *testing.T) {
+	sess := &session{s: &Server{cfg: Config{Log: slog.New(slog.DiscardHandler), Clock: fakes.NewClock(time.Now())}}}
+	broken := pipeline.CallResponse{Call: "call_1", Status: pipeline.StatusOK, Output: json.RawMessage(`{`)}
+	for _, c := range []struct {
+		name, tool string
+		h          func(context.Context) *mcp.CallToolResult
+		want       any
+	}{
+		{"refused before", ToolOpWrite, func(ctx context.Context) *mcp.CallToolResult { return sess.errorResult(ctx, errors.New("x")) }, "no"},
+		{"failed before", "github_issue_create", func(context.Context) *mcp.CallToolResult { panic("x") }, "no"},
+		{"failed after", ToolHTTP, func(ctx context.Context) *mcp.CallToolResult { handOver(ctx); panic("x") }, "unknown"},
+		{"result can't be shown", ToolMCPCall, func(ctx context.Context) *mcp.CallToolResult { return sess.callResult(ctx, broken, false, nil) }, "unknown"},
+		{"approved result can't be shown", ToolApprovalWait, func(ctx context.Context) *mcp.CallToolResult { return sess.callResult(ctx, broken, false, nil) }, "unknown"},
+		{"no call", ToolApprovalWait, func(ctx context.Context) *mcp.CallToolResult { return sess.errorResult(ctx, errors.New("x")) }, nil},
+	} {
+		h := sess.guard(c.tool, nil, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) { return c.h(ctx), nil })
+		res, err := h(t.Context(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: c.tool}})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s: %v %+v", c.name, err, res)
+		}
+		var sc struct{ Problem map[string]any }
+		if err := json.Unmarshal(res.StructuredContent.(json.RawMessage), &sc); err != nil {
+			t.Fatal(err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if sc.Problem["reached_service"] != c.want || strings.Contains(text, checkFirst) != (c.want == "unknown") {
+			t.Errorf("%s: %v, %q; want %v", c.name, sc.Problem["reached_service"], text, c.want)
+		}
 	}
 }
 

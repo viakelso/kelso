@@ -267,6 +267,76 @@ func TestRemoteMCPWriteAnswered401(t *testing.T) {
 	}
 }
 
+// The result says how often the tool's own request went out, not the session's others, whatever became of the call.
+func TestRemoteMCPCallsSent(t *testing.T) {
+	const args = `{"owner":"kelso","repo":"api","issue_number":7}`
+	for name, tc := range map[string]struct {
+		at   int // the request that is answered differently, from 1; the call is the fifth
+		resp *verify.Response
+		err  error
+		want uint32
+	}{
+		"answered":             {0, nil, nil, 1},
+		"no session":           {1, &verify.Response{Status: http.StatusBadGateway}, nil, 0},
+		"no list":              {4, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 0},
+		"failed":               {5, &verify.Response{Status: http.StatusBadGateway}, nil, 1},
+		"answer too long":      {5, &verify.Response{Status: http.StatusOK, Truncated: true}, nil, 1},
+		"never went out":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError}, 0},
+		"answer lost":          {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 1},
+		"repeated":             {5, &verify.Response{Status: http.StatusBadGateway, Repeated: true}, nil, 2},
+		"repeated, lost":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Repeated: true}, 2},
+		"not repeated anymore": {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Repeated: true}, 1},
+	} {
+		w := newMCPWorld(t, nil)
+		next, n := w.out.answer, 0
+		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+			if n++; n == tc.at {
+				return tc.resp, tc.err
+			}
+			return next(c, secret)
+		}
+		f := w.exec(w.cons["read"], fakes.MCPToolRead, manifest.KindRead, w.toolHash(fakes.MCPToolRead), args).Frame
+		if f.CallsSent == nil || f.GetCallsSent() != tc.want {
+			t.Errorf("%s: %v calls after %d requests, want %d (%s)", name, f.CallsSent, n, tc.want, f.GetStatus())
+		}
+	}
+}
+
+// A server that answers 429 has reached its limit: the result says so by the time to wait, whichever request of the session it
+// was. A write that got the answer stays an unknown outcome.
+func TestRemoteMCPLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, tool, header string
+		at                 int // the request it answers, from 1
+		status             int
+		want               brokerv1.ExecResult_Status
+		wait               uint32
+	}{
+		"the call":           {manifest.KindRead, fakes.MCPToolRead, "7", 5, 429, brokerv1.ExecResult_FAILED, 7000},
+		"the first request":  {manifest.KindRead, fakes.MCPToolRead, "", 1, 429, brokerv1.ExecResult_FAILED, 60000},
+		"a time long past":   {manifest.KindRead, fakes.MCPToolRead, "Thu, 01 Jan 2015 00:00:00 GMT", 5, 429, brokerv1.ExecResult_FAILED, 1000},
+		"a very long number": {manifest.KindRead, fakes.MCPToolRead, "99999999999999999999999", 5, 429, brokerv1.ExecResult_FAILED, 86400000},
+		"no limit, just bad": {manifest.KindRead, fakes.MCPToolRead, "7", 5, 503, brokerv1.ExecResult_FAILED, 0},
+		"a write":            {manifest.KindWrite, fakes.MCPToolWrite, "7", 5, 429, brokerv1.ExecResult_UNKNOWN_OUTCOME, 0},
+	} {
+		w := newMCPWorld(t, nil)
+		next, n := w.out.answer, 0
+		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+			if n++; n != tc.at {
+				return next(c, secret)
+			}
+			if !slices.Contains(c.KeepResponse, "Retry-After") {
+				t.Errorf("%s: the header isn't kept", name)
+			}
+			return &verify.Response{Status: tc.status, Header: http.Header{"Retry-After": {tc.header}}, Body: []byte(`{}`)}, nil
+		}
+		res := w.exec(w.cons["allow"], tc.tool, tc.kind, w.toolHash(tc.tool), `{}`)
+		if f := res.Frame; f.GetStatus() != tc.want || f.GetRetryAfterMs() != tc.wait {
+			t.Errorf("%s: %s, wait %d after %d requests", name, f.GetStatus(), f.GetRetryAfterMs(), n)
+		}
+	}
+}
+
 // TestPinnedReadsTheHashedName: the tool is found by the exact "name" member the hash covers; a definition naming
 // another tool in a member the hash leaves out (another spelling of name) can't stand in for the pinned one.
 func TestPinnedReadsTheHashedName(t *testing.T) {

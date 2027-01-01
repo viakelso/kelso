@@ -430,7 +430,7 @@ func PolicyWritten(ctx context.Context, from string, v PolicyVersion) {
 type stepUpKey struct{}
 
 // WithStepUp returns ctx marking its request as made with a fresh step-up (05 Step-up): a passkey assertion, or the
-// upstream confirmation in an idp workspace, verified for exactly this request within core.StepUpTTL. Only the
+// upstream confirmation in an idp workspace, verified for exactly this request within its core.StepUpLifetime. Only the
 // gateway's own code puts it in a context: the API once it verified the request's Kelso-Step-Up, and the run of an
 // approved change, whose approver's touch over that exact change is its step-up. The team service asks for it on every
 // change to an owner's role.
@@ -481,6 +481,8 @@ const (
 	OpSettingsIdP           = "kelso.settings.idp@1"
 	// OpSettingsLimits is a raise of the workspace's approval limits held under the two-person rule (LimitWidens).
 	OpSettingsLimits = "kelso.settings.limits@1"
+	// OpSettingsAccess is a longer time for the workspace's accesses held under the two-person rule.
+	OpSettingsAccess = "kelso.settings.access@1"
 )
 
 // EvidenceVerifier verifies a decision's evidence set inside gateway/internal/approvals: each evidence by kind, and the

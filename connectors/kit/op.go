@@ -717,6 +717,9 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 		if id := mo.Identity; id != nil && id.Version != "" && !shownScalar(in.outputModel(), id.List, id.Version) {
 			out = append(out, key+": identity.version "+id.Version+" is not a string or number its items show in every fields preset")
 		}
+		if id := mo.Identity; id != nil && id.TypeAt != "" && !shownScalar(in.outputModel(), id.List, id.TypeAt) {
+			out = append(out, key+": identity.type_at "+id.TypeAt+" is not a string its items show in every fields preset")
+		}
 		if a := mo.AnswersWith; a != nil {
 			for _, path := range a.Keep {
 				if !hasField(in.outputModel(), path) {

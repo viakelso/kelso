@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"slices"
 	"time"
 
@@ -36,7 +38,11 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		g := gen.SignedInDevice{Id: string(d.ID), Kind: gen.SignedInDeviceKind(d.Kind), Name: displayLine(d.Name),
 			Parent: nonEmpty(string(d.Parent)), AppName: nonEmpty(displayLine(d.AppName)), ClientId: nonEmpty(d.ClientID), ClientName: nonEmpty(displayLine(d.ClientName)),
 			CreatedAt: d.CreatedAt, LastUsedAt: d.LastUsedAt, LastAddress: nonEmpty(displayLine(d.LastAddress)),
-			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt}
+			Level: gen.Level(d.Level), Scopes: scopes, ExpiresAt: d.ExpiresAt, WithoutAgentAt: d.WithoutAgentAt, Reach: gen.SignedInDeviceReach(d.Reach)}
+		if len(d.Bundles) > 0 {
+			n := namedRefs(d.Bundles)
+			g.Bundles = &n
+		}
 		if d.Connections != nil {
 			c := d.Connections
 			g.Connections = &c
@@ -80,6 +86,14 @@ func accessEnd(e core.AccessEnd) gen.AccessEnd {
 	g := gen.AccessEnd{EndsAt: e.At, UnlessUsed: e.UnlessUsed, Soon: e.Soon, UntilEnded: e.Kept}
 	if e.Chosen {
 		g.Chosen = &e.Chosen
+	}
+	if e.LimitedBy != "" {
+		by := gen.AccessEndLimitedBy(e.LimitedBy)
+		g.LimitedBy = &by
+	}
+	if e.IdleLimit > 0 {
+		s := int64(e.IdleLimit / time.Second)
+		g.IdleLimitS = &s
 	}
 	return g
 }
@@ -184,7 +198,7 @@ func (s *Server) SeeEndedAccess(ctx context.Context, req gen.SeeEndedAccessReque
 	return gen.SeeEndedAccess204Response{}, nil
 }
 
-// CreateAgentLogin issues a login for an agent the caller registered from the web session (step-up).
+// CreateAgentLogin issues a login for an agent the caller registered (step-up).
 func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginRequestObject) (gen.CreateAgentLoginResponseObject, error) {
 	if s.cfg.Devices == nil {
 		return nil, unavailable("agent logins")
@@ -197,18 +211,92 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
-	var ttl time.Duration
-	if b.Ttl != nil {
-		if ttl, err = time.ParseDuration(*b.Ttl); err != nil || ttl == 0 {
-			return nil, kelso.New(problem.InvalidInput, "ttl")
-		}
+	lr, err := agentLoginRequest(*b)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
-	lr := core.AgentLoginRequest{TTL: ttl, UntilEnded: b.UntilEnded != nil && *b.UntilEnded}
+	l, err := s.cfg.Devices.CreateAgentLogin(ctx, p, core.AgentID(req.Agent), lr)
+	if err != nil {
+		return nil, err
+	}
+	info(ctx).header.Set("Cache-Control", "no-store")
+	return gen.CreateAgentLogin201JSONResponse(genAgentLogin(l)), nil
+}
+
+func genAgentLogin(l core.AgentLogin) gen.AgentLogin {
+	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt, UntilEnded: l.UntilEnded,
+		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session))}
+	if l.Connections != nil {
+		c := l.Connections
+		out.Connections = &c
+	}
+	return out
+}
+
+// ResetAgentKey takes an agent's key away and answers with the code for a new one (step-up).
+func (s *Server) ResetAgentKey(ctx context.Context, req gen.ResetAgentKeyRequestObject) (gen.ResetAgentKeyResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+		return nil, err
+	}
+	c, err := s.cfg.Devices.ResetAgentKey(ctx, p, core.AgentID(req.Agent))
+	if err != nil {
+		return nil, err
+	}
+	info(ctx).header.Set("Cache-Control", "no-store")
+	return gen.ResetAgentKey201JSONResponse{Code: c.Code, ExpiresAt: c.ExpiresAt}, nil
+}
+
+// BindAgentKey binds a new key to an agent with the code of its person, limited per client address as a sign-in's start is.
+func (s *Server) BindAgentKey(ctx context.Context, req gen.BindAgentKeyRequestObject) (gen.BindAgentKeyResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	ri := info(ctx)
+	if ok, wait := s.devices.allow(ri.clientAddr, s.now()); !ok {
+		err := &kelso.Error{Code: problem.RateLimited, Detail: "agent key", RetryAfter: wait}
+		s.auditRefusal(ri.r, nil, err)
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	logins, err := s.cfg.Devices.BindAgentKey(ctx, s.cfg.Workspace, core.AgentID(req.Agent), core.AgentKeyRequest{Code: b.Code,
+		DPoP: str(req.Params.DPoP), Method: http.MethodPost, URL: s.requestURL(ctx)})
+	if err != nil {
+		return nil, err
+	}
+	ri.header.Set("Cache-Control", "no-store")
+	out := gen.BindAgentKey200JSONResponse{Logins: []gen.AgentLogin{}}
+	for _, l := range logins {
+		out.Logins = append(out.Logins, genAgentLogin(l))
+	}
+	return out, nil
+}
+
+func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRequest, error) {
+	lr := core.AgentLoginRequest{UntilEnded: b.UntilEnded != nil && *b.UntilEnded}
+	if b.Ttl != nil {
+		var err error
+		if lr.TTL, err = time.ParseDuration(*b.Ttl); err != nil || lr.TTL == 0 {
+			return core.AgentLoginRequest{}, kelso.New(problem.InvalidInput, "ttl")
+		}
+	}
 	if b.Connections != nil {
 		lr.Connections = *b.Connections
+	}
+	if b.Ops != nil {
+		lr.Ops = *b.Ops
 	}
 	if b.Scopes != nil {
 		lr.Scopes = *b.Scopes
@@ -218,18 +306,16 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 			lr.Resources = append(lr.Resources, string(r))
 		}
 	}
-	l, err := s.cfg.Devices.CreateAgentLogin(ctx, p, core.AgentID(req.Agent), lr)
-	if err != nil {
-		return nil, err
+	return lr, nil
+}
+
+// AgentLoginRequestOf decodes the body of an agent's login, for its step-up.
+func AgentLoginRequestOf(body json.RawMessage) (core.AgentLoginRequest, error) {
+	var b gen.CreateAgentLoginJSONRequestBody
+	if json.Unmarshal(body, &b) != nil {
+		return core.AgentLoginRequest{}, kelso.New(problem.InvalidInput, "body")
 	}
-	info(ctx).header.Set("Cache-Control", "no-store")
-	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt, UntilEnded: l.UntilEnded,
-		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session))}
-	if l.Connections != nil {
-		c := l.Connections
-		out.Connections = &c
-	}
-	return gen.CreateAgentLogin201JSONResponse(out), nil
+	return agentLoginRequest(b)
 }
 
 // ListCLIDownloads lists the CLI builds the gateway serves (none without --cli-downloads).

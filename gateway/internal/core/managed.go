@@ -20,7 +20,7 @@ type ManagedStandings interface {
 }
 
 // Standing is the identity side's part of the live check, all of one moment. The zero value is a workspace no app runs. While
-// such a one is being deleted it has Refusal, ComesBack and Deleting, and nothing else.
+// such a one is being deleted it has Refusal, ComesBack, Deleting and Final, and nothing else.
 type Standing struct {
 	App AppID // the managing app; "" for none
 	// Refusal is why nothing may be used now, by the app's stop or the workspace's state, or check_unavailable.
@@ -30,6 +30,9 @@ type Standing struct {
 	ComesBack bool
 	// Deleting is set while the workspace is being deleted, whatever Refusal names first.
 	Deleting bool
+	// Final is set once the deletion is recorded as final. Until then it can be taken back, or that may just be happening,
+	// whatever a gateway's clock says of the grace period.
+	Final bool
 	// Epoch counts the stops of the app and of the workspace. What waits carries the one it began under.
 	Epoch int64
 	// Narrowings counts the changes that took something out of the app's ceiling.
@@ -44,6 +47,12 @@ type Standing struct {
 // CheckUnavailable is a live check that can't read what it needs, or whose two sides disagree.
 func CheckUnavailable(err error) *kelso.Error {
 	return &kelso.Error{Code: problem.CheckUnavailable, RetryAfter: CheckRetryAfter, Err: err}
+}
+
+// ManagingCaller is a managing app on its management routes (37 API). It is no Principal: it acts for nobody.
+type ManagingCaller struct {
+	App AppID
+	Kid string // the manage key its token was issued with
 }
 
 // StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
@@ -88,11 +97,11 @@ func (s Standing) CheckRenewal(w ManagedSide) *kelso.Error {
 	return s.Refusal
 }
 
-// CheckEnding is Check for ending an item kelso keeps at a service. While the workspace rests that waits, but a workspace that
-// is being deleted loses its credentials next, and what isn't ended before acts by itself. So then it goes on, whoever stopped
-// the app or suspended the workspace before (37 Background work while suspended).
+// CheckEnding is Check for ending an item kelso keeps at a service. While the workspace rests that waits, also in a deletion
+// that can still be taken back. Once that is final the workspace loses its credentials next, and what isn't ended before acts by
+// itself. So then it goes on, whoever stopped the app or suspended the workspace before (37 Background work while suspended).
 func (s Standing) CheckEnding(w ManagedSide) *kelso.Error {
-	if s.Deleting && s.agrees(w) {
+	if s.Final && s.agrees(w) {
 		return nil
 	}
 	_, refusal := s.Check(w)

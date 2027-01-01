@@ -46,6 +46,10 @@
 //
 //	github.pull.closing_issue.list  the issues a pull request closes when it merges (closingIssuesReferences)
 //
+// Long reads (39-long-reads.md):
+//
+//	github.repo.activity.list    everything written or changed in a repository since a time, page by page
+//
 // Issue reads and lists carry parent (the parent's repo and number) and sub_issues (GitHub's sub_issues_summary:
 // total, completed, percent_completed). Adding and removing sub-issues (POST .../sub_issues, DELETE .../sub_issue)
 // are not ops yet: they take the child's numeric id, which needs a declared read of the child and a target for its
@@ -173,7 +177,9 @@ func Ops() []kit.AnyOp {
 		IssueCommentList, IssueCommentCreate,
 		PullList, PullGet,
 		PullClosingIssueList, // links between items (1.11.0, links.go)
-		PullReviewList, NotificationList,
+		PullReviewList,
+		RepoActivityList, // everything written in a repository since a time (activity.go)
+		NotificationList,
 		MilestoneGet, // field updates name a milestone by its title (1.13.0, update.go)
 		AssigneeGet,  // field updates check new assignees (1.13.0, update.go)
 		IssueClose, IssueReopen, IssueUpdate, IssueLabelAdd, IssueLabelRemove, IssueAssigneeAdd, IssueAssigneeRemove,

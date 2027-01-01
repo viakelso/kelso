@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 // The jobs something other than an audit entry wakes, by name.
@@ -28,9 +29,12 @@ const (
 	statesJob   = "connection states"
 	eventsJob   = "event queues"
 	keptJob     = "kept items"
+	ordersJob   = "orders to destroy"
 	deletionJob = "workspace deletion"
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
+	// managedJob finishes the managed workspaces whose creation or change of policy broke off.
+	managedJob = "managed workspaces"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -54,6 +58,8 @@ type dues map[string]time.Duration
 // also clean up. The list is made before the services are: a job looks up its own when it runs.
 func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	const (
+		mcpUsageDays = 35 // how long the calls to servers with a daily limit are kept (09 A daily limit)
+
 		sweep = time.Minute
 		slow  = 5 * time.Minute // for a job that waits for brokers or services, or has much to do
 	)
@@ -131,10 +137,16 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		// until it confirms.
 		remote(local(keptJob, sweep, dues{"kept_items.next_try": 0, "connections.updated_at": keeper.OwedAfter, "browser_runs.over_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.keeper.Sweep(ctx, wsp); return err })),
-		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL},
+		remote(jobs.Job{Name: ordersJob, Active: true, Delay: sweep, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if left, err := g.admin.SendOrders(ctx, wsp); err != nil || !left {
+				return 0, err
+			}
+			return sweep, nil
+		}}),
+		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL, "sign_ins_under_way.begun_at": tunnelhub.SignInTime},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
 				_, err := g.admin.SweepOAuthFlows(ctx, wsp)
-				return err
+				return errors.Join(err, g.hub.GiveUpSignIns(ctx, wsp))
 			}),
 		local(statesJob, sweep, dues{"connection_activity.rate_limited_until": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
@@ -185,6 +197,11 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("watch batches", time.Hour, dues{"watch_batches.accepted_at": events.BatchRetention, "write_marks.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.intake.Prune(ctx, wsp); return err }),
 		local("delivery markers", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error { return g.authn.PruneMarkers(ctx, wsp) }),
+		local("MCP usage", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error {
+			return g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				return q.MCPUsagePrune(ctx, string(wsp), g.clock.Now().AddDate(0, 0, -mcpUsageDays).Format(time.DateOnly))
+			})
+		}),
 	}
 	for i := range all {
 		all[i].Run = unlessDeleting(all[i].Run)
@@ -203,6 +220,18 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				return 0, nil
 			}
 			return g.accounts.Round(ctx)
+		}}, jobs.Job{Name: managedJob, Delay: sweep, Limit: 1, Timeout: slow, FindEvery: searchEvery,
+		Find: func(ctx context.Context, _ []core.WorkspaceID) ([]core.WorkspaceID, error) {
+			if waiting, err := g.managed.Waiting(ctx); err != nil || !waiting {
+				return nil, err
+			}
+			return []core.WorkspaceID{g.cfg.Workspace}, nil
+		},
+		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if wsp != g.cfg.Workspace { // one that isn't made yet has no rounds of its own
+				return 0, nil
+			}
+			return 0, g.managed.Round(ctx)
 		}})
 }
 

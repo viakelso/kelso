@@ -27,6 +27,12 @@ func (w *world) mcpExec(con, srv, tool, kind string, tdh []byte, args string) ve
 	if tdh == nil {
 		tdh = make([]byte, 32)
 	}
+	return w.mcpExecOp(con, "", srv, tool, kind, tdh, args)
+}
+
+// mcpExecOp calls tool for the operation op, or as such if op is "".
+func (w *world) mcpExecOp(con, op, srv, tool, kind string, tdh []byte, args string) verify.Result {
+	w.t.Helper()
 	ah, err := grant.JSONHash([]byte(args))
 	if err != nil {
 		w.t.Fatal(err)
@@ -37,7 +43,7 @@ func (w *world) mcpExec(con, srv, tool, kind string, tdh []byte, args string) ve
 	now := uint64(time.Now().Unix())
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_mcp", Con: con,
-		Act:   grant.Action{K: grant.ActionMCP, Srv: srv, Tool: tool, Egress: kind, TDH: tdh, AH: ah},
+		Act:   grant.Action{K: grant.ActionMCP, Op: op, Srv: srv, Tool: tool, Egress: kind, TDH: tdh, AH: ah},
 		Cls:   grant.Class{Kind: kind, Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: usrA, Leaf: agent, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}

@@ -37,8 +37,8 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
    agent offers this first, on the page and in the CLI; lending is chosen on purpose. An agent without an access of its
    own is *lent*: it is a child of somebody else's access, ends with it, and keeps today's limits.
 3. **An access ends when it isn't used,** after 30 days by default. A person can lift that for one access. Whoever runs
-   kelso and a workspace can set another default, which never ends an access that its person chose to keep, and a
-   maximum, which may. There is no absolute end by default, and one can be chosen. A renewal is no use.
+   kelso can set another default, which never ends an access that its person chose to keep. They and a workspace can set
+   a maximum, which may. There is no absolute end by default, and one can be chosen. A renewal is no use.
 4. **Each piece of work counts for one access,** the one it was done under. The work of an app's agents counts for the
    app. The work of an agent lent by a person's sign-in **doesn't count** for that sign-in.
 5. **The last use is stored with how inexact it is.** One formula gives the end, and one threshold says when a use is
@@ -83,7 +83,7 @@ access away holds everywhere, within a time that kelso can state. A stolen key c
 - `Client.KeepLogin` of the Go SDK, its note in the token store and `ErrLoginLost` lose their purpose, since use through
   an exchanged token counts for the sign-in. They go with the clock, not before. That breaks the SDK before the first
   release.
-- `kelso agent token` no longer lends unless `--lent` is given. Scripts without a terminal have to say so.
+- `kelso agent token` no longer lends unless `--lent` is given. Scripts that nobody watches have to say so.
 - One more read before each signed order. Its cost is measured when it is built, together with the reads that the check
   of managed workspaces adds there.
 - One more write for each access and day at the default of 30 days. A shorter limit costs more: at 1 day, up to 30

@@ -18,6 +18,48 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AccessBundleEntryState.
+const (
+	AccessBundleEntryStateRemoved     AccessBundleEntryState = "removed"
+	AccessBundleEntryStateUnavailable AccessBundleEntryState = "unavailable"
+	AccessBundleEntryStateUsable      AccessBundleEntryState = "usable"
+)
+
+// Valid indicates whether the value is a known member of the AccessBundleEntryState enum.
+func (e AccessBundleEntryState) Valid() bool {
+	switch e {
+	case AccessBundleEntryStateRemoved:
+		return true
+	case AccessBundleEntryStateUnavailable:
+		return true
+	case AccessBundleEntryStateUsable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AccessEndLimitedBy.
+const (
+	AccessEndLimitedByOperator  AccessEndLimitedBy = "operator"
+	AccessEndLimitedByPerson    AccessEndLimitedBy = "person"
+	AccessEndLimitedByWorkspace AccessEndLimitedBy = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the AccessEndLimitedBy enum.
+func (e AccessEndLimitedBy) Valid() bool {
+	switch e {
+	case AccessEndLimitedByOperator:
+		return true
+	case AccessEndLimitedByPerson:
+		return true
+	case AccessEndLimitedByWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -1626,6 +1668,7 @@ const (
 	ConnectionHealthIssueCodeCeilingDenied         ConnectionHealthIssueCode = "ceiling_denied"
 	ConnectionHealthIssueCodeCredentialMissing     ConnectionHealthIssueCode = "credential_missing"
 	ConnectionHealthIssueCodeCredentialRejected    ConnectionHealthIssueCode = "credential_rejected"
+	ConnectionHealthIssueCodeDailyLimitNear        ConnectionHealthIssueCode = "daily_limit_near"
 	ConnectionHealthIssueCodeDisabled              ConnectionHealthIssueCode = "disabled"
 	ConnectionHealthIssueCodeFloorDenied           ConnectionHealthIssueCode = "floor_denied"
 	ConnectionHealthIssueCodePending               ConnectionHealthIssueCode = "pending"
@@ -1657,6 +1700,8 @@ func (e ConnectionHealthIssueCode) Valid() bool {
 	case ConnectionHealthIssueCodeCredentialMissing:
 		return true
 	case ConnectionHealthIssueCodeCredentialRejected:
+		return true
+	case ConnectionHealthIssueCodeDailyLimitNear:
 		return true
 	case ConnectionHealthIssueCodeDisabled:
 		return true
@@ -2185,6 +2230,7 @@ const (
 	ErrorCodePolicyDenied               ErrorCode = "policy_denied"
 	ErrorCodeProfileAmbiguous           ErrorCode = "profile_ambiguous"
 	ErrorCodeProfileNotAllowed          ErrorCode = "profile_not_allowed"
+	ErrorCodeProviderRule               ErrorCode = "provider_rule"
 	ErrorCodeProviderSecretMissing      ErrorCode = "provider_secret_missing"
 	ErrorCodeRateLimited                ErrorCode = "rate_limited"
 	ErrorCodeReauthRequired             ErrorCode = "reauth_required"
@@ -2363,6 +2409,8 @@ func (e ErrorCode) Valid() bool {
 	case ErrorCodeProfileAmbiguous:
 		return true
 	case ErrorCodeProfileNotAllowed:
+		return true
+	case ErrorCodeProviderRule:
 		return true
 	case ErrorCodeProviderSecretMissing:
 		return true
@@ -3900,6 +3948,24 @@ func (e SignedInDeviceKind) Valid() bool {
 	}
 }
 
+// Defines values for SignedInDeviceReach.
+const (
+	All   SignedInDeviceReach = "all"
+	Fixed SignedInDeviceReach = "fixed"
+)
+
+// Valid indicates whether the value is a known member of the SignedInDeviceReach enum.
+func (e SignedInDeviceReach) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Fixed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StageClass.
 const (
 	StageClassBinary StageClass = "binary"
@@ -4296,6 +4362,7 @@ const (
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
 	WatchPausedReasonStopped       WatchPausedReason = "stopped"
@@ -4312,6 +4379,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonMembership:
 		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonReset:
 		return true
 	case WatchPausedReasonRevoked:
 		return true
@@ -4584,6 +4653,66 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	}
 }
 
+// AccessBundle defines model for AccessBundle.
+type AccessBundle struct {
+	// Agents The active agents that were authorized from it. A note by the page or the command line that made them, so it can be incomplete. They keep what they have when the bundle changes.
+	Agents      []NamedRef          `json:"agents"`
+	CreatedAt   Time                `json:"created_at"`
+	Description *string             `json:"description,omitempty"`
+	Entries     []AccessBundleEntry `json:"entries"`
+
+	// Id bdl_…
+	Id        string `json:"id"`
+	Name      string `json:"name"`
+	UpdatedAt Time   `json:"updated_at"`
+
+	// Version Name it when replacing the bundle.
+	Version int32 `json:"version"`
+}
+
+// AccessBundleCreate defines model for AccessBundleCreate.
+type AccessBundleCreate struct {
+	Description *string            `json:"description,omitempty"`
+	Entries     []AccessBundleItem `json:"entries"`
+	Name        string             `json:"name"`
+}
+
+// AccessBundleEntry defines model for AccessBundleEntry.
+type AccessBundleEntry struct {
+	// Connection The connection's id.
+	Connection string `json:"connection"`
+
+	// Label Its present label; absent when the person can't use it.
+	Label *string `json:"label,omitempty"`
+
+	// State unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+	State AccessBundleEntryState `json:"state"`
+}
+
+// AccessBundleEntryState unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+type AccessBundleEntryState string
+
+// AccessBundleItem defines model for AccessBundleItem.
+type AccessBundleItem struct {
+	// Connection The id or label of a connection the person can use. The id is kept.
+	Connection string `json:"connection"`
+}
+
+// AccessBundleList defines model for AccessBundleList.
+type AccessBundleList struct {
+	Items []AccessBundle `json:"items"`
+}
+
+// AccessBundleUpdate defines model for AccessBundleUpdate.
+type AccessBundleUpdate struct {
+	Description *string            `json:"description,omitempty"`
+	Entries     []AccessBundleItem `json:"entries"`
+	Name        string             `json:"name"`
+
+	// Version The version that was read.
+	Version int32 `json:"version"`
+}
+
 // AccessEnd When an access ends if nothing more happens.
 type AccessEnd struct {
 	// Chosen The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false.
@@ -4591,6 +4720,12 @@ type AccessEnd struct {
 
 	// EndsAt Absent when it doesn't end by itself.
 	EndsAt *Time `json:"ends_at,omitempty"`
+
+	// IdleLimitS The time without use after which it ends, in seconds. Only with unless_used.
+	IdleLimitS *int64 `json:"idle_limit_s,omitempty"`
+
+	// LimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+	LimitedBy *AccessEndLimitedBy `json:"limited_by,omitempty"`
 
 	// Soon ends_at is near: a week away, or less for an access that lasts less than four. Never for a chosen end of less than a day.
 	Soon bool `json:"soon"`
@@ -4600,6 +4735,45 @@ type AccessEnd struct {
 
 	// UntilEnded The user keeps it until they end it.
 	UntilEnded bool `json:"until_ended"`
+}
+
+// AccessEndLimitedBy Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+type AccessEndLimitedBy string
+
+// AccessLimits Both are sent, and answered, each time.
+type AccessLimits struct {
+	// AgeMaxS The longest time in all in seconds, used or not. At least a day; 0 for none.
+	AgeMaxS *int32 `json:"age_max_s,omitempty"`
+
+	// IdleMaxS The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+	IdleMaxS *int32 `json:"idle_max_s,omitempty"`
+}
+
+// AccessLimitsPreview The accesses that would end within 7 days under the limits if nobody used them or gave them again.
+type AccessLimitsPreview struct {
+	// Loosens A time gets longer or goes away, so PUT needs step-up.
+	Loosens bool `json:"loosens"`
+
+	// Others Other members, with how many each. Which ones is only for them to see.
+	Others []ReachedMember `json:"others"`
+
+	// Own The caller's own, the nearest end first.
+	Own []EndingAccess `json:"own"`
+}
+
+// AccessLimitsView defines model for AccessLimitsView.
+type AccessLimitsView struct {
+	// Operator The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds.
+	Operator struct {
+		AgeMaxS int32 `json:"age_max_s"`
+
+		// IdleDefaultS The time without use that holds unless the user keeps the access.
+		IdleDefaultS int32 `json:"idle_default_s"`
+		IdleMaxS     int32 `json:"idle_max_s"`
+	} `json:"operator"`
+
+	// Workspace Both are sent, and answered, each time.
+	Workspace AccessLimits `json:"workspace"`
 }
 
 // Account The person's account (29 Account). It carries no verified address yet.
@@ -4632,6 +4806,13 @@ type Agent struct {
 	Jkt       string `json:"jkt"`
 	Name      string `json:"name"`
 	Parent    string `json:"parent"`
+}
+
+// AgentKeyCode defines model for AgentKeyCode.
+type AgentKeyCode struct {
+	// Code Shown once, as XXXX-XXXX.
+	Code      string `json:"code"`
+	ExpiresAt Time   `json:"expires_at"`
 }
 
 // AgentLogin defines model for AgentLogin.
@@ -6167,7 +6348,7 @@ type Connection struct {
 	ConnectorVersion *string            `json:"connector_version,omitempty"`
 	CreatedAt        Time               `json:"created_at"`
 
-	// CredentialSlots The connector's credential slots (default for most connectors; app for an OAuth app's client secret, which is set only on the broker host). Absent when the gateway doesn't know the connector's manifest.
+	// CredentialSlots The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest.
 	CredentialSlots *[]string `json:"credential_slots,omitempty"`
 
 	// Credentials What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none.
@@ -6213,7 +6394,7 @@ type Connection struct {
 	// ManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
-	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise.
+	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
 	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
 
 	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
@@ -6387,6 +6568,13 @@ type ConnectionHealthBroker struct {
 	Refused *string `json:"refused,omitempty"`
 }
 
+// ConnectionHealthCaller defines model for ConnectionHealthCaller.
+type ConnectionHealthCaller struct {
+	// Consumer kelso, programs or an app's id; empty when it isn't known.
+	Consumer string `json:"consumer"`
+	Used     int    `json:"used"`
+}
+
 // ConnectionHealthCalls defines model for ConnectionHealthCalls.
 type ConnectionHealthCalls struct {
 	// LastError The last call that failed after the policy decision, as its audit entry records it.
@@ -6437,7 +6625,7 @@ type ConnectionHealthFixAction string
 
 // ConnectionHealthIssue defines model for ConnectionHealthIssue.
 type ConnectionHealthIssue struct {
-	// Code sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+	// Code daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 	Code ConnectionHealthIssueCode `json:"code"`
 	Fix  ConnectionHealthFix       `json:"fix"`
 
@@ -6449,7 +6637,7 @@ type ConnectionHealthIssue struct {
 	Summary string `json:"summary"`
 }
 
-// ConnectionHealthIssueCode sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+// ConnectionHealthIssueCode daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 type ConnectionHealthIssueCode string
 
 // ConnectionHealthIssueSeverity defines model for ConnectionHealthIssue.Severity.
@@ -6478,10 +6666,13 @@ type ConnectionHealthReport struct {
 	Label  string                  `json:"label"`
 
 	// Probe The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code).
-	Probe   ConnectionHealthProbe       `json:"probe"`
-	State   ConnectionHealthReportState `json:"state"`
-	Status  ConnectionStatus            `json:"status"`
-	Watches ConnectionHealthWatches     `json:"watches"`
+	Probe  ConnectionHealthProbe       `json:"probe"`
+	State  ConnectionHealthReportState `json:"state"`
+	Status ConnectionStatus            `json:"status"`
+
+	// Usage For each MCP server of the service that has a daily limit, about how much of it is used today. Absent when none has.
+	Usage   *[]ConnectionHealthUsage `json:"usage,omitempty"`
+	Watches ConnectionHealthWatches  `json:"watches"`
 }
 
 // ConnectionHealthReportState defines model for ConnectionHealthReport.State.
@@ -6491,6 +6682,30 @@ type ConnectionHealthReportState string
 type ConnectionHealthReportList struct {
 	GeneratedAt Time                     `json:"generated_at"`
 	Items       []ConnectionHealthReport `json:"items"`
+}
+
+// ConnectionHealthUsage An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other software may use the same app there, and the workspace's connections may use one app or several.
+type ConnectionHealthUsage struct {
+	// Callers For whom this connection's calls were, most first.
+	Callers []ConnectionHealthCaller `json:"callers"`
+
+	// Limit The calls a day that the service allows.
+	Limit int `json:"limit"`
+
+	// ResetsAt When the day of the limit ends.
+	ResetsAt Time `json:"resets_at"`
+
+	// Server The server's id, empty for the connector's only one.
+	Server string `json:"server"`
+
+	// Source Where the service names the limit.
+	Source string `json:"source"`
+
+	// Used This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost.
+	Used *int `json:"used,omitempty"`
+
+	// UsedByAll The same for all connections of the workspace to this service together. With few connections it tells how much the others used.
+	UsedByAll *int `json:"used_by_all,omitempty"`
 }
 
 // ConnectionHealthWatches defines model for ConnectionHealthWatches.
@@ -6971,11 +7186,11 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
-	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
 
-// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+// EndedAccessReason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 type EndedAccessReason string
 
 // EndingAccess defines model for EndingAccess.
@@ -7536,6 +7751,9 @@ type LinkedIdentityPage struct {
 
 // MCPServerListed defines model for MCPServerListed.
 type MCPServerListed struct {
+	// Closed True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark).
+	Closed *bool `json:"closed,omitempty"`
+
 	// Error The problem code of a server that couldn't be listed; its tools are missing.
 	Error *string `json:"error,omitempty"`
 
@@ -7728,7 +7946,7 @@ type ManagedOutcomeState string
 // was sent.
 type ManagedOutcomeStatus string
 
-// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them.
+// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 type ManagedPolicy struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk *Permission `json:"high_risk,omitempty"`
@@ -7790,7 +8008,7 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -7837,7 +8055,7 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then.
+	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -7986,6 +8204,12 @@ type MeKind string
 type MembershipEnded struct {
 	// Drafts The drafts of the member's personal connections; absent when there were none.
 	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
+}
+
+// NamedRef defines model for NamedRef.
+type NamedRef struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // NotificationDestination defines model for NotificationDestination.
@@ -8730,7 +8954,7 @@ type Problem struct {
 	// Next CLI-side: the exact commands that would fix or continue the call, each an argv array. Built only from the caller's own arguments and kelso-generated references, never from service text, and never naming a wider profile than the one in use. The gateway never sends it.
 	Next *[][]string `json:"next,omitempty"`
 
-	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
 	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
@@ -8751,7 +8975,7 @@ type Problem struct {
 	Type string `json:"type"`
 }
 
-// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+// ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 type ProblemReachedService string
 
 // Proof defines model for Proof.
@@ -8835,6 +9059,13 @@ type RawHTTPResponse struct {
 	// response and no screening reads bytes that aren't text (the screening lists body_base64 as withheld,
 	// filter-unavailable).
 	Withheld *string `json:"withheld,omitempty"`
+}
+
+// ReachedMember defines model for ReachedMember.
+type ReachedMember struct {
+	// Count How many of the member's agents, apps and devices.
+	Count int    `json:"count"`
+	User  string `json:"user"`
 }
 
 // RecoveryKey defines model for RecoveryKey.
@@ -9116,8 +9347,11 @@ type SignedInDevice struct {
 	Access *AccessEnd `json:"access,omitempty"`
 
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
-	AppName  *string `json:"app_name,omitempty"`
-	ClientId *string `json:"client_id,omitempty"`
+	AppName *string `json:"app_name,omitempty"`
+
+	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
+	Bundles  *[]NamedRef `json:"bundles,omitempty"`
+	ClientId *string     `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9148,6 +9382,9 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+	Reach SignedInDeviceReach `json:"reach"`
+
 	// Scopes The scopes of its live families
 	Scopes []string `json:"scopes"`
 
@@ -9160,6 +9397,9 @@ type SignedInDevice struct {
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
 type SignedInDeviceKind string
+
+// SignedInDeviceReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+type SignedInDeviceReach string
 
 // SignedInDeviceList defines model for SignedInDeviceList.
 type SignedInDeviceList struct {
@@ -9614,7 +9854,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
@@ -9624,7 +9864,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.
@@ -9875,6 +10115,9 @@ type AppPath = string
 
 // ApprovalPath defines model for ApprovalPath.
 type ApprovalPath = string
+
+// BundlePath defines model for BundlePath.
+type BundlePath = string
 
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
@@ -10362,6 +10605,14 @@ type SetRecoveryKeyParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PutAccessLimitsParams defines parameters for PutAccessLimits.
+type PutAccessLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PutConfirmationSettingsParams defines parameters for PutConfirmationSettings.
 type PutConfirmationSettingsParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -10439,6 +10690,9 @@ type ListAgentsParams struct {
 
 // CreateAgentJSONBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONBody struct {
+	// Bundles The ids of the caller's access bundles that the agent is authorized from. A note for its person; it gives no access. Only with the person's own login. One that isn't theirs is not_found.
+	Bundles *[]string `json:"bundles,omitempty"`
+
 	// Jkt RFC 7638 thumbprint of the agent's DPoP key
 	Jkt  string `json:"jkt"`
 	Name string `json:"name"`
@@ -10449,10 +10703,23 @@ type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// BindAgentKeyJSONBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONBody struct {
+	Code string `json:"code"`
+}
+
+// BindAgentKeyParams defines parameters for BindAgentKey.
+type BindAgentKeyParams struct {
+	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
+
+	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
 
 	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
 	Resources *[]CreateAgentLoginJSONBodyResources `json:"resources,omitempty"`
@@ -10473,6 +10740,12 @@ type CreateAgentLoginParams struct {
 
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
+
+// ResetAgentKeyParams defines parameters for ResetAgentKey.
+type ResetAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -10732,6 +11005,25 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// ListManagedWorkspacesParams defines parameters for ListManagedWorkspaces.
+type ListManagedWorkspacesParams struct {
+	ExternalId *ManagedExternalId     `form:"external_id,omitempty" json:"external_id,omitempty"`
+	State      *ManagedWorkspaceState `form:"state,omitempty" json:"state,omitempty"`
+	Limit      *Limit                 `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONBody struct {
+	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
+	Policy ManagedPolicy `json:"policy"`
+}
+
+// CreateAccessBundleParams defines parameters for CreateAccessBundle.
+type CreateAccessBundleParams struct {
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
@@ -11011,6 +11303,12 @@ type DraftPolicyRuleJSONRequestBody = PolicyRuleDraft
 // SetRecoveryKeyJSONRequestBody defines body for SetRecoveryKey for application/json ContentType.
 type SetRecoveryKeyJSONRequestBody = RecoveryKeySet
 
+// PutAccessLimitsJSONRequestBody defines body for PutAccessLimits for application/json ContentType.
+type PutAccessLimitsJSONRequestBody = AccessLimits
+
+// PreviewAccessLimitsJSONRequestBody defines body for PreviewAccessLimits for application/json ContentType.
+type PreviewAccessLimitsJSONRequestBody = AccessLimits
+
 // PutConfirmationSettingsJSONRequestBody defines body for PutConfirmationSettings for application/json ContentType.
 type PutConfirmationSettingsJSONRequestBody = ConfirmationSettings
 
@@ -11034,6 +11332,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
+
+// BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody
@@ -11124,6 +11425,18 @@ type InviteRegisterJSONRequestBody = InviteRegister
 
 // InviteRegisterOptionsJSONRequestBody defines body for InviteRegisterOptions for application/json ContentType.
 type InviteRegisterOptionsJSONRequestBody = InviteRegisterStart
+
+// CreateManagedWorkspaceJSONRequestBody defines body for CreateManagedWorkspace for application/json ContentType.
+type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
+
+// UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
+
+// CreateAccessBundleJSONRequestBody defines body for CreateAccessBundle for application/json ContentType.
+type CreateAccessBundleJSONRequestBody = AccessBundleCreate
+
+// UpdateAccessBundleJSONRequestBody defines body for UpdateAccessBundle for application/json ContentType.
+type UpdateAccessBundleJSONRequestBody = AccessBundleUpdate
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
 type PutNotificationSettingsJSONRequestBody = NotificationSettingsUpdate
@@ -11886,7 +12199,7 @@ type ServerInterface interface {
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	// (POST /v1/admin/connections/{connection}/check)
 	CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath)
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	// (POST /v1/admin/connections/{connection}/credentials)
 	PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutConnectionCredentialParams)
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
@@ -12000,6 +12313,15 @@ type ServerInterface interface {
 	// SetRecoveryKey Set the recovery key's public half, once (the owner, step-up).
 	// (PUT /v1/admin/recovery-key)
 	SetRecoveryKey(w http.ResponseWriter, r *http.Request, params SetRecoveryKeyParams)
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	// (GET /v1/admin/settings/access-limits)
+	GetAccessLimits(w http.ResponseWriter, r *http.Request)
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	// (PUT /v1/admin/settings/access-limits)
+	PutAccessLimits(w http.ResponseWriter, r *http.Request, params PutAccessLimitsParams)
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	// (POST /v1/admin/settings/access-limits/preview)
+	PreviewAccessLimits(w http.ResponseWriter, r *http.Request)
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	// (GET /v1/admin/settings/confirmations)
 	GetConfirmationSettings(w http.ResponseWriter, r *http.Request)
@@ -12060,9 +12382,15 @@ type ServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams)
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -12237,9 +12565,42 @@ type ServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(w http.ResponseWriter, r *http.Request)
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	// (GET /v1/managed-workspaces)
+	ListManagedWorkspaces(w http.ResponseWriter, r *http.Request, params ListManagedWorkspacesParams)
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	// (POST /v1/managed-workspaces)
+	CreateManagedWorkspace(w http.ResponseWriter, r *http.Request)
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	// (GET /v1/managed-workspaces/{ws})
+	GetManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// UpdateManagedWorkspace Change a workspace's policy.
+	// (PATCH /v1/managed-workspaces/{ws})
+	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(w http.ResponseWriter, r *http.Request)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+	// (GET /v1/me/access-bundles)
+	ListAccessBundles(w http.ResponseWriter, r *http.Request)
+	// CreateAccessBundle Save a selection of connections under a name.
+	// (POST /v1/me/access-bundles)
+	CreateAccessBundle(w http.ResponseWriter, r *http.Request, params CreateAccessBundleParams)
+	// DeleteAccessBundle Delete an access bundle.
+	// (DELETE /v1/me/access-bundles/{bundle})
+	DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
+	// GetAccessBundle One of the caller's access bundles.
+	// (GET /v1/me/access-bundles/{bundle})
+	GetAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
+	// UpdateAccessBundle Replace an access bundle.
+	// (PUT /v1/me/access-bundles/{bundle})
+	UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	// (DELETE /v1/me/accesses/{holder}/chosen_end)
 	RemoveChosenEnd(w http.ResponseWriter, r *http.Request, holder HolderPath, params RemoveChosenEndParams)
@@ -15685,6 +16046,94 @@ func (siw *ServerInterfaceWrapper) SetRecoveryKey(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) GetAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAccessLimits(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) PutAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAccessLimitsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAccessLimits(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewAccessLimits operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAccessLimits(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewAccessLimits(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetConfirmationSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetConfirmationSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -16461,6 +16910,56 @@ func (siw *ServerInterfaceWrapper) DeleteAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// BindAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) BindAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BindAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "DPoP" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("DPoP")]; found {
+		var DPoP DPoPHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "DPoP", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "DPoP", valueList[0], &DPoP, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "DPoP", Err: err})
+			return
+		}
+
+		params.DPoP = &DPoP
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindAgentKey(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateAgentLogin operation middleware
 func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *http.Request) {
 
@@ -16502,6 +17001,56 @@ func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAgentLogin(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) ResetAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResetAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetAgentKey(w, r, agent, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18463,11 +19012,322 @@ func (siw *ServerInterfaceWrapper) InviteRegisterOptions(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListManagedWorkspaces operation middleware
+func (siw *ServerInterfaceWrapper) ListManagedWorkspaces(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListManagedWorkspacesParams
+
+	// ------------- Optional query parameter "external_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "external_id", r.URL.Query(), &params.ExternalId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "external_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "external_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagedWorkspaces(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) CreateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateManagedWorkspace(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) GetManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListManagingAppKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagingAppKeys(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetireManagingAppKey operation middleware
+func (siw *ServerInterfaceWrapper) RetireManagingAppKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kid" -------------
+	var kid string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kid", r.PathValue("kid"), &kid, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kid", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetireManagingAppKey(w, r, kid)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAccessBundles operation middleware
+func (siw *ServerInterfaceWrapper) ListAccessBundles(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAccessBundles(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAccessBundle operation middleware
+func (siw *ServerInterfaceWrapper) CreateAccessBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAccessBundleParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAccessBundle(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAccessBundle operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAccessBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bundle" -------------
+	var bundle BundlePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bundle", r.PathValue("bundle"), &bundle, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bundle", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAccessBundle(w, r, bundle)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAccessBundle operation middleware
+func (siw *ServerInterfaceWrapper) GetAccessBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bundle" -------------
+	var bundle BundlePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bundle", r.PathValue("bundle"), &bundle, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bundle", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAccessBundle(w, r, bundle)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAccessBundle operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAccessBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bundle" -------------
+	var bundle BundlePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bundle", r.PathValue("bundle"), &bundle, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bundle", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAccessBundle(w, r, bundle)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20436,6 +21296,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/devices/{principal}/revoke", wrapper.RevokeSignedInDevice)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.WithdrawDeviceWithoutAgent)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/devices/{principal}/without_agent", wrapper.StateDeviceWithoutAgent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/access-bundles", wrapper.ListAccessBundles)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/access-bundles", wrapper.CreateAccessBundle)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/access-bundles/{bundle}", wrapper.DeleteAccessBundle)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/access-bundles/{bundle}", wrapper.GetAccessBundle)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/me/access-bundles/{bundle}", wrapper.UpdateAccessBundle)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/keep", wrapper.KeepAccess)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/accesses/{holder}/end_seen", wrapper.SeeEndedAccess)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/accesses/{holder}/until_ended", wrapper.KeepAccessWhileUsed)
@@ -20456,6 +21321,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/login", wrapper.CreateAgentLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/reset", wrapper.ResetAgentKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/key", wrapper.BindAgentKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}", wrapper.DeleteAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sessions", wrapper.CreateSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sessions/{session}", wrapper.GetSession)
@@ -20596,6 +21463,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/identity-providers/{idp}", wrapper.UpdateIdentityProvider)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/confirmations", wrapper.GetConfirmationSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/confirmations", wrapper.PutConfirmationSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/access-limits", wrapper.GetAccessLimits)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/access-limits", wrapper.PutAccessLimits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/settings/access-limits/preview", wrapper.PreviewAccessLimits)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/settings/team", wrapper.GetTeamSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/settings/team", wrapper.PutTeamSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm", wrapper.CreateConfirmation)
@@ -20620,6 +21490,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.GetPersonalPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.PutPersonalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connections/{connection}/policy/follow", wrapper.FollowWorkspacePolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces", wrapper.ListManagedWorkspaces)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/managed-workspaces", wrapper.CreateManagedWorkspace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}", wrapper.GetManagedWorkspace)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/managed-workspaces/{ws}", wrapper.UpdateManagedWorkspace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
 	return m
 }
@@ -24063,6 +24939,169 @@ func (response SetRecoveryKeydefaultApplicationProblemPlusJSONResponse) VisitSet
 	return err
 }
 
+type GetAccessLimitsRequestObject struct {
+}
+
+type GetAccessLimitsResponseObject interface {
+	VisitGetAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type GetAccessLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetAccessLimits200JSONResponse struct {
+	Body    AccessLimitsView
+	Headers GetAccessLimits200ResponseHeaders
+}
+
+func (response GetAccessLimits200JSONResponse) VisitGetAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitGetAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAccessLimitsRequestObject struct {
+	Params PutAccessLimitsParams
+	Body   *PutAccessLimitsJSONRequestBody
+}
+
+type PutAccessLimitsResponseObject interface {
+	VisitPutAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type PutAccessLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutAccessLimits200JSONResponse struct {
+	Body    AccessLimitsView
+	Headers PutAccessLimits200ResponseHeaders
+}
+
+func (response PutAccessLimits200JSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAccessLimits202JSONResponse Approval
+
+func (response PutAccessLimits202JSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PutAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitPutAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAccessLimitsRequestObject struct {
+	Body *PreviewAccessLimitsJSONRequestBody
+}
+
+type PreviewAccessLimitsResponseObject interface {
+	VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error
+}
+
+type PreviewAccessLimits200JSONResponse AccessLimitsPreview
+
+func (response PreviewAccessLimits200JSONResponse) VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAccessLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PreviewAccessLimitsdefaultApplicationProblemPlusJSONResponse) VisitPreviewAccessLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetConfirmationSettingsRequestObject struct {
 }
 
@@ -24964,6 +26003,49 @@ func (response DeleteAgentdefaultApplicationProblemPlusJSONResponse) VisitDelete
 	return err
 }
 
+type BindAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params BindAgentKeyParams
+	Body   *BindAgentKeyJSONRequestBody
+}
+
+type BindAgentKeyResponseObject interface {
+	VisitBindAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type BindAgentKey200JSONResponse struct {
+	Logins []AgentLogin `json:"logins"`
+}
+
+func (response BindAgentKey200JSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BindAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BindAgentKeydefaultApplicationProblemPlusJSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateAgentLoginRequestObject struct {
 	Agent  string `json:"agent"`
 	Params CreateAgentLoginParams
@@ -24994,6 +26076,46 @@ type CreateAgentLogindefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateAgentLogindefaultApplicationProblemPlusJSONResponse) VisitCreateAgentLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params ResetAgentKeyParams
+}
+
+type ResetAgentKeyResponseObject interface {
+	VisitResetAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type ResetAgentKey201JSONResponse AgentKeyCode
+
+func (response ResetAgentKey201JSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ResetAgentKeydefaultApplicationProblemPlusJSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -27503,6 +28625,256 @@ func (response InviteRegisterOptionsdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type ListManagedWorkspacesRequestObject struct {
+	Params ListManagedWorkspacesParams
+}
+
+type ListManagedWorkspacesResponseObject interface {
+	VisitListManagedWorkspacesResponse(w http.ResponseWriter) error
+}
+
+type ListManagedWorkspaces200JSONResponse ManagedWorkspacePage
+
+func (response ListManagedWorkspaces200JSONResponse) VisitListManagedWorkspacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagedWorkspacesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagedWorkspacesdefaultApplicationProblemPlusJSONResponse) VisitListManagedWorkspacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspaceRequestObject struct {
+	Body *CreateManagedWorkspaceJSONRequestBody
+}
+
+type CreateManagedWorkspaceResponseObject interface {
+	VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type CreateManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response CreateManagedWorkspace200JSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspace202JSONResponse ManagedWorkspaceAnswer
+
+func (response CreateManagedWorkspace202JSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedWorkspaceRequestObject struct {
+	Ws ManagedWorkspacePath `json:"ws"`
+}
+
+type GetManagedWorkspaceResponseObject interface {
+	VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type GetManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response GetManagedWorkspace200JSONResponse) VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateManagedWorkspaceRequestObject struct {
+	Ws   ManagedWorkspacePath `json:"ws"`
+	Body *UpdateManagedWorkspaceJSONRequestBody
+}
+
+type UpdateManagedWorkspaceResponseObject interface {
+	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type UpdateManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response UpdateManagedWorkspace200JSONResponse) VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagingAppKeysRequestObject struct {
+}
+
+type ListManagingAppKeysResponseObject interface {
+	VisitListManagingAppKeysResponse(w http.ResponseWriter) error
+}
+
+type ListManagingAppKeys200JSONResponse struct {
+	Items []ManagingAppKey `json:"items"`
+}
+
+func (response ListManagingAppKeys200JSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagingAppKeysdefaultApplicationProblemPlusJSONResponse) VisitListManagingAppKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeyRequestObject struct {
+	Kid string `json:"kid"`
+}
+
+type RetireManagingAppKeyResponseObject interface {
+	VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error
+}
+
+type RetireManagingAppKey200JSONResponse ManagingAppKey
+
+func (response RetireManagingAppKey200JSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RetireManagingAppKeydefaultApplicationProblemPlusJSONResponse) VisitRetireManagingAppKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -27530,6 +28902,196 @@ type GetMedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccessBundlesRequestObject struct {
+}
+
+type ListAccessBundlesResponseObject interface {
+	VisitListAccessBundlesResponse(w http.ResponseWriter) error
+}
+
+type ListAccessBundles200JSONResponse AccessBundleList
+
+func (response ListAccessBundles200JSONResponse) VisitListAccessBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAccessBundlesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAccessBundlesdefaultApplicationProblemPlusJSONResponse) VisitListAccessBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAccessBundleRequestObject struct {
+	Params CreateAccessBundleParams
+	Body   *CreateAccessBundleJSONRequestBody
+}
+
+type CreateAccessBundleResponseObject interface {
+	VisitCreateAccessBundleResponse(w http.ResponseWriter) error
+}
+
+type CreateAccessBundle201JSONResponse AccessBundle
+
+func (response CreateAccessBundle201JSONResponse) VisitCreateAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAccessBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateAccessBundledefaultApplicationProblemPlusJSONResponse) VisitCreateAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAccessBundleRequestObject struct {
+	Bundle BundlePath `json:"bundle"`
+}
+
+type DeleteAccessBundleResponseObject interface {
+	VisitDeleteAccessBundleResponse(w http.ResponseWriter) error
+}
+
+type DeleteAccessBundle204Response struct {
+}
+
+func (response DeleteAccessBundle204Response) VisitDeleteAccessBundleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteAccessBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteAccessBundledefaultApplicationProblemPlusJSONResponse) VisitDeleteAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccessBundleRequestObject struct {
+	Bundle BundlePath `json:"bundle"`
+}
+
+type GetAccessBundleResponseObject interface {
+	VisitGetAccessBundleResponse(w http.ResponseWriter) error
+}
+
+type GetAccessBundle200JSONResponse AccessBundle
+
+func (response GetAccessBundle200JSONResponse) VisitGetAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAccessBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAccessBundledefaultApplicationProblemPlusJSONResponse) VisitGetAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAccessBundleRequestObject struct {
+	Bundle BundlePath `json:"bundle"`
+	Body   *UpdateAccessBundleJSONRequestBody
+}
+
+type UpdateAccessBundleResponseObject interface {
+	VisitUpdateAccessBundleResponse(w http.ResponseWriter) error
+}
+
+type UpdateAccessBundle200JSONResponse AccessBundle
+
+func (response UpdateAccessBundle200JSONResponse) VisitUpdateAccessBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAccessBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateAccessBundledefaultApplicationProblemPlusJSONResponse) VisitUpdateAccessBundleResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -29734,7 +31296,7 @@ type StrictServerInterface interface {
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	// (POST /v1/admin/connections/{connection}/check)
 	CheckConnection(ctx context.Context, request CheckConnectionRequestObject) (CheckConnectionResponseObject, error)
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	// (POST /v1/admin/connections/{connection}/credentials)
 	PutConnectionCredential(ctx context.Context, request PutConnectionCredentialRequestObject) (PutConnectionCredentialResponseObject, error)
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
@@ -29848,6 +31410,15 @@ type StrictServerInterface interface {
 	// SetRecoveryKey Set the recovery key's public half, once (the owner, step-up).
 	// (PUT /v1/admin/recovery-key)
 	SetRecoveryKey(ctx context.Context, request SetRecoveryKeyRequestObject) (SetRecoveryKeyResponseObject, error)
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	// (GET /v1/admin/settings/access-limits)
+	GetAccessLimits(ctx context.Context, request GetAccessLimitsRequestObject) (GetAccessLimitsResponseObject, error)
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	// (PUT /v1/admin/settings/access-limits)
+	PutAccessLimits(ctx context.Context, request PutAccessLimitsRequestObject) (PutAccessLimitsResponseObject, error)
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	// (POST /v1/admin/settings/access-limits/preview)
+	PreviewAccessLimits(ctx context.Context, request PreviewAccessLimitsRequestObject) (PreviewAccessLimitsResponseObject, error)
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	// (GET /v1/admin/settings/confirmations)
 	GetConfirmationSettings(ctx context.Context, request GetConfirmationSettingsRequestObject) (GetConfirmationSettingsResponseObject, error)
@@ -29908,9 +31479,15 @@ type StrictServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(ctx context.Context, request BindAgentKeyRequestObject) (BindAgentKeyResponseObject, error)
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(ctx context.Context, request ResetAgentKeyRequestObject) (ResetAgentKeyResponseObject, error)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -30085,9 +31662,42 @@ type StrictServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(ctx context.Context, request InviteRegisterOptionsRequestObject) (InviteRegisterOptionsResponseObject, error)
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	// (GET /v1/managed-workspaces)
+	ListManagedWorkspaces(ctx context.Context, request ListManagedWorkspacesRequestObject) (ListManagedWorkspacesResponseObject, error)
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	// (POST /v1/managed-workspaces)
+	CreateManagedWorkspace(ctx context.Context, request CreateManagedWorkspaceRequestObject) (CreateManagedWorkspaceResponseObject, error)
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	// (GET /v1/managed-workspaces/{ws})
+	GetManagedWorkspace(ctx context.Context, request GetManagedWorkspaceRequestObject) (GetManagedWorkspaceResponseObject, error)
+	// UpdateManagedWorkspace Change a workspace's policy.
+	// (PATCH /v1/managed-workspaces/{ws})
+	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// ListManagingAppKeys The app's own keys, both sets.
+	// (GET /v1/managing-app/keys)
+	ListManagingAppKeys(ctx context.Context, request ListManagingAppKeysRequestObject) (ListManagingAppKeysResponseObject, error)
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	// (DELETE /v1/managing-app/keys/{kid})
+	RetireManagingAppKey(ctx context.Context, request RetireManagingAppKeyRequestObject) (RetireManagingAppKeyResponseObject, error)
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	// (GET /v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+	// (GET /v1/me/access-bundles)
+	ListAccessBundles(ctx context.Context, request ListAccessBundlesRequestObject) (ListAccessBundlesResponseObject, error)
+	// CreateAccessBundle Save a selection of connections under a name.
+	// (POST /v1/me/access-bundles)
+	CreateAccessBundle(ctx context.Context, request CreateAccessBundleRequestObject) (CreateAccessBundleResponseObject, error)
+	// DeleteAccessBundle Delete an access bundle.
+	// (DELETE /v1/me/access-bundles/{bundle})
+	DeleteAccessBundle(ctx context.Context, request DeleteAccessBundleRequestObject) (DeleteAccessBundleResponseObject, error)
+	// GetAccessBundle One of the caller's access bundles.
+	// (GET /v1/me/access-bundles/{bundle})
+	GetAccessBundle(ctx context.Context, request GetAccessBundleRequestObject) (GetAccessBundleResponseObject, error)
+	// UpdateAccessBundle Replace an access bundle.
+	// (PUT /v1/me/access-bundles/{bundle})
+	UpdateAccessBundle(ctx context.Context, request UpdateAccessBundleRequestObject) (UpdateAccessBundleResponseObject, error)
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	// (DELETE /v1/me/accesses/{holder}/chosen_end)
 	RemoveChosenEnd(ctx context.Context, request RemoveChosenEndRequestObject) (RemoveChosenEndResponseObject, error)
@@ -32733,6 +34343,94 @@ func (sh *strictHandler) SetRecoveryKey(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// GetAccessLimits operation middleware
+func (sh *strictHandler) GetAccessLimits(w http.ResponseWriter, r *http.Request) {
+	var request GetAccessLimitsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAccessLimits(ctx, request.(GetAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitGetAccessLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutAccessLimits operation middleware
+func (sh *strictHandler) PutAccessLimits(w http.ResponseWriter, r *http.Request, params PutAccessLimitsParams) {
+	var request PutAccessLimitsRequestObject
+
+	request.Params = params
+
+	var body PutAccessLimitsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutAccessLimits(ctx, request.(PutAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitPutAccessLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAccessLimits operation middleware
+func (sh *strictHandler) PreviewAccessLimits(w http.ResponseWriter, r *http.Request) {
+	var request PreviewAccessLimitsRequestObject
+
+	var body PreviewAccessLimitsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewAccessLimits(ctx, request.(PreviewAccessLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAccessLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewAccessLimitsResponseObject); ok {
+		if err := validResponse.VisitPreviewAccessLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetConfirmationSettings operation middleware
 func (sh *strictHandler) GetConfirmationSettings(w http.ResponseWriter, r *http.Request) {
 	var request GetConfirmationSettingsRequestObject
@@ -33305,6 +35003,40 @@ func (sh *strictHandler) DeleteAgent(w http.ResponseWriter, r *http.Request, age
 	}
 }
 
+// BindAgentKey operation middleware
+func (sh *strictHandler) BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams) {
+	var request BindAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body BindAgentKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BindAgentKey(ctx, request.(BindAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BindAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BindAgentKeyResponseObject); ok {
+		if err := validResponse.VisitBindAgentKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateAgentLogin operation middleware
 func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams) {
 	var request CreateAgentLoginRequestObject
@@ -33332,6 +35064,33 @@ func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateAgentLoginResponseObject); ok {
 		if err := validResponse.VisitCreateAgentLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetAgentKey operation middleware
+func (sh *strictHandler) ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams) {
+	var request ResetAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetAgentKey(ctx, request.(ResetAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetAgentKeyResponseObject); ok {
+		if err := validResponse.VisitResetAgentKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35026,6 +36785,172 @@ func (sh *strictHandler) InviteRegisterOptions(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ListManagedWorkspaces operation middleware
+func (sh *strictHandler) ListManagedWorkspaces(w http.ResponseWriter, r *http.Request, params ListManagedWorkspacesParams) {
+	var request ListManagedWorkspacesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagedWorkspaces(ctx, request.(ListManagedWorkspacesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagedWorkspaces")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagedWorkspacesResponseObject); ok {
+		if err := validResponse.VisitListManagedWorkspacesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateManagedWorkspace operation middleware
+func (sh *strictHandler) CreateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+	var request CreateManagedWorkspaceRequestObject
+
+	var body CreateManagedWorkspaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateManagedWorkspace(ctx, request.(CreateManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitCreateManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetManagedWorkspace operation middleware
+func (sh *strictHandler) GetManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
+	var request GetManagedWorkspaceRequestObject
+
+	request.Ws = ws
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetManagedWorkspace(ctx, request.(GetManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitGetManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateManagedWorkspace operation middleware
+func (sh *strictHandler) UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
+	var request UpdateManagedWorkspaceRequestObject
+
+	request.Ws = ws
+
+	var body UpdateManagedWorkspaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateManagedWorkspace(ctx, request.(UpdateManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitUpdateManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagingAppKeys operation middleware
+func (sh *strictHandler) ListManagingAppKeys(w http.ResponseWriter, r *http.Request) {
+	var request ListManagingAppKeysRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagingAppKeys(ctx, request.(ListManagingAppKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagingAppKeys")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagingAppKeysResponseObject); ok {
+		if err := validResponse.VisitListManagingAppKeysResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetireManagingAppKey operation middleware
+func (sh *strictHandler) RetireManagingAppKey(w http.ResponseWriter, r *http.Request, kid string) {
+	var request RetireManagingAppKeyRequestObject
+
+	request.Kid = kid
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RetireManagingAppKey(ctx, request.(RetireManagingAppKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetireManagingAppKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetireManagingAppKeyResponseObject); ok {
+		if err := validResponse.VisitRetireManagingAppKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMe operation middleware
 func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	var request GetMeRequestObject
@@ -35043,6 +36968,148 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAccessBundles operation middleware
+func (sh *strictHandler) ListAccessBundles(w http.ResponseWriter, r *http.Request) {
+	var request ListAccessBundlesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAccessBundles(ctx, request.(ListAccessBundlesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAccessBundles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAccessBundlesResponseObject); ok {
+		if err := validResponse.VisitListAccessBundlesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAccessBundle operation middleware
+func (sh *strictHandler) CreateAccessBundle(w http.ResponseWriter, r *http.Request, params CreateAccessBundleParams) {
+	var request CreateAccessBundleRequestObject
+
+	request.Params = params
+
+	var body CreateAccessBundleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateAccessBundle(ctx, request.(CreateAccessBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAccessBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAccessBundleResponseObject); ok {
+		if err := validResponse.VisitCreateAccessBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteAccessBundle operation middleware
+func (sh *strictHandler) DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+	var request DeleteAccessBundleRequestObject
+
+	request.Bundle = bundle
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteAccessBundle(ctx, request.(DeleteAccessBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAccessBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteAccessBundleResponseObject); ok {
+		if err := validResponse.VisitDeleteAccessBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAccessBundle operation middleware
+func (sh *strictHandler) GetAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+	var request GetAccessBundleRequestObject
+
+	request.Bundle = bundle
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAccessBundle(ctx, request.(GetAccessBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAccessBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAccessBundleResponseObject); ok {
+		if err := validResponse.VisitGetAccessBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAccessBundle operation middleware
+func (sh *strictHandler) UpdateAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+	var request UpdateAccessBundleRequestObject
+
+	request.Bundle = bundle
+
+	var body UpdateAccessBundleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateAccessBundle(ctx, request.(UpdateAccessBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAccessBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAccessBundleResponseObject); ok {
+		if err := validResponse.VisitUpdateAccessBundleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -182,7 +182,7 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 		}, problem.PolicyDenied, pipeline.StepDecide},
 		{"floor deny", "github.repo.get", repoIn, func(w *world) {
 			w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
-				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"floor"}, DenyCode: "floor_denied"}
+				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"floor.unknown_write"}, DenyCode: "floor_denied"}
 			}
 		}, problem.FloorDenied, pipeline.StepDecide},
 		{"policy unreadable, database busy", "github.repo.get", repoIn, func(w *world) {
@@ -234,6 +234,11 @@ func TestRefusalsAreTypedAndLogged(t *testing.T) {
 			ref, _ := es[0].Fields["refusal"].(map[string]any)
 			if ref["code"] != string(tc.code) || ref["step"] != string(tc.step) || es[0].Fields["call"] != ke.Call {
 				t.Fatalf("entry %+v", es[0])
+			}
+			// The log names the place that refused, for those a limit refused and no other.
+			layer := map[string]any{"deny": "workspace", "floor deny": "protection", "broker refuses": "broker"}[tc.name]
+			if ref["layer"] != layer {
+				t.Fatalf("the entry says %v refused, want %v", ref["layer"], layer)
 			}
 			last := w.stepsOf(core.CallID(ke.Call))
 			if got := last[len(last)-1]; got != tc.step && (tc.step != pipeline.StepExecute || got != pipeline.StepLog) {

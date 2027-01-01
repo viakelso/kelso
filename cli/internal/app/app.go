@@ -89,6 +89,7 @@ func Run(ctx context.Context, env Env) int {
 	}
 	e := clierr.From(err)
 	inv.addNext(e)
+	inv.addContinue(e)
 	inv.printError(e)
 	return e.Exit
 }
@@ -118,6 +119,8 @@ type invocation struct {
 	// ownCall is set while the command waits on the approval of a call it made itself (op, raw or vendor tool):
 	// the result is then printed as the unheld call's would be.
 	ownCall bool
+	// reading is the read of all pages the command makes (--all, kelso continue).
+	reading *allRead
 	// ctx is the run's context; local is the profile resolution without the view (resolved is the one with it),
 	// conns each profile's connections once listed, by its directory (profiles.go).
 	ctx   context.Context

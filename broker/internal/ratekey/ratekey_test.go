@@ -175,6 +175,11 @@ func TestSlackKeys(t *testing.T) {
 	if got := k.Of(ctx, person); got.Limit != "" {
 		t.Errorf("after a pasted token took its place: %q", got)
 	}
+	// Beside a stream, the app it named while the sign-in was there counts at once.
+	b.credential(otherApp, "T1:U4", "")
+	if got := k.Of(ctx, otherApp); got != want {
+		t.Errorf("after a pasted token took the sign-in's place beside a stream: %q, want %q", got, want)
+	}
 }
 
 // GitHub counts a user's requests together, whatever token they carry. Without a known account nothing is shared.

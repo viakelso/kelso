@@ -44,19 +44,21 @@ type Place struct {
 
 // Item is one thing somebody wrote in the place.
 type Item struct {
-	Type      string        `json:"type"`
-	ID        string        `json:"id"`
-	Version   string        `json:"version,omitempty" doc:"The item's state, as in a watch event for it."`
-	Kind      string        `json:"kind"`
-	Parent    string        `json:"parent,omitempty" doc:"The id of the item this one belongs to."`
-	At        time.Time     `json:"at" doc:"When it was written."`
-	ChangedAt time.Time     `json:"changed_at,omitzero" doc:"When it last changed, if the service says."`
-	Author    string        `json:"author,omitempty"`
-	Title     string        `json:"title,omitempty"`
-	Text      string        `json:"text,omitempty"`
-	State     string        `json:"state,omitempty"`
-	URL       string        `json:"url,omitempty"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Type              string        `json:"type"`
+	ID                string        `json:"id"`
+	Version           string        `json:"version,omitempty" doc:"The item's state, as in a watch event for it."`
+	Kind              string        `json:"kind"`
+	Parent            string        `json:"parent,omitempty" doc:"The id of the item this one belongs to."`
+	Number            int           `json:"number,omitempty" doc:"The number of the issue or pull request: of the item itself, or of the one it belongs to."`
+	At                time.Time     `json:"at" doc:"When it was written."`
+	ChangedAt         time.Time     `json:"changed_at,omitzero" doc:"When it last changed, if the service says."`
+	Author            string        `json:"author,omitempty"`
+	AuthorAssociation string        `json:"author_association,omitempty" doc:"What the author is to the place, as the service says."`
+	Title             string        `json:"title,omitempty"`
+	Text              string        `json:"text,omitempty"`
+	State             string        `json:"state,omitempty"`
+	URL               string        `json:"url,omitempty"`
+	Truncated         kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Output is a page of a long read.

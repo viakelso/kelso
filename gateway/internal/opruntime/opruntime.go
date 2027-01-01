@@ -128,6 +128,7 @@ type Config struct {
 	ContentTags ContentTagKeys       // nil: ops that tag content fail
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock
+	Usage       MCPUsage             // optional: counts the calls to servers with a daily limit
 	Issuer      string               // grant iss: the gateway's canonical origin
 	Timeout     time.Duration        // default DefaultTimeout
 	// OnReceiptError is told when a receipt doesn't verify (the call already ran; alerting, not a refusal).
@@ -242,10 +243,15 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 	if err != nil {
 		return core.Descriptor{}, "", err
 	}
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return core.Descriptor{}, "", err
+	}
 	if err := r.describeGate(ctx, p.Workspace, conn.Ref.ID, e.Op, input); err != nil { // download.go
 		return core.Descriptor{}, "", err
 	}
-	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposeLookup, "")}
 	d, err := op.Describe(dc, input)
 	if dc.rd.failed() {
@@ -283,7 +289,12 @@ func (r *Runtime) Preview(ctx context.Context, p core.Principal, def core.OpDef,
 	if err != nil {
 		return kit.Preview{}, err
 	}
-	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return kit.Preview{}, err
+	}
+	dc := &describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposePreview, "").forWrite(writeTargetsOf(ctx))}
 	dc.rd.ownChecked = true
 	pv, err := op.RenderPreview(dc, input)
@@ -326,7 +337,12 @@ func (r *Runtime) Plan(ctx context.Context, p core.Principal, def core.OpDef, op
 	if err != nil {
 		return Plan{}, err
 	}
-	pc := &planCtx{describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, p, now)
+	if err != nil {
+		return Plan{}, err
+	}
+	pc := &planCtx{describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 		rd: r.newReader(ctx, p, conn, e, PurposePlan, "").forWrite(writeTargetsOf(ctx))}, m: e.Manifest, op: e.Op, config: conn.Config}
 	pc.rd.ownChecked = true
 	_, runErr := op.Invoke(pc, input)
@@ -398,6 +414,11 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	if err != nil {
 		return core.RunResult{}, err
 	}
+	now := r.cfg.Clock.Now()
+	byTool, err := way(e.Manifest, e.Op, d.Principal, now)
+	if err != nil {
+		return core.RunResult{}, err
+	}
 	brk := call.Broker
 	if brk == "" {
 		if brk, err = r.cfg.Router.Pick(ctx, d.Workspace, conn.Ref.ID); err != nil {
@@ -417,7 +438,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 		return core.RunResult{}, kelso.Wrap(problem.Internal, err, "chain")
 	}
 	rc := &runCtx{
-		describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: r.cfg.Clock.Now(),
+		describeCtx: describeCtx{Context: ctx, conn: kitConnection(conn), now: now, byTool: byTool,
 			rd: r.newReader(core.WithCall(ctx, call.Call), d.Principal, conn, e, PurposeCheck, brk)},
 		rt: r, call: call, conn: conn, m: e.Manifest, op: e.Op, broker: brk, signer: signer,
 		chain: grant.Chain{Root: chainIDs[0], Leaf: chainIDs[len(chainIDs)-1], H: ch},
@@ -497,6 +518,8 @@ type describeCtx struct {
 	conn kit.Connection
 	now  time.Time
 	rd   *reader
+	// byTool: the call goes by the op's tool, not the API (way)
+	byTool bool
 }
 
 func (c *describeCtx) Request(method, pathTemplate string, opts ...kit.RequestOption) *kit.Request {
@@ -578,6 +601,7 @@ type runCtx struct {
 	grants     [][]byte
 	openings   []tlog.Opening
 	consumer   string            // for whom the grants were signed
+	ways       []grantWay        // the way each grant took, less those that surely sent nothing (unexecuted); none for mail
 	receipts   map[string][]byte // receipt hash by grant id: a request whose answer never came has none
 	status     int
 	httpStatus int                   // the service's last HTTP answer to a request of the op's own (0: none; unconfirmed)
@@ -587,6 +611,7 @@ type runCtx struct {
 	verbs      map[string]bool       // the verbs a mail write's run sent (mail.go): each at most once
 	file       any                   // the call entry's file object (download.go)
 	sentStages map[core.StageID]bool // the staged files an upload step sent (upload.go)
+	toolRan    bool                  // a tool of the run's own ran, or may have (toolAnswer)
 	upHosts    []string              // the host of every upload step sent, in order (upload.go)
 	upAnswer   *kit.Response         // the service's answer when the last request sent was an upload step
 	paced      time.Duration         // How long the run waited for the ceiling's pace (pace)
@@ -596,6 +621,12 @@ type runCtx struct {
 	stopped    bool                  // after that, a request of the run's own failed without the service's answer (brokenOff)
 	lost       bool                  // nobody knows what a request of the run's own did: its answer never came (afterLoss)
 	unsigned   bool                  // the live check refused a grant for a request of the run's own (afterLoss)
+}
+
+// grantWay is the way (wayOf) of the grant gid.
+type grantWay struct {
+	gid []byte
+	way string
 }
 
 // requestCap is the most requests this run may send (kit.RequestCap): MaxRequests, or an upload's declared writes
@@ -771,14 +802,14 @@ func (c *runCtx) hold() time.Duration {
 
 // unexecuted closes a grant that sent the service nothing (openGrant): the router refused it before sending (notSent), or
 // the broker refused it with a refusal that sends nothing (sentNothing) and proved it (refusalProof). gid and rh are the
-// grant's id and request hash, which the proof's receipt must name. An approved run's grant also goes back to its statement
+// grant's id and request hash, which the proof's receipt must name (without rh if notSent). The log then names no way for it. An approved run's grant also goes back to its statement
 // (ReturnGrant) if the router refused it or ranNothing says so; any other stays counted there. A failed return leaves the
 // grant counted: the run's next grant then fails closed if the statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
 	wsp := c.call.Descriptor.Workspace
 	back := c.call.Approval != "" && (notSent || ranNothing(r))
 	if !notSent {
-		if !sentNothing(r, c.call.Descriptor.MCP != nil) {
+		if !sentNothing(r, c.call.Descriptor.MCP != nil || manifest.UsesTools(c.op)) {
 			return
 		}
 		// The proof reads the broker's key as the return writes: past the run's own end, so a refusal that arrives
@@ -793,6 +824,9 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 		}
 	}
 	c.openGrant(-1)
+	c.mu.Lock()
+	c.ways = slices.DeleteFunc(c.ways, func(w grantWay) bool { return bytes.Equal(w.gid, gid) })
+	c.mu.Unlock()
 	if back {
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
@@ -815,7 +849,7 @@ func sentNothing(r *brokerv1.ExecResult, mcp bool) bool {
 		return false
 	}
 	switch r.GetRefusal() {
-	case grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
+	case grant.RefusalProviderRule, grant.RefusalGrantInvalid, grant.RefusalUnknownKid, grant.RefusalWrongAudience, grant.RefusalGrantExpired,
 		grant.RefusalConnectionUnknown, grant.RefusalCeilingDenied, grant.RefusalLocalOnly,
 		grant.RefusalRequestMismatch, grant.RefusalXferMismatch, grant.RefusalChangeRequired, grant.RefusalStateMismatch,
 		grant.RefusalEvidenceUnsupported, "sender_not_allowed":
@@ -965,7 +999,7 @@ func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (res
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
 		// The router refused before sending (no broker, in-flight limit): no grant reached a broker.
-		c.unexecuted(true, nil, nil, nil)
+		c.unexecuted(true, nil, gid, nil)
 		return nil, true, err
 	}
 	c.addGrant(gid)
@@ -1004,7 +1038,7 @@ func (c *runCtx) start(gid []byte) error {
 	if err == nil {
 		return nil
 	}
-	c.unexecuted(true, nil, nil, nil)
+	c.unexecuted(true, nil, gid, nil)
 	return c.unrecorded(err)
 }
 
@@ -1076,6 +1110,9 @@ func (c *runCtx) addOpenings(res *core.RunResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
+	if n := len(c.ways); n > 0 {
+		res.Way = c.ways[n-1].way
+	}
 }
 
 func (c *runCtx) addGrant(gid []byte) {
@@ -1104,6 +1141,9 @@ func refusal(code string) error {
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
 	case grant.RefusalUseNotPermitted:
 		return notPermitted("")
+	case grant.RefusalProviderRule: // refusalOf names the rule where the broker does
+		return &kelso.Error{Code: problem.ProviderRule, Refusal: code,
+			Detail: nothingWasSent + "the service's own terms don't let AI agents in this way; this is the service's rule, not a setting of kelso"}
 	case grant.RefusalRateLimited:
 		// An older broker sends no wait with some of its rate refusals: rate_limited always carries one.
 		return &kelso.Error{Code: problem.RateLimited, Refusal: code, RetryAfter: DefaultRateRetry}
@@ -1124,6 +1164,11 @@ func refusalOf(r *brokerv1.ExecResult) error {
 	}
 	if d := grant.RefusalDetail(r.GetRefusal(), r.GetRefusalDetail()); d != "" {
 		switch r.GetRefusal() {
+		case grant.RefusalDefinitionChanged: // only an op's tool has a detail; nobody pinned it, so nobody can review it
+			return &kelso.Error{Code: problem.DefinitionChanged, Refusal: r.GetRefusal(), Detail: "the service changed the tool " +
+				"behind this operation, so kelso didn't call it: " + d + "; it works again once the connector is updated"}
+		case grant.RefusalProviderRule:
+			return &kelso.Error{Code: problem.ProviderRule, Refusal: r.GetRefusal(), Detail: nothingWasSent + d}
 		case grant.RefusalCredentialMoved:
 			d += " (an admin: kelso connections credential)"
 			fallthrough
@@ -1178,6 +1223,12 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		return nil, nil, kelso.Wrap(problem.Internal, err, "gid")
 	}
 	now := c.rt.cfg.Clock.Now()
+	end := now.Add(GrantLifetime)
+	if until := c.call.Until; !until.IsZero() && until.Before(end) {
+		if end = until; end.Unix() <= now.Unix() {
+			return nil, nil, kelso.New(problem.Transient, "too late to send the request")
+		}
+	}
 	effects := make([]grant.Effect, 0, len(d.Op.Effects))
 	for _, e := range d.Op.Effects {
 		effects = append(effects, grant.Effect(e))
@@ -1186,7 +1237,7 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	pv := c.call.Decision.PolicyVersion
 	g := grant.Grant{
 		V: grant.Version, Iss: c.rt.cfg.Issuer, Aud: string(c.broker), Wsp: string(d.Workspace), Gid: gid,
-		Iat: uint64(now.Unix()), Exp: uint64(now.Add(GrantLifetime).Unix()), //nolint:gosec // times after 1970
+		Iat: uint64(now.Unix()), Exp: uint64(end.Unix()), //nolint:gosec // times after 1970
 		Call: string(c.call.Call), Con: string(d.Connection.ID),
 		Act: grant.Action{K: grant.ActionHTTP, Op: d.Op.ID + "@" + strconv.Itoa(d.Op.Version), Slot: slot, RH: rh,
 			DH: append([]byte(nil), c.call.DH[:]...)},
@@ -1200,7 +1251,9 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 	if mod != nil {
 		mod(&g.Act)
 	}
-	g.Act.Consumer = core.GrantConsumer(c.rt.cfg.Router, d.Principal, d.Workspace, c.broker) // after mod, which may replace the action
+	if err := c.rt.name(&g.Act, c.m, d.Principal, d.Workspace, c.broker); err != nil { // after mod, which may replace the action
+		return nil, nil, err
+	}
 	// A broker that lost its session meanwhile gets a grant that names nobody, and earlier receipts still name the consumer.
 	if g.Act.Consumer != "" {
 		c.mu.Lock()
@@ -1218,6 +1271,11 @@ func (c *runCtx) signAction(slot string, rh []byte, mod func(*grant.Action)) ([]
 		return nil, nil, ke
 	}
 	c.openGrant(1)
+	if k := g.Act.K; k == grant.ActionHTTP || k == grant.ActionMCP {
+		c.mu.Lock()
+		c.ways = append(c.ways, grantWay{gid: gid, way: wayOf(k)})
+		c.mu.Unlock()
+	}
 	return signed, gid, nil
 }
 

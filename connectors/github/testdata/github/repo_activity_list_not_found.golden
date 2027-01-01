@@ -1,0 +1,42 @@
+{
+  "args": {
+    "name": "nope",
+    "owner": "kelso-test",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "name": "nope",
+    "owner": "kelso-test",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  "op": "github.repo.activity.list@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/nope/issues?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated&state=all"
+    }
+  ],
+  "summary": "Read everything written in kelso-test/nope since 2026-01-01T00:00:00Z",
+  "targets": {
+    "name": [
+      "nope"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/nope"
+    ]
+  }
+}

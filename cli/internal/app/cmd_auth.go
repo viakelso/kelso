@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
@@ -302,7 +303,8 @@ func (inv *invocation) noteAgentsSignedOut(ctx context.Context, c *kelso.Client)
 		return
 	}
 	inv.note("Signing in again signs this device's current sign-in out once the new one is confirmed, and with it the "+
-		"agents registered under it: %s. Their logins stop working; give them new ones with kelso agent token. "+
+		"agents registered under it: %s. Their logins stop working. Set them up again with kelso agent token: a login of their own, "+
+		"without --lent, outlives this sign-in. "+
 		"To keep them, stop now (Ctrl-C) or don't confirm the code.", strings.Join(names, ", "))
 }
 
@@ -523,8 +525,16 @@ func sameOrigin(a, b string) bool {
 
 func runLogout(ctx context.Context, inv *invocation) error {
 	s, err := inv.open()
+	var ce *clierr.Error
+	if errors.As(err, &ce) && ce.Code == string(problem.ReauthRequired) {
+		// A child that config.toml gives other limits than were confirmed is refused, but its login can still be ended.
+		if st, serr := inv.configStore(); serr == nil {
+			if cs, cerr := inv.openStoreWith(st, nil, nil); cerr == nil {
+				s, err = cs, nil
+			}
+		}
+	}
 	if err != nil {
-		var ce *clierr.Error
 		if errors.As(err, &ce) && ce.Code == "unauthenticated" {
 			// Without a key or gateway the tokens can't be revoked; still don't leave them on disk.
 			if st, err := inv.configStore(); err == nil {
@@ -543,6 +553,13 @@ func runLogout(ctx context.Context, inv *invocation) error {
 	if inv.flag("forget_key") {
 		if err := s.ks.Delete(); err != nil {
 			return err
+		}
+	}
+	if cfg, paths, err := inv.userConfig(ctx); err == nil {
+		if r, err := inv.resolveLocal(); err == nil {
+			if kids := ownChildrenOf(cfg, paths.UserDir, r.Profile.Name); len(kids) > 0 {
+				inv.note("Child profiles %s have logins of their own and go on; `kelso logout --profile …` ends one.", strings.Join(kids, ", "))
+			}
 		}
 	}
 	return inv.print(map[string]any{"signed_out": true, "revoked": revokeErr == nil}, nil)

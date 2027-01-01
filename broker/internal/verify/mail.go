@@ -63,7 +63,7 @@ func (e *Executor) matchMail(c *brokerv1.MailRequest, body []byte, ck *checked) 
 		return mismatch
 	}
 	slot := slotOf(c.GetCredentialSlot())
-	if slot != slotOf(g.Act.Slot) || slot == brokerlocal.SlotApp || !slices.Contains(ck.rec.Slots, slot) {
+	if slot != slotOf(g.Act.Slot) || brokerlocal.IsAppSlot(slot) || !slices.Contains(ck.rec.Slots, slot) {
 		return mismatch
 	}
 	if len(c.GetArgs()) > mailwire.MaxArgsBytes {

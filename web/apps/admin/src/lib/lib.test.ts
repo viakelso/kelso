@@ -6,12 +6,14 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 
 import { looksNarrowing, sameCeiling } from "./ceiling";
+import { decided } from "./decided";
 import { describe as describeError } from "./errors";
 import { describeOutcome, flowOutcome, isMessage, outcomeOf } from "./oauth";
 import { formatLabels, meetsAssurance, parseLabels, sameLabels } from "./groups";
 import { cachedCheck, countStates, fixTarget, hasWatches, rateLimited, sortReports } from "./health";
 import { opsByTier, presetOutcomes, presets, tierOf } from "./presets";
 import { match, p, safePath } from "./router";
+import { decidedOf } from "../screens/audit";
 
 type Ceiling = Schemas["Ceiling"];
 const base: Ceiling = { access: "read_write", ops: ["a.*", "b.*"], raw: "read", mcp: "allow", rate: { rps: 10, burst: 20, concurrency: 4 } };
@@ -74,7 +76,73 @@ describe("ceiling", () => {
   });
 });
 
+describe("decided", () => {
+  // The places the contract names (Schemas DecidedBy, layer): a new one without words would leave the reader with a code.
+  const layers = ["kelso", "service", "broker", "operator", "authorization", "workspace", "connection", "protection"];
+
+  it("has words for every place, and none for one it doesn't know", () => {
+    for (const layer of layers) expect(decided({ layer })?.text).toMatch(/\.$/);
+    for (const layer of ["later", "toString", undefined, 1]) expect(decided({ layer })).toBeUndefined();
+  });
+
+  it("links only to a page where the limit is and that the reader may open", () => {
+    const to = (d: Parameters<typeof decided>[0]) => decided(d)?.link?.to;
+    for (const layer of ["workspace", "protection"]) {
+      expect(to({ layer, policy: true })).toBe("/settings/permissions");
+      expect(to({ layer })).toBeUndefined();
+    }
+    expect(to({ layer: "connection", connection: "con_a", caller: true })).toBe("/connections/con_a/policy");
+    expect(to({ layer: "connection", connection: "con_a" })).toBeUndefined();
+    expect(to({ layer: "broker", connection: "con_a/b" })).toBe("/connections/con_a%2Fb");
+    expect(to({ layer: "broker" })).toBeUndefined();
+    for (const layer of ["kelso", "service", "operator"]) expect(to({ layer, connection: "con_a", own: true })).toBeUndefined();
+    // Those pages list the reader's own apps and agents only.
+    expect(to({ layer: "authorization" })).toBeUndefined();
+    expect(to({ layer: "authorization", own: true })).toBe("/devices");
+    expect(to({ layer: "authorization", own: true, app: "app_a" })).toBe("/apps");
+  });
+
+  it("says that a new work session helps after untrusted content", () => {
+    expect(decided({ layer: "protection", rule: "taint.opaque_write" })?.text).toContain("new work session");
+    expect(decided({ layer: "protection", rule: "floor.unknown_write" })?.text).not.toContain("new work session");
+  });
+
+  // The shapes the gateway writes (pipeline.go, run.entry): the app is the consumer, and no entry says "app" or "caller".
+  it("reads an entry of the audit log as the gateway writes it", () => {
+    const me = { principal: "usr_me", scopes: ["audit:read"] };
+    const entry = (layer: string, more: Record<string, unknown> = {}) => ({
+      event: "call.refused", call: "call_1", chain: { root: "usr_me", leaf: "agt_1" }, client_id: "cli_1", consumer: "programs",
+      connection: "con_x", connector: "github", op: "github.issue.comment.create@1", tier: "op", refusal: { code: "policy_denied", step: "decide", layer }, ...more,
+    });
+    const app = { consumer: "app_a" };
+    const other = { chain: { root: "usr_other", leaf: "usr_other" } };
+    expect(decidedOf(entry("connection"), me, "en")).toEqual({ text: "You don't allow this on your connection. You can change it.", link: { to: "/connections/con_x/policy", label: "Open its permissions" } });
+    expect(decidedOf(entry("authorization", app), me, "en")?.link?.to).toBe("/apps");
+    expect(decidedOf(entry("authorization"), me, "en")?.link?.to).toBe("/devices");
+    expect(decidedOf(entry("authorization", { ...app, ...other }), me, "en")?.link).toBeUndefined();
+    expect(decidedOf(entry("workspace"), me, "en")?.link).toBeUndefined();
+    expect(decidedOf(entry("workspace"), { ...me, scopes: ["admin:policy"] }, "en")?.link?.to).toBe("/settings/permissions");
+    expect(decidedOf(entry("protection", { refusal: { code: "taint_denied", rule: "taint.opaque_write", layer: "protection" } }), me, "en")?.text).toContain("new work session");
+    expect(decidedOf({ ...entry("x"), refusal: { code: "policy_denied" } }, me, "en")).toBeUndefined();
+  });
+
+  it("tells an owner that the limit is theirs", () => {
+    expect(decided({ layer: "connection", caller: true })?.text).toContain("your connection");
+    expect(decided({ layer: "connection" })?.text).toContain("Only they");
+  });
+});
+
 describe("errors", () => {
+  it("says who can change the limit that refused", () => {
+    const problem = { type: "about:blank", title: "Denied by policy", status: 403, code: "policy_denied", decided_by: { layer: "workspace", changed_by: "workspace_admin" } } as Schemas["Problem"];
+    expect(describeError(new ApiError(403, problem))).toBe("Denied by policy. The workspace's permissions refused this. An owner or admin can change them.");
+  });
+
+  it("explains the broker's limit once", () => {
+    const problem = { type: "about:blank", title: "Broker refused", status: 403, code: "broker_refused", refusal: "ceiling_denied", decided_by: { layer: "broker", changed_by: "broker_operator" } } as Schemas["Problem"];
+    expect(describeError(new ApiError(403, problem))).toBe("The broker refused the change (ceiling_denied). The connection's limit at its broker refused this. Whoever runs the broker can widen it on the broker's host.");
+  });
+
   it("explains a broker refusal code and keeps the code", () => {
     const e = new ApiError(409, { type: "about:blank", title: "Broker refused", status: 409, code: "broker_refused", refusal: "request_mismatch" } as Schemas["Problem"]);
     expect(describeError(e)).toMatch(/^The broker refused the change: the request doesn't match .* \(request_mismatch\)\.$/);

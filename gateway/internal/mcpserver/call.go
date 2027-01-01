@@ -96,6 +96,7 @@ func (sess *session) run(ctx context.Context, g *opGroup, named string, input js
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
+	handOver(ctx)
 	resp, err := sess.s.cfg.Pipeline.Call(ctx, pipeline.CallRequest{Principal: sess.p,
 		Connection: string(acct.Connection.ID), Op: g.ref(), Input: input, DryRun: dry})
 	if err != nil {
@@ -136,6 +137,10 @@ func (sess *session) callResult(ctx context.Context, resp pipeline.CallResponse,
 		}
 	}
 	res := structured(out, text)
+	if res.StructuredContent == nil {
+		return sess.errorResult(ctx, &kelso.Error{Code: problem.Internal, Call: string(resp.Call), Sent: true,
+			Err: errors.New("the call's result can't be encoded")})
+	}
 	res.IsError = res.IsError || resp.Status == pipeline.StatusToolError
 	if !res.IsError && resp.Status == pipeline.StatusOK {
 		res.Content = append(res.Content, sess.fileContent(ctx, resp.Output, download)...)
@@ -199,9 +204,43 @@ func structured(v map[string]any, text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{StructuredContent: json.RawMessage(b), Content: content}
 }
 
+// handedKey is the context key of a call tool's *bool: whether its call went to the pipeline. Until then nothing was sent.
+type handedKey struct{}
+
+// handOver notes that the pipeline gets the call of ctx.
+func handOver(ctx context.Context) {
+	if b, ok := ctx.Value(handedKey{}).(*bool); ok {
+		*b = true
+	}
+}
+
+// callReached is what an error that doesn't say it itself may claim about the service, "" outside a call tool.
+func callReached(ctx context.Context) kelso.Reached {
+	switch b, ok := ctx.Value(handedKey{}).(*bool); {
+	case !ok:
+		return ""
+	case *b:
+		return kelso.ReachedUnknown
+	}
+	return kelso.ReachedNo
+}
+
+// callTool reports whether the tool name asks for a call to a service: every tool but kelso's own that look, wait or
+// release.
+func callTool(name string) bool {
+	switch name {
+	case ToolApprovalWait, ToolContentRelease, ToolOpsSearch, ToolOpDescribe, ToolSessionInfo, ToolMCPTools:
+		return false
+	}
+	return true
+}
+
 // errorResult renders a refusal (13 Errors): isError, a one-line actionable text and the problem JSON.
 func (sess *session) errorResult(ctx context.Context, err error) *mcp.CallToolResult {
 	p := problemOf(err)
+	if p.ReachedService == nil {
+		p.ReachedService = nonEmpty(string(callReached(ctx)))
+	}
 	if p.Code == string(problem.Internal) {
 		sess.s.cfg.Log.ErrorContext(ctx, "mcp tool internal error", "err", err)
 	}

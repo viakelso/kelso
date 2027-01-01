@@ -6,7 +6,7 @@
 // on the host. Every change writes its entry for the home workspace's log in the same transaction, through the audit
 // outbox.
 //
-// Nothing asks these records yet whether a request may go on.
+// The app manages with a token of its own (manage.go).
 package managed
 
 import (
@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,7 +38,9 @@ const (
 	EventStopped    = "managing_app.stopped"     // app, stop
 	EventStarted    = "managing_app.started"     // app, stop: of the last stop
 	EventKeyAdded   = "managing_app.key_added"   // app, kid, set, jkt
-	EventKeyRetired = "managing_app.key_retired" // app, kid, set, jkt
+	EventKeyRetired = "managing_app.key_retired" // app, kid, set, jkt; by the app itself also with_kid
+	// EventTokenIssued is a management token: app, kid, and the jkt of the DPoP key it is bound to.
+	EventTokenIssued = "managing_app.token_issued"
 	// EventLimitReached is written at most once an hour for an app and a limit: app, limit, per_hour.
 	EventLimitReached = "managing_app.limit_reached"
 )
@@ -143,13 +146,23 @@ func New(cfg Config) (*Registry, error) {
 
 func (r *Registry) now() time.Time { return r.cfg.Clock.Now().UTC().Truncate(time.Microsecond) }
 
+// line is a way to the identity side: whose turn a caller waits for.
+type line = func(context.Context, func(*identitydb.Queries) error) error
+
+// lineOf is the line of an app's own requests, apart from people's sign-ins and from other apps.
+func (r *Registry) lineOf(app core.AppID) line {
+	return func(ctx context.Context, fn func(*identitydb.Queries) error) error {
+		return r.cfg.Identity.WithManagingApp(ctx, string(app), fn)
+	}
+}
+
 // tx runs fn on the identity side and audits it there: the entries fn returns are written in its transaction.
 func (r *Registry) tx(ctx context.Context, fn func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error)) error {
 	return r.txIn(ctx, r.cfg.Identity.WithIdentity, fn)
 }
 
 // txIn is tx with the transaction that begin gives: whose line it waits in.
-func (r *Registry) txIn(ctx context.Context, begin func(context.Context, func(*identitydb.Queries) error) error,
+func (r *Registry) txIn(ctx context.Context, begin line,
 	fn func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error)) error {
 	err := begin(ctx, func(q *identitydb.Queries) error {
 		now := r.now()
@@ -307,7 +320,11 @@ func (r *Registry) Workspaces(ctx context.Context, id core.AppID) (out []core.Wo
 
 // change runs fn on an app whose row it holds, and returns the app after it.
 func (r *Registry) change(ctx context.Context, id core.AppID, fn func(q *identitydb.Queries, a App, now time.Time) (*core.AuditEntry, error)) (App, error) {
-	err := r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+	return r.changeIn(ctx, r.cfg.Identity.WithIdentity, id, fn)
+}
+
+func (r *Registry) changeIn(ctx context.Context, begin line, id core.AppID, fn func(q *identitydb.Queries, a App, now time.Time) (*core.AuditEntry, error)) (out App, err error) {
+	err = r.txIn(ctx, begin, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
 		row, err := q.GetManagingAppForUpdate(ctx, string(id))
 		if err != nil {
 			return nil, found(err)
@@ -316,12 +333,20 @@ func (r *Registry) change(ctx context.Context, id core.AppID, fn func(q *identit
 		if err != nil {
 			return nil, err
 		}
-		return fn(q, a, now)
+		e, err := fn(q, a, now)
+		if err != nil {
+			return nil, err
+		}
+		if row, err = q.GetManagingApp(ctx, string(id)); err != nil {
+			return nil, err
+		}
+		out, err = appOf(ctx, q, row)
+		return e, err
 	})
 	if err != nil {
 		return App{}, err
 	}
-	return r.Get(ctx, id)
+	return out, nil
 }
 
 // SetCeiling changes an app's ceiling: edit gets the present one, under the app's lock.
@@ -397,7 +422,11 @@ func (r *Registry) AddKey(ctx context.Context, id core.AppID, set Set, keys toke
 
 // RetireKey ends a key for good. A repeat changes nothing.
 func (r *Registry) RetireKey(ctx context.Context, id core.AppID, kid string) (App, error) {
-	return r.change(ctx, id, func(q *identitydb.Queries, a App, now time.Time) (*core.AuditEntry, error) {
+	return r.retire(ctx, r.cfg.Identity.WithIdentity, id, kid, nil)
+}
+
+func (r *Registry) retire(ctx context.Context, begin line, id core.AppID, kid string, by map[string]any) (App, error) {
+	return r.changeIn(ctx, begin, id, func(q *identitydb.Queries, a App, now time.Time) (*core.AuditEntry, error) {
 		i := slices.IndexFunc(a.Keys, func(k Key) bool { return k.Kid == kid })
 		if i < 0 {
 			return nil, kelso.New(problem.NotFound, "kid")
@@ -407,8 +436,9 @@ func (r *Registry) RetireKey(ctx context.Context, id core.AppID, kid string) (Ap
 			return nil, err
 		}
 		k := a.Keys[i]
-		return &core.AuditEntry{Event: EventKeyRetired, Fields: map[string]any{"app": string(id), "kid": kid,
-			"set": string(k.Set), "jkt": k.JKT}}, nil
+		fields := map[string]any{"app": string(id), "kid": kid, "set": string(k.Set), "jkt": k.JKT}
+		maps.Copy(fields, by)
+		return &core.AuditEntry{Event: EventKeyRetired, Fields: fields}, nil
 	})
 }
 
@@ -420,21 +450,26 @@ func found(err error) error {
 }
 
 func appOf(ctx context.Context, q *identitydb.Queries, r identitydb.ManagingApp) (App, error) {
-	rows, err := q.ListManagingAppKeys(ctx, r.ID)
+	keys, err := keysOf(ctx, q, r.ID)
 	if err != nil {
 		return App{}, err
 	}
-	a := App{ID: core.AppID(r.ID), Name: r.Name, Stopped: r.Status != "active", Stops: r.Stops, Narrowings: r.Narrowings,
+	return App{ID: core.AppID(r.ID), Name: r.Name, Keys: keys, Stopped: r.Status != "active", Stops: r.Stops, Narrowings: r.Narrowings,
 		Created: r.CreatedAt, Changed: r.ChangedAt, Ceiling: Ceiling{Automation: core.AppAutomation(r.Automation),
 			MintTaintFloor: core.Taint(r.MintTaintFloor), Steering: r.Steering, Scopes: r.Scopes, Connectors: r.Connectors,
 			Operations: r.Operations, RawHTTP: r.RawHttp, RawGraphQL: r.RawGraphql, MCPTools: r.McpTools,
 			Loosest: Loosest{Read: core.Outcome(r.LoosestRead), Write: core.Outcome(r.LoosestWrite),
 				Outward: core.Outcome(r.LoosestOutward), HighRisk: core.Outcome(r.LoosestHighRisk)},
-			UsersPerHour: int(r.UsersPerHour), DestructionsPerHour: int(r.DestructionsPerHour), WithoutGrace: r.WithoutGrace}}
+			UsersPerHour: int(r.UsersPerHour), DestructionsPerHour: int(r.DestructionsPerHour), WithoutGrace: r.WithoutGrace}}, nil
+}
+
+func keysOf(ctx context.Context, q *identitydb.Queries, app string) ([]Key, error) {
+	rows, err := q.ListManagingAppKeys(ctx, app)
+	out := make([]Key, 0, len(rows))
 	for _, k := range rows {
-		a.Keys = append(a.Keys, Key{Kid: k.Kid, Set: Set(k.KeySet), JKT: k.Thumbprint, JWK: k.Jwk, Added: k.AddedAt, Retired: k.RetiredAt})
+		out = append(out, Key{Kid: k.Kid, Set: Set(k.KeySet), JKT: k.Thumbprint, JWK: k.Jwk, Added: k.AddedAt, Retired: k.RetiredAt})
 	}
-	return a, nil
+	return out, err
 }
 
 func validName(s string) bool {

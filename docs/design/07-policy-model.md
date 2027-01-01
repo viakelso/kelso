@@ -260,7 +260,8 @@ categories and the call's own caller, targets and arguments. The strictest decis
 ask are joined as asking rules are: approver sets intersect, the largest quorum, the shortest expiry. A high-risk call
 stays a person's to decide even when only a rule on the read it covers asks.
 
-- **Everywhere the policy is asked**: calls, raw requests on the op's route (with each of its candidates), the catalog
+- **Everywhere the policy is asked**: calls, raw requests on the op's route (with each of its candidates; on a route of a [long
+  read](39-long-reads.md#rules-filters-taint-and-approvals) as the reads which that route returns, not as the long read), the catalog
   people and agents see, watches and their events, steps and files, approvals decided again before they run, kept
   items, `policy explain`, coverage and the permission settings' preview. Per-action overrides count as rules do.
 - **Set by name.** When the op itself has a per-action override, or an `allow` rule with its exact id (no pattern)

@@ -306,6 +306,9 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 	if err := a.wire(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.state.BeginHostList(); err != nil {
+		return nil, fmt.Errorf("change log: the host's list with which the store begins: %w", err)
+	}
 	h.mu.Lock()
 	h.apps[o.Workspace] = a
 	now := *h.cfg
@@ -313,6 +316,8 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 	if gid, err := now.gid(); err == nil && now.GatewayIdentity != cfg.GatewayIdentity { // re-pinned meanwhile
 		a.repin(gid)
 	}
+	// Only now, so that a change of the list either finds this store in h.apps or is noted here.
+	_ = h.noteHostList(a) // it logs what fails, and the next change or opening writes it down
 	return poolStore{a}, nil
 }
 
@@ -371,6 +376,8 @@ var poolHandlers = map[string]poolHandler{
 	"pool.managing-app":      {run: poolManagingApp},
 	"pool.ordinary":          {run: poolOrdinary},
 	"pool.limits":            {run: poolLimits},
+	"pool.host-list.show":    {run: poolHostListShow},
+	"pool.host-list.apply":   {run: poolHostListApply},
 	"pool.accept":            {run: poolAccept, daemon: true},
 	"pool.adopt":             {run: poolAdopt, daemon: true},
 	"pool.reset":             {run: poolReset, daemon: true},
@@ -593,11 +600,23 @@ func poolRemoveCredential(ctx context.Context, h *poolHost, raw json.RawMessage)
 	return "removed the damaged credential of " + in.Connection + ", slot " + in.Slot, nil
 }
 
+type poolRepinArgs struct {
+	GatewayIdentity string `json:"gateway_identity,omitempty"`
+	GrantKeys       bool   `json:"grant_keys,omitempty"`
+}
+
 // poolRepin is `trust repin` for a pool: it and all its stores have the same gateway.
 func poolRepin(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	var in trustRepinArgs
+	var in poolRepinArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
+	}
+	if in.GrantKeys {
+		if h.pool == nil {
+			return nil, errors.New("--grant-keys needs the running pool (kelso-broker pool run)")
+		}
+		return fmt.Sprintf("%d stores take the gateway's present grant keys at the pool's next connection, which begins now. "+
+			"If the pool ends before that, run this again", h.pool.RepinKeys()), nil
 	}
 	gid, err := parseGID(in.GatewayIdentity)
 	if err != nil {
@@ -628,6 +647,7 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   status                                     the pool, its limits and its stores, and what is wrong with them
   managing-app allow APP | refuse APP        let the workspaces of a managing app have stores here, or no new ones
   ordinary allow | refuse                    the same for workspaces that no app manages
+  host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)
   limits show | set                          the most stores, enrolments under way, and disk space that stays free
   store accept WORKSPACE                     go on with a store whose file and keys come from different backups
   store adopt WORKSPACE                      take in a store that the pool's register, from an older backup,
@@ -636,6 +656,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
                                              lost or damaged: what it held is given up for good
   store remove-credential WORKSPACE --connection ID [--slot S]     remove a damaged credential
   repin --gateway-identity kelso-gw:…        trust another gateway identity, for the pool and all its stores
+  repin --grant-keys                         have every store trust the grant keys that the gateway has now, when
+                                             they refuse every call because a key was revoked while the pool was off
 
 A store's folder, stores/WORKSPACE, takes the commands of a broker while the pool runs: kelso-broker --state-dir … connection list
 `
@@ -645,10 +667,19 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 	if len(args) == 0 {
 		return usagef("pool: missing subcommand\n\n%s", poolUsage)
 	}
+	help := func(arg string) bool { return slices.Contains([]string{"help", "-h", "-help", "--help"}, arg) }
 	name, rest := args[0], args[1:]
-	if slices.Contains([]string{"managing-app", "ordinary", "limits", "store"}, name) {
+	if help(name) {
+		_, err := fmt.Fprint(e.stdout, poolUsage)
+		return err
+	}
+	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "limits", "store"}, name) {
 		if len(rest) == 0 {
 			return usagef("pool %s: missing subcommand\n\n%s", name, poolUsage)
+		}
+		if help(rest[0]) {
+			_, err := fmt.Fprint(e.stdout, poolUsage)
+			return err
 		}
 		name, rest = name+" "+rest[0], rest[1:]
 	}
@@ -702,6 +733,21 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("pool.ordinary", ordinaryArgs{Allow: name == "ordinary allow"})
+	case "host-list show":
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return call("pool.host-list.show", struct{}{})
+	case "host-list apply":
+		var in hostListJSON
+		file := fs.String("file", "", "the whole list as JSON, as pool host-list show prints it (default stdin)")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if err := readJSONInput(*file, e, &in); err != nil {
+			return err
+		}
+		return call("pool.host-list.apply", in)
 	case "limits set":
 		var in limitsArgs
 		stores, pending := fs.Uint("stores", 0, "the most stores that aren't removed"), fs.Uint("pending", 0, "the most enrolments under way at once")
@@ -747,10 +793,14 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		in.Workspace = workspace
 		return call("pool.remove-credential", in)
 	case "repin":
-		var in trustRepinArgs
+		var in poolRepinArgs
 		fs.StringVar(&in.GatewayIdentity, "gateway-identity", "", "the gateway identity to pin, kelso-gw:…")
+		fs.BoolVar(&in.GrantKeys, "grant-keys", false, "have every store trust the grant keys that the gateway has now")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
+		}
+		if (in.GatewayIdentity != "") == in.GrantKeys {
+			return usagef("pool repin: choose --gateway-identity or --grant-keys")
 		}
 		return call("pool.repin", in)
 	}

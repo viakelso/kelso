@@ -267,6 +267,40 @@ Help is generated from the catalog, so it can't drift. The catalog is cached per
   (account refs, profile names, kelso commands), never from service text, and never names a wider profile than the
   one in use.
 
+### All pages
+
+An op that gives its answer in pages takes **`--all`**. The CLI then follows `next` to the end, and it works the same
+for a person and an agent, on a terminal or off it:
+
+- **stdout holds only items,** one JSON object a line. `--fields` picks paths of the item. `--plain`, `--envelope`,
+  `--dry-run`, `--idempotency-key` and `--out` don't go with it.
+- **Every page is a call of its own,** with its decision and audit entry, on the account that the first page used.
+- **It waits when it is told to:** after `rate_limited` or `app_limit_reached` for as long as `retry_after` says,
+  however often. After an unavailable broker or service it tries a page five times, but not a page that a person
+  approved. Each wait is a line on stderr, and so is how far the read is, every 100 pages.
+- **At the end** stderr has what the pages say beside their items: `{"read":{"items","pages","complete","incomplete",
+  "omitted","not_covered",…,"next"}}` when output is JSON, else a few lines. It is about every page of the read, also
+  those before an interruption: what one page left out is named at the end, and `complete` is then false.
+
+**An interrupted read goes on with `kelso continue <read>`.** The read is a short id. The command is named on stderr
+after the first page, so also a read that is killed can go on, and it is in `next` of the error that ends one.
+
+- **The position moves on only when a page has been written to stdout.** So items may come twice, but none is left out.
+  What a program behind a pipe did with them, kelso can't know. Two cases need a look at the output file before going
+  on: after a full disk its last line may be unfinished and has to be removed, and after a power cut it may lack items
+  that kelso had written, because the position is synced to the disk and the output isn't.
+- **After a [long read](39-long-reads.md) that reached its end,** the same command gives what came since, any number of
+  times. Other reads are forgotten when they end.
+- **A page that is held for approval** ends the read with exit 5. `next` is the command with `--wait`. It takes the
+  approved call's own answer and goes on behind it, so nobody is asked twice. The gateway keeps that answer for ten
+  minutes. After that, or if the approved call failed, going on asks again; stderr says so.
+- **What is kept** is the caller's own arguments, the connection, the sealed cursor and what the pages said beside
+  their items (counts, reasons, ids), in a file only the user can read, in the profile's directory. No items. A profile
+  keeps its 50 newest reads for 30 days. One command at a time can go on with a read (`read_in_use`, exit 7),
+  however long it runs; the lock ends with its process.
+
+An input field of an op that is itself named `all` gets the flag `--in-all`; `all=true` works as before.
+
 ### Exit codes
 
 R1's mapping stays ([13](13-public-api-and-integrations.md#errors)): 0 ok, 1 other, 2 invalid input or usage,
@@ -285,8 +319,9 @@ stable `code` in the JSON tells them apart:
 | `person_token_shared` | 4 | the connection is shared but holds a person's token, which the workspace's `shared_person_accounts` setting doesn't allow; its calls and events are refused until it is the person's own connection, holds a bot's token, or the setting is on |
 | `folder_ambiguous` | 2 | the working directory as given and as resolved select different folder entries |
 | `file_refused` | 2 | a file item names a kelso secret or a path outside the allowed roots |
+| `read_in_use` | 7 | another command goes on with this read of [all pages](#all-pages) now |
 | `unauthenticated`, `reauth_required` | 4 | the profile's login has ended; `next` is the `kelso login` command for this profile |
-| `session_required`, `session_ended` | 4 | a child profile has no work session, or its session ended; a person starts one on a terminal |
+| `session_required`, `session_ended` | 4 | a child profile has no login yet, or the work session of a lent one ended; a person starts one on a terminal |
 | `change_set_failed` | 1 | a confirmed change set stopped at an item that failed: the set is printed on stdout, and the error names the item, its request and why, with the item's problem code as `detail` ([30](30-agent-permissions.md#agent-driven-setup)) |
 
 ## Profiles
@@ -433,12 +468,29 @@ would resolve a label too, but each time a login is made, so a label renamed or 
 the child covers. A renewal re-resolves the labels; if one now names a different id, the renewal is refused with the
 change printed, until a person confirms it on a terminal (`kelso profile init acme-ro`).
 
-A child profile is created the first time it's used, from the parent, without the browser: `kelso` registers an agent
-under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the R1
-`kelso agent token` path). It renews itself from the parent the same way while the parent is signed in. Narrowing
-needs no step-up ([05](05-identity-and-tokens.md#human-authentication)).
+A child gets one of two logins:
 
-**Work sessions.** Each child profile has one work session of its own, so taint and pseudonyms carry over from one
+- **Its own,** by default: `kelso profile init acme-ro` asks a person to confirm it once in a browser, as `kelso agent token`
+  does ([05](05-identity-and-tokens.md#an-agents-own-access)), with the child's connections and ops as its limits. It goes on
+  by itself, with its work session and its taint, also when the parent signs out: until a person ends it, or until the profile
+  hasn't been used for 30 days or the time that whoever runs kelso has set. `--until-ended` and `--ttl` work as there. The
+  profile records what was confirmed (`child.own`). When `connections` or `ops` in `config.toml` say something else, also something
+  narrower, kelso refuses the child with `reauth_required` until a person runs the command again: otherwise a limit that
+  somebody wrote there would not hold. A connection's name and its id are the same there, and so are `["*"]` and no `ops`.
+  `kelso mcp` reads `config.toml` when it starts: one that runs already goes on with the limits confirmed before. A new login
+  replaces the one before, which ends then; a denied one changes nothing. `kelso session new` makes a new login too, since the
+  work session belongs to it.
+- **Lent,** with `kelso profile init acme-ro --lent`, without a confirmation: `kelso` registers an agent
+  under the parent's device and exchanges the parent's token for a narrowed family bound to the child's own key (the
+  `kelso agent token --lent` path). It renews itself from the parent the same way while the parent is signed in, and takes a
+  change of its limits from `config.toml` then. Narrowing needs no step-up
+  ([05](05-identity-and-tokens.md#human-authentication)). `ttl` is the lifetime of these tokens and has no meaning for a login
+  of its own. Where `config.toml` gives a `ttl`, the first use on a terminal lends without `profile init`; elsewhere it names
+  the command, so that no child is lent by accident and then stops after a week.
+
+Children that exist stay as they are until somebody runs `kelso profile init` for them.
+
+**Work sessions of a lent child.** Each such child profile has one work session of its own, so taint and pseudonyms carry over from one
 renewal to the next and are not shared with the person's own CLI or with other children
 ([05](05-identity-and-tokens.md#work-sessions)). How, under R1's lineage rule, which lets a family join a session
 only when a family of the **subject's** chain created it (`inLineage` in `gateway/internal/tokens`):
@@ -462,9 +514,8 @@ only when a family of the **subject's** chain created it (`inLineage` in `gatewa
    [05](05-identity-and-tokens.md#an-apps-session-goes-on)). A renewal of the child's own tokens is refused as well, with
    `invalid_grant` and `code: session_ended`, and leads to the same message. The person runs
    `kelso session new --profile acme-ro` on a terminal. A weekly prompt for a
-   child that runs every day is the accepted cost. (Proposed in
-   [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md): a child with
-   [an access of its own](05-identity-and-tokens.md#an-agents-own-access) goes on by itself, with its taint.)
+   child that runs every day is the accepted cost of a lent one; a child with a login of its own needs none
+   ([ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)).
 5. **After the parent signs in again** the parent has a new device family, and the old session's creator is no
    longer in the chain, so the exchange refuses the join as outside the lineage (R1's `invalid_input`, unchanged).
    The child gets a new session, created as in 1, only when **both** hold: the refusal is outside the lineage (not
@@ -487,8 +538,8 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
   entries and pins stay. `kelso login --profile new --gateway <url>` creates a profile.
 - Signing in again on a signed-in profile makes a new device sign-in and ends the previous one, which signs the old
   device out with the agents registered under it ([05](05-identity-and-tokens.md#act-chains)):
-  their logins stop working, and `kelso agent token` gives them new ones. That follows from agents belonging to the
-  device sign-in that made them, but the person running `kelso login` to renew or change scopes doesn't expect it,
+  their logins stop working, and `kelso agent token` gives them new ones. That follows from lent agents belonging to the
+  device sign-in that made them (one with a login of its own goes on), but the person running `kelso login` to renew or change scopes doesn't expect it,
   so the CLI names those agents before the browser step and ends the previous sign-in only once the new one is
   confirmed: stopping there, or a denied code, keeps both.
 - `kelso login` for a profile in the user config refuses without an interactive terminal (`terminal_required`), as
@@ -502,7 +553,7 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
 - When a profile's family has ended, every command fails with `reauth_required`, exit 4, and `next` holds the exact
   command (`kelso login --profile acme`). An agent can't sign in for the person (it needs a browser and a passkey), so
   the text says to ask the user.
-- Child profiles need no re-login of their own: after the parent signs in again they renew at their next use,
+- Lent child profiles need no re-login of their own, and those with a login of their own go on: after the parent signs in again the lent ones renew at their next use,
   in a new work session ([Work sessions](#soft-and-hard-limits-per-folder), point 5).
 - `kelso logout --profile x` ends that family at the gateway and deletes its tokens; `kelso profile remove x` also
   deletes its directory and its folder references (after a confirmation on a terminal; an entry that used a removed child
@@ -519,6 +570,11 @@ X0; if it doesn't, the gateway change belongs to X0, not to the blocks after it.
 An account reference is any of: a local alias (`work`), the server-side connection label (`github-work`), or the
 connection id (`con_7h2k…`), optionally prefixed by the service (`github@work`). Local aliases are stored against the
 connection **id**, so a server-side rename ([22](22-user-interfaces.md#screens), step-up) doesn't move them.
+
+**`config.toml` names no account by its label.** A default or a focus there holds an alias, a connection id, `me` or `bot`. A
+label can pass to another connection, and the file would then send calls to that one. `kelso account default` looks a label up
+once and keeps the id; a label written by hand is refused, and the error gives the id to write. A label in a call or in
+`KELSO_ACCOUNT_<S>` is looked up at that moment.
 
 When a reference matches more than one connection (an alias of one is another's label), it is `account_ambiguous`,
 not "aliases first": nothing ranks one namespace silently over the other.
@@ -895,7 +951,8 @@ sideways (another account, a default) or down, never up.
   `kelso agent token` ([22](22-user-interfaces.md#the-cli)).
 - **A child profile is hard where the agent holds only the child.** Run the agent as another OS user, in a container,
   or in an app's sandbox, with `KELSO_CONFIG_DIR` set to the child's directory. Then the gateway's constraints are the
-  limit, and revoking the parent revokes the child ([05](05-identity-and-tokens.md#act-chains)).
+  limit. Revoking the parent revokes a lent child ([05](05-identity-and-tokens.md#act-chains)); one with a login of its own is
+  ended by itself, on the Devices page or with `kelso profile remove`.
 - **Keychain access prompts help, a little.** Where the OS keychain can require the user's presence for a key, the
   parent's DPoP key could be stored that way, so that an unattended agent can't use it. This is planned,
   platform-dependent and only defence in depth.
@@ -917,6 +974,7 @@ sideways (another account, a default) or down, never up.
 | Part | State |
 |---|---|
 | Command grammar, `call`, `catalog`, `search`, `status`, errors with `choices` and `next` | built |
+| [All pages](#all-pages): `--all` and `kelso continue` | built |
 | Profiles, `config.toml`, folder entries, focus, child profiles that renew themselves | built |
 | Account aliases and defaults, `POST /v1/ops/{op}`, `account_ambiguous` at the gateway | built |
 | MCP token budget, compact direct tools, pinned tools, generated instructions, `--services` | built |
@@ -940,7 +998,8 @@ sideways (another account, a default) or down, never up.
   gateway refuses an outbound value with a kelso secret prefix.
 - **Sessions:** a child renews into its own session, not the parent's; renewal after the session ended and after a
   parent re-login; a session that ended while the parent's `login_id` stayed the same never gets a new session
-  automatically; an outside-lineage refusal with an unchanged `login_id` gives `session_ended`; a deleted profile
+  automatically; a child with a login of its own works on after the parent signed out, and with other limits in
+  `config.toml` or an ended login it gets nothing in its place; an outside-lineage refusal with an unchanged `login_id` gives `session_ended`; a deleted profile
   directory without a terminal; a child label reused by another connection.
 - **Files (race):** a path swapped to a symlink into the config directory between resolution and read is refused;
   an agent started in `$HOME` can't read outside the temporary directory and `read_roots`.

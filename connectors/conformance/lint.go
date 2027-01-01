@@ -213,6 +213,14 @@ func lintOp(m manifest.Manifest, o manifest.Op, ids, seen map[string]bool) []str
 			}
 			continue
 		}
+		if r.Tool != nil {
+			// A tool of one of the connector's MCP servers, with no HTTP parts.
+			id, _ := manifest.SplitTool(r.Tool.Name)
+			if _, ok := m.MCPServer(id); !ok || r.Method != "" || r.Path != "" || r.Host != "" || r.Base != "" || r.Slot != "" {
+				add("route " + r.Tool.Name + ": a tool of one of the connector's MCP servers, without method, path, host, base or slot")
+			}
+			continue
+		}
 		rt := r.Method + " " + r.Path
 		if !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}, r.Method) {
 			add("route " + rt + ": unknown method")

@@ -41,7 +41,8 @@ SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND id = @id AND s
 
 -- name: BrowserProfileSet :exec
 -- The wanted state with its number, the session that has the profile and its lease, in one step.
-UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end)
+UPDATE browser_profiles SET number = @number, want = sqlc.narg(want), session_id = sqlc.narg(session_id), lease_end = sqlc.narg(lease_end),
+  uncertain_since = sqlc.narg(uncertain_since)
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
 -- name: BrowserProfileConnection :many
@@ -82,6 +83,60 @@ SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR 
 
 -- name: BrowserHostSetEvents :exec
 UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowserHostByKey :many
+-- The host whose present key this is. An older key of a host that came back finds nothing.
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key_id::text;
+
+-- name: BrowserHostByName :many
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name AND status <> 'gone';
+
+-- name: BrowserHostList :many
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id ORDER BY name, id LIMIT 1000;
+
+-- name: BrowserHostInsert :one
+INSERT INTO browser_hosts (workspace_id, id, name, status, scope, owner_user_id, key_id, identity_pub, join_token_id, join_gid,
+                           sas, version, registered_from, approved_by, approved_at, created_at)
+VALUES (@workspace_id, @id, @name, @status, @scope, sqlc.narg(owner_user_id), @key_id, @identity_pub, @join_token_id,
+        @join_gid, @sas, @version, @registered_from, sqlc.narg(approved_by), sqlc.narg(approved_at), @now)
+RETURNING *;
+
+-- name: BrowserHostRetoken :many
+-- A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
+-- says, and its code.
+UPDATE browser_hosts SET name = @name, status = @status, scope = @scope, owner_user_id = sqlc.narg(owner_user_id),
+  join_token_id = @join_token_id, sas = @sas, version = @version, registered_from = @registered_from,
+  approved_by = sqlc.narg(approved_by), approved_at = sqlc.narg(approved_at)
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('pending', 'active')
+RETURNING *;
+
+-- name: BrowserHostApprove :many
+-- A person compared the code: a pending host becomes active, if the code is still its own.
+UPDATE browser_hosts SET status = 'active', approved_by = @by::text, approved_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending' AND sas = @sas
+RETURNING *;
+
+-- name: BrowserHostPause :many
+-- Pausing and resuming change nothing but whether the host is let in.
+UPDATE browser_hosts SET status = CASE WHEN @pause::boolean THEN 'paused' ELSE 'active' END
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'paused')
+RETURNING *;
+
+-- name: BrowserHostWithdraw :many
+-- Its certificates and renewals are refused from now on. Its row and its profiles stay.
+UPDATE browser_hosts SET status = 'removed', withdrawn_by = @by::text, withdrawn_at = @now::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status NOT IN ('removed', 'gone')
+RETURNING *;
+
+-- name: BrowserHostGiveUp :many
+-- Final: the host doesn't come back. Its key is never let in again.
+UPDATE browser_hosts SET status = 'gone', withdrawn_by = COALESCE(withdrawn_by, @by::text),
+  withdrawn_at = COALESCE(withdrawn_at, @now::timestamptz)
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'gone'
+RETURNING *;
+
+-- name: BrowserHostCertificateIssued :exec
+UPDATE browser_hosts SET cert_not_after = @cert_not_after::timestamptz WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserSessionInsert :exec
 INSERT INTO browser_sessions (workspace_id, id, connection_id, family_id, work_session_id, purpose, start_url, length_s, state,
@@ -186,9 +241,15 @@ UPDATE browser_runs SET external_id = sqlc.narg(external_id), state = @state, ho
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: BrowserRunGone :execrows
--- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted.
-UPDATE browser_runs r SET gone_by = @gone_by::text WHERE r.workspace_id = @workspace_id AND r.id = @id
+-- Somebody's word that a browser is gone, which counts only in a workspace that is being deleted. The first word stands.
+UPDATE browser_runs r SET gone_by = coalesce(r.gone_by, @gone_by::text) WHERE r.workspace_id = @workspace_id AND r.id = @id
   AND EXISTS (SELECT 1 FROM workspace_fences f WHERE f.workspace_id = r.workspace_id AND f.state = 'closed');
+
+-- name: BrowserRunNeverCame :execrows
+-- A person's word that nothing came of a start that they freed the profile from. Only where the provider guarantees nothing:
+-- elsewhere it is over by itself, and until then a removed connection still needs its credential for it.
+UPDATE browser_runs SET gone_by = @gone_by::text WHERE workspace_id = @workspace_id AND id = @id
+  AND state = 'freed' AND freed_by IS NOT NULL AND over_at IS NULL AND gone_by IS NULL;
 
 -- name: BrowserRunsClaim :many
 -- Takes what is due, for as long as this gateway may work on it. If it stops, the next one takes it after that.
@@ -240,6 +301,14 @@ SELECT browsers_unknown FROM connections WHERE workspace_id = @workspace_id AND 
 
 -- name: BrowsersUnknownSet :execrows
 UPDATE connections SET browsers_unknown = @n WHERE workspace_id = @workspace_id AND id = @id AND browsers_unknown = @was;
+
+-- name: BrowserRunsLeft :many
+-- What keeps the workspace from being sealed (kelso_seal_browsers), with the names that a person knows.
+SELECT r.id, r.state, r.sent_at, c.label AS provider, coalesce(p.label, '')::text AS profile, coalesce(r.external_id, '')::text AS browser
+FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.id = r.provider_id
+LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
+WHERE r.workspace_id = @workspace_id
+  AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, @now::timestamptz) ORDER BY r.sent_at, r.id;
 
 -- name: BrowsersHoldStop :one
 -- KeptHoldsStop for browsers alone.

@@ -206,6 +206,8 @@ type Deps struct {
 	// Managed answers whether an app runs a workspace and may use it now (37). Without it a workspace that says an app
 	// runs it is refused.
 	Managed core.ManagedStandings
+	// ManagingApps knows the apps that may hold a management token (managing.go). Without it none is issued or accepted.
+	ManagingApps ManagingApps
 	// Locators finds the workspace of a refresh token. Without it every refresh token belongs to the caller's workspace.
 	Locators Locators
 	Log      *slog.Logger // optional
@@ -241,6 +243,7 @@ type Service struct {
 	children core.ChildSessions
 	upstream core.UpstreamIdentity
 	managed  core.ManagedStandings
+	managing ManagingApps
 	locators Locators
 	clients  map[string]Client
 	issuer   string
@@ -332,7 +335,7 @@ func New(cfg Config, d Deps) (*Service, error) {
 	s := &Service{
 		log: log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
-		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, locators: d.Locators,
+		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators,
 		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {
@@ -511,6 +514,8 @@ func asOAuth(err error) error {
 		case problem.UserDisabled:
 			// Not invalid_grant: that tells a client to drop a refresh token that works again once the user is enabled.
 			return refusedOAuth("unauthorized_client", "The user is disabled.", 400, ke)
+		case problem.InvalidClient:
+			return refusedOAuth("invalid_client", "The client authentication wasn't accepted.", 401, ke)
 		case problem.AppStopped, problem.WorkspaceCreating, problem.WorkspaceSuspended, problem.WorkspaceDeleting:
 			return refusedOAuth("unauthorized_client", "The app may not use this workspace now.", 400, ke)
 		case problem.WorkspaceDeleted:

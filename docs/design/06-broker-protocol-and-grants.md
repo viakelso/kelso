@@ -251,6 +251,9 @@ sequenceDiagram
 - **A certificate that begins later renews itself as well.** The host was started with a clock that was ahead, and the clock
   is right now. The gateway takes the certificate for the renewal alone, as an expired one, and the broker takes the new one
   although it ends earlier.
+- **A certificate begins 5 minutes before it is issued,** the difference of clocks that the gateway's identity binding
+  allows. So a broker whose clock is behind by less than that can connect. Grants allow 30 seconds only, so its calls are refused
+  until its clock is right.
 - **An active broker joins again with a new token** if it has the same identity key and sealing key, in the same workspace.
   That covers a join whose last answer was lost, and `kelso-broker join --rejoin`, which pins the gateway's identity
   and keys anew. The broker keeps its id, its approval, its group, whatever group the token is for, and everything it
@@ -287,14 +290,19 @@ Attestation says which code runs. It does not make an operator honest. Its limit
   and the gateway answers with every later one, oldest first. The broker checks each by the rule above, so each step is
   signed by a key it pinned at the step before, and the first by one it got when it joined, under the trust-bundle hash in
   its join command. That is the only basis: a key that merely comes from the gateway's address changes nothing. The gateway
-  stores the keyset of a change as soon as it made the change, because the key before can sign only while it overlaps, and
-  keeps every one.
+  keeps every one. It stores the keyset of a change in the same transaction as the change, because the key before can sign
+  only while it overlaps, and a second change before that would leave out the key between. `kelso-gateway keys rotate-signing`
+  does the same, so the gateway may be stopped meanwhile. Changes of a workspace's grant key and new keysets wait for each other.
 - That way ends where a key was taken back (`rotate-signing --revoke-previous`, or `trust revoke-key` on the broker's host),
   which is its purpose, and at a change whose keyset was never stored: one before this rule, while no broker was
   connected. The broker then refuses every call with `unknown_kid`, and a person on its host gives it a new basis: a new
   join command with `--rejoin` added, or `trust repin` with a bundle and its hash.
 - A grant key that a gateway made while its clock was ahead begins at that date. Until then the gateway signs with the key
   before, which the brokers still have.
+- `rotate-signing` refuses to change a grant key that begins after the machine's present time. That key would end before it
+  begins, and a broker that has its keyset takes none with an earlier date. Either it was made while the clock was ahead, or the
+  clock is behind now, so check the clock first, and then wait. `--revoke-previous` still works; every broker joins again
+  after it.
 - A gateway that can call `Sign` can roll the keyset to a key only it controls. So a rotation off the schedule
   (earlier than 25 days after the previous one) is accepted but raises an alert in broker health and its local log.
   Locally, the broker logs it at warn level, keeps it in the running broker's `kelso-broker status` (`keyset_alerts`), and writes a
@@ -403,7 +411,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
-  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; below: would refuse it
+  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; 3: the use too; below: would refuse it
   uint32 receipt_version = 16;              // the newest receipt it can write (Receipts)
 }
 
@@ -494,7 +502,8 @@ grant = {
 
 action = http-action / mcp-action / credential-action / stream-action
                                  ; each may also have ? csm: "kelso" / "programs" / an app's id: for whom it is
-                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2
+                                 ; (40 The consumer); only to a broker that announces consumer_protocol 2 or more;
+                                 ; and ? use: "agent" / "without_agent" (05 The use of a caller); only from 3 on
 
 http-action = {
   k: "http",
@@ -509,7 +518,8 @@ http-action = {
 mcp-action = {
   k: "mcp",
   srv: tstr, tool: tstr,
-  tdh: bstr .size 32,            ; tool definition hash (pinned)
+  ( tdh: bstr .size 32 //        ; tool definition hash (pinned), or
+    op: tstr, ? dh: bstr .size 32 ), ; the op the tool carries out, with its descriptor hash
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
   egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call
 }
@@ -675,7 +685,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Create a connection whose fence **takes config** (Jira, GitLab, Mattermost, `http`) | only when every config value the fence uses matches a **well-known** pattern of the manifest (Jira Cloud, GitLab.com), or with an **owner confirmation** the broker verifies against its pinned approvers ([26](26-owner-confirmed-connections.md)); clipped to the creation cap either way | `connection add` |
 | Change fence-shaping config | narrowing only (a new host never narrows, confirmed or not: [26 Editing config](26-owner-confirmed-connections.md#editing-config)) | yes; another server for a pinned account only with `--account` ([below](#account-pin-and-the-account-index)) |
 | Approver pins (owners' passkeys, [26](26-owner-confirmed-connections.md#3-pinned-approvers)) | no (offered in `Welcome` and on the broker's `ApproversRequest`, never applied by itself) | pinned at `join`; `approvers pin --expect <digest>`, `approvers clear` |
-| The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply` |
+| The host's list: which apps belong to one product ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply`, for a pool's stores `pool host-list apply` |
 | Withdraw a consumer's consent to a credential ([40](40-oauth-app-use.md#what-an-entry-cant-do)) | no | `consent withdraw` |
 | Ceiling | narrowing | `ceiling apply` |
 | Creation cap | narrowing | `settings apply` |
@@ -683,7 +693,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | Refresh a connection to its connector's current default fence and slots, same major ([09 Connector updates](09-connectors.md#connector-updates)) | yes (`REFRESH`: the broker derives the fence and slots itself and refuses any other change; remote mode with the gateway's owner step-up, confirmed mode with an owner confirmation; not in local mode or under a full lock) | `connection upgrade --major <same>` |
 | Move a connection to a new connector **major** | no | `connection upgrade`, with `--account` if its server changes |
 | `credential.put`, `credential.rotate` (HPKE-sealed blob) | yes, subject to the account pin and account index | `credential set` |
-| OAuth app client id and secret (slot `app`) | yes, as an HPKE-sealed app-credential `{client_id, secret}` (put, rotate), unless the current app was set on the host; no action over the tunnel reads, probes or signs in with it | `credential set --slot app` (stricter: the secret never leaves the host) |
+| OAuth app client id and secret (slots `app` and `mcp_app`) | yes, as an HPKE-sealed app-credential `{client_id, secret}` (put, rotate), unless the current app was set on the host; no action over the tunnel reads, probes or signs in with it | `credential set --slot app` (stricter: the secret never leaves the host) |
 | `oauth.begin` | yes, subject to the account pin and account index | `oauth start` |
 | `oauth.complete`, `check`, refresh | yes (a grant) | — |
 | Move the account pin, or pin an account already pinned to another connection | no | `connection set --account`, `connection add --allow-shared-account` |
@@ -1156,6 +1166,10 @@ names no way to narrow the connection until the broker accepts the sign-in.
   (planned) holds each app once, for a managing app or for the host
   ([37 OAuth apps](37-managed-workspaces.md#oauth-apps)).
   The client id is not secret and is reported to the gateway for display (`ChangeOutcome.app_client_id`).
+
+  A connection can hold a second app, in the slot `mcp_app`, where the connector's MCP servers have a sign-in with an app
+  of its own ([31](31-rules-and-reach.md), `client: own`). Everything said here of the slot `app` holds for it too, but it
+  signs in to the slot `mcp` only, and the gateway shows that it is there and not its client id.
 - **Why the secret matters.** The code reaches the gateway's callback, and with silent re-consent a gateway can make
   the provider issue a code for an account that already authorised the app. Only a party that holds the app secret
   can exchange that code. So the account index holds against a compromised gateway only while the app secret is known
@@ -1392,8 +1406,8 @@ For each `ExecRequest`, stop at the first failure and answer `REFUSED` with the 
 | 4 | `gid` not seen. Each `gid` is kept until `exp + 30 s`. Grants issued before the broker booted fail step 3, so an in-memory cache is enough across restarts. The broker reckons its boot time back from now by how long it has run, so a clock that is put right meanwhile moves it too. "Before" is in the gateway's time: the broker moves its boot time forward by how far the gateway's clock runs ahead (`Welcome.server_time`, at most 30 s), so an honest gateway's grant accepted just before a restart doesn't pass again after it. A grant whose `iat` runs ahead of the gateway's own reported clock can still replay across a restart; only the gateway can sign one, and it can sign fresh grants anyway | `grant_replayed` |
 | 5 | connection known in broker-local state; store available | `connection_unknown`, `store_unavailable` |
 | 6 | ceiling: access, ops glob, tier (raw/mcp), root principal, rate and concurrency ([background reads](39-long-reads.md#budget) take part of them; a ceiling that never lets one run is `ceiling_denied`, and `refusal_detail` names the setting; once they are kept out for long, that of `rate_limited` says so) | `ceiling_denied`, `rate_limited` |
-| 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
-| 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them); route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
+| 7 | action matches: recomputed `rh` (http) or `ah`/`tdh` (mcp; an op's tool has no `tdh`) equals the grant; credential actions are allowed over the tunnel ([Who can change it](#who-can-change-it)) and name a matching change | `request_mismatch`, `change_required`, `state_mismatch` |
+| 8 | manifest: method and path match a route of `op` (for `http.raw`, the manifest router classifies them), or the server and tool are a route of `op`; route kind and effects not weaker than `cls`; `read` connections accept read routes only | `route_mismatch` |
 | 9 | reserved for approval evidence ([later](#approval-statement-and-checks)). A v1 broker refuses a grant that carries `appr`, so a gateway can't believe evidence was checked when it wasn't | `evidence_unsupported` |
 | 10 | outbound: URL inside the slot's resolved fence from the connection record; resolve, check addresses, connect to the checked address | `fence_violation`, `ssrf_blocked` |
 | 11 | send with the credential injected per the connector's auth spec; no cross-host redirects | `upstream_error` (FAILED) |
@@ -1418,6 +1432,10 @@ router's, are paced for the whole budget: a rate or rate group refusal carries i
 again at most 8 times, so a drained group still refuses its callers. A longer wait is the caller's `rate_limited`
 with `retry_after`. Declared reads ([10](10-content-pipeline.md)) are not paced: a refused one fails its call with
 `rate_limited` and the wait.
+
+An MCP server's own limit (429) is the caller's `rate_limited` too, with the time from its `Retry-After`, or a minute. The
+broker's result is `FAILED` with `upstream_error` and that `retry_after_ms`, since the request did go out; it isn't sent
+again by itself. A write that got this answer is `unknown_outcome` as after any other.
 
 ### Held requests
 
@@ -1482,7 +1500,7 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   returned grant, and the same proof. For any action the broker gives these only before it connects: `rate_limited`,
   `endpoint_unreachable`, `grant_invalid`, `unknown_kid`, `wrong_audience`, `grant_expired`, `connection_unknown`,
   `ceiling_denied`, `local_only`, `request_mismatch`, `xfer_mismatch`, `change_required`,
-  `state_mismatch`, `evidence_unsupported` and `sender_not_allowed`. For a request over HTTP or a mail verb also
+  `state_mismatch`, `evidence_unsupported`, `sender_not_allowed` and `provider_rule`. For a request over HTTP or a mail verb also
   `fence_violation`, `ssrf_blocked`, `credential_missing`, `credential_moved`, `use_not_permitted`, `store_unavailable`,
   `oauth_refresh_rejected`, `oauth_client_rejected` and `conflict`; in a session with an MCP server these can follow its
   first request. Every other refusal may have come after a request, and leaves it unknown. A code belongs here only while no path of the broker gives
@@ -1492,6 +1510,21 @@ rate tokens instead of refusing it, and a grant it refused without running doesn
   is no operation, and its answer says nothing about what was sent. Except for `rate_limited`, a refusal without a receipt
   leaves it unknown too. The broker signs none for steps 1 to 4 (`grant_invalid`, `unknown_kid`, `wrong_audience`,
   `grant_expired`), and for steps 5 and 6 only within its budget. None of this changes how many grants an approval has left.
+
+### The use and a provider's rule
+
+Step 8 begins with the rules a service has about AI agents ([09](09-connectors.md#a-providers-rule)). The broker takes them
+from its own manifest and goes by its own clock. A request, a mail verb or a tool call that such a rule keeps off its way is
+refused with `provider_rule`, before anything is sent, and `refusal_detail` names the provider, the date and the place where the rule
+stands. The use is the gateway's word, in the grant (`use`): the broker can't know
+who holds a token. A grant without it counts as an agent's, so a gateway that is older than its broker gets refusals and never
+more than the rule allows.
+
+The broker asks again for every request as it goes out: for one that waited, one sent again after a renewal, one that follows a
+redirect, and those without a grant. A poll and a stream count as an agent's. A stream that is open when a rule begins delivers nothing more and ends at the
+host's next look at its sources, at most 30 seconds later. A call whose first request was answered 401 before the rule began, and
+whose second one the rule stops, ends with that 401; one whose redirect it stops fails like any refused redirect. A renewal, an account check and an action on a stored credential, its
+destruction among them, are no calls of an agent: a rule doesn't touch them.
 
 ### The app and the consumer
 
@@ -1696,8 +1729,9 @@ entered again is a new entry.
   answered as the act it was. The broker gives no number where it would refuse the entry anyway.
 - **Nobody's number ends because somebody else asks for one.** A slot has four open numbers, and a fifth ends its own
   oldest. The broker keeps 16,384 in all and gives none beyond that (`rate_limited`). One person gets 1,024 in ten
-  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so one
-  person can't use up what the others need.
+  minutes from the gateway, over all connections, sessions and agents, and is then told to try again later, so that one
+  person doesn't use up what the others need. Each gateway counts this for itself and in memory: several gateways give a
+  person that many each, and a restart begins the count anew. The broker's own limit holds in any case.
 - **The digest of an entry goes after 24 hours,** or when the slot has got many newer ones. The number refuses the entry
   from then on, also as the same change.
 - **The person never reads about numbers.** The page and the CLI fetch one when the credential is typed, just before

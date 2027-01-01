@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/conformance/testkit/canary"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -221,5 +222,30 @@ func TestAuditState(t *testing.T) {
 	}
 	if _, err := s.LoadAudit(); err == nil {
 		t.Fatal("invalid audit.json accepted")
+	}
+}
+
+// A profile keeps its 50 newest reads, none over 30 days.
+func TestOldReadsAreForgotten(t *testing.T) {
+	s, now := store(t), time.Now()
+	id := func(i int) string { return "aaaaaa" + string(rune('a'+i/26)) + string(rune('a'+i%26)) }
+	for i := range 60 {
+		if err := s.SaveRead(&Read{ID: id(i), Op: "a.b@1"}); err != nil {
+			t.Fatal(err)
+		}
+		at := now.Add(-time.Duration(i) * 24 * time.Hour / 2)
+		if i == 5 {
+			at = now.Add(-31 * 24 * time.Hour)
+		}
+		if err := os.Chtimes(filepath.Join(s.Dir, readFile(id(i))), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.SweepReads(now)
+	for i := range 60 {
+		_, err := s.LoadRead(id(i))
+		if kept := err == nil; kept != (i < 51 && i != 5) {
+			t.Errorf("read %d: kept %v", i, kept)
+		}
 	}
 }

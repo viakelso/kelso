@@ -45,6 +45,10 @@ export const routes = {
   removeChosenEnd: ["DELETE", "/v1/me/accesses/{holder}/chosen_end"],
   keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
   seeEndedAccess: ["POST", "/v1/me/accesses/{holder}/end_seen"],
+  listAccessBundles: ["GET", "/v1/me/access-bundles"],
+  createAccessBundle: ["POST", "/v1/me/access-bundles"],
+  updateAccessBundle: ["PUT", "/v1/me/access-bundles/{bundle}"],
+  deleteAccessBundle: ["DELETE", "/v1/me/access-bundles/{bundle}"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
@@ -190,6 +194,9 @@ export const routes = {
   leaveWorkspace: ["POST", "/v1/me/memberships/{workspace}/leave"],
   getTeamSettings: ["GET", "/v1/admin/settings/team"],
   putTeamSettings: ["PUT", "/v1/admin/settings/team"],
+  getAccessLimits: ["GET", "/v1/admin/settings/access-limits"],
+  putAccessLimits: ["PUT", "/v1/admin/settings/access-limits"],
+  previewAccessLimits: ["POST", "/v1/admin/settings/access-limits/preview"],
   requestContentRelease: ["POST", "/v1/content/releases"],
 } as const satisfies Record<string, readonly ["GET" | "POST" | "PUT" | "PATCH" | "DELETE", string]>;
 
@@ -331,9 +338,17 @@ export class Api {
   seeEndedAccess = (holder: string) => this.data<undefined>("seeEndedAccess", { params: { holder } });
   /** keepAccessWhileUsed takes that back: the time without use starts now. */
   keepAccessWhileUsed = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccessWhileUsed", { params: { holder } });
-  /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. */
-  createAgent = (name: string, jkt: string, idempotencyKey: string) => this.data<Schemas["Agent"]>("createAgent", { body: { name, jkt }, idempotencyKey });
-  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
+  /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. bundles are the access bundles its
+   * login is made from, a note only: the login names the connections itself. */
+  createAgent = (name: string, jkt: string, idempotencyKey: string, bundles?: string[]) =>
+    this.data<Schemas["Agent"]>("createAgent", { body: { name, jkt, ...(bundles?.length ? { bundles } : {}) }, idempotencyKey });
+  /** listAccessBundles lists the caller's saved selections of connections. */
+  listAccessBundles = () => this.data<Schemas["AccessBundleList"]>("listAccessBundles");
+  createAccessBundle = (body: Schemas["AccessBundleCreate"], idempotencyKey: string) => this.data<Schemas["AccessBundle"]>("createAccessBundle", { body: j(body), idempotencyKey });
+  /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). */
+  updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"]) => this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body) });
+  deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
+  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
@@ -596,6 +611,15 @@ export class Api {
   getTeamSettings = () => this.data<Schemas["TeamSettings"]>("getTeamSettings");
   /** putTeamSettings changes one team setting: the two-person rule or the invite lifetime. A widening (rule off, a longer lifetime) needs step-up, and while the rule holds answers the held approval. */
   putTeamSettings = (s: Schemas["TeamSettings"], stepUp?: StepUpSigner) => this.data<Schemas["TeamSettings"] | Schemas["Approval"]>("putTeamSettings", { body: j(s), ...(stepUp ? { stepUp } : {}) });
+  /** getAccessLimits is how long the workspace lets agents, apps and devices keep their access, with the ETag that putAccessLimits
+   * needs. */
+  getAccessLimits = () => this.op<Schemas["AccessLimitsView"]>("getAccessLimits");
+  /** putAccessLimits replaces both limits. A longer time, or none, needs a step-up, and while the two-person rule holds answers the held
+   * approval. */
+  putAccessLimits = (l: Schemas["AccessLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
+    this.op<Schemas["AccessLimitsView"] | Schemas["Approval"]>("putAccessLimits", { body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
+  /** previewAccessLimits says whom limits would reach, without storing them. */
+  previewAccessLimits = (l: Schemas["AccessLimits"]) => this.data<Schemas["AccessLimitsPreview"]>("previewAccessLimits", { body: j(l) });
   /** requestContentRelease asks for a withheld value; the answer names the approval a person decides. */
   requestContentRelease = (withheldID: string, idempotencyKey: string) =>
     this.data<Schemas["ApprovalRequired"]>("requestContentRelease", { body: { withheld_id: withheldID }, idempotencyKey });

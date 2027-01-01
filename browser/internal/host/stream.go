@@ -40,6 +40,9 @@ type stream struct {
 	end    context.CancelCauseFunc
 	fence  *cdp.Fence // closed with the stream, at once: nothing passes after that
 	conn   *conn      // that it belongs to
+	viewer *viewer    // nil: the agent's CDP
+
+	connected bool // a viewer's: its WebSocket at Neko is open. h.mu guards it
 }
 
 // closed is why a stream ends, as the cause of its context.
@@ -47,8 +50,8 @@ type closed v1.Closed_Reason
 
 func (c closed) Error() string { return "the stream is closed: " + v1.Closed_Reason(c).String() }
 
-// open answers an Open: a stream for the agent's CDP, if the profile is at that number with the agent in control, or a
-// Refused. The caller holds the turn.
+// open answers an Open: a stream for the agent's CDP, if the profile is at that number with the agent in control, or for
+// a viewer's picture; or a Refused. The caller holds the turn.
 func (h *Host) open(c *conn, o *v1.Open) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -56,24 +59,24 @@ func (h *Host) open(c *conn, o *v1.Open) {
 		return
 	}
 	c.stream = o.GetStreamId()
-	refuse := func(why v1.Closed_Reason) {
-		h.say(&v1.HostFrame{Frame: &v1.HostFrame_Refused{Refused: &v1.Refused{StreamId: o.GetStreamId(), Reason: why}}})
-	}
 	p := h.profiles[o.GetProfile().GetProfileId()]
 	var r *run
 	if p != nil {
 		r = p.run
 	}
+	var why v1.Closed_Reason
 	switch {
-	case o.GetKind() != v1.Open_KIND_CDP: // the picture comes later
-		refuse(v1.Closed_REASON_FAULT)
+	case o.GetKind() != v1.Open_KIND_CDP && o.GetKind() != v1.Open_KIND_VIEW:
+		why = v1.Closed_REASON_FAULT
 	case p == nil || p.want.GetNumber() != o.GetProfile().GetNumber() || r == nil || r.over || r.browser == nil ||
 		r.session != p.want.GetRunning().GetSessionId():
-		refuse(v1.Closed_REASON_NUMBER)
+		why = v1.Closed_REASON_NUMBER
+	case o.GetKind() == v1.Open_KIND_VIEW:
+		why = h.openView(c, o, p, r)
 	case p.want.GetRunning().GetAgent() == nil:
-		refuse(v1.Closed_REASON_CONTROL)
+		why = v1.Closed_REASON_CONTROL
 	case c.carry == nil || c.streams >= h.streamLimit() || r.cdp >= cdpStreams:
-		refuse(v1.Closed_REASON_LIMIT)
+		why = v1.Closed_REASON_LIMIT
 	default:
 		ctx, end := context.WithCancelCause(c.ctx)
 		st := &stream{id: o.GetStreamId(), number: o.GetProfile().GetNumber(), end: end, fence: &cdp.Fence{}, conn: c}
@@ -89,6 +92,9 @@ func (h *Host) open(c *conn, o *v1.Open) {
 			r.cdp--
 			c.streams--
 		})
+	}
+	if why != 0 {
+		h.refuse(c, o.GetStreamId(), why)
 	}
 }
 

@@ -324,10 +324,12 @@ type gateway struct {
 	bound    system.BoundKeys
 	hub      *tunnelhub.Hub
 	audit    *audit.Log
-	keepDays int              // how long the log keeps the content of its entries, 0 for ever
-	jobs     *jobs.Runner     // the background work of every workspace
-	removal  *removal.Remover // the deletions of workspaces
+	keepDays int                 // how long the log keeps the content of its entries, 0 for ever
+	mcpUsage *opruntime.UsageLog // the calls to MCP servers with a daily limit
+	jobs     *jobs.Runner        // the background work of every workspace
+	removal  *removal.Remover    // the deletions of workspaces
 	accounts *accounts.Remover
+	managed  *managed.Workspaces
 	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
@@ -651,15 +653,21 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	confirmer.c = conf
+	managing, err := managed.New(managed.Config{Identity: g.idn, Home: cfg.Workspace, Connectors: connectorIDs(srcs), Clock: clock, Log: log})
+	if err != nil {
+		return err
+	}
+	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore)
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, Locators: g.idn, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log})
 	if err != nil {
 		return err
 	}
 	g.tokens = tok
-	if err := g.askAccessLimits(ctx, cfg.Workspace, tokens.NewAccessLimiter(st, alog, clock.Now), f.accessLimits); err != nil {
+	limiter := tokens.NewAccessLimiter(st, alog, clock.Now).Under(tp)
+	if err := g.askAccessLimits(ctx, cfg.Workspace, limiter, f.accessLimits); err != nil {
 		return err
 	}
 	if f.unboundSessions {
@@ -670,7 +678,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	dpop := httpapi.NonceSignal(tok.ProofVerifier(cfg.Workspace), func(err error) bool { return errors.Is(err, tokens.ErrDPoPNonce) })
 	an, err := authn.New(authn.Config{Workspace: cfg.Workspace, Store: st, Identity: g.idn, Log: log, Audit: alog, Keys: km, DPoP: dpop,
 		AllowUnboundSessions: f.unboundSessions, IdleTimeout: f.sessionIdle, AbsoluteTimeout: f.sessionLifetime, Clock: clock, TopClients: tokens.TopLevelClients(clients),
-		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
+		StepUpDetails: upstreamStepUpDetails(up, stepUpDetails(policyStepUpDetails(pstore, sets, appReg, tok, func() *admin.Admin { return g.admin }), func() *notify.Service { return g.notify })),
 		Upstream:      up, Confirmer: conf, RegistrationGate: conf})
 	if err != nil {
 		return err
@@ -691,8 +699,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
-		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
-		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
+		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), append(admin.OpNames(), tokens.LimitOpNames()...)...),
+		RuleOps: ruleOps(), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
 		Brokers:       hub, Audit: alog, Clock: clock, InUse: inUse,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
@@ -729,9 +737,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		}}); err != nil {
 		return err
 	}
+	g.mcpUsage = opruntime.NewUsageLog(st.WithWorkspace, log)
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
+		Usage:   g.mcpUsage,
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {
@@ -785,9 +795,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
-	// Browser sessions (38). No host can enrol yet, so there is nothing to open.
+	ownTokens := pipeline.SecretCheck{Issuer: cfg.Origin} // kelso's own tokens never leave
+	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
-		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log}); err != nil {
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
+		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
 		return err
 	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
@@ -800,10 +812,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
 		Filter: tg.Filter(filter.New()),
 		Taints: g.taint, Delimiter: tg.Delimiter(),
-		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
+		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
-		Outbound:       pipeline.SecretCheck{Issuer: cfg.Origin}, // kelso's own tokens never leave
+		Outbound:       ownTokens,
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		Writes:         marks,
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
@@ -929,6 +941,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -940,6 +953,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		PersonalPolicies: pstore,
 		AuditMembers:     members,
 		TwoPerson:        tp,
+		AccessLimits:     limiter,
 
 		Ready:          system.StoreReadiness(cfg.Workspace, st, kr, an.OutboxHealth, alog.LossHealth(cfg.Workspace), g.jobs.Health, log).Check, // /readyz
 		AdvisoryChecks: map[string]bool{system.CheckOutbox: true, system.CheckLosses: true, system.CheckJobs: true},                             // shown, the gateway stays ready
@@ -959,7 +973,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
@@ -989,9 +1003,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	mux := routes.New()
+	linkPath, link := g.browsers.Handler()                  // where brokers connect, browser hosts do
 	mux.Handle(downloads.Prefix, openapi.WorkspaceAny, cli) // public release binaries
 	if g.tunnelOrigin == "" {
 		hub.Mount(mux)
+		hub.MountLink(mux, linkPath, link)
 	} else {
 		// The tunnel has its own listener and origin: brokers verify discovery and the TLS binding for the origin they
 		// dial, over the same end-to-end TLS, so that listener serves both.
@@ -1007,6 +1023,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		g.tunnelIdentity = tid
 		tmux := routes.New()
 		hub.Mount(tmux)
+		hub.MountLink(tmux, linkPath, link)
 		tmux.Handle("GET /.well-known/kelso", openapi.WorkspaceHome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d, err := tdisc.Discovery(r.Context(), cfg.Workspace)
 			if err != nil {
@@ -1130,6 +1147,7 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	// The identity side's audit entries that weren't delivered when written: now, then every authn.DefaultOutboxRetry.
 	wg.Add(1)
 	go func() { defer wg.Done(); g.authn.RunOutbox(bg) }()
+	wg.Go(func() { g.mcpUsage.Run(bg) })
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -1244,7 +1262,7 @@ func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) er
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
 //
-// It also stores the grant keyset of a change, whoever made it. Only the key before can introduce the new one to the brokers,
+// The grant key changes together with its keyset. The job also stores the one for a retired key whose overlap has ended. Only the key before can introduce the new one to the brokers,
 // and only until its overlap ends, whether a broker is there to ask or not.
 func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
@@ -1259,7 +1277,26 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 		if staged, err := g.keys.Staged(ctx, wsp, p); err != nil || staged {
 			continue // a key already waits for its checkpoint (log-sign): nothing to do until it is active
 		}
-		r, err := g.keys.RotateSigning(ctx, wsp, p, keys.RotateSigningOptions{IfDue: true})
+		var r keys.SigningRotation
+		rotate := func(ctx context.Context) (err error) {
+			if r, err = g.keys.RotateSigning(ctx, wsp, p, keys.RotateSigningOptions{IfDue: true}); err != nil {
+				return err
+			}
+			f := map[string]any{"purpose": string(p), "kid": r.New.ID, "version": r.New.Version, "active": r.Activated,
+				"revoke_previous": false, "backend": r.New.Ref.Backend, "via": "schedule"}
+			if r.RetireAfter != nil {
+				f["previous_until"] = r.RetireAfter.UTC().Format(time.RFC3339)
+			}
+			return g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				return g.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "key.rotated",
+					Time: g.clock.Now(), Fields: f})
+			})
+		}
+		if p == keywrap.PurposeGrantSign {
+			err = tunnelhub.GrantKeyChange{Tx: g.st.WithWorkspace, Grant: g.keys, Now: g.clock.Now}.Do(ctx, wsp, rotate)
+		} else {
+			err = g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return rotate(store.Join(ctx, q)) })
+		}
 		if errors.Is(err, keys.ErrNotDue) {
 			continue // another gateway instance rotated it first
 		}
@@ -1268,17 +1305,6 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 			continue
 		}
 		g.log.Info("scheduled key rotation", "workspace", string(wsp), "purpose", string(p), "kid", r.New.ID, "version", r.New.Version, "active", r.Activated)
-		f := map[string]any{"purpose": string(p), "kid": r.New.ID, "version": r.New.Version, "active": r.Activated,
-			"revoke_previous": false, "backend": r.New.Ref.Backend, "via": "schedule"}
-		if r.RetireAfter != nil {
-			f["previous_until"] = r.RetireAfter.UTC().Format(time.RFC3339)
-		}
-		if err := g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-			return g.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "key.rotated",
-				Time: g.clock.Now(), Fields: f})
-		}); err != nil {
-			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
-		}
 	}
 	if g.hub != nil {
 		if _, err := g.hub.Keyset(ctx, wsp); err != nil {
@@ -1535,6 +1561,9 @@ func (s grantSigner) GrantSigner(ctx context.Context, wsp core.WorkspaceID, by c
 		return nil, errors.New("a grant for another workspace than its principal's")
 	}
 	may := func(ctx context.Context) error {
+		if core.IsDestroying(ctx) {
+			return nil
+		}
 		if wsp != s.home {
 			if err := s.may(ctx, by); err != nil {
 				return err
@@ -1739,13 +1768,19 @@ func floorRoutes(ps *policy.Store) confirm.FloorRoutes {
 	}
 }
 
+// agentLogins says what an agent's login gives (tokens.Service).
+type agentLogins interface {
+	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
+	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
+}
+
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
 // permission settings, for activating a policy version (05 Step-up, 30 Rules 6) and for an owner's entry of their
 // personal connection; and, for a connection created, adopted or refreshed, where each credential goes and who may use
 // it, the apps it joins by a grant rule, and, for an app's consent widened by one connection or rule, what the app
 // gains. Only a caller who may change the policy (or refresh the connection) gets them; the route itself refuses anyone
 // else. adm is read late: the admin service is made after authn.
-func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
+func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Registry, logins agentLogins, adm func() *admin.Admin) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
 	return func(ctx context.Context, p core.Principal, req core.StepUpRequest) ([]string, error) {
 		ifMatch := ""
 		if req.ExpectedVersion != nil {
@@ -1785,6 +1820,14 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return reg.ChangeStepUpDetails(ctx, p, core.AppID(req.Params["app"]), patch)
+		case "POST /v1/agents/{agent}/login":
+			lr, err := httpapi.AgentLoginRequestOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
+		case "POST /v1/agents/{agent}/reset":
+			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)
@@ -1919,6 +1962,11 @@ func agentName(st *store.Store) func(context.Context, core.WorkspaceID, core.Pri
 		})
 		return name
 	}
+}
+
+// ruleOps are the ops held under the two-person rule. The database names them too (approvals_workspace_ops).
+func ruleOps() []string {
+	return slices.Concat(twoperson.RuleOps(), confirm.RuleOps(), upstream.OpNames(), admin.OpNames(), tokens.LimitOpNames())
 }
 
 // mergeOps is the internal ops of several services in one map.

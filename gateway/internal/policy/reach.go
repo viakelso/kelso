@@ -98,7 +98,7 @@ func firstSet(vs ...string) string {
 	return ""
 }
 
-const letsSensitiveThrough = "lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too"
+const letsSensitiveThrough = "lets sign-in codes, links and keys that kelso recognises reach agents, marked, in files too, and opens a service's own tools that are closed because kelso can't filter them as well"
 
 // reachWideningReasons lists where next's settings but unknown are looser than prev's. A connection prev had no entry for counts
 // as strict before.

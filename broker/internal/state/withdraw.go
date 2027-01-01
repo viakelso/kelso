@@ -51,6 +51,10 @@ func (s *State) slotConsents(ctx context.Context, con string) ([]SlotConsents, e
 	out := slots[:0]
 	for _, x := range slots {
 		c, err := s.st.Credential(ctx, x.Connection, x.Slot)
+		if ctx.Err() != nil { // else each one that is left would count as unreadable
+			c.Secret.Clear()
+			return nil, ctx.Err()
+		}
 		switch {
 		case err == nil:
 			c.Secret.Clear()
@@ -79,7 +83,7 @@ func slotsOf(tx *store.Tx, r brokerlocal.ConnectionRecord) []string {
 		out = append(out, m.Slot)
 	}
 	slices.Sort(out)
-	return slices.DeleteFunc(slices.Compact(out), func(slot string) bool { return slot == brokerlocal.SlotApp })
+	return slices.DeleteFunc(slices.Compact(out), brokerlocal.IsAppSlot)
 }
 
 // Withdrawal is what WithdrawConsent did.

@@ -54,8 +54,10 @@ import {
   text,
   type Text,
 } from "../lib/permissions";
+import { looserConnections, reachedText, useHolders } from "../lib/reached";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
+import { AccessLimits } from "./access-limits";
 import { ErrorAlert, Loading, Page, PermissionTabs } from "../lib/ui";
 
 type View = Schemas["PermissionsView"];
@@ -124,6 +126,7 @@ export function Permissions() {
   const before = usePreview(base, lang);
   const after = usePreview(draft, lang);
   const dirty = !!draft && !!base && !same(draft, base);
+  const holders = useHolders();
 
   if (loadError && !loaded) return <Page title={t.title}><ErrorAlert error={loadError} /></Page>;
   if (!loaded || !draft || !base) return <Loading what={t.loading} lang={lang} />;
@@ -141,6 +144,7 @@ export function Permissions() {
   const prev = after.data ?? before.data;
   const names: Record<string, string> = Object.fromEntries((prev?.categories ?? []).map((c) => [c.category, c.name]));
   const changes = dirty && before.data && after.data && !after.pending ? actionChanges(before.data, after.data) : [];
+  const reached = reachedText(t, holders, looserConnections(base, draft, (prev?.services ?? view.services).map(serviceKey)), true);
   const edit = (f: (s: Settings) => Settings) => {
     setSaved(undefined);
     setSaveError(undefined);
@@ -153,7 +157,7 @@ export function Permissions() {
     setSaving(true);
     setSaveError(undefined);
     const body = normalise(draft);
-    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary, serviceNames(after.data)), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : [])] });
+    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary, serviceNames(after.data)), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : []), { label: t.reached.label, value: reached ?? t.reached.unread }] });
     try {
       let r;
       try {
@@ -190,7 +194,9 @@ export function Permissions() {
       ) : null}
       {!canEdit ? <Alert>{t.readOnly}</Alert> : null}
 
-      {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll. */}
+      {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll, but not
+          over what comes after them, which it says nothing about. */}
+      <div className="flex flex-col gap-4">
       <div className="sticky top-0 z-30 -mx-3 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:static sm:mx-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
         <p aria-live="polite" data-testid="permissions-summary" className="rounded-lg border bg-muted/40 px-4 py-3 text-sm leading-relaxed">
           {prev ? prev.summary : <Spinner label={t.previewing} />}
@@ -270,7 +276,7 @@ export function Permissions() {
         </CardContent>
       </Card>
 
-      {dirty ? <WhatChanges t={t} names={names} services={serviceNames(prev)} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} /> : null}
+      {dirty ? <WhatChanges t={t} names={names} services={serviceNames(prev)} before={base} after={draft} changes={changes} pending={after.pending || before.pending} widening={after.data?.widening} keeps={after.data?.keeps_settings ?? []} connected={view.services.length > 0} reached={reached} /> : null}
 
       <details className="group rounded-xl border bg-card" open={focus !== undefined || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
@@ -289,6 +295,11 @@ export function Permissions() {
           <Confirmers t={t} draft={draft} edit={edit} disabled={!canEdit} />
         </div>
       </details>
+
+      </div>
+
+      {/* Saved apart from the settings above: it is no part of the policy. */}
+      {mayEdit ? <AccessLimits lang={lang} /> : null}
 
       <section aria-labelledby="perm-always" className="rounded-xl border border-dashed p-4">
         <h2 id="perm-always" className="font-medium">
@@ -409,7 +420,7 @@ function CategoryRow({ t, category, entry, value, onChange, disabled }: { t: Tex
   );
 }
 
-function WhatChanges({ t, names, services, before, after, changes, pending, widening, keeps, connected }: { t: Text; names: Record<string, string>; services: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean }) {
+function WhatChanges({ t, names, services, before, after, changes, pending, widening, keeps, connected, reached }: { t: Text; names: Record<string, string>; services: Record<string, string>; before: Settings; after: Settings; changes: ActionChange[]; pending: boolean; widening: boolean | undefined; keeps: string[]; connected: boolean; reached: string | undefined }) {
   const cats = categoryChanges(before, after, services);
   const others = settingChanges(t, before, after, services);
   const [expanded, setExpanded] = useState(false);
@@ -468,6 +479,11 @@ function WhatChanges({ t, names, services, before, after, changes, pending, wide
         <p className="text-sm text-muted-foreground">{connected ? t.nothingChanges : t.nothingYet}</p>
       )}
       {widening !== undefined && !pending ? <p className="text-sm font-medium">{widening ? t.loosens : t.tightens}</p> : null}
+      {widening && !pending && reached ? (
+        <p className="text-sm" data-testid="reached">
+          <span className="font-medium">{t.reached.label}:</span> <PlainText escaped={reached} max={1000} />
+        </p>
+      ) : null}
       {keeps.length && !pending ? (
         <p className="text-sm" data-testid="keeps-settings">
           <PlainText text={t.keeps(keeps)} max={1000} />

@@ -40,6 +40,9 @@ func (s *Service) KeepAccess(ctx context.Context, p core.Principal, holder strin
 			end = ends[holder]
 			return err
 		})
+		if store.IsDeadlock(err) {
+			continue
+		}
 		var behind *locatorsBehind
 		if !errors.As(err, &behind) {
 			return end, asKelso(err)
@@ -212,9 +215,10 @@ func (s *Service) OwnAccess(ctx context.Context, p core.Principal) (*core.Access
 
 // alreadyTold reports whether an end is the one that its person was told of, both in seconds since 1970. After a pause that no round
 // has counted yet, which takes about an hour, an end gets later with the clock, and each look would else find a new one. Nothing like
-// that makes an end earlier, so an earlier one is news; the minute is for rounding.
-func alreadyTold(end, told int64) bool {
-	return told != 0 && end >= told-60 && end <= told+2*3600
+// that makes an end earlier, so an earlier one is news; the minute is for rounding. Another time without use of the workspace is news
+// too, and so is none in its place: the person was told how often to use the access, and that isn't enough any more or not needed.
+func alreadyTold(a store.ListLivingAccessesRow, end core.AccessEnd) bool {
+	return a.ToldEnd != 0 && int64(end.WorkspaceIdle()/time.Second) == a.ToldIdleS && a.EndsAt >= a.ToldEnd-60 && a.EndsAt <= a.ToldEnd+2*3600
 }
 
 // NearEnds lists the accesses that user gave whose end is near, the nearest first (notify.Accesses).
@@ -235,7 +239,7 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 		}
 		for holder, a := range living {
 			out = append(out, core.NearEnd{EndingAccess: core.EndingAccess{Holder: holder, Name: names[holder], End: a.end},
-				Family: core.FamilyID(a.row.ID), Told: alreadyTold(a.row.EndsAt, a.row.ToldEnd)})
+				Family: core.FamilyID(a.row.ID), Told: alreadyTold(a.row, a.end), Notice: int(a.row.ToldCount)})
 		}
 		return nil
 	})
@@ -247,9 +251,11 @@ func (s *Service) NearEnds(ctx context.Context, wsp ids.WorkspaceID, user core.U
 
 // ToldEnds records that the person was told of ends (notify.Accesses).
 func (s *Service) ToldEnds(ctx context.Context, wsp ids.WorkspaceID, ends []core.NearEnd) error {
+	// In the order in which whatever else changes several accesses locks them (RevokeTokenFamilyTree).
+	ends = slices.SortedFunc(slices.Values(ends), func(a, b core.NearEnd) int { return cmp.Compare(a.Family, b.Family) })
 	return asKelso(s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		for _, e := range ends {
-			if err := q.ToldAccessEnd(ctx, e.End.At.Unix(), string(wsp), string(e.Family)); err != nil {
+			if err := q.ToldAccessEnd(ctx, e.End.At.Unix(), orNull(int32(e.End.WorkspaceIdle()/time.Second)), string(wsp), string(e.Family)); err != nil { //nolint:gosec // G115: read from an integer column, so it fits
 				return kelso.Wrap(problem.Internal, err, "")
 			}
 		}
@@ -382,13 +388,18 @@ func accessEnd(a store.ListLivingAccessesRow) core.AccessEnd {
 		return end
 	}
 	at := time.Unix(a.EndsAt, 0).UTC()
+	end.LimitedBy = core.LimitedBy(a.EndedBy)
 	end.At, end.UnlessUsed = &at, a.FixedEnd == 0 || a.EndsAt < a.FixedEnd
 	span := a.FixedEnd - a.GivenAt
 	if end.UnlessUsed {
-		span = a.IdleS
+		span, end.IdleLimit = a.IdleS, time.Duration(a.IdleS)*time.Second
 	}
 	// An end that its person chose for a job of a few hours is no news to them. Every other end is a day away or more, and a
 	// chosen one is counted by another clock than the start, so a day has a minute of play.
 	end.Soon = a.EndsAt-a.Now <= min(7*86400, span/4) && (end.UnlessUsed || span >= 86400-60)
+	// An access that goes on only for the notice of a stricter limit of the workspace (HoldAccessesOff) is told at once, however
+	// short the limit, until a use since then shows that it goes on.
+	end.Soon = end.Soon || end.LimitedBy == core.LimitedByWorkspace && a.HeldSince != 0 && a.EndsAt == a.NotBefore &&
+		(!end.UnlessUsed || a.LastUsed <= a.HeldSince)
 	return end
 }

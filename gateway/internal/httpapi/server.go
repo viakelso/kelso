@@ -29,6 +29,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routes"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/team"
+	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/twoperson"
 	"viakelso.com/kelso/gateway/internal/upstream"
 	"viakelso.com/kelso/gateway/internal/webauthn"
@@ -85,7 +86,7 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	// Bodies bounds the request bodies (op inputs, policy documents, sealed credentials); nil uses reqbody's defaults.
 	Bodies *reqbody.Guard
-	// DeviceLimit limits device authorization requests per client address; nil uses DefaultDeviceLimit.
+	// DeviceLimit limits device authorization requests, and the codes for an agent's new key, per client address; nil uses DefaultDeviceLimit.
 	DeviceLimit *RateLimit
 	// CeremonyLimit limits enrolment and sign-in requests per client address; nil uses DefaultCeremonyLimit.
 	CeremonyLimit *RateLimit
@@ -96,6 +97,11 @@ type Config struct {
 	// Executor runs approved calls after a decision; nil runs them in the request's goroutine context detached
 	// from it (go). Tests set it to run synchronously.
 	Executor func(fn func())
+	// Managing admits the management token of a managing app, and ManagingApps keeps the apps (managing.go). Optional:
+	// without them the management routes refuse every caller.
+	Managing          ManagingTokens
+	ManagingApps      ManagingApps
+	ManagedWorkspaces ManagedWorkspaces
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error
@@ -113,6 +119,7 @@ type Config struct {
 	// Names writes connections by their names where a person reads them; without it the ids stay.
 	Names        ConnectionNames
 	Apps         core.AppRegistry // registered apps and the user's consents
+	Bundles      core.Bundles     // access bundles: saved selections of connections
 	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
 	Content      ContentReleases  // content release (content.go)
 	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/
@@ -164,7 +171,8 @@ type Config struct {
 	AuditMembers  core.Membership // the member-scoped audit views (audit.Scoped) over Audit
 	// PersonalPolicies is the owner's entry of a personal connection (connection_policy.go); optional.
 	PersonalPolicies PersonalPolicies
-	TwoPerson        *twoperson.Service // the team settings (settings_team.go); optional (unavailable)
+	TwoPerson        *twoperson.Service    // the team settings (settings_team.go); optional (unavailable)
+	AccessLimits     *tokens.AccessLimiter // the workspace's limits on accesses (settings_access.go); optional (unavailable)
 	// ConfirmSettings are the confirmation settings (settings_confirm.go); optional (unavailable).
 	ConfirmSettings ConfirmSettings
 }
@@ -392,6 +400,10 @@ type reqInfo struct {
 	// an operation that looks at none.
 	tokenRefused bool
 	byToken      *core.Principal
+	// managing is the managing app whose token and proof were verified, admitted or not. It is no principal.
+	managing *core.ManagingCaller
+	// handed: the request's call went to the pipeline, or its Idempotency-Key to the store. Until then nothing was sent.
+	handed bool
 }
 
 func info(ctx context.Context) *reqInfo {
@@ -455,6 +467,7 @@ var authOf = map[string]opAuth{
 	"OauthToken": authNone, "EnrolOptions": authNone, "EnrolComplete": authNone, "SignInOptions": authNone,
 	"SignIn": authNone, "OauthAuthorize": authOptional,
 	"GetHealth": authNone, "GetReadiness": authNone, // Probes; they answer a status only
+	"BindAgentKey":     authNone, // the agent has no key yet: a code of its person and a proof by the new one
 	"ListCLIDownloads": authNone, // the public release binaries' names and checksums
 	// An upstream sign-in starts without a session (linking and confirming use one); the callback is bound by its state
 	// and binder cookie; an invite is looked up and accepted before sign-in (a passkey's assertion, a registration, or
@@ -552,6 +565,12 @@ func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHa
 				return nil, kelso.New(problem.InsufficientScope, scopes[0])
 			}
 			return f(s.asCaller(ctx, el.p), w, r, req)
+		}
+		if token, ok := s.managingToken(ctx, r); ok && forManagingApps(opScopes[op]) {
+			if ctx, err = s.asManagingApp(ctx, r, token); err != nil {
+				return nil, err
+			}
+			return f(ctx, w, r, req)
 		}
 		p, err := s.authenticate(ctx, r)
 		if err != nil {
@@ -656,32 +675,47 @@ func (s *Server) verifyCaller(ctx context.Context, r *http.Request) (core.Princi
 	if p := info(ctx).caller; p != nil {
 		return *p, nil
 	}
-	auth := r.Header.Values("Authorization")
-	if len(auth) == 0 {
+	if len(r.Header.Values("Authorization")) == 0 {
 		return s.cfg.Authenticator.Authenticate(ctx, r)
 	}
+	if req, ok := s.managingToken(ctx, r); ok { // on a route that isn't for it
+		if _, err := s.verifyManaging(ctx, req); err != nil {
+			return core.Principal{}, err
+		}
+		return core.Principal{}, kelso.New(problem.InsufficientScope, "")
+	}
+	req, err := s.accessRequest(ctx, r)
+	if err != nil {
+		return core.Principal{}, err
+	}
+	return s.cfg.Tokens.VerifyAccess(ctx, req)
+}
+
+// accessRequest is what the request says of its access token. Nothing of it is verified.
+func (s *Server) accessRequest(ctx context.Context, r *http.Request) (core.AccessRequest, error) {
+	auth := r.Header.Values("Authorization")
 	if len(auth) != 1 || len(r.Header.Values("DPoP")) > 1 {
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	}
 	scheme, token, ok := strings.Cut(auth[0], " ")
 	token = strings.TrimSpace(token)
 	switch {
 	case !ok || token == "":
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	case strings.EqualFold(scheme, "DPoP"):
 		scheme = "DPoP"
 	case strings.EqualFold(scheme, "Bearer"):
 		scheme = "Bearer"
 	default:
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "")
+		return core.AccessRequest{}, kelso.New(problem.Unauthenticated, "")
 	}
 	resource := "/v1"
 	if p := r.URL.Path; p == "/mcp" || strings.HasPrefix(p, "/mcp/") {
 		resource = "/mcp"
 	}
-	return s.cfg.Tokens.VerifyAccess(ctx, core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
+	return core.AccessRequest{Token: token, Scheme: scheme, DPoP: r.Header.Get("DPoP"),
 		Method: r.Method, URL: s.cfg.PublicOrigin + r.URL.EscapedPath(), Resource: resource,
-		ClientAddr: info(ctx).clientAddr})
+		ClientAddr: info(ctx).clientAddr}, nil
 }
 
 // principal returns the authenticated principal of a request.

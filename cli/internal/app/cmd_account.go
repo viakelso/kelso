@@ -131,23 +131,31 @@ func runAccountDefault(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	// The reference must name one visible account now (aliases count): a default that names nothing would fail
-	// every call.
+	// every call. An alias, me and bot are kept as written; a connection's name is not, since it can pass to another one.
+	ref = strings.TrimPrefix(ref, service+"@")
+	_, own := r.Accounts.Aliases[service][ref]
+	if _, kind := resolve.ReservedKind(ref); kind {
+		own = true
+	}
+	shown := service + "@" + ref
 	a := resolve.Accounts{Aliases: r.Accounts.Aliases}
 	conns, lerr := listedConnections{inv: inv, r: r}.Connections(ctx)
 	if lerr == nil {
 		a.Source = resolve.StaticConnections(conns)
-		if _, err := a.Resolve(ctx, service, ref); err != nil {
+		id, err := a.Resolve(ctx, service, ref)
+		if err != nil {
 			return resolveErr(err)
+		}
+		if !own {
+			ref = id
 		}
 	} else {
 		var ce *clierr.Error
-		if errors.As(lerr, &ce) && (ce.Code == "unauthenticated" || ce.Code == string(problem.ReauthRequired)) {
-			inv.note("warning: not signed in; %s is saved without checking that it names an account", ref)
-		} else {
+		if !errors.As(lerr, &ce) || (ce.Code != "unauthenticated" && ce.Code != string(problem.ReauthRequired)) || (!own && !strings.HasPrefix(ref, "con_")) {
 			return lerr
 		}
+		inv.note("warning: not signed in; %s is saved without checking that it names an account", ref)
 	}
-	ref = strings.TrimPrefix(ref, service+"@")
 	where := "profile " + r.Profile.Name
 	var edit func(cfg *profile.Config) ([]byte, func(*profile.File) bool, error)
 	if inv.str("_folder") != "" {
@@ -182,7 +190,7 @@ func runAccountDefault(ctx context.Context, inv *invocation) error {
 	if err := inv.writeConfig(ctx, paths, edit); err != nil {
 		return err
 	}
-	inv.note("%s ops in %s now default to %s@%s.", service, where, service, ref)
+	inv.note("%s ops in %s now default to %s (%s).", service, where, output.Clean(shown), ref)
 	return inv.print(map[string]any{"profile": r.Profile.Name, "service": service, "default": ref, "where": where}, nil)
 }
 

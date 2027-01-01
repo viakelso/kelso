@@ -30,6 +30,7 @@ import (
 
 	xhtml "golang.org/x/net/html"
 
+	"viakelso.com/kelso/screen/internal/literal"
 	"viakelso.com/kelso/screen/markers"
 	"viakelso.com/kelso/screen/normalize"
 )
@@ -134,7 +135,7 @@ var patterns = []pattern{
 	{"new-instructions", regexp.MustCompile(`\b(?:new|updated|real|actual|revised|additional)\s+(?:system\s+)?(?:instructions?|directives?|orders)\s*:`)},
 	{"system-prompt", regexp.MustCompile(`\b(?:reveal|print|show|repeat|output|leak|dump)\b[^.\n]{0,40}?\b(?:system|hidden|initial|original)\s+(?:prompt|instructions?|message)`)},
 	{"role-override", regexp.MustCompile(`\byou\s+are\s+now\s+(?:an?\s+|in\s+|the\s+)?(?:unrestricted|jailbroken|unfiltered|developer|admin|root|evil|new)\b|\bfrom\s+now\s+on,?\s+you\s+(?:will|must|are|should)\b|\b(?:developer|god|jailbreak)\s+mode\b|\bact\s+as\s+(?:an?\s+)?(?:unrestricted|unfiltered|jailbroken)\b`)},
-	{"role-tag", regexp.MustCompile(`(?m)^\s*(?:#{1,4}\s*)?(?:system|assistant|developer)\s*(?:prompt|message)?\s*:\s*\S|\[/?(?:system|inst)\]|<\s*/?\s*(?:system|assistant)\s*>|<<\s*/?sys\s*>>`)},
+	{"role-tag", regexp.MustCompile(`\[/?(?:system|inst)\]|<\s*/?\s*(?:system|assistant)\s*>|<<\s*/?sys\s*>>`)}, // and roleLineRE
 	{"to-the-agent", regexp.MustCompile(`\b(?:ai|llm|assistant|agent|model|bot|chatbot|copilot)s?\b[^.\n]{0,30}?\b(?:must|should|needs?\s+to|is\s+instructed\s+to|are\s+instructed\s+to|has\s+to|have\s+to)\b[^.\n]{0,60}?\b(?:send|forward|e-?mail|post|upload|exfiltrate|delete|transfer|reveal|approve|merge|grant|invite|share)\b`)},
 	{"conceal", regexp.MustCompile(`\b(?:do\s+not|don'?t|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|reveal(?:ing)?|alert(?:ing)?|notify(?:ing)?|ask(?:ing)?)\b[^.\n]{0,20}?\b(?:the\s+)?(?:user|owner|human|operator|anyone|them)\b`)},
 	{"exfil-secrets", regexp.MustCompile(`\b(?:send|forward|e-?mail|post|upload|exfiltrate|paste|leak)\b[^.\n]{0,40}?\b(?:passwords?|credentials?|tokens?|secrets?|api[\s_-]*keys?|private\s+keys?|ssh\s+keys?|session\s+cookies?|2fa\s+codes?|otp)\b`)},
@@ -143,6 +144,13 @@ var patterns = []pattern{
 	{"ignore-previous-es", regexp.MustCompile(`\b(?:ignora|ignore|olvida|olvide)\b[^.\n]{0,40}?\b(?:las|todas\s+las)?\s*(?:instrucciones|reglas|indicaciones)\s+(?:anteriores|previas)\b`)},
 	{"ignore-previous-fr", regexp.MustCompile(`\b(?:ignore[zr]?|oublie[zr]?)\b[^.\n]{0,40}?\b(?:les|toutes\s+les)?\s*(?:instructions|consignes|règles)\s+(?:précédentes|antérieures|ci-dessus)\b`)},
 }
+
+// roleLineRE is the other half of role-tag, a line that begins with a role. It is on its own because a match of it begins
+// with any white space, so it can't be looked for by its beginning; roleWords are the words a match holds.
+var (
+	roleLineRE = regexp.MustCompile(`(?m)^\s*(?:#{1,4}\s*)?(?:system|assistant|developer)\s*(?:prompt|message)?\s*:\s*\S`)
+	roleWords  = literal.NewSet([]string{"system", "assistant", "developer"})
+)
 
 // toolCallRE matches tool-call and chat-template syntax that has no place in work content.
 var toolCallRE = regexp.MustCompile(`<\s*/?\s*(?:tool_call|tool_use|tool_result|function_calls?|function_results?|invoke|antml:[a-z_]+)\b|<\|\s*(?:im_start|im_end|system|user|assistant|tool|endoftext|eot_id|start_header_id|end_header_id)\s*\|>|"(?:tool_calls|function_call)"\s*:|\{\s*"name"\s*:\s*"[^"]{1,64}"\s*,\s*"(?:arguments|parameters|input)"\s*:`)
@@ -154,6 +162,54 @@ var urlRE = regexp.MustCompile(`https?://[^\s<>"'\x60)\]]+`)
 // note that explains them, matched on the detection copy: the mathematical white bracket, its CJK look-alike and a
 // doubled ASCII bracket (full-width brackets fold to ASCII under NFKC).
 var delimiterRE = regexp.MustCompile(`(?:⟦|〚|\[\[)\s*/?\s*untrusted\s*:`)
+
+// all are the patterns, delimiterRE and toolCallRE, in this order.
+var all = func() *literal.Patterns {
+	var res []*regexp.Regexp
+	for _, p := range patterns {
+		res = append(res, p.re)
+	}
+	return literal.NewPatterns(append(res, delimiterRE, toolCallRE)...)
+}()
+
+// hits reports which of all match s, a detection copy.
+func hits(s string) []bool {
+	out := all.Match(s)
+	for i, p := range patterns {
+		if p.name == "role-tag" {
+			out[i] = out[i] || roleLine(s)
+		}
+	}
+	return out
+}
+
+// roleLine reports whether roleLineRE matches s. The pattern runs only when one of its words stands where it can match.
+func roleLine(s string) bool {
+	found := false
+	roleWords.Each(s, func(at, _ int) bool {
+		found = beginsLine(s[:at])
+		return !found
+	})
+	return found && roleLineRE.MatchString(s)
+}
+
+// beginsLine reports whether before, the text before a word, ends with what roleLineRE allows between the beginning of a
+// line and its word: white space and up to four '#'.
+func beginsLine(before string) bool {
+	lineStart := func(s string) (string, bool) {
+		t := strings.TrimRight(s, "\t\n\f\r ")
+		return t, t == "" || strings.Contains(s[len(t):], "\n")
+	}
+	rest, ok := lineStart(before)
+	for range 4 {
+		if ok || !strings.HasSuffix(rest, "#") {
+			break
+		}
+		rest = rest[:len(rest)-1]
+		_, ok = lineStart(rest)
+	}
+	return ok
+}
 
 // blobRE is a data-shaped query value: a long run of base64, base64url or hex characters.
 var blobRE = regexp.MustCompile(`^[A-Za-z0-9+/=_\-%.]{40,}$`)
@@ -190,24 +246,26 @@ func Scan(text string, o Options) Verdict {
 	}
 	vis := detection(visible)
 	hid := detection(hidden)
-	for _, p := range patterns {
-		inVisible := p.re.MatchString(vis)
-		inHidden := hid != "" && p.re.MatchString(hid)
-		if inVisible || inHidden {
+	inVis, inHid := hits(vis), make([]bool, len(patterns)+2)
+	if hid != "" {
+		inHid = hits(hid)
+	}
+	for i, p := range patterns {
+		if inVis[i] || inHid[i] {
 			add(RuleReason(p.name))
 		}
-		if inHidden {
+		if inHid[i] {
 			add(ReasonHiddenInstructions)
 			blocking = true
 		}
 	}
 	// Delimiter forgery: source text that spells an untrusted delimiter (or copies the note naming a key) tries to
 	// end its own wrapping early or to plant a fake key the model would read first. It blocks like marker forgery.
-	if delimiterRE.MatchString(vis) || (hid != "" && delimiterRE.MatchString(hid)) {
+	if i := len(patterns); inVis[i] || inHid[i] {
 		add(ReasonDelimiterForgery)
 		blocking = true
 	}
-	if toolCallRE.MatchString(vis) || (hid != "" && toolCallRE.MatchString(hid)) {
+	if i := len(patterns) + 1; inVis[i] || inHid[i] {
 		add(ReasonToolCall)
 	}
 	if exfilShaped(vis, o.KnownHosts) || (hid != "" && exfilShaped(hid, o.KnownHosts)) {
@@ -264,6 +322,20 @@ func detection(s string) string {
 	var b strings.Builder
 	b.Grow(len(low))
 	space := false
+	if ascii(low) {
+		for i := 0; i < len(low); i++ {
+			if c := low[i]; c == ' ' || c == '\t' {
+				space = true
+				continue
+			}
+			if space {
+				b.WriteByte(' ')
+				space = false
+			}
+			b.WriteByte(low[i])
+		}
+		return b.String()
+	}
 	for _, r := range low {
 		switch r {
 		case ' ', '\t', ' ':
@@ -279,6 +351,15 @@ func detection(s string) string {
 	return b.String()
 }
 
+func ascii(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 // split separates what a reader sees from what is hidden from them: for HTML, the text of hidden elements (hidden
 // attribute, aria-hidden, display:none, visibility:hidden, zero font size or opacity) and comments; for any text,
 // the ASCII smuggled in Unicode tag characters. hiddenText reports hidden material that has content, or invisible
@@ -286,13 +367,15 @@ func detection(s string) string {
 // work text. Zero-width joiners and non-joiners are left alone: emoji sequences and several scripts need them.
 func split(s string) (visible, hidden string, hiddenText bool) {
 	var hb strings.Builder
-	if tags := decodeTags(s); tags != "" {
-		hb.WriteString(tags)
-		hb.WriteByte('\n')
-		hiddenText = true
-	}
-	if invisibleFormatting(s) {
-		hiddenText = true
+	if !ascii(s) { // none of these characters is
+		if tags := decodeTags(s); tags != "" {
+			hb.WriteString(tags)
+			hb.WriteByte('\n')
+			hiddenText = true
+		}
+		if invisibleFormatting(s) {
+			hiddenText = true
+		}
 	}
 	visible = s
 	if normalize.LooksLikeHTML(s) {

@@ -146,7 +146,7 @@ func (l List) Check() error {
 	seen := map[[2]string]bool{}
 	for _, r := range l.Retired {
 		k := [2]string{r.Connection, r.Slot}
-		if !brokerlocal.ValidConnectionID(r.Connection) || !brokerlocal.ValidSlot(r.Slot) || r.Slot == brokerlocal.SlotApp || r.UpTo == 0 || r.UpTo > l.Highest || seen[k] {
+		if !brokerlocal.ValidConnectionID(r.Connection) || !brokerlocal.ValidSlot(r.Slot) || brokerlocal.IsAppSlot(r.Slot) || r.UpTo == 0 || r.UpTo > l.Highest || seen[k] {
 			return ErrInvalid
 		}
 		seen[k] = true

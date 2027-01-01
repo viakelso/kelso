@@ -202,7 +202,9 @@ parameter names an auth action, a code parameter, a sign-in label next to it, a 
 the button below to log in", which catches a tracking redirect); the other signals are `noreply` + security keywords
 in the subject, automation headers, code near keywords, a weaker auth link (a token under another parameter name, an
 invite). An unsubscribe or preferences link (GitHub's `…/unsubscribe-auth/<token>`) is no signal, though its token
-is still removed) drops the whole item's subject, snippet, body, links and attachments. Recall comes first: a
+is still removed) drops the whole item's subject, snippet, body, links and attachments. Without a mail's headers kelso
+recognises less; where sign-in mail is held back, such a mail with a code or a password-reset subject counts as an
+automated one, and its marker says so (the item map's `no_headers`). Recall comes first: a
 sign-in code that reaches an agent can't be taken back, so a password reset or a sign-in alert from a person is the
 only security subject that still needs a second signal. Codes are found next to keywords and also standing alone on
 their own line next to sign-in words ("Enter this code to sign in:" / "QmZtRw"): digits, letters of any case,
@@ -239,6 +241,9 @@ workspace and for one connection ([30](30-agent-permissions.md#how-far-allow-rea
   ([25](25-files.md#text-like-files-go-through-the-pipeline)).
 - A person who approves something with such text in it doesn't see the text. The preview of a content release says that
   something is hidden there and that the agent will get it.
+- `mark` also opens a service's own tools where the connector keeps them closed because the filter knows less about what they
+  return ([31](31-rules-and-reach.md#operations-through-a-tool)). They stay closed while a lock or a data rule still holds
+  such text back on the connection.
 - The setting changes the built-in rules only. A data rule or a lock that a person wrote holds under `mark` as well, and
   the settings page, the API and the CLI name the connections where one does. Text held back because it looks like an
   attack, and the masking of personal data, are not part of it.
@@ -247,7 +252,7 @@ workspace and for one connection ([30](30-agent-permissions.md#how-far-allow-rea
   and invitation tokens are removed wherever they are found (`[kelso:removed kelso-token]`), in files too. The opaque ones
   are known by their whole form, so text that only names the format stays. An access token is a JWT and is known by its
   issuer, this gateway, read without checking the signature; another issuer's JWT is a key like any other. Where the
-  gateway's issuer isn't known, every JWT of type `at+jwt`, or with a header that can't be read, counts as kelso's.
+  gateway's issuer isn't known, every JWT of type `at+jwt` or `kelso-app+jwt`, or with a header that can't be read, counts as kelso's.
   Whatever kelso recognises never passes; it can't look into archives, unknown encodings or parts beyond the limit.
 - **Limits from outside stay limits.** Where a provider's terms forbid passing something on, or the operator of a broker
   holds back codes on a connection for incoming mail ([32](32-mail.md)), the setting doesn't lift it.
@@ -338,6 +343,7 @@ A rule or pattern name is policy text, not output, so it must not hold anything 
 | keyed hash | `[kelso:hash email h_7kq2…]` | no (joins only) |
 | withheld | `[kelso:withheld injection w_9f2k]`, `[kelso:withheld reset-link w_3m1a]` | by approval: `kelso content release w_9f2k` |
 | whole item | `[kelso:removed auth-mail: sign-in code from accounts.example.com]` | no |
+| whole item, only because its headers are unknown | `[kelso:removed auth-mail: possible sign-in code read without mail headers from accounts.example.com]` | no; a person reads it in the mailbox, or lets [sensitive text](#sensitive-text) through |
 | filter unavailable | `[kelso:withheld filter-unavailable]` | retry later |
 | unreadable under a lock | `[kelso:withheld unreadable]` (binary a `never_pass` lock covers) | no; read it with a download op |
 | unclassified under a lock | `[kelso:withheld unclassified]` (an item an `auth_mail` lock covers, read without sender or subject) | read it with its headers |

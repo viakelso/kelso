@@ -266,6 +266,38 @@ func TestChildProfile(t *testing.T) {
 	}
 }
 
+// config.toml names no account by its connection's name: when the name passed to another connection, the file would send calls
+// there. An alias, an id and a kind stay with what the person meant.
+func TestConfigNamesNoConnectionByItsName(t *testing.T) {
+	const head = "[profile.home]\ngateway = \"https://a\"\n[profile.home.accounts.github]\nwork = \"con_7h2k\"\n"
+	entry := func(line string) string {
+		return head + "[[folder]]\npath = \"~/src/\"\nprofiles = [\"home\"]\n" + line + "\n"
+	}
+	conns := resolve.StaticConnections{{ID: "con_7h2k", Service: "github", Label: "github-work", Kind: "person"}, {ID: "con_3m9q", Service: "github", Label: "oss", Kind: "bot"}}
+	for name, tc := range map[string]struct {
+		cfg     string
+		refused bool
+	}{
+		"profile default, name":         {head + "default = \"oss\"\n", true},
+		"profile default, service@name": {head + "default = \"github@oss\"\n", true},
+		"profile default, id":           {head + "default = \"con_3m9q\"\n", false},
+		"profile default, alias":        {head + "default = \"work\"\n", false},
+		"profile default, kind":         {head + "default = \"bot\"\n", false},
+		"folder default, name":          {entry(`accounts = { github = "oss" }`), true},
+		"folder default, id":            {entry(`accounts = { github = "github@con_3m9q" }`), false},
+		"focus, name":                   {entry(`focus = { accounts = ["oss"] }`), true},
+		"focus, service@name":           {entry(`focus = { accounts = ["github@oss"] }`), true},
+		"focus, alias and id":           {entry(`focus = { accounts = ["work", "github@work", "con_3m9q"] }`), false},
+	} {
+		w := newWorld(t, tc.cfg)
+		w.r.Connections = func(context.Context, resolve.Resolved) (resolve.ConnectionSource, error) { return conns, nil }
+		_, err := w.resolve("src/repo", resolve.Args{})
+		if refused := code(err) == problem.InvalidInput && strings.Contains(err.Error(), "write its id con_3m9q"); refused != tc.refused || (err != nil && !refused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Account defaults (24 Choosing the account, rules 2 to 4) become connection ids in the view, nearest first.
 func TestAccountDefaults(t *testing.T) {
 	cfg := designConfig + `

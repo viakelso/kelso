@@ -121,10 +121,22 @@ type Action struct {
 	// Consumer, on every kind, is who uses the connection or begins the sign-in: ConsumerKelso, ConsumerPrograms or an app's
 	// id, "" when the gateway can't tell. Sent only to brokers whose Hello.consumer_protocol is ConsumerProtocol.
 	Consumer string `cbor:"csm,omitempty"`
+	// Use, on every kind, is what the call is for as far as the gateway knows: UseAgent or UseWithoutAgent; "", from a gateway
+	// that says nothing of it, counts as an agent's. Sent only to brokers whose Hello.consumer_protocol is UseProtocol.
+	Use string `cbor:"use,omitempty"`
 }
 
+// Uses of a call (05 The use of a caller).
+const (
+	UseAgent        = "agent"
+	UseWithoutAgent = "without_agent"
+)
+
+// UseProtocol is the Hello.consumer_protocol of a broker that takes Action.Use too.
+const UseProtocol = 3
+
 // ConsumerProtocol is the Hello.consumer_protocol of a broker that takes Action.Consumer.
-const ConsumerProtocol = 2
+const ConsumerProtocol = 2 // and above
 
 // Consumers that are no app (40 The consumer).
 const (
@@ -308,6 +320,9 @@ const (
 	// RefusalUseNotPermitted refuses, before anything is sent, a use of a connection that whoever it is for may not make of its
 	// credential (docs/design/40). Its detail is the reason (pkg/appuse).
 	RefusalUseNotPermitted = "use_not_permitted"
+	// RefusalProviderRule refuses, before anything is sent, a call that the service's own rule keeps off the way it takes
+	// (manifest.ProviderRule).
+	RefusalProviderRule = "provider_rule"
 )
 
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.
@@ -315,11 +330,14 @@ const MaxRefusalDetail = 300
 
 // RefusalDetail is the detail of an endpoint_unreachable refusal (the endpoint and how the connect failed, which the
 // broker builds from the connection's config and its own dial), a credential_moved one (the servers, from its own
-// records), a ceiling_denied one (the setting that never lets the request run) or a rate_limited one (for how long no
-// background read has got through) when it is short printable ASCII; "" for any other refusal or detail.
+// records), a ceiling_denied one (the setting that never lets the request run), a rate_limited one (for how long no
+// background read has got through), a definition_changed one (what an op's tool lacks, in the manifest's words) or a
+// provider_rule one (whose rule it is and where it stands, from the broker's manifest) when it
+// is short printable ASCII; "" for any other refusal or detail.
 func RefusalDetail(refusal, detail string) string {
 	switch refusal {
-	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted, RefusalRateLimited:
+	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted, RefusalRateLimited,
+		RefusalDefinitionChanged, RefusalProviderRule:
 	default:
 		return ""
 	}

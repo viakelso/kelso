@@ -83,6 +83,7 @@ const en = {
       unauthorized: "the service refused the credential",
       ceiling_denied: "the connection's ceiling refuses its polls",
       use_not_permitted: "the connection's account may not be used for it",
+      provider_rule: "the service's own rule doesn't let AI agents read this way",
     } as Record<string, string>,
     paused: {
       user: "paused by its owner",
@@ -93,6 +94,7 @@ const en = {
       source_failing: "paused after its source kept failing",
       consent: "its app needs consent again",
       stopped: "paused by a stop until it is resumed",
+      reset: "paused since its agent got a new key",
     } as Record<NonNullable<Watch["paused_reason"]>, string>,
   },
   changes: {

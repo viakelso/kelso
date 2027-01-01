@@ -329,7 +329,7 @@ type Property struct {
 	// answers at most maxPropertyRefs references of a relation or people property, and of page and person mentions
 	// in a title or rich text, in a page; it says has_more for a relation and nothing for the others, so a people
 	// list or a text at the limit is named as possibly cut (09 Catalog conventions, cut lists).
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // maxPropertyRefs is how many references of a relation or people property, or page and person mentions of a title or

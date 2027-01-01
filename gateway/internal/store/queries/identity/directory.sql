@@ -12,6 +12,8 @@ WHERE NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = d.wo
 ORDER BY d.workspace_id;
 
 -- name: DropDirectoryWorkspace :execrows
--- Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
-DELETE FROM workspace_directory
-WHERE workspace_id = @workspace_id AND created_at < now() - make_interval(secs => @age_secs::float8);
+-- Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made. A
+-- managed one is being made for as long as that takes.
+DELETE FROM workspace_directory d
+WHERE d.workspace_id = @workspace_id AND d.created_at < now() - make_interval(secs => @age_secs::float8)
+  AND NOT EXISTS (SELECT 1 FROM managed_workspaces m WHERE m.workspace_id = d.workspace_id AND m.unsettled_since IS NOT NULL);

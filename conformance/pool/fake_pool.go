@@ -46,6 +46,7 @@ type poolStore struct {
 	known
 	bound   bool
 	removed bool
+	former  []*brokerv1.StoreRef // that the workspace had before
 	creds   map[[2]string]uint64 // the number of the sign-in, by connection and slot
 }
 
@@ -271,9 +272,16 @@ func (p *FakePool) receive(r *poolRun, l *poolLink, fr *brokerv1.PoolGatewayFram
 			p.open(r, s)
 		}
 	case *brokerv1.PoolGatewayFrame_Remove:
-		s := p.named(l, m.Remove.GetStore())
+		ref := m.Remove.GetStore()
+		if !poolwire.ValidRef(ref.GetEnrolmentId(), ref.GetWorkspace(), ref.GetBrokerId()) {
+			return
+		}
+		s := p.stores[ref.GetWorkspace()]
 		switch {
-		case s == nil:
+		case s != nil && slices.ContainsFunc(s.former, func(f *brokerv1.StoreRef) bool { return same(f, ref) }):
+			l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: ref}}})
+		case s == nil || !same(s.ref, ref):
+			l.refuse(ref, brokerv1.StoreRefusal_CODE_NOT_HERE)
 		case s.app == "":
 			l.refuse(s.ref, brokerv1.StoreRefusal_CODE_ORDINARY)
 		default:
@@ -339,10 +347,14 @@ func (p *FakePool) enrol(l *poolLink, m *brokerv1.EnrolStore) {
 		return
 	}
 	ref, s := &brokerv1.StoreRef{Workspace: workspace}, p.stores[workspace]
+	var former []*brokerv1.StoreRef
+	if s != nil && s.removed && s.app == app && m.GetAfter() == s.ref.GetEnrolmentId() {
+		former, s = append(s.former, s.ref), nil // the gateway heard that it is gone, and asks for the next one
+	}
 	switch {
-	case s != nil && s.removed:
+	case s != nil && s.removed && m.GetAfter() != s.ref.GetEnrolmentId():
 		p.present(l, s)
-	case s != nil && s.app != app:
+	case s != nil && (s.app != app || m.GetAfter() == s.ref.GetEnrolmentId()):
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
 	case s != nil:
 		p.offer(l, s)
@@ -355,7 +367,7 @@ func (p *FakePool) enrol(l *poolLink, m *brokerv1.EnrolStore) {
 			return
 		}
 		s = &poolStore{store: store{keys: k, app: app, ref: &brokerv1.StoreRef{EnrolmentId: newID("enr_"), Workspace: workspace, BrokerId: k.ID}},
-			creds: map[[2]string]uint64{}}
+			creds: map[[2]string]uint64{}, former: former}
 		p.stores[workspace] = s
 		p.offer(l, s)
 	}

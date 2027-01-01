@@ -3,6 +3,8 @@ package admin_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 type fakeRule struct {
 	holding bool
 	held    []core.Approval
+	why     []string // the last one's reasons
 }
 
 func (r *fakeRule) Holds(context.Context, *store.Queries, core.WorkspaceID) (bool, error) {
@@ -31,7 +34,7 @@ func (r *fakeRule) HoldFor(_ context.Context, p core.Principal, op string, bind 
 	if len(reasons) == 0 {
 		return core.Approval{}, errors.New("a held change without its reasons")
 	}
-	r.held = append(r.held, a)
+	r.held, r.why = append(r.held, a), reasons
 	return a, nil
 }
 
@@ -112,6 +115,12 @@ func TestApprovalLimitRaiseIsHeld(t *testing.T) {
 	if last.Event != "workspace.settings_changed" || last.Fields["setting"] != core.SettingPendingApprovals ||
 		last.Fields["from"] != 30 || last.Fields["to"] != 40 || last.Fields["approval"] != string(a.ID) {
 		t.Fatalf("audit: %+v", last)
+	}
+
+	// The second person is told of every limit that changes, not only of the one for which it waits.
+	held(update(gen.WorkspaceSettingsUpdate{Limits: &gen.WorkspaceLimitsUpdate{PendingApprovalsPerPrincipal: ptr(77), JoinersPerApproval: ptr(1)}}))
+	if want := []string{core.SettingPendingApprovals + " rises from 40 to 77", fmt.Sprintf("%s falls from %d to 1", core.SettingJoinersPerApproval, core.DefaultJoinersPerApproval)}; !slices.Equal(rule.why, want) {
+		t.Fatalf("told %q, want %q", rule.why, want)
 	}
 
 	// joiners_per_approval is held as well; the default put back by 0 counts as a raise when it is above.

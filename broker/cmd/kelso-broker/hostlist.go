@@ -31,24 +31,36 @@ func hostListShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return hostListOut(l), nil
+}
+
+func hostListOut(l brokerlocal.HostList) hostListJSON {
 	out := hostListJSON{Hosted: l.Hosted, Products: []productJSON{}}
 	for _, p := range l.Products {
 		out.Products = append(out.Products, productJSON{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
-	return out, nil
+	return out
+}
+
+func hostListIn(raw json.RawMessage) (l brokerlocal.HostList, err error) {
+	var in hostListJSON
+	if err := decode(raw, &in); err != nil {
+		return l, err
+	}
+	if in.Products == nil {
+		return l, usagef(`host-list apply: the input has no "products"; to empty the list, give {"products": []}`)
+	}
+	l.Hosted = in.Hosted
+	for _, p := range in.Products {
+		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
+	}
+	return l, nil
 }
 
 func hostListApply(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
-	var in hostListJSON
-	if err := decode(raw, &in); err != nil {
+	l, err := hostListIn(raw)
+	if err != nil {
 		return nil, err
-	}
-	if in.Products == nil {
-		return nil, usagef(`host-list apply: the input has no "products"; to empty the list, give {"products": []}`)
-	}
-	l := brokerlocal.HostList{Hosted: in.Hosted}
-	for _, p := range in.Products {
-		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
 	lost, unread, lostErr := a.state.LostApps(ctx, l) // a list that can't be read is replaced all the same
 	changed, err := a.state.SetHostList(l)

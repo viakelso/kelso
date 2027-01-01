@@ -6,17 +6,18 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). It can check an app's client authentication, remember used signatures and
-> count the hourly limits, but no route uses that yet. Nothing can make a workspace managed yet. The rest needs the
-> runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
+> it can list and retire its keys, and create, read and list its workspaces and set their policy. A workspace stays
+> `creating`, because nothing gives it a broker yet. The gateway can count the hourly limits, but no route uses that
+> yet. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
 > [schema](../../api/schemas/user-assertion.v1.json) and
 > [vectors](../../api/testvectors/user-assertion.json). The refusals have a
-> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway has none of these routes yet and answers each with
-> `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
+> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
+> `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
 > a suite for the product and one for the gateway.
 
@@ -161,7 +162,7 @@ error counts as no.
 | goes on, as cleaning up | removing what has ended, pausing watches, taking sources back from their brokers, telling brokers which connections to disable, signing out devices without a live sign-in |
 | goes on, because it uses nothing | the audit log with its checkpoints, the care of the keys (rotation, moving data to a new key), and working out and reporting the state of connections |
 | goes on, as the one exception | renewing a scheduled draft that kelso keeps |
-| goes on once the workspace is being deleted | deleting kept items at their service, before its credentials are destroyed |
+| goes on once a deletion is recorded as final | deleting kept items at their service, before its credentials are destroyed |
 | rests | proposing and renewing sources, resuming watches, deleting kept items at their service, notifications |
 
 - **A scheduled draft is still moved on** ([09](09-connectors.md#items-kelso-keeps-alive)), because one that isn't posts by
@@ -178,13 +179,17 @@ error counts as no.
   used again, and its broker disables the connection after that: deleting them calls the service. Until then the gateway
   signs no grant for the connection. One that posts meanwhile is recorded, and named after resuming.
 - **Drafts of a workspace that is being deleted** are deleted at the service, whoever suspended the workspace or stopped its
-  app before: with the credentials the only way to do it goes, and each draft would post by itself. It is the one call to a
-  service in that state, beside renewing drafts while the deletion can be undone. Nobody in the workspace is told of a draft
-  that can't be deleted; the audit log and the gateway's log name it. A call that ran when the deletion began still
+  app before: with the credentials the only way to do it goes, and each draft would post by itself. That begins when the
+  deletion is recorded as final, by no gateway's clock; until then they are renewed. A draft of a connection that somebody had
+  removed before waits as well: it is deleted after a restore, or with the others. No other call reaches a service for such a workspace.
+  Nobody in the workspace is told of a draft that can't be deleted. The gateway's log and the audit log name it, and so does
+  the home workspace's log, with the connection, the draft's id and the time it posts. A call that ran when the deletion began still
   records the draft it made, so that this one is deleted too. All of this holds for a workspace that no app runs as well: from
   the moment its deletion is recorded, every other call there is refused with `workspace_deleting`, without a `detail`.
-- **Credentials aren't renewed.** Renewing calls the service, so it is use. After a long suspension a service may have
-  ended a sign-in, and the person has to connect again.
+- **Credentials aren't renewed.** Renewing calls the service, so it is use. A broker renews a sign-in only right before a
+  call or a check of the connection, and never by itself, so nothing has to go on for a workspace that rests. After a long
+  suspension, or a restore, the next call renews it. A service may have ended a sign-in meanwhile, and then the person has to
+  connect again.
 
 ## Keys
 
@@ -242,6 +247,12 @@ POST /oauth2/token        client authentication: private_key_jwt; DPoP proof
 grant_type=client_credentials
 scope=workspaces:manage
 ```
+
+It lives for 5 minutes, without a refresh token, and is bound to the key of the DPoP proof. Its type is
+`kelso-app+jwt`, not that of an access token, and it names the app, not a user. No other route takes it, `/mcp` included,
+and no other token opens a management route. It can't be ended alone: at every request the gateway reads whether the app
+is stopped and whether the **manage** key it was issued with still works. The audit log of the home workspace has an
+entry for each one. The client authentication is refused from its `exp` on, without an allowance.
 
 Which set the client authentication's key is in decides: a **manage** key gets only the second token, an **act** key
 only the first. The other one is `invalid_client`.
@@ -614,8 +625,11 @@ the first answer after a restore, nobody at the client knows of it: a refusal fr
 
 The product sets a workspace's policy as the four permissions of [30](30-agent-permissions.md#rules) (`read`, `write`,
 `outward`, `high_risk`) or as the name of a shortcut, which sets these four and nothing else. What it leaves out at
-creation is what `trusted-writes` sets, or the ceiling where that is stricter. A value looser than the ceiling is
-refused when it is set. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
+creation is what `trusted-writes` sets, or the ceiling where that is stricter. The app's choice is recorded first and
+then put into the workspace's own policy, in the order the choices were made. If that breaks off, the gateway finishes it
+by itself. A change that was answered with an error may therefore still take effect, and can be sent again. A value looser than the ceiling is
+refused when it is set; the refusal names the permission. What a later change leaves out stays as it is, also where the
+ceiling was lowered below it meanwhile. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
 at once.
 
 **The connectors, the operations and the doors for raw requests, GraphQL and MCP tools are a list of what may be
@@ -989,6 +1003,36 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
   refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
+- **Every sign-in is numbered at the gateway before anybody can use it.** Before the broker is sent a credential for a slot, or
+  begins a sign-in there, the gateway keeps the place for that slot's order; without one nothing is sent. The number that the
+  broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
+  sign-in begins, nor in a connection that has ended: whoever ends it orders its credentials destroyed in the same step, and a sign-in
+  after that would leave one that nobody orders.
+- **An order names the next number, not the highest one that is known.** So it covers a sign-in that began meanwhile and whose
+  number hasn't arrived yet: whoever began that one is told to begin another, also when a further one began since.
+- **What a store reports is no order.** Before it is used it says up to where each slot is retired, and for a slot in use that is
+  the number before its credential. The gateway keeps that and repeats it, but it ends no sign-in that is under way.
+- **An order covers whatever is in the slot, also a sign-in that the gateway knows nothing of:** one from after the backup that the
+  gateway came back from, or one that the pool's host set itself. A slot stays ordered destroyed until the gateway has numbered a
+  sign-in there again. Until then its order is raised to the highest number that the store reports at a connection of the pool. The
+  store also answers an order with the number of a newer sign-in that it still holds. Such an answer confirms nothing, and the order
+  is raised to that number. So a credential that the host sets in such a slot goes too, at the latest at the pool's next connection:
+  whoever wants the account back signs in through the gateway.
+- **A sign-in that the gateway lets in after an order isn't the order's,** also while its number isn't known yet. The gateway
+  keeps each one that is under way, with its slot, the slot's newest order and the time it began. Meanwhile the order holds with
+  its number and isn't raised. If the store says that it holds a newer number, or is about to be used again, the order stays
+  open and is sent again. A sign-in is settled when its number is stored or the broker refused it. One whose answer never comes,
+  because it was lost or the gateway stopped, is given up four minutes after it began: twice the longest wait for a broker.
+  Others that begin later don't change that. From then on the order is raised over what the slot holds, as above.
+- **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
+  them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
+  store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool
+  connected again doesn't count. When nobody has ever confirmed an order for an hour, the gateway's log says so. It isn't
+  part of the readiness check: a pool that is away must not take the gateway out of service for everybody else.
+- The gateway signs an order also for a workspace that is stopped or being deleted, since it gives nobody access.
+- **The numbers can be used up,** by about two million orders in more than two days. That is accepted: whoever can send so many
+  can destroy every credential anyway. Such a store takes no new sign-in, and the way out is
+  [the workspace's next store](#pool-and-gateway).
 - **Repeating an order is always allowed,** also when it was confirmed before. After a [restore](#after-a-restore) that is
   how a product makes sure. An order changes the store key also when the broker finds nothing to delete, because a newer
   file may hold the credential under the same key. Only if this file had the order recorded, and changed its key after
@@ -1001,6 +1045,12 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
   `backups_until`.
+- **A deleted workspace's store goes as a whole.** That is ordered once nothing begins in the workspace any more, its drafts are done
+  with, and no browser run is open. The time that is then given as `credentials_destroyed_at` means one thing: the keys in the
+  pool's present store are gone. The pool has said so at its present connection. After another one it isn't known until the pool has
+  said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
+  long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
+  or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
@@ -1008,7 +1058,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
   It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
   tokens of the same user and project, so it isn't tried while another connection uses them.
-- Other connections and the shared OAuth app are untouched. Restoring a workspace restores no credentials.
+- Other connections and the shared OAuth app are untouched. A restored workspace has its connections as they were,
+  but none that was destroyed by an order of its own.
 
 ### The account keeps its limit
 
@@ -1179,8 +1230,9 @@ possible for later.
 The pool has one connection of its own to the gateway, the service `Pool` (`pool.proto`), beside the tunnel of each
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
 are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
-before a store is used. But nothing at the gateway asks a pool for a store, orders anything destroyed or removes a store yet. So
-a pool can be paired, and then holds nothing.
+before a store is used, the numbers of the sign-ins, the orders to [destroy a credential](#destroying-a-credential), and a
+workspace's next store. But nothing at the gateway asks a pool for a store, and nothing a person does orders a credential destroyed or
+a store removed yet. So a pool can be paired, and then holds nothing.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
@@ -1196,9 +1248,9 @@ audit log. Whether a renewal is late follows from the certificate that was shown
 the pool is there too.
 
 Its stores come back with it, and like every broker they [follow the changes of the grant key](06-broker-protocol-and-grants.md#gateway-keys)
-that they missed. **One case has no way back yet:** a key was revoked while the store was away, or changed under a gateway from before
-that rule. The store then connects but refuses every call. A broker would join again with `--rejoin`. A store has no join, and
-`pool repin` changes only the gateway's identity.
+that they missed. In one case they can't: a key was revoked while the store was away, or changed under a gateway from before that rule.
+The store then connects but refuses every call. A broker would join again with `--rejoin`. A store has no join, so
+[the pool's host decides it](#the-pools-host) for all of them (`pool repin --grant-keys`).
 
 **One key, one role, within a workspace.** What a certificate is good for follows from the workspace whose CA signed it and from
 what the key is there: a pool, a store or a broker, never two of them. A key that joins as a pool and as a broker at the same moment
@@ -1241,15 +1293,37 @@ binding yet, and names every store that is removed.
 - Without the permit of the present epoch the gateway admits no tunnel, sign-in or new order for the store, and counts no
   confirmation. A crash at any step means a new connection and step 1 again.
 - A tunnel that already runs may go on while the pool's connection is away. That is safe because a restore of the
-  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up.
+  gateway stops all of them. No tunnel connects again on its own: the pool allows it only while its connection is up. But it ends when
+  another process of the pool connects, which names another `run`: the older one may be a copy that wasn't stopped. An order to destroy
+  goes over a tunnel only if its permit came from the process that is connected now.
 - A store that is removed stays removed. The pool's word for it wins over any older order, and the gateway takes it over
   also when it has forgotten that it ordered it. If a backup brings the store back, the order to remove it comes again.
-- **A workspace can't get a second store yet.** Its admin may revoke the store like any broker, and the operator may revoke the
-  pool. Each is final, and the gateway then refuses to ask for a store again. A store's file can also be lost. The gateway doesn't
-  know that: for it the store is still there, and asking again changes nothing.
-- **What has to come before any workspace is given a store:** a new store after the old one is gone, in which the accounts are
-  connected again, while the old one stays out; and a way for a store to trust the gateway's keys again after one was revoked while
-  it was away.
+- **The pool says that a store is gone only of one that it removed:** the workspace's present one, or one from before it, whose keys it
+  then destroys again if a backup brought them back. For any other it has an answer of its own: it doesn't have that store. That
+  proves nothing, because the store may be in a newer copy of the pool's files, so the removal stays open, and the
+  gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
+  takes the store in (`pool store adopt`).
+- **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
+  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. In the first case
+  the pool must have said so at its present connection, and nothing else of the store since. The settlement is in the workspace's audit
+  log with the reason. If a pool names the store later, the order to remove it comes again.
+- **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
+  operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
+  has to be revoked first. When a store is asked for again:
+
+  | The old store | What the gateway does |
+  |---|---|
+  | works | nothing: it stays the workspace's store |
+  | was revoked, and its pool is there | it orders the old one removed, and asks for the next one when the pool has said that nothing is left of it |
+  | is removed | it asks for the next one at once |
+  | is in a pool that was revoked | it asks another pool at once; nobody can say what became of the old one |
+
+  At the same pool the request names the old enrolment, and the pool makes a next store only if exactly that one is removed there.
+  So a gateway from an older backup can't make a pool give up a store that is in use. The next store has an identity, keys and an
+  enrolment of its own, and its numbers and orders begin anew: the old ones were for the old store, which stays out for good at both
+  sides, also when a backup of the pool brings it back. An order that the old store never confirmed stays unknown; only the removal
+  of the whole store ends that. **The accounts are connected again,** as new connections, because a connection belongs to one
+  broker for good. A workspace that is being deleted gets no other store.
 - An ordinary workspace's store hears the highest number but no order, and refuses one. The gateway doesn't order it removed
   either.
 
@@ -1278,7 +1352,7 @@ the other way round:
 | In the pool's folder | What it is |
 |---|---|
 | `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
-| `pool.db` | the register: the apps and limits the host set, and every enrolment |
+| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), and every enrolment |
 | `keyring` | the keys of all stores |
 | `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |
@@ -1314,6 +1388,10 @@ the other way round:
   read, stays closed with everything it has until the host decides.
 - **A store's folder takes a broker's commands** while the pool runs (`kelso-broker --state-dir … connection list`). What
   belongs to all stores, such as the gateway's identity, is changed at the pool (`pool repin`).
+- **A store trusts new grant keys only if a key signed them that it trusts, or if its host says so.** When a key was revoked while the
+  pool was off, its stores connect but refuse every call. A store can't join again, so `pool repin --grant-keys` has every store take
+  the keys that the gateway's next binding brings. The gateway proves its identity to the pool for that, as at the first binding; if
+  the identity may be stolen too, it is replaced first. Credentials, consents and keys that the host revoked stay as they are.
 - Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
   ([After a restore](#after-a-restore)).
 
@@ -1521,16 +1599,26 @@ allow is refused with that state's code:
 - **Creating** answers `202`. `external_id` is unique among the app's workspaces that aren't `deleted`, and decides
   alone: a repeat returns the workspace as it is (`200`) and changes nothing, also when it asks for another policy.
   After `deleted` the id is free, and a new workspace gets a new kelso id. Users and connect
-  sessions can be made at once; a workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
+  sessions can be made at once. The answer comes as soon as the creation is recorded; a job finishes what the request
+  couldn't. A workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
   goes on trying.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.
-- **Deleting** is the product's right as long as it manages the workspace. It suspends, orders the destruction of all
-  credentials at once, and starts a grace period of 7 days. Within it the workspace can be restored, without
-  credentials. Then its rows, keys and stores are removed. If the operator allows it, the product can skip the grace
-  period (`grace=none`), for one that already gave its customer time to reconsider. A repeated delete carries the
-  destruction out again and never starts a new grace period; with `grace=none` it ends a running one, unless
-  the operator ordered the deletion too.
+- **Deleting** is the product's right as long as it manages the workspace. This is when what goes:
+
+  | When | What |
+  |---|---|
+  | at once | every use: each call, token and connect session is refused, waiting approvals are cancelled, watches pause |
+  | for 7 days, the grace period | nothing more. The credentials stay at the broker, unused, and a restore gives the connections and scheduled drafts back as they were |
+  | after it | connections are stopped for good, scheduled drafts deleted at their services (tried for 24 hours), authorizations ended there where that is asked for (tried for up to 7 days), then all credentials destroyed. In the worst case that is about 15 days after the deletion began |
+  | after that | rows, keys and stores |
+
+  `credentials_destroyed_at` says when the credentials were gone. Until then the workspace is, for whoever holds the broker or
+  the gateway, like a suspended one ([04](04-threat-model.md#an-app-that-runs-managed-workspaces)). **Who wants a credential gone sooner**
+  disconnects that connection, before the deletion or while it runs: that destroys it at once, and no restore brings it
+  back. If the operator allows it, the product can skip the grace period for everything (`grace=none`), for one that already
+  gave its customer time to reconsider. A repeated delete never starts a new grace period; with `grace=none` it ends a
+  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's

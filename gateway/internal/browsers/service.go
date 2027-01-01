@@ -5,17 +5,22 @@
 // database before anybody hears of it. So two gateways, a restart or a lost message can't give a profile to two sessions.
 //
 // Not here yet: no provider has an adapter, and nothing calls Round, Address, SayEnded or Restored.
-// Hosts can't enrol, so nothing serves Connect; people can't watch or take over, so a viewer's renewal is
-// always refused; and revoking access ends a session at its next renewal, not at once.
+// Hosts enrol with the hub (tunnelhub/hosts.go) and Connect serves them, but no person can make a host's token yet.
+// People can't watch or take over, so a viewer's renewal is always refused; and revoking access ends a session at its
+// next renewal, not at once.
 package browsers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	"connectrpc.com/connect"
+
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -64,7 +69,7 @@ const (
 	// EventUnknownBrowser: a provider lists browsers under this workspace's name that kelso can't tell to be its own, or can't
 	// end. They are left alone.
 	EventUnknownBrowser = "browser.unknown_browser"
-	// EventUncertain: for a while nobody could tell whether a browser runs, or whether its profile is saved. The profile waits.
+	// EventUncertain: nobody can tell whether a browser runs, or whether its profile is saved. The profile waits.
 	EventUncertain = "browser.uncertain"
 	// EventSaidEnded: a person says that a browser has ended.
 	EventSaidEnded = "browser.said_ended"
@@ -96,6 +101,11 @@ type Config struct {
 		Current(ctx context.Context, wsp core.WorkspaceID, session core.SessionID) (core.Taint, error)
 		RaiseIn(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID, to core.Taint) error
 	}
+	// Outbound refuses an opening that carries one of kelso's own tokens: its start address goes to a site, and its purpose to
+	// whoever approves.
+	Outbound interface {
+		CheckOutbound(ctx context.Context, d core.Descriptor, input json.RawMessage) error
+	}
 	Audit core.AuditLog
 	Clock core.Clock
 	Log   *slog.Logger
@@ -104,6 +114,8 @@ type Config struct {
 	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without
 	// it no host is let in.
 	Host func(ctx context.Context) (string, error)
+	// Renew renews the certificate of the host at the other end, which it checks itself. Nil: nobody renews.
+	Renew func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
 }
 
 // Service implements core.InternalOp for kelso.browser.open@1 and the gateway's side of the link to browser hosts.
@@ -122,8 +134,8 @@ var _ core.InternalOp = (*Service)(nil)
 // New returns a Service.
 func New(cfg Config) (*Service, error) {
 	if cfg.Workspace == "" || cfg.Tx == nil || cfg.Tokens == nil || cfg.Members == nil || cfg.Policy == nil || cfg.Policies == nil ||
-		cfg.Approvals == nil || cfg.Taints == nil || cfg.Audit == nil {
-		return nil, errors.New("browsers: Workspace, Tx, Tokens, Members, Policy, Policies, Approvals, Taints and Audit are required")
+		cfg.Approvals == nil || cfg.Taints == nil || cfg.Outbound == nil || cfg.Audit == nil {
+		return nil, errors.New("browsers: Workspace, Tx, Tokens, Members, Policy, Policies, Approvals, Taints, Outbound and Audit are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}

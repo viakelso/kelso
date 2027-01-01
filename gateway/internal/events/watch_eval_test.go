@@ -146,7 +146,7 @@ func TestWatchBrokenOwnerPaused(t *testing.T) {
 			return err
 		}
 		r := rows[0]
-		return q.WatchUpdate(w.ctx, store.WatchUpdateParams{Events: r.Events, SubscriptionID: r.SubscriptionID,
+		return change(w.ctx, q, store.WatchUpdateParams{Events: r.Events, SubscriptionID: r.SubscriptionID,
 			SourceID: r.SourceID, CapS: r.CapS, Principal: json.RawMessage(`{}`), PolicyDecision: r.PolicyDecision,
 			PolicyVersion: r.PolicyVersion, Now: w.clock.Now(), WorkspaceID: string(w.wsp), ID: r.ID})
 	})

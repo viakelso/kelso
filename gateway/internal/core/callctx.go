@@ -1,6 +1,12 @@
 package core
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"viakelso.com/kelso/pkg/manifest"
+)
 
 // callKey carries the id of the call being run.
 type callKey struct{}
@@ -124,3 +130,50 @@ func WithEnding(ctx context.Context) context.Context {
 
 // IsEnding reports whether ctx ends a kept item (WithEnding).
 func IsEnding(ctx context.Context) bool { v, _ := ctx.Value(endingKey{}).(bool); return v }
+
+// browserKey marks the gateway's own call at a browser provider (pipeline.Browser).
+type browserKey struct{}
+
+// WithBrowser returns ctx marked as the gateway's own call of a browser provider's op with this role (pkg/manifest
+// browsers.go). Only pipeline.Browser sets it, and such an op resolves only under it.
+func WithBrowser(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, browserKey{}, role)
+}
+
+// BrowserRole is the role WithBrowser attached, "" for every other call.
+func BrowserRole(ctx context.Context) string { v, _ := ctx.Value(browserKey{}).(string); return v }
+
+// IsWindingUp reports whether ctx ends what kelso has at a service: a kept item, or a browser, for which the gateway also
+// looks for browsers and asks what became of one. That works on a connection the gateway has stopped or removed too.
+func IsWindingUp(ctx context.Context) bool {
+	switch BrowserRole(ctx) {
+	case manifest.BrowserEnd, manifest.BrowserStatus, manifest.BrowserFind:
+		return true
+	}
+	return IsEnding(ctx)
+}
+
+// BrowserCall is one request the gateway makes at a browser provider on its own account.
+type BrowserCall struct {
+	Workspace WorkspaceID
+	Provider  ConnectionID
+	Root      PrincipalID // on whose authority: the only one in the chain
+	Role      string      // manifest.BrowserStart and the others
+	Input     json.RawMessage
+	Session   string    // the browser session it is for, if there is one
+	Run       string    // the stored attempt, if there is one
+	Reason    string    // why it ends
+	Until     time.Time // after which it may not be sent any more, if set
+}
+
+// destroyingKey marks an order to destroy a credential (admin.SendOrders).
+type destroyingKey struct{}
+
+// WithDestroying returns ctx marked as an order to destroy a credential in a broker pool's store. Only admin.SendOrders sets it. Such
+// an order gives nobody access, so it is signed for a stopped workspace and one that is being deleted too.
+func WithDestroying(ctx context.Context) context.Context {
+	return context.WithValue(ctx, destroyingKey{}, true)
+}
+
+// IsDestroying reports whether ctx is an order to destroy a credential (WithDestroying).
+func IsDestroying(ctx context.Context) bool { v, _ := ctx.Value(destroyingKey{}).(bool); return v }

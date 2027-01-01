@@ -2,11 +2,21 @@ package state
 
 import (
 	"context"
+	"time"
 
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
+
+// ProviderRule refuses a request that a rule of the service keeps off way (manifest.Forbids), with the rule as its reason.
+func ProviderRule(m manifest.Manifest, use, way string, now time.Time) error {
+	if r := m.Forbids(use, way, now); r != nil {
+		return refuse(grant.RefusalProviderRule, r.Says())
+	}
+	return nil
+}
 
 // Permit refuses the use of a slot's credential that none of those it is for may make of it (docs/design/40 Where it is
 // decided). Whom names them as the gateway signed them (grant.Action.Consumer): several only where one request serves several

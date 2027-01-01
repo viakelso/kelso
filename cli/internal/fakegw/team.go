@@ -655,7 +655,7 @@ func bodyMap(v any) map[string]any {
 
 // CreateConfirmation creates an upstream step-up challenge bound to the request's hash (UpstreamStepUp); the
 // gateway recomputes the hash from the request, and so does the fake.
-func (g *Gateway) CreateConfirmation(_ context.Context, req gen.CreateConfirmationRequestObject) (gen.CreateConfirmationResponseObject, error) {
+func (g *Gateway) CreateConfirmation(ctx context.Context, req gen.CreateConfirmationRequestObject) (gen.CreateConfirmationResponseObject, error) {
 	if req.Body == nil || req.Body.Purpose != gen.ConfirmRequestPurposeStepUp || req.Body.Request == nil {
 		return gen.CreateConfirmationdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("invalid_input", 400, ""), StatusCode: 400}, nil
 	}
@@ -677,7 +677,7 @@ func (g *Gateway) CreateConfirmation(_ context.Context, req gen.CreateConfirmati
 	defer g.mu.Unlock()
 	g.n++
 	id := fmt.Sprintf("cch_%026d", g.n)
-	g.stepups[id] = &stepUp{hash: req.Body.Reference}
+	g.stepups[id] = &stepUp{hash: req.Body.Reference, family: familyOf(ctx)}
 	g.StepUpRequests = append(g.StepUpRequests, *r)
 	out := gen.CreateConfirmation200JSONResponse{ChallengeId: id, Method: gen.ConfirmMethodUpstream, ExpiresAt: g.now().Add(5 * time.Minute),
 		Begin: &gen.UpstreamBeginRequest{Purpose: gen.UpstreamBeginRequestPurposeConfirm, ChallengeId: &id}}
@@ -688,11 +688,11 @@ func (g *Gateway) CreateConfirmation(_ context.Context, req gen.CreateConfirmati
 }
 
 // GetConfirmation answers the next of ConfirmStatuses; confirmed marks the step-up usable once.
-func (g *Gateway) GetConfirmation(_ context.Context, req gen.GetConfirmationRequestObject) (gen.GetConfirmationResponseObject, error) {
+func (g *Gateway) GetConfirmation(ctx context.Context, req gen.GetConfirmationRequestObject) (gen.GetConfirmationResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.stepups[req.ChallengeId]
-	if s == nil {
+	if s == nil || s.family != familyOf(ctx) {
 		return gen.GetConfirmationdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("not_found", 404, ""), StatusCode: 404}, nil
 	}
 	status := "confirmed"

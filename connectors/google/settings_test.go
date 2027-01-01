@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -211,7 +212,7 @@ func TestSettingMaxItems(t *testing.T) {
 func TestSettingMaxBodyChars(t *testing.T) {
 	long := strings.Repeat("ä", 250000)
 	body := base64.URLEncoding.EncodeToString([]byte(long))
-	desc := strings.Repeat("d", 10000)
+	desc := strings.Repeat("d", 8000)
 	b, rt := hostile(t, func(r *http.Request) (int, string) {
 		switch {
 		case strings.Contains(r.URL.Path, "/events"):
@@ -284,11 +285,6 @@ func TestSettingMaxBodyChars(t *testing.T) {
 	}
 	if len(rt.seen) != 0 {
 		t.Errorf("refused writes sent %v", rt.seen)
-	}
-	in := map[string]any{"calendar": "primary", "summary": strings.Repeat("t", 2000), "start": "2026-12-07", "end": "2026-12-08", "send_updates": "none"}
-	raw, _ := json.Marshal(in)
-	if _, err := run(t, b, google.EventCreate, nil, string(raw)); err != nil {
-		t.Errorf("a title of 2000 (over the old fixed 1024): %v", err)
 	}
 }
 
@@ -488,5 +484,57 @@ func TestCalendarWatchAppliesSettings(t *testing.T) {
 	}
 	if e := item(map[string]string{"max_attendees": "0", "max_body_chars": "ten"}); len(e.Attendees) != 200 || len(e.Description) != 9000 {
 		t.Errorf("bad values: %d attendees, description %d", len(e.Attendees), len(e.Description))
+	}
+}
+
+// Google Calendar saves a part of a long text without a word, counted in UTF-16 units. A longer one is refused before anything is
+// sent, with both lengths, and one that long says that it may be a part.
+func TestTextsCalendarWouldCut(t *testing.T) {
+	event := map[string]string{}
+	b, rt := hostile(t, func(*http.Request) (int, string) {
+		e := map[string]string{"id": "e1", "etag": `"1"`, "status": "confirmed", "summary": "x"}
+		maps.Copy(e, event)
+		raw, _ := json.Marshal(e)
+		return 200, string(raw)
+	})
+	write := func(op kit.AnyOp, field, text string) error {
+		in := map[string]any{"calendar": "primary", "summary": "title", "send_updates": "none"}
+		in[field] = text
+		if op.Definition().ID == google.EventCreate.ID {
+			in["start"], in["end"] = "2026-12-07", "2026-12-08"
+		} else {
+			in["event"] = "e1"
+		}
+		raw, _ := json.Marshal(in)
+		_, err := run(t, b, op, nil, string(raw))
+		return err
+	}
+	for field, most := range map[string]int{"summary": 1024, "description": 8192, "location": 1024} {
+		for unit, char := range map[int]string{1: "ж", 2: "😀"} {
+			whole := strings.Repeat(char, most/unit)
+			for _, op := range []kit.AnyOp{google.EventCreate, google.EventUpdate} {
+				rt.seen = nil
+				err := write(op, field, whole+"x")
+				if classOf(err) != string(problem.InvalidInput) || !strings.Contains(err.Error(), strconv.Itoa(most)) ||
+					!strings.Contains(err.Error(), strconv.Itoa(most+1)) || len(rt.seen) != 0 {
+					t.Errorf("%s of %s, one too long: %v, sent %v", field, char, err, rt.seen)
+				}
+				if err := write(op, field, whole); err != nil {
+					t.Errorf("%s of %s, the longest: %v", field, char, err)
+				}
+			}
+			oneLess := "x" + whole[len(char):] // of an emoji: what is left when the one that didn't fit was dropped
+			for text, marked := range map[string]bool{whole: true, oneLess: true, whole[2*len(char):]: false} {
+				event = map[string]string{field: text}
+				out, err := run(t, b, google.EventGet, nil, `{"calendar":"primary","event":"e1"}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tr := out.(google.Event).Truncated
+				if n, cut := tr[field]; cut != marked || n != nil || len(tr) > 1 {
+					t.Errorf("%s of %d %s: truncated %v", field, len([]rune(text)), char, tr)
+				}
+			}
+		}
 	}
 }

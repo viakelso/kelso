@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -161,11 +162,29 @@ func runDevicesKeep(ctx context.Context, inv *invocation) error {
 	return inv.print(map[string]any{"holder": id, "access": end}, nil)
 }
 
+func byWorkspace(e api.AccessEnd) bool {
+	return e.LimitedBy != nil && *e.LimitedBy == api.AccessEndLimitedByWorkspace
+}
+
+// longTime says a time of a day or more.
+func longTime(seconds int64) string {
+	switch {
+	case seconds == 86400:
+		return "1 day"
+	case seconds%86400 == 0:
+		return fmt.Sprintf("%d days", seconds/86400)
+	}
+	return fmt.Sprintf("%d hours", seconds/3600)
+}
+
 // accessEndText says when an access ends.
 func accessEndText(e api.AccessEnd) string {
 	switch {
 	case e.EndsAt == nil:
 		return "stays signed in until you end it"
+	case e.UnlessUsed && byWorkspace(e) && e.IdleLimitS != nil:
+		return "ends at " + e.EndsAt.UTC().Format(time.RFC3339) + " unless it is used before: your workspace ends an access after " +
+			longTime(*e.IdleLimitS) + " without use"
 	case e.UnlessUsed:
 		return "ends at " + e.EndsAt.UTC().Format(time.RFC3339) + " unless it is used before"
 	}

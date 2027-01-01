@@ -118,6 +118,277 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 	return i, err
 }
 
+const getManagedWorkspace = `-- name: GetManagedWorkspace :one
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2
+`
+
+func (q *Queries) GetManagedWorkspace(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, getManagedWorkspace, workspaceID, appID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const getManagedWorkspaceByExternalID = `-- name: GetManagedWorkspaceByExternalID :one
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE app_id = $1 AND external_id = $2::text AND state <> 'deleted'
+`
+
+func (q *Queries) GetManagedWorkspaceByExternalID(ctx context.Context, appID string, externalID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, getManagedWorkspaceByExternalID, appID, externalID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const getManagedWorkspaceForUpdate = `-- name: GetManagedWorkspaceForUpdate :one
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2 FOR UPDATE
+`
+
+func (q *Queries) GetManagedWorkspaceForUpdate(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, getManagedWorkspaceForUpdate, workspaceID, appID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const getUnsettledWorkspace = `-- name: GetUnsettledWorkspace :one
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND unsettled_since IS NOT NULL AND state IN ('creating', 'active')
+`
+
+func (q *Queries) GetUnsettledWorkspace(ctx context.Context, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, getUnsettledWorkspace, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const insertManagedWorkspace = `-- name: InsertManagedWorkspace :execrows
+INSERT INTO managed_workspaces (workspace_id, app_id, external_id, state, created_at, changed_at, unsettled_since, next_settle,
+  policy_read, policy_write, policy_outward, policy_high_risk)
+VALUES ($1, $2, $3::text, 'creating', $4, $4, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (app_id, external_id) WHERE state <> 'deleted' DO NOTHING
+`
+
+type InsertManagedWorkspaceParams struct {
+	WorkspaceID string
+	AppID       string
+	ExternalID  string
+	Now         time.Time
+	NextSettle  *time.Time
+	Read        string
+	Write       string
+	Outward     string
+	HighRisk    string
+}
+
+// None when the app has a workspace with this external_id that isn't deleted.
+func (q *Queries) InsertManagedWorkspace(ctx context.Context, arg InsertManagedWorkspaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertManagedWorkspace,
+		arg.WorkspaceID,
+		arg.AppID,
+		arg.ExternalID,
+		arg.Now,
+		arg.NextSettle,
+		arg.Read,
+		arg.Write,
+		arg.Outward,
+		arg.HighRisk,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listManagedWorkspaces = `-- name: ListManagedWorkspaces :many
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces w
+WHERE w.app_id = $1
+  AND ($2::text = '' OR w.external_id = $2::text)
+  AND ($3::text = '' OR $3::text =
+       CASE WHEN w.state = 'active' AND (w.suspended_by_app OR w.suspended_by_operator) THEN 'suspended' ELSE w.state END)
+  AND ($4::text = '' OR (w.created_at, w.workspace_id) >
+       (SELECT a.created_at, a.workspace_id FROM managed_workspaces a WHERE a.workspace_id = $4::text AND a.app_id = $1))
+ORDER BY w.created_at, w.workspace_id LIMIT $5
+`
+
+type ListManagedWorkspacesParams struct {
+	AppID      string
+	ExternalID string
+	State      string
+	After      string
+	Lim        int32
+}
+
+// Oldest first, after the workspace @after, which is empty for the first page. A deleted one has no external_id to be found by.
+func (q *Queries) ListManagedWorkspaces(ctx context.Context, arg ListManagedWorkspacesParams) ([]ManagedWorkspace, error) {
+	rows, err := q.db.Query(ctx, listManagedWorkspaces,
+		arg.AppID,
+		arg.ExternalID,
+		arg.State,
+		arg.After,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManagedWorkspace{}
+	for rows.Next() {
+		var i ManagedWorkspace
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.AppID,
+			&i.ExternalID,
+			&i.State,
+			&i.SuspendedByApp,
+			&i.SuspendedByOperator,
+			&i.DeletedBy,
+			&i.RestorableUntil,
+			&i.Stops,
+			&i.CreatedAt,
+			&i.ChangedAt,
+			&i.StateBefore,
+			&i.PolicyRead,
+			&i.PolicyWrite,
+			&i.PolicyOutward,
+			&i.PolicyHighRisk,
+			&i.PolicySeq,
+			&i.UnsettledSince,
+			&i.NextSettle,
+			&i.SettleTries,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsettledWorkspaces = `-- name: ListUnsettledWorkspaces :many
+SELECT workspace_id, unsettled_since, next_settle, settle_tries FROM managed_workspaces
+WHERE next_settle <= $1 AND state IN ('creating', 'active') ORDER BY next_settle, workspace_id LIMIT $2
+`
+
+type ListUnsettledWorkspacesRow struct {
+	WorkspaceID    string
+	UnsettledSince *time.Time
+	NextSettle     *time.Time
+	SettleTries    int32
+}
+
+// Those that are due, in that order. One in deletion is left alone: settling would write what is being removed.
+func (q *Queries) ListUnsettledWorkspaces(ctx context.Context, now *time.Time, lim int32) ([]ListUnsettledWorkspacesRow, error) {
+	rows, err := q.db.Query(ctx, listUnsettledWorkspaces, now, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsettledWorkspacesRow{}
+	for rows.Next() {
+		var i ListUnsettledWorkspacesRow
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.UnsettledSince,
+			&i.NextSettle,
+			&i.SettleTries,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const managedChanges = `-- name: ManagedChanges :many
 SELECT w.workspace_id, w.changed_at AS workspace_changed, a.changed_at AS app_changed
 FROM managed_workspaces w JOIN managing_apps a ON a.id = w.app_id
@@ -175,4 +446,85 @@ func (q *Queries) ManagedWorkspacesOf(ctx context.Context, appID string, after s
 		return nil, err
 	}
 	return items, nil
+}
+
+const postponeSettling = `-- name: PostponeSettling :execrows
+UPDATE managed_workspaces SET next_settle = $1, settle_tries = settle_tries + 1
+WHERE workspace_id = $2 AND next_settle = $3
+`
+
+// None when another gateway took it up, the app chose again or it is finished.
+func (q *Queries) PostponeSettling(ctx context.Context, nextSettle *time.Time, workspaceID string, seen *time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, postponeSettling, nextSettle, workspaceID, seen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setManagedPolicy = `-- name: SetManagedPolicy :one
+UPDATE managed_workspaces SET policy_read = $1, policy_write = $2, policy_outward = $3, policy_high_risk = $4,
+  policy_seq = policy_seq + 1, changed_at = $5, unsettled_since = coalesce(unsettled_since, $5),
+  next_settle = $6, settle_tries = 0
+WHERE workspace_id = $7 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+`
+
+type SetManagedPolicyParams struct {
+	Read        string
+	Write       string
+	Outward     string
+	HighRisk    string
+	Now         time.Time
+	NextSettle  *time.Time
+	WorkspaceID string
+}
+
+func (q *Queries) SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, setManagedPolicy,
+		arg.Read,
+		arg.Write,
+		arg.Outward,
+		arg.HighRisk,
+		arg.Now,
+		arg.NextSettle,
+		arg.WorkspaceID,
+	)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const settleManagedWorkspace = `-- name: SettleManagedWorkspace :execrows
+UPDATE managed_workspaces SET unsettled_since = NULL, next_settle = NULL, settle_tries = 0
+WHERE workspace_id = $1 AND policy_seq = $2
+`
+
+// None when the app chose again meanwhile.
+func (q *Queries) SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error) {
+	result, err := q.db.Exec(ctx, settleManagedWorkspace, workspaceID, policySeq)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

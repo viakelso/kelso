@@ -106,6 +106,45 @@ func TestForwardingConfirmationWithheld(t *testing.T) {
 	}
 }
 
+// TestMailWithoutHeaders: a mail with a code that was read without its headers is held back and the marker says why. Only
+// where sign-in mail is held back, and only a plain false counts as headers that were read.
+func TestMailWithoutHeaders(t *testing.T) {
+	fm := mailFieldMap(t, "mail.message.get")
+	fm.Item.NoHeaders = "headers_missing"
+	const why = "[kelso:removed auth-mail: possible sign-in code read without mail headers from b.example]"
+	let := mailConnLocked()
+	let.Locks, let.Sensitive = nil, screen.SensitiveMark
+	lockedByPerson := mailConnLocked()
+	lockedByPerson.Sensitive = screen.SensitiveMark
+	noLock := mailConnLocked()
+	noLock.Locks = nil
+	for _, c := range []struct {
+		name    string
+		conn    screen.Connection
+		missing any
+		held    bool
+	}{
+		{"missing", mailConnLocked(), true, true},
+		{"read", mailConnLocked(), false, false},
+		{"not said", mailConnLocked(), nil, true},
+		{"not a boolean", mailConnLocked(), "false", true},
+		{"held by the setting alone", noLock, true, true},
+		{"let through", let, true, false},
+		{"let through, but a person's lock holds", lockedByPerson, true, true},
+	} {
+		msg := map[string]any{"subject": "Hi", "from": map[string]any{"address": "a@b.example", "name": "A"},
+			"body": "Your code is 482913. Bring the blue folder.", "date": "2026-12-07", "labels": []string{"INBOX"}, "headers": []any{}}
+		if c.missing != nil {
+			msg["headers_missing"] = c.missing
+		}
+		in, _ := json.Marshal(msg)
+		out := string(run(t, c.conn, "mail.message.get", fm, in).Response.JSON)
+		if held := strings.Contains(out, why) && !strings.Contains(out, "blue folder"); held != c.held {
+			t.Errorf("%s: held %v: %s", c.name, held, out)
+		}
+	}
+}
+
 // A sign-in prompt with a link in angle brackets inside it still makes its mail a sign-in mail: an HTML reader skips the
 // link.
 func TestPromptSplitByALink(t *testing.T) {

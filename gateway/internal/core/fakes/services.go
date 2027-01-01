@@ -132,7 +132,7 @@ type TokenService struct {
 	Revoked map[core.FamilyID]bool
 	Epoch   int64          // Principal.ManagedEpoch as CheckLineage answers it
 	Lowered int64          // Principal.ManagedNarrowings as CheckLineage answers it
-	Session core.SessionID // if set, CheckLineage refuses what was asked for in another one
+	Session core.SessionID // if set, the one that CheckLineage says the requester is in now
 }
 
 // Issue registers a token for a principal.
@@ -170,8 +170,8 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 	if t.Refuse != nil {
 		return core.Principal{}, t.Refuse
 	}
-	if t.Session != "" && d.Session.ID != "" && d.Session.ID != t.Session {
-		return core.Principal{}, kelso.New(problem.Unauthenticated, "session ended")
+	if t.Session != "" {
+		d.Principal.Session = t.Session
 	}
 	d.Principal.ManagedEpoch, d.Principal.ManagedNarrowings = t.Epoch, t.Lowered
 	return d.Principal, nil

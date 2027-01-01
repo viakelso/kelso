@@ -135,7 +135,7 @@ const createWorkspace = `-- name: CreateWorkspace :one
 
 INSERT INTO workspaces (workspace_id, name, slug)
 VALUES ($1, $2, $3)
-RETURNING workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start, access_idle_default_s, access_idle_max_s, access_age_max_s, access_limits_asked, alive_at
+RETURNING workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start, access_idle_default_s, access_idle_max_s, access_age_max_s, access_limits_asked, alive_at, access_own_idle_max_s, access_own_age_max_s
 `
 
 // Tenancy and identity basics (11 Tables: workspaces, users, roles, role_bindings). Every query filters by workspace_id
@@ -168,6 +168,8 @@ func (q *Queries) CreateWorkspace(ctx context.Context, workspaceID string, name 
 		&i.AccessAgeMaxS,
 		&i.AccessLimitsAsked,
 		&i.AliveAt,
+		&i.AccessOwnIdleMaxS,
+		&i.AccessOwnAgeMaxS,
 	)
 	return i, err
 }
@@ -179,6 +181,19 @@ DELETE FROM role_bindings WHERE workspace_id = $1 AND user_id = $2
 // Removes every role binding of a user (taking their roles away narrows their tokens on next use). Used by tests only.
 func (q *Queries) DeleteUserRoleBindings(ctx context.Context, workspaceID string, userID string) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteUserRoleBindings, workspaceID, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const followManagedPolicy = `-- name: FollowManagedPolicy :execrows
+UPDATE workspace_manager SET policy_seq = $1 WHERE workspace_id = $2 AND policy_seq <= $1
+`
+
+// The workspace's policy follows the app's choice @policy_seq from this transaction on. None when it follows a later one.
+func (q *Queries) FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error) {
+	result, err := q.db.Exec(ctx, followManagedPolicy, policySeq, workspaceID)
 	if err != nil {
 		return 0, err
 	}
@@ -267,7 +282,7 @@ func (q *Queries) GetUserByHandle(ctx context.Context, workspaceID string, handl
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start, access_idle_default_s, access_idle_max_s, access_age_max_s, access_limits_asked, alive_at FROM workspaces WHERE workspace_id = $1
+SELECT workspace_id, name, plan, settings, created_at, shared_person_accounts, watches_per_principal, watches_per_workspace, subscriptions_per_principal, subscriptions_per_workspace, invite_ttl_s, users_per_workspace, connections_per_workspace, broker_groups_per_workspace, rules_per_workspace, slug, pending_approvals_per_principal, joiners_per_approval, browser_unclear_start, access_idle_default_s, access_idle_max_s, access_age_max_s, access_limits_asked, alive_at, access_own_idle_max_s, access_own_age_max_s FROM workspaces WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspace, error) {
@@ -298,6 +313,8 @@ func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspa
 		&i.AccessAgeMaxS,
 		&i.AccessLimitsAsked,
 		&i.AliveAt,
+		&i.AccessOwnIdleMaxS,
+		&i.AccessOwnAgeMaxS,
 	)
 	return i, err
 }

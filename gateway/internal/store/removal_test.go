@@ -20,12 +20,12 @@ import (
 
 // rowsOnly are the workspace's tables whose rows stand for nothing outside the database: deleting them is all there is
 // to do.
-var rowsOnly = strings.Fields(`agent_actor_jtis agents app_consents approval_decisions approval_statements approvals apps
+var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_key_codes agents app_consents approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
 	broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
 	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events
 	device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
-	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs notify_settings notify_staged
+	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs mcp_usage notify_settings notify_staged
 	oauth_client_jtis oauth_clients oauth_flows oidc_links owner_offers passkey_enrolments pats policy_active
 	policy_versions read_taints refresh_tokens role_bindings roles services setup_modes subscriptions
 	taint_reader_sessions token_families upstream_consumed_tokens upstream_events upstream_keys upstream_requests
@@ -46,6 +46,8 @@ var rowsAfter = map[string]string{
 	"browser_sessions":       "the browser on the host ends first",
 	"connections":            "the broker has destroyed the credential first",
 	"credential_orders":      "the store that they are for is removed first",
+	"sign_in_places":         "as credential_orders",
+	"sign_ins_under_way":     "as credential_orders",
 	"credentials_sealed":     "a broker may still have to fetch or refuse it",
 	"kept_items":             "the item is ended at the service first, with the credential that is destroyed after it",
 	"sources":                "the broker has let go of the source first",
@@ -75,7 +77,9 @@ var identityRemoval = map[string]string{
 	"audit_outbox":         "go, after delivery: the log they are for goes too",
 	"broker_pools":         "stay: of the operator. The workspace whose CA signs for a pool can't go before the pool",
 	"credential_locators":  "go",
+	"former_pool_stores":   "stay: as pool_stores",
 	"gateway_leases":       "stay: of no workspace",
+	"key_roles":            "stay: a key's role is for good, and names no workspace",
 	"instance":             "stay: of the install; its own workspace can't be deleted",
 	"managed_workspaces":   "stay, as deleted and without external_id: the managing app is still told so",
 	"managing_app_counts":  "stay for an hour: a hash that names nobody, and the managing app's limit goes on counting it",
@@ -95,6 +99,7 @@ var identityRemoval = map[string]string{
 // its rows.
 var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.idp_workspace audit_outbox.workspace_id
 	broker_pools.workspace_id pool_stores.enrolment_id pool_stores.workspace_id
+	former_pool_stores.enrolment_id former_pool_stores.workspace_id
 	credential_locators.workspace_id instance.operator_workspace managed_workspaces.workspace_id memberships.user_id
 	memberships.workspace_id
 	session_grants.idp_id session_grants.workspace_id webauthn_ceremonies.enrol_code_id webauthn_ceremonies.invite_id
@@ -110,7 +115,9 @@ var identityOthers = map[string]string{
 	"in a row that is found by its workspace_id": `session_grants.session_id session_grants.method session_grants.ended_reason
 		memberships.account_id memberships.status audit_outbox.entry audit_outbox.last_error audit_outbox.passkey_id
 		credential_locators.kind credential_locators.public_id managed_workspaces.app_id managed_workspaces.external_id
-		managed_workspaces.state managed_workspaces.state_before managed_workspaces.deleted_by`,
+		managed_workspaces.state managed_workspaces.state_before managed_workspaces.deleted_by
+		managed_workspaces.policy_read managed_workspaces.policy_write managed_workspaces.policy_outward
+		managed_workspaces.policy_high_risk`,
 	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
 		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
 		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,
@@ -118,9 +125,12 @@ var identityOthers = map[string]string{
 		broker_pools.status broker_pools.id broker_pools.identity_pub broker_pools.sealing_pub broker_pools.sas broker_pools.version
 		broker_pools.registered_from broker_pools.run`,
 	"in the record of a pool's store, which stays": `pool_stores.pool_id pool_stores.app_id pool_stores.state
-		pool_stores.broker_id pool_stores.sealing_pub`,
+		pool_stores.broker_id pool_stores.sealing_pub pool_stores.follows
+		former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state former_pool_stores.broker_id`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
 		workspace_removals.log_checkpoint workspace_removals.log_keys`,
+	"a key's role, which stays for good and names no workspace; a host's id names nothing once its workspace is gone": `key_roles.key_id
+		key_roles.role key_roles.record_id`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,
 	"of a managing app, which has many workspaces and names none here": `managing_apps.id managing_apps.name managing_apps.status
 		managing_apps.automation managing_apps.mint_taint_floor managing_apps.steering managing_apps.scopes managing_apps.connectors
@@ -143,6 +153,7 @@ var references = map[string]string{
 	"managing_app_jtis(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"managing_app_keys(app_id) -> managing_apps(id)":       "neither is a workspace's",
 	"pool_stores(pool_id) -> broker_pools(id)":             "both stay",
+	"former_pool_stores(pool_id) -> broker_pools(id)":      "both stay",
 	"memberships(account_id) -> accounts(id)":              "the membership goes; the account stays",
 	"session_grants(session_id) -> account_sessions(id)":   "the grant goes; the session stays",
 	"unreachable_accounts(account_id) -> accounts(id)":     "neither is a workspace's",

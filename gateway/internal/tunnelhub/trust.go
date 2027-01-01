@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -289,7 +290,7 @@ func (t *trust) createCA(ctx context.Context, wsp core.WorkspaceID) error {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
 	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "kelso broker CA " + string(wsp)},
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(caLife), IsCA: true, BasicConstraintsValid: true,
+		NotBefore: now.Add(-gatewayid.ClockSkew), NotAfter: now.Add(caLife), IsCA: true, BasicConstraintsValid: true,
 		MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	if err != nil {
@@ -354,8 +355,12 @@ func (c *ca) issue(csrDER []byte, brk core.BrokerID, identityPub ed25519.PublicK
 	if notAfter.After(c.cert.NotAfter) {
 		notAfter = c.cert.NotAfter
 	}
+	notBefore := now.Add(-gatewayid.ClockSkew)
+	if ca := c.cert.NotBefore; ca.After(notBefore) && !ca.After(now) {
+		notBefore = ca // a broker checks the chain at its certificate's own beginning
+	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: serial,
-		Subject: pkix.Name{CommonName: string(brk)}, NotBefore: now.Add(-time.Minute), NotAfter: notAfter,
+		Subject: pkix.Name{CommonName: string(brk)}, NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
 		c.cert, identityPub, c.key)
 	if err != nil {
@@ -392,10 +397,98 @@ func (s keysetSigner) Sign(ctx context.Context, m []byte) ([]byte, error) {
 // it can verify. Otherwise the active key signs. After RotateSigning with RevokePrevious there is no previous key
 // left to sign: the new key signs, no broker pins it yet, and every broker re-pins locally, as after any theft of a
 // grant key (06 Gateway keys).
-func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
-	vs, err := t.grant.Verifiers(ctx, wsp, keywrap.PurposeGrantSign)
+func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) (doc []byte, err error) {
+	// Most calls find the current one stored, and need no lock.
+	ks, _, err := t.publishedKeys(ctx, wsp)
 	if err != nil {
 		return nil, err
+	}
+	latest, err := t.latestKeyset(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	if carries(latest, ks) {
+		return latest.Document, nil
+	}
+	err = t.locked(ctx, wsp, func(ctx context.Context) error {
+		doc, err = t.nextKeyset(ctx, wsp)
+		return err
+	})
+	return doc, err
+}
+
+// locked runs fn in a transaction that holds the lock of the workspace's grant key, which every change of the key takes too. So what
+// fn reads of the keys is still so when it stores a keyset.
+func (t *trust) locked(ctx context.Context, wsp core.WorkspaceID, fn func(ctx context.Context) error) error {
+	return t.tx(ctx, wsp, func(q *store.Queries) error {
+		if err := q.LockWorkspaceKeyPurpose(ctx, string(wsp), string(keywrap.PurposeGrantSign)); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		return fn(store.Join(ctx, q))
+	})
+}
+
+// nextKeyset is keyset inside locked: it stores a new one if the keys aren't those of the last.
+func (t *trust) nextKeyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error) {
+	ks, signer, err := t.publishedKeys(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	latest, err := t.latestKeyset(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	if carries(latest, ks) {
+		return latest.Document, nil
+	}
+	ks.Seq = 1
+	if latest != nil {
+		ks.Seq = uint64(latest.Seq) + 1 //nolint:gosec // seq > 0 by the schema
+	}
+	now := t.now()
+	ks.Iat = unix(now)
+	doc, err := grant.SignKeyset(ctx, signer, ks)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	h := sha256.Sum256(doc)
+	if err := t.tx(ctx, wsp, func(q *store.Queries) error {
+		return q.KeysetInsert(ctx, store.KeysetInsertParams{WorkspaceID: string(wsp), Seq: int64(ks.Seq), Document: doc, //nolint:gosec // small
+			DocHash: h[:], Now: now})
+	}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	return doc, nil
+}
+
+func (t *trust) latestKeyset(ctx context.Context, wsp core.WorkspaceID) (*store.BrokerKeyset, error) {
+	var latest []store.BrokerKeyset
+	if err := t.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		latest, err = q.KeysetLatest(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(latest) == 0 {
+		return nil, nil //nolint:nilnil // none yet
+	}
+	return &latest[0], nil
+}
+
+// carries reports whether the stored keyset has exactly the keys of ks.
+func carries(stored *store.BrokerKeyset, ks grant.Keyset) bool {
+	if stored == nil {
+		return false
+	}
+	prev, err := grant.DecodeKeyset(stored.Document)
+	return err == nil && sameKeys(prev.Keys, ks.Keys)
+}
+
+// publishedKeys returns the keys that a keyset has now, and what signs it (keyset).
+func (t *trust) publishedKeys(ctx context.Context, wsp core.WorkspaceID) (grant.Keyset, keysetSigner, error) {
+	vs, err := t.grant.Verifiers(ctx, wsp, keywrap.PurposeGrantSign)
+	if err != nil {
+		return grant.Keyset{}, keysetSigner{}, err
 	}
 	var (
 		active, previous   string
@@ -406,7 +499,7 @@ func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error
 	for _, k := range vs {
 		pub, ok := k.PublicKey.(ed25519.PublicKey)
 		if !ok {
-			return nil, kelso.Wrap(problem.Internal, fmt.Errorf("tunnelhub: grant key %s is not Ed25519", k.ID), "")
+			return grant.Keyset{}, keysetSigner{}, kelso.Wrap(problem.Internal, fmt.Errorf("tunnelhub: grant key %s is not Ed25519", k.ID), "")
 		}
 		kk := grant.KeysetKey{Kid: k.ID, Alg: grant.AlgEd25519, Pub: pub, Nbf: unix(k.NotBefore)}
 		if k.RetireAfter != nil {
@@ -422,51 +515,13 @@ func (t *trust) keyset(ctx context.Context, wsp core.WorkspaceID) ([]byte, error
 		}
 	}
 	if active == "" || len(ks.Keys) == 0 {
-		return nil, kelso.Wrap(problem.Internal, errors.New("tunnelhub: no active grant key"), "")
+		return grant.Keyset{}, keysetSigner{}, kelso.Wrap(problem.Internal, errors.New("tunnelhub: no active grant key"), "")
 	}
-	var latest []store.BrokerKeyset
-	if err := t.tx(ctx, wsp, func(q *store.Queries) error {
-		var err error
-		latest, err = q.KeysetLatest(ctx, string(wsp))
-		return err
-	}); err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
-	if len(latest) == 1 {
-		if prev, err := grant.DecodeKeyset(latest[0].Document); err == nil && sameKeys(prev.Keys, ks.Keys) {
-			return latest[0].Document, nil
-		}
-		ks.Seq = uint64(latest[0].Seq) + 1 //nolint:gosec // seq > 0 by the schema
-	} else {
-		ks.Seq = 1
-	}
-	ks.Iat = unix(now)
 	signer := keysetSigner{t: t, wsp: wsp, kid: active, version: activeV}
 	if previous != "" {
 		signer.kid, signer.version = previous, previousV
 	}
-	doc, err := grant.SignKeyset(ctx, signer, ks)
-	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
-	h := sha256.Sum256(doc)
-	err = t.tx(ctx, wsp, func(q *store.Queries) error {
-		return q.KeysetInsert(ctx, store.KeysetInsertParams{WorkspaceID: string(wsp), Seq: int64(ks.Seq), Document: doc, //nolint:gosec // small
-			DocHash: h[:], Now: now})
-	})
-	if err != nil {
-		// Another instance stored this seq first: use what it stored.
-		var again []store.BrokerKeyset
-		if terr := t.tx(ctx, wsp, func(q *store.Queries) error {
-			var e error
-			again, e = q.KeysetLatest(ctx, string(wsp))
-			return e
-		}); terr == nil && len(again) == 1 && uint64(again[0].Seq) >= ks.Seq { //nolint:gosec // seq > 0
-			return again[0].Document, nil
-		}
-		return nil, kelso.Wrap(problem.Internal, err, "")
-	}
-	return doc, nil
+	return ks, signer, nil
 }
 
 // keysetsSince returns what a broker that has the keyset seq needs to reach the current one: every later keyset, oldest first,

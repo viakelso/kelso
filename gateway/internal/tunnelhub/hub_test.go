@@ -27,6 +27,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
+	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -60,6 +61,7 @@ type world struct {
 	km    *keys.Manager
 
 	bodies *reqbody.Guard
+	link   bool // serve kelso.browserhost.v1.Link too, as far as the hub's part goes (hosts_test.go)
 }
 
 // testOAuthCallback is the gateway's OAuth callback every Welcome names: the public origin, with its port.
@@ -125,6 +127,10 @@ func (w *world) start(opts ...func(*tunnelhub.Config)) {
 	}
 	set := routes.New()
 	w.hub.Mount(set)
+	if w.link {
+		path, h := browserhostv1connect.NewLinkHandler(testLink{w})
+		w.hub.MountLink(set, path, h)
+	}
 	mux, err := set.Handler()
 	if err != nil {
 		w.t.Fatal(err)

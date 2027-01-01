@@ -237,6 +237,7 @@ const (
 	reasonConstraint  = "constraints"  // the caller's token constraints exclude the read op
 	reasonRate        = "rate"         // the rate limit
 	reasonRoute       = "route"        // not one of the read op's routes (or not a read method)
+	reasonProvider    = "provider"     // a provider's rule leaves the read op no way for this caller
 )
 
 // readFailure is the first failed declared read of a reader: the read op (id@version) and the layer that refused
@@ -392,7 +393,7 @@ func (rd *reader) failedWith(ro *manifest.Op, layer string, err error) {
 		f.op = manifest.OpRef(*ro)
 	}
 	var ke *kelso.Error
-	if errors.As(err, &ke) && (ke.Code == problem.BrokerUpgradeNeeded || ke.Code == problem.WithheldByFilter ||
+	if errors.As(err, &ke) && (ke.Code == problem.BrokerUpgradeNeeded || ke.Code == problem.WithheldByFilter || ke.Code == problem.ProviderRule ||
 		ke.Code == problem.PolicyDenied && ke.Detail == errWriteReadDenied ||
 		ke.Code == problem.BrokerRefused && ke.Detail == errReadRouteRefused) {
 		f.final = ke
@@ -708,15 +709,28 @@ func (rd *reader) ownRead(ctx context.Context, p core.Principal, ro manifest.Op)
 // readAs sends one request as a read of the declared read op ro: within MaxReadsPerRun and the rate limit, and only
 // if it is one of ro's routes with a read method.
 func (rd *reader) readAs(ctx context.Context, ro manifest.Op, req *kit.Request) (*kit.Response, error) {
+	if err := rd.admit(ctx, ro); err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read"))
+	}
+	p, target, err := prepare(rd.m, ro, rd.conn.Config, req)
+	if err != nil || !readMethod(p) {
+		// Not one of the read op's routes: refused before anything is signed.
+		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read outside the read op's routes"))
+	}
+	return rd.send(ctx, ro, p, target)
+}
+
+// admit counts a request as one of the reads of ro: within MaxReadsPerRun and the rate limit.
+func (rd *reader) admit(ctx context.Context, ro manifest.Op) error {
 	rd.mu.Lock()
 	rd.n++
 	n := rd.n
 	rd.mu.Unlock()
 	if n > MaxReadsPerRun {
-		return nil, rd.refuse(ctx, &ro, reasonLimit, kelso.New(problem.LimitExceeded, "declared reads per op run"))
-	}
-	if req == nil {
-		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read"))
+		return rd.refuse(ctx, &ro, reasonLimit, kelso.New(problem.LimitExceeded, "declared reads per op run"))
 	}
 	key := string(rd.p.Workspace) + "\x00" + string(rd.conn.Ref.ID) + "\x00" + string(rd.p.Root())
 	if rd.source != nil {
@@ -729,16 +743,11 @@ func (rd *reader) readAs(ctx context.Context, ro manifest.Op, req *kit.Request) 
 		if !logIt {
 			// At most one rate refusal per bucket and second is audited: a flood is one entry a second.
 			rd.failedWith(&ro, layers[reasonRate], err)
-			return nil, err
+			return err
 		}
-		return nil, rd.refuse(ctx, &ro, reasonRate, err)
+		return rd.refuse(ctx, &ro, reasonRate, err)
 	}
-	p, target, err := prepare(rd.m, ro, rd.conn.Config, req)
-	if err != nil || !readMethod(p) {
-		// Not one of the read op's routes: refused before anything is signed.
-		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read outside the read op's routes"))
-	}
-	return rd.send(ctx, ro, p, target)
+	return nil
 }
 
 // ReadOp implements kit.OpReader for every Ctx of the runtime.
@@ -771,7 +780,11 @@ func (rd *reader) readOp(ctx context.Context, now time.Time, readOp string, inpu
 	if err != nil {
 		return nil, err
 	}
-	oc := &opReadCtx{Context: ctx, conn: kitConnection(rd.conn), now: now, rd: rd, ro: ro}
+	byTool, err := way(rd.m, ro, rd.p, now)
+	if err != nil {
+		return nil, rd.refuse(ctx, &ro, reasonProvider, asError(err))
+	}
+	oc := &opReadCtx{Context: ctx, conn: kitConnection(rd.conn), now: now, byTool: byTool, rd: rd, ro: ro}
 	out, err := invokeRead(impl, oc, input)
 	if _, ok := kit.IsNotInTarget(err); ok {
 		// 25 Binding: the read answered and its code found the file outside the target. That is the call's
@@ -822,8 +835,10 @@ type opReadCtx struct {
 	context.Context
 	conn kit.Connection
 	now  time.Time
-	rd   *reader
-	ro   manifest.Op
+	// byTool: the read goes by ro's tool, not the API (way)
+	byTool bool
+	rd     *reader
+	ro     manifest.Op
 }
 
 var _ kit.Ctx = (*opReadCtx)(nil)
@@ -853,13 +868,68 @@ func readMethod(p *kit.Prepared) bool {
 
 // send signs a read grant for the prepared request, executes it at the broker, audits it and returns the answer.
 func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, target string) (*kit.Response, error) {
-	cfg := rd.rt.cfg
-	wsp := rd.p.Workspace
-	fail := func(err error) (*kit.Response, error) { rd.failedWith(&ro, brokerLayer(err), err); return nil, err }
 	rh, err := grant.RequestHash(p.Method, target, p.Header, p.Body)
 	if err != nil {
-		return fail(kelso.Wrap(problem.Internal, err, "request hash"))
+		err = kelso.Wrap(problem.Internal, err, "request hash")
+		rd.failedWith(&ro, brokerLayer(err), err)
+		return nil, err
 	}
+	var resp *kit.Response
+	err = rd.exec(ctx, ro, readAction{
+		act: grant.Action{K: grant.ActionHTTP, Op: manifest.OpRef(ro), Slot: p.Slot, RH: rh}, hash: rh, body: p.Body,
+		ex: &brokerv1.ExecRequest{Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{
+			Method: p.Method, Url: target, Headers: protoHeaders(p.Header), BodySize: uint64(len(p.Body)),
+			CredentialSlot: p.Slot,
+		}}},
+		answer: func(res core.ExecResult, out *readOutcome) error {
+			h := res.Result.GetHttp()
+			if h == nil {
+				return kelso.New(problem.UnknownOutcome, "no http response")
+			}
+			out.http = int(h.GetStatus())
+			header := http.Header{}
+			for _, kv := range h.GetHeaders() {
+				header.Add(kv.GetName(), kv.GetValue())
+			}
+			resp = &kit.Response{Status: int(h.GetStatus()), Header: header, Body: res.Body}
+			return nil
+		},
+		refused: func(res core.ExecResult) error {
+			if res.Result.GetRefusal() == grant.RefusalRouteMismatch {
+				return readRouteRefused(manifest.OpRef(ro), rd.m, res.Manifests)
+			}
+			return refusalOf(res.Result)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Status < 200 || resp.Status > 299 {
+		rd.record(&readFailure{op: manifest.OpRef(ro), layer: fmt.Sprintf("the service (HTTP %d)", resp.Status), answered: true,
+			notFound: resp.Status == http.StatusNotFound})
+	}
+	return resp, nil
+}
+
+// readAction is one request of a declared read: the grant's action and its hash, what the broker is sent, and how its result
+// is read.
+type readAction struct {
+	act     grant.Action
+	hash    []byte
+	ex      *brokerv1.ExecRequest // with its action only
+	body    []byte
+	answer  func(res core.ExecResult, out *readOutcome) error // of a result that is OK
+	refused func(res core.ExecResult) error
+	// sent, when set, is told how many times a tool's request may have reached the service, the last time after at.
+	sent func(at time.Time, times int64)
+}
+
+// exec signs a read grant for a, executes it at the broker and audits it.
+func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error {
+	cfg := rd.rt.cfg
+	wsp := rd.p.Workspace
+	fail := func(err error) error { rd.failedWith(&ro, brokerLayer(err), err); return err }
+	var err error
 	brk := rd.broker
 	if brk == "" {
 		if brk, err = cfg.Router.Pick(ctx, wsp, rd.conn.Ref.ID); err != nil {
@@ -883,69 +953,57 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 		V: grant.Version, Iss: cfg.Issuer, Aud: string(brk), Wsp: string(wsp), Gid: gid,
 		Iat: uint64(now.Unix()), Exp: uint64(now.Add(GrantLifetime).Unix()), //nolint:gosec // times after 1970
 		Call: string(rd.call), Con: string(rd.conn.Ref.ID),
-		Act:   grant.Action{K: grant.ActionHTTP, Op: manifest.OpRef(ro), Slot: p.Slot, RH: rh},
+		Act:   a.act,
 		Cls:   grant.Class{Kind: manifest.KindRead, Eff: []grant.Effect{}, Crit: false},
 		Chain: chain,
 		Dec:   grant.Decision{Out: string(core.OutcomeAllow), PV: make([]byte, 32), Rules: []string{"kelso.read." + rd.purpose}},
 	}
-	g.Act.Consumer = core.GrantConsumer(cfg.Router, rd.p, wsp, brk)
+	if err := rd.rt.name(&g.Act, rd.m, rd.p, wsp, brk); err != nil {
+		return fail(err)
+	}
 	signed, err := grant.Sign(ctx, signer, g)
 	if err != nil {
-		return nil, rd.notSigned(ro, err)
+		return rd.notSigned(ro, err)
 	}
-	ex := &brokerv1.ExecRequest{
-		ExecId: string(rd.call) + ".r" + hex.EncodeToString(gid[:6]), Grant: signed,
-		DeadlineUnixMs: now.Add(cfg.Timeout).UnixMilli(),
-		Action: &brokerv1.ExecRequest_Http{Http: &brokerv1.HttpRequest{
-			Method: p.Method, Url: target, Headers: protoHeaders(p.Header), BodySize: uint64(len(p.Body)),
-			CredentialSlot: p.Slot,
-		}},
-	}
+	a.ex.ExecId, a.ex.Grant = string(rd.call)+".r"+hex.EncodeToString(gid[:6]), signed
+	a.ex.DeadlineUnixMs = now.Add(cfg.Timeout).UnixMilli()
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex, Body: p.Body})
+	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body})
 	cancel()
 	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
-	var resp *kit.Response
+	sent := int64(1)
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
 		out.status, err = "unknown", kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 	case err != nil:
 		// The router refused before sending (no broker, in-flight limit): no grant reached a broker.
-		out.gid = nil
+		out.gid, sent = nil, 0
 	case res.Result == nil:
 		out.status, err = "unknown", kelso.New(problem.UnknownOutcome, "no result")
 	default:
 		r := res.Result
+		sent = timesSent(r)
 		if len(r.GetReceipt()) > 0 {
 			sum := sha256.Sum256(r.GetReceipt())
 			out.receipt = sum[:]
 			out.openings = audit.Openings(r)
-			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r, gid, rh)
+			rd.rt.verifyReceipt(ctx, wsp, brk, rd.call, r, gid, a.hash)
 		}
 		out.refusal = r.GetRefusal()
 		switch r.GetStatus() {
 		case brokerv1.ExecResult_OK:
 			out.status = "ok"
-			if h := r.GetHttp(); h != nil {
-				out.http = int(h.GetStatus())
-				header := http.Header{}
-				for _, kv := range h.GetHeaders() {
-					header.Add(kv.GetName(), kv.GetValue())
-				}
-				resp = &kit.Response{Status: int(h.GetStatus()), Header: header, Body: res.Body}
-			} else {
-				err = kelso.New(problem.UnknownOutcome, "no http response")
-			}
+			err = a.answer(res, &out)
 		case brokerv1.ExecResult_REFUSED:
-			out.status, err = "failed", refusalOf(r)
-			if r.GetRefusal() == grant.RefusalRouteMismatch {
-				err = readRouteRefused(manifest.OpRef(ro), rd.m, res.Manifests)
-			}
+			out.status, err = "failed", a.refused(res)
 		case brokerv1.ExecResult_FAILED:
-			out.status, err = "failed", &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
+			out.status, err = "failed", requestFailed(r)
 		default:
 			out.status, err = "unknown", &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 		}
+	}
+	if a.sent != nil {
+		a.sent(now, sent)
 	}
 	if aerr := rd.audit(ctx, ro, out, err); aerr != nil {
 		// The read can't be accounted for: its answer is not used.
@@ -954,11 +1012,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 	if err != nil {
 		return fail(err)
 	}
-	if resp.Status < 200 || resp.Status > 299 {
-		rd.record(&readFailure{op: manifest.OpRef(ro), layer: fmt.Sprintf("the service (HTTP %d)", resp.Status), answered: true,
-			notFound: resp.Status == http.StatusNotFound})
-	}
-	return resp, nil
+	return nil
 }
 
 // brokerLayer names the layer of a read that failed on its way to or at the broker: its refusal code (a ceiling,

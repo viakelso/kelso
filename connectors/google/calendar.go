@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
@@ -130,8 +131,22 @@ type Event struct {
 	Created     string     `json:"created,omitempty" doc:"Creation time (RFC 3339, UTC)."`
 	Updated     string     `json:"updated,omitempty" doc:"Last change (RFC 3339, UTC)."`
 	ETag        string     `json:"etag,omitempty" doc:"The event version."`
-	// Truncated: attendees past max_attendees, a description past max_body_chars, recurrence past 10 lines.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	// Truncated: attendees past max_attendees, a description past max_body_chars, a text as long as Calendar saves
+	// (savedUnits), recurrence past 10 lines.
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
+}
+
+// savedUnits is how much of an event's texts Google Calendar saves, in UTF-16 units. It cuts a longer one without a word, HTML
+// tags included, and drops an emoji of two units that would be cut in the middle. Measured with a test account in December
+// 2026, by the API and by Google's MCP server alike; Google documents no length.
+var savedUnits = map[string]int{"summary": 1024, "description": 8192, "location": 1024}
+
+func units(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }
 
 // maxRecurrence bounds the RRULE, EXRULE, RDATE and EXDATE lines an event read lists: how much of one item's
@@ -214,6 +229,11 @@ func projectEvent(e *gcalEvent, sz eventSizes) Event {
 		out.Status = "confirmed"
 	}
 	out.Description = cutText(cleanText(htmlToTextIfHTML(e.Description)), sz.text, "description", &out.Truncated)
+	for field, text := range map[string]string{"summary": e.Summary, "description": e.Description, "location": e.Location} {
+		if units(text) >= savedUnits[field]-1 { // one less where an emoji was dropped
+			out.Truncated.CutUnknown(field)
+		}
+	}
 	for _, r := range e.Recurrence {
 		if len(out.Recurrence) < maxRecurrence {
 			out.Recurrence = append(out.Recurrence, oneLine(r))

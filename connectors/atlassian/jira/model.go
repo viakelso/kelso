@@ -201,7 +201,7 @@ type Issue struct {
 	Resolved string     `json:"resolved,omitempty" kelso:"view=full"`
 	URL      string     `json:"url,omitempty" kelso:"view=full"`
 	// Truncated: mentions past maxMentions, with how many distinct users the description mentions.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // IssueSummary is one issue of a search: the description only with fields=full. Events of atlassian.jira.issue.changed carry
@@ -230,7 +230,7 @@ type IssueSummary struct {
 	Resolved       string     `json:"resolved,omitempty" kelso:"view=full"`
 	URL            string     `json:"url,omitempty" kelso:"view=full"`
 	// Truncated: as Issue's.
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // Subtask is one subtask of an issue: its id (what the ops take), key, summary and status.

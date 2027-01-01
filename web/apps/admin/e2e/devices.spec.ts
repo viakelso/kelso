@@ -31,7 +31,9 @@ test("devices says under which CLI an agent was registered, and which came from 
         { ...base, id: "agt_fromclifromclifromclifro", kind: "agent", name: "nightly", parent: "dev_namelessnamelessnameless" },
         { ...base, id: "agt_fromwebfromwebfromwebfro", kind: "agent", name: "reviewer", parent: "me" },
         { ...base, id: "agt_closedclosedclosedclosed", kind: "agent", name: "closed", parent: "me", stopped: true },
-        { ...base, id: "agt_maximummaximummaximummax", kind: "agent", name: "quarterly", parent: "me", access: { ends_at: new Date(Date.now() + 3 * 86400e3).toISOString(), unless_used: true, soon: true, until_ended: true } },
+        { ...base, id: "agt_yearlyyearlyyearlyyearly", kind: "agent", name: "yearly", parent: "me", access: { ends_at: new Date(Date.now() + 40 * 86400e3).toISOString(), unless_used: false, soon: false, until_ended: false, limited_by: "workspace" } },
+        { ...base, id: "agt_onejobonejobonejobonejob", kind: "agent", name: "one job", parent: "me", access: { ends_at: new Date(Date.now() + 50 * 86400e3).toISOString(), unless_used: false, soon: false, until_ended: false, chosen: true, limited_by: "person" } },
+        { ...base, id: "agt_maximummaximummaximummax", kind: "agent", name: "quarterly", parent: "me", access: { ends_at: new Date(Date.now() + 3 * 86400e3).toISOString(), unless_used: true, soon: true, until_ended: true, limited_by: "workspace", idle_limit_s: 10 * 86400 } },
       ],
     },
   });
@@ -50,7 +52,11 @@ test("devices says under which CLI an agent was registered, and which came from 
   // The one that ends soon is on top, and one that is kept and ends all the same says why.
   const quarterly = page.getByTestId("signed-in").filter({ hasText: /under|registered/ }).first();
   await expect(quarterly).toContainText("quarterly");
-  await expect(quarterly).toContainText("this end stays");
+  await expect(quarterly).toContainText("not past the longest time that your workspace allows");
+  await expect(quarterly).toContainText("after 10 days without use");
+  await expect(page.locator("[data-id=agt_yearlyyearlyyearlyyearly]")).toContainText("It is the longest your workspace allows");
+  // The button's name starts with what it shows (the check below finds one that doesn't).
+  await expect(page.getByRole("button", { name: "Take this end off: one job" })).toHaveText("Take this end off");
   await axe(page, "devices with agents from the CLI and the web");
 });
 
@@ -140,6 +146,7 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   await page.getByRole("radio", { name: /All connections you can use/ }).check();
   // What happens when nobody chooses is checked, beside the choice for an agent that works rarely.
   const end = page.getByTestId("agent-end");
+  await expect(end).toContainText("After 30 days without use. After 365 days in any case.");
   await expect(end.getByRole("radio", { name: /When it isn't used/ })).toBeChecked();
   await expect(end.getByRole("radio", { name: /Only when I end it/ })).toBeVisible();
   await end.getByRole("radio", { name: /At a time I choose/ }).check();
@@ -198,14 +205,14 @@ test("a chosen end is taken off an agent's login with a confirmation that names 
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
   const ends = page.getByTestId("signed-in").filter({ hasText: "One day" }).getByTestId("access-end");
-  await ends.getByRole("button", { name: "Take the end off: One day" }).click();
+  await ends.getByRole("button", { name: "Take this end off: One day" }).click();
   await confirmStepUp(page, "Take the chosen end off a login");
   await expect(ends).toContainText("unless it is used before");
-  await expect(ends.getByRole("button", { name: "Take the end off: One day" })).toHaveCount(0);
+  await expect(ends.getByRole("button", { name: "Take this end off: One day" })).toHaveCount(0);
   const { stepUps } = await mockLog();
   expect(stepUps.at(-1)?.summary).toContain("One day");
   // No other access has an end that its person chose.
-  await expect(page.getByRole("button", { name: /^Take the end off/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Take this end off/ })).toHaveCount(0);
   await axe(page, "devices without a chosen end");
 });
 
@@ -240,7 +247,7 @@ test("an agent login can be kept until its person ends it, and names no other en
   await confirmStepUp(page, "Give an agent a login");
   await expect(page.getByTestId("agent-login")).toContainText("Ends: When you end it.");
   const { stepUps, log } = await mockLog();
-  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it, or at a maximum of this gateway");
+  expect(stepUps.at(-1)?.summary).toContain("Ends: only when you end it, or at a maximum of this gateway or your workspace");
   const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody) as Record<string, unknown>;
   expect(sent.until_ended).toBe(true);
   expect(sent).not.toHaveProperty("ttl");
@@ -259,4 +266,69 @@ test("stating that no AI agent uses a sign-in takes a confirmation, and taking i
   await who.getByRole("button", { name: "Take back that no AI agent uses it: laptop" }).click();
   await expect(who).toContainText("May be an AI agent");
   expect((await mockLog()).stepUps).toHaveLength(before + 1);
+});
+
+// Somebody who has no bundle isn't asked about one when they give an agent a login.
+test("the login form says nothing about bundles to somebody who has none", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toBeVisible();
+  await expect(page.getByText(/bundle/i)).toHaveCount(0);
+});
+
+test("a bundle is saved on Devices, and an agent's login gets its connections as they are then", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  await page.getByRole("button", { name: "New bundle" }).click();
+  const edit = page.getByRole("dialog");
+  await edit.getByLabel("Name").fill("work");
+  await expect(edit.getByRole("button", { name: "Save bundle" })).toBeDisabled(); // empty, it could be taken for everything
+  await edit.getByRole("checkbox", { name: "work-github" }).check();
+  await axe(page, "a new bundle");
+  await edit.getByRole("button", { name: "Save bundle" }).click();
+  await expect(page.getByTestId("bundle")).toContainText("work-github");
+
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Bundle bot");
+  const create = page.getByRole("button", { name: "Create login with passkey" });
+  await expect(create).toBeDisabled();
+  await page.getByTestId("agent-bundles").getByRole("checkbox", { name: "work" }).check();
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toBeChecked();
+  await expect(page.getByTestId("agent-sum")).toContainText("It can use: work-github.");
+  await axe(page, "a login from a bundle");
+  await create.click();
+  await confirmStepUp(page, "Give an agent a login");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("Connections: work-github");
+  // The passkey covers the connections themselves: a bundle that changes meanwhile changes nothing of what was shown.
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(sent.connections).toHaveLength(1);
+  expect(sent.connections[0]).toMatch(/^con_/);
+
+  await go(page, "/devices");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github (made from work, as it was then)");
+  const bundle = page.getByTestId("bundle");
+  await expect(bundle).toContainText("Agents made from it: Bundle bot");
+  await bundle.getByRole("button", { name: "Edit work" }).click();
+  await expect(edit).toContainText("Agents made earlier keep what they have");
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await bundle.getByRole("button", { name: "Delete work" }).click();
+  await edit.getByRole("button", { name: "Delete bundle" }).click();
+  await expect(bundle).toHaveCount(0);
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github");
+});
+
+test("what a bundle holds but nobody can use now is named and not given", async ({ signedIn: page }) => {
+  const at = new Date().toISOString();
+  const gone = { connection: "con_gonegonegonegonegonegonego", state: "removed" };
+  const base = { version: 1, agents: [], created_at: at, updated_at: at };
+  const r = await page.request.post(`${origin()}/__mock/bundles`, {
+    data: { items: [{ ...base, id: "bdl_oldoldoldoldoldoldoldoldol", name: "old", entries: [gone] }] },
+  });
+  expect(r.ok()).toBe(true);
+  await go(page, "/connect");
+  const old = page.getByTestId("agent-bundles");
+  await expect(old).toContainText("nothing in it can be used now");
+  await expect(old.getByRole("checkbox")).toBeDisabled();
+  await go(page, "/devices");
+  await expect(page.getByTestId("bundle")).toContainText("con_gonegonegonegonegonegonego (removed)");
 });

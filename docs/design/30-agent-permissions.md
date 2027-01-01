@@ -137,7 +137,7 @@ action, and unknown changes ask. An unknown read follows *Read*, also where a si
 |---|---|---|
 | `marked` | `own_choice`: an [explicit op](09-connectors.md#operation-definition) needs its own setting or a rule. `follow`: it follows its categories like the others | `own_choice` |
 | `unknown` | what happens to [requests kelso doesn't recognise](31-rules-and-reach.md#unknown-requests): `deny`, `reads`, `reads_ask`, or `allow`, where they follow the categories | `deny` |
-| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code | `hold` |
+| `sensitive` | sign-in codes, sign-in links, sign-in mail and keys that kelso recognises in what a service returns. `hold`: taken out. `mark`: they reach the agent, marked ([10](10-content-pipeline.md#sensitive-text)); whoever tricks this agent can use such a code. `mark` also opens a service's own tools that are [closed because kelso can't filter them as well](31-rules-and-reach.md#operations-through-a-tool) | `hold` |
 | `tool_definitions` | `pinned`: a service's own tool is known only on the definition the owner pinned. `any`: its pattern makes it known on [whatever definition the server has now](31-rules-and-reach.md#custom-mcp-servers) | `pinned` |
 
 A [shortcut](#shortcuts) writes all four out: `full-access` the loosest values, every other the defaults. For the workspace
@@ -274,6 +274,11 @@ confirms); afterwards the page shows which shortcut the settings match, or "Cust
   admin's own setting for that connection caps them as it caps the four.
 - A shortcut may be applied to the workspace or to one service. Applying a looser one is a loosening (a touch whose
   dialog lists what changes, category by category).
+- Before a loosening in the web admin, the dialog names the person's signed-in devices, agents and connected apps that the
+  change reaches at once: those that may make such a call on a connection that gets looser. One that may only read isn't
+  named for a looser write. The list goes by what the pages Devices and Apps know, so it says "within what each of them was
+  given". The settings page shows it before that too, and adds that other members' agents are reached. If the list can't be
+  read, both say so, and that it holds for all. It is also said when a personal connection follows the workspace again.
 - A connection with values of its own, as any shortcut writes them, keeps them when the workspace's change, also when that
   is a tightening. The page says so under the workspace's settings, and the CLI after a change, with the connections' names.
 - `full-access` shows its explanation before the touch: "Agents can do anything your connected accounts can,

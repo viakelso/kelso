@@ -37,7 +37,7 @@ broker-settings = { v: 1, creation_cap: ceiling, max_inflight: uint }
 ; whose group is not a broker group id.
 group-config = { v: 1, group: tstr }         ; group: "bgr_…"
 
-; The plaintext of a CREDENTIAL proposal for slot "app" (06 OAuth apps): the OAuth app's client id and secret,
+; The plaintext of a CREDENTIAL proposal for slot "app" or "mcp_app" (06 OAuth apps): the OAuth app's client id and secret,
 ; sealed together so the gateway can't pair the secret with another client id. A token slot's plaintext is the bare
 ; secret. Go: pkg/brokerlocal AppCredential.
 app-credential = {
@@ -68,7 +68,7 @@ change-log-entry = {
   prev_digest: bstr .size 32,
   new_digest: bstr .size 32,
   outcome: "applied" / "clipped" / "refused" / "applied_locally",
-  ? code: tstr,
+  ? code: tstr,                              ; "changes_missing": of a pool's host list, changes between the two digests aren't here
   prev: bstr .size 32                        ; hash of the previous log entry (all zero for the first)
 }
 
@@ -96,8 +96,8 @@ approver = {
   ? name: tstr,                              ; display only
 }
 ; The list of the broker's host (40 The host's list): which apps belong to one product. Set only by
-; `kelso-broker host-list apply` on the host, never over the tunnel. The gateway is told only hosted
-; (StateReport.install_mode); absent = standalone, no product. An app
+; `kelso-broker host-list apply` on the host, for all stores of a pool by `kelso-broker pool host-list apply`, never over
+; the tunnel. The gateway is told only hosted (StateReport.install_mode); absent = standalone, no product. An app
 ; stands in it once. A change is logged as kind "settings", id "host-list".
 host-list = {
   v: 1,

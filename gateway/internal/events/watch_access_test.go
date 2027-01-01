@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -162,6 +163,194 @@ func TestAnEndedAccessHandsItsWatchesOver(t *testing.T) {
 				t.Errorf("after the second ended: %s %s", st, r)
 			}
 		})
+	}
+}
+
+// Whoever had an agent's old key may have made its watches. After a reset they pause, whatever else would keep, take or resume them,
+// until the agent's person lets them go on: the agent can't, nor by a change of one that no round has paused yet.
+func TestAResetPausesWatchesForThePerson(t *testing.T) {
+	for name, c := range map[string]struct {
+		before func(w *world, p core.Principal, id core.WatchID) // while the old key still works
+		round  bool                                              // a round comes before the agent is back
+	}{
+		"active":                       {round: true},
+		"before any round":             {},
+		"paused by the agent before":   {round: true, before: func(w *world, p core.Principal, id core.WatchID) { w.pauseWatch(p, id) }},
+		"another access reads as last": {round: true, before: func(w *world, _ core.Principal, _ core.WatchID) {}},
+		// The login that made it is over already, another one of the agent lives: what ended the first says nothing of a reset.
+		"its login ended by hand":           {round: true, before: func(w *world, p core.Principal, _ core.WatchID) { w.revoke(p) }},
+		"its login ended by hand, no round": {before: func(w *world, p core.Principal, _ core.WatchID) { w.revoke(p) }},
+		"its login ended by time": {round: true, before: func(w *world, p core.Principal, _ core.WatchID) {
+			now, reason := w.clock.Now(), string(problem.AuthorizationInactive)
+			w.q(func(q *store.Queries) error {
+				_, err := q.RevokeTokenFamilyTree(w.ctx, &now, &reason, string(w.wsp), string(p.Family))
+				return err
+			})
+		}},
+		"paused since its login ended": {round: true, before: func(w *world, p core.Principal, _ core.WatchID) {
+			w.revoke(p)
+			w.round()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.activate(1)
+			first, second := w.user(w.owner, ""), w.user(w.owner, "")
+			w.family(&first, first.Scopes...)
+			w.family(&second, second.Scopes...)
+			sub := w.subscription(first, "full")
+			wt := w.mustCreate(first, sub, project42, "issue.updated")
+			w.round()
+			if c.before != nil {
+				c.before(w, first, wt.ID)
+				w.secondReads(second, second, sub)
+			}
+			w.reset(first)
+			w.family(&second, second.Scopes...) // the access that goes on, with the new key
+			if c.round {
+				w.round()
+			}
+			if _, err := w.watches.Resume(w.ctx, second, wt.ID); c.round && kelso.CodeOf(err) != problem.Conflict {
+				t.Errorf("the agent resumed it: %v", err)
+			}
+			if _, err := w.watches.Update(w.ctx, second, wt.ID, core.WatchPatch{Events: []string{"issue.updated"}}); kelso.CodeOf(err) != problem.Conflict {
+				t.Errorf("the agent changed it: %v", err)
+			}
+			w.readRaw(second, sub)
+			w.round()
+			w.round()
+			if st, r := w.status(second, wt.ID); st != core.WatchPaused || c.before == nil && r != core.PauseReset {
+				t.Errorf("the watch: %s %s", st, r)
+			}
+			if got := w.watchFamily(wt.ID); got != first.Family {
+				t.Errorf("it belongs to %s now", got)
+			}
+			if err := w.watches.Delete(w.ctx, second, wt.ID); err != nil {
+				t.Errorf("the agent can't delete it: %v", err)
+			}
+		})
+	}
+}
+
+// A reset may come after something has chosen a watch, or found that it may go on, and before it writes so: nothing is written then.
+// The helper has a login of its own beside the one that the agent lent it, so no revoked family would stop the watch afterwards.
+func TestAResetBeforeAWatchIsWritten(t *testing.T) {
+	for name, waits := range map[string]bool{"the reset is over": false, "the write waits for it": true} {
+		for _, by := range []string{"handover", "policy", "resume", "update"} {
+			t.Run(by+", "+name, func(t *testing.T) {
+				w := newWorld(t)
+				w.activate(1)
+				agent := w.user(w.owner, "")
+				agent.ID, agent.Kind = "agt_agent", ids.KindAgent
+				agent.Chain.IDs = []core.PrincipalID{core.PrincipalID(w.owner), agent.ID}
+				own := agent
+				own.ID, own.Chain.IDs = "agt_helper", []core.PrincipalID{core.PrincipalID(w.owner), "agt_helper"}
+				lent := own
+				lent.Chain.IDs = []core.PrincipalID{core.PrincipalID(w.owner), agent.ID, "agt_helper"}
+				for _, p := range []*core.Principal{&agent, &own, &lent} {
+					w.family(p, p.Scopes...)
+				}
+				sub := w.subscription(lent, "full")
+				wt := w.mustCreate(lent, sub, project42, "issue.updated")
+				w.round()
+				var done chan struct{}
+				reset := func() { // once, between the choice and the write
+					w.asked, w.policy.Func = nil, nil
+					if !waits {
+						w.reset(agent)
+						return
+					}
+					marked := make(chan struct{})
+					done = make(chan struct{})
+					go func() {
+						defer close(done)
+						if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+							err := w.resetIn(q, agent)
+							close(marked)
+							for i := 0; err == nil && !storetest.WaitsForLock(t, w.db); i++ {
+								if i == 2000 {
+									return errors.New("the write didn't wait for the reset")
+								}
+								time.Sleep(5 * time.Millisecond)
+							}
+							return err
+						}); err != nil {
+							t.Error(err)
+						}
+					}()
+					<-marked
+				}
+				atPolicy := func(d core.Descriptor, _ core.DecisionContext) core.Decision {
+					reset()
+					return core.Decision{Outcome: core.OutcomeAllow}
+				}
+				switch by {
+				case "handover":
+					w.readRaw(own, sub)
+					w.revoke(lent)
+					w.asked = reset
+					w.round()
+				case "policy":
+					w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+						return core.Decision{Outcome: core.OutcomeDeny}
+					}
+					w.activate(2)
+					w.round()
+					w.policy.Func = atPolicy
+					w.activate(3)
+					w.round()
+				case "resume":
+					w.pauseWatch(lent, wt.ID)
+					w.policy.Func = atPolicy
+					if _, err := w.watches.Resume(w.ctx, own, wt.ID); kelso.CodeOf(err) != problem.Conflict {
+						t.Errorf("resume: %v", err)
+					}
+				case "update":
+					w.policy.Func = atPolicy
+					if _, err := w.watches.Update(w.ctx, own, wt.ID, core.WatchPatch{Events: []string{"issue.updated"}}); kelso.CodeOf(err) != problem.Conflict {
+						t.Errorf("update: %v", err)
+					}
+				}
+				if waits && done == nil || w.asked != nil {
+					t.Fatal("no reset came between")
+				}
+				if done != nil {
+					<-done
+				}
+				if got := w.watchFamily(wt.ID); got != lent.Family {
+					t.Errorf("the watch belongs to %s now", got)
+				}
+				if n := len(w.audited(core.EventWatchResumed)) + len(w.audited(EventWatchUpdated)); n != 0 {
+					t.Errorf("%d records of a watch that went on", n)
+				}
+				w.revoke(lent)
+				w.round()
+				if st, r := w.status(own, wt.ID); st != core.WatchPaused || r != core.PauseReset {
+					t.Errorf("the watch: %s %s", st, r)
+				}
+			})
+		}
+	}
+}
+
+// reset ends the accesses of p, as a new key for an agent does (tokens.ResetAgentKey).
+func (w *world) reset(p core.Principal) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error { return w.resetIn(q, p) })
+}
+
+func (w *world) resetIn(q *store.Queries, p core.Principal) error {
+	now, reason := w.clock.Now(), "credentials_reset"
+	if _, err := q.RevokePrincipalFamilyTrees(w.ctx, &now, &reason, string(w.wsp), string(p.ID)); err != nil {
+		return err
+	}
+	return q.WatchesOfAgentBeforeReset(w.ctx, now, string(w.wsp), string(p.ID))
+}
+
+func (w *world) pauseWatch(p core.Principal, id core.WatchID) {
+	w.t.Helper()
+	if _, err := w.watches.Pause(w.ctx, p, id); err != nil {
+		w.t.Fatal(err)
 	}
 }
 

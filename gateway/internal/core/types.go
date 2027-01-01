@@ -193,8 +193,8 @@ type Use string
 
 // Uses. What kelso doesn't know is an agent's.
 const (
-	UseAgent        Use = "agent"
-	UseWithoutAgent Use = "without_agent"
+	UseAgent        Use = grant.UseAgent
+	UseWithoutAgent Use = grant.UseWithoutAgent
 )
 
 // Use is the use of p's calls. A person's approval doesn't change it.
@@ -351,6 +351,7 @@ type CeilingFacts struct {
 	Files        string   // "deny" | "read" | "allow"
 	MaxFileBytes *uint64  // nil: the manifest's limit
 	Ops          []string // op ids, "prefix.*" patterns or "*"
+	Roots        []string // the only people it works for; empty: everybody
 }
 
 // BrokerRef is the broker group of a connection.
@@ -609,6 +610,8 @@ type OpDef struct {
 	Unkeep      string   `json:"-"`
 	UnkeepField string   `json:"-"`
 	UnkeepMatch []string `json:"-"`
+	// Browser is what the op does for the gateway at a browser provider (pkg/manifest browsers.go). Nobody else can call it.
+	Browser string `json:"-"`
 	// Labels are the op's label and description for people per locale, from the connector's message catalogs
 	// (09 Labels for people); nil when the gateway has none. Label picks one.
 	Labels map[string]manifest.OpMessage `json:"-"`
@@ -662,6 +665,19 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalKey).(Principal)
 	return p, ok
+}
+
+type managingCallerKey struct{}
+
+// WithManagingCaller returns ctx carrying the managing app that calls. It carries no principal.
+func WithManagingCaller(ctx context.Context, c ManagingCaller) context.Context {
+	return context.WithValue(ctx, managingCallerKey{}, c)
+}
+
+// ManagingCallerFrom returns the managing app attached by WithManagingCaller.
+func ManagingCallerFrom(ctx context.Context) (ManagingCaller, bool) {
+	c, ok := ctx.Value(managingCallerKey{}).(ManagingCaller)
+	return c, ok
 }
 
 // RecoveryKey is the gateway's recovery key as the API shows it (ADR-0045): whether its public half is set, its

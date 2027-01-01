@@ -218,10 +218,10 @@ func TestSealAppSlotTakesAnAppCredential(t *testing.T) {
 			t.Fatalf("slot %q accepted a bare secret", slot)
 		}
 	}
-	if _, err := funcs(&rec).SealApp(v, "Iv1.x", []byte("s")); err != nil {
+	if _, err := funcs(&rec).SealApp(v, "app", "Iv1.x", []byte("s")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := funcs(&rec).SealApp(v, "has space", []byte("s")); err == nil {
+	if _, err := funcs(&rec).SealApp(v, "app", "has space", []byte("s")); err == nil {
 		t.Fatal("accepted a bad client id")
 	}
 }

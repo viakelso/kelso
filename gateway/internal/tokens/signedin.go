@@ -23,9 +23,9 @@ import (
 // to about their lifetime without a database write per request. Signing one out revokes every family it holds
 // with their subtrees (narrowing: the session suffices).
 //
-// A user can also give an agent a login from the web admin, as `kelso agent token` does from the CLI: the page
-// generates the agent's key, registers the agent under the user with its thumbprint, and asks for a login with a
-// passkey step-up. The gateway mints a refreshable family per resource bound to that key, rooted at the user (chain
+// A user can also give an agent a login of its own, from the web admin or with `kelso agent token`: the page or the CLI
+// generates the agent's key, registers the agent with its thumbprint, and asks for a login with a step-up. The agent then
+// belongs to the user, so signing the CLI out doesn't end it. The gateway mints a refreshable family per resource bound to that key, rooted at the user (chain
 // user → agent), within the user's roles and today without admin or deciding scopes.
 
 var _ core.DeviceAdmin = (*Service)(nil)
@@ -33,7 +33,7 @@ var _ core.DeviceAdmin = (*Service)(nil)
 // touchEvery limits last-use writes to one per device or agent per interval.
 const touchEvery = time.Minute
 
-// Agent logins from the web admin.
+// Agent logins.
 const (
 	maxAgentLoginTTL = 30 * 24 * time.Hour
 	minAgentLoginTTL = time.Minute
@@ -139,6 +139,17 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			summarise(&v, live, ends, stopped)
 			out = append(out, v)
 		}
+		notes, err := q.ListAgentBundles(ctx, string(p.Workspace), user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for i := range out {
+			for _, n := range notes {
+				if n.AgentID == string(out[i].ID) {
+					out[i].Bundles = append(out[i].Bundles, core.Named{ID: n.BundleID, Name: n.BundleName})
+				}
+			}
+		}
 		return nameConnections(ctx, q, p.Workspace, user, out)
 	})
 	return out, asKelso(err)
@@ -204,12 +215,15 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
 	unrestricted, never := false, false
-	v.Level, v.Stopped = core.LevelStandard, true
+	v.Level, v.Stopped, v.Reach = core.LevelStandard, true, core.ReachFixed
 	for _, row := range fams {
 		f, exp := row.TokenFamily, endOf(row.EndsAt, nil)
 		v.Stopped = v.Stopped && slices.Contains(stopped, f.ID)
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
+		}
+		if f.Reach == core.ReachAll { // one login that reaches later connections is enough
+			v.Reach = core.ReachAll
 		}
 		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
 			v.Level = core.Level(f.Level)
@@ -256,7 +270,7 @@ func (s *Service) RevokeSignedIn(ctx context.Context, p core.Principal, id core.
 		(kind != ids.KindAgent || ids.Check(ids.PrefixAgent, string(id)) != nil) {
 		return errNotFound("device")
 	}
-	err = s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+	err = s.stop(ctx, p.Workspace, func(q *store.Queries) error {
 		now := s.now()
 		reason := "signed out by " + string(p.ID)
 		var targets []string
@@ -542,70 +556,244 @@ func (s *Service) sweepDevice(ctx context.Context, wsp core.WorkspaceID, device 
 	return done, nil
 }
 
-// CreateAgentLogin implements core.DeviceAdmin. The HTTP layer has verified the step-up over the exact request.
-func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) (core.AgentLogin, error) {
-	if err := webUser(p); err != nil {
-		return core.AgentLogin{}, err
+// agentLogin is what a request for an agent's login comes to.
+type agentLogin struct {
+	agent       store.Agent
+	by          string
+	root        core.UserID
+	scopes      []string
+	cons        constraintSet
+	connections []store.ListUsableConnectionsRow // those of cons, in label order; nil: every one the user can use
+	resources   map[string]bool
+}
+
+// checkAgentLogin checks a request for an agent's login in q's transaction: the caller, the agent, and that the login gets no more
+// than the caller has to give. It changes nothing.
+func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing, agent core.AgentID,
+	req core.AgentLoginRequest) (l agentLogin, err error) {
+	if err := webUser(p); err != nil && !isDevice(p) {
+		return l, err
 	}
 	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
-		return core.AgentLogin{}, errNotFound("agent")
+		return l, errNotFound("agent")
 	}
 	if req.TTL != 0 && (req.TTL < minAgentLoginTTL || req.TTL > maxAgentLoginTTL) {
-		return core.AgentLogin{}, kelso.New(problem.InvalidInput, "ttl: 1m to 720h")
+		return l, kelso.New(problem.InvalidInput, "ttl: 1m to 720h")
 	}
-	resources := map[string]bool{}
+	l.resources = map[string]bool{}
 	for _, r := range req.Resources {
 		if r != "api" && r != "mcp" {
-			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "resources")
+			return l, kelso.New(problem.InvalidInput, "resources")
 		}
-		resources[r] = true
+		l.resources[r] = true
 	}
-	if len(resources) == 0 {
-		resources = map[string]bool{"api": true, "mcp": true}
+	if len(l.resources) == 0 {
+		l.resources = map[string]bool{"api": true, "mcp": true}
 	}
 	if req.Scopes != nil {
 		if _, ok := parseScope(strings.Join(req.Scopes, " ")); !ok || len(req.Scopes) == 0 {
-			return core.AgentLogin{}, kelso.New(problem.InvalidInput, "scopes")
+			return l, kelso.New(problem.InvalidInput, "scopes")
 		}
 	}
-	var out core.AgentLogin
-	_, err := s.withLiveRefreshIDs(ctx, p.Workspace, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
-		a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
+	ask := ConstraintRequest{}
+	if req.Ops != nil {
+		if ask.Ops, err = checkList(req.Ops, validGlob); err != nil {
+			return l, kelso.New(problem.InvalidInput, "ops")
+		}
+	}
+	c, err := s.admitted(ctx, q, p, st)
+	if err != nil {
+		return l, err
+	}
+	l.by, l.root = c.by(), c.root
+	a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
+	if err != nil {
+		if store.IsNotFound(err) {
+			return l, errNotFound("agent")
+		}
+		return l, kelso.Wrap(problem.Internal, err, "")
+	}
+	// Only one that the caller registered: of another one it doesn't know who holds the key.
+	if a.OwnerUserID != string(c.root) || a.ParentID != string(p.ID) || a.AppID != nil || a.Status != "active" {
+		return l, errNotFound("agent")
+	}
+	if !c.web {
+		taken, err := q.HasOwnAgentNamed(ctx, string(p.Workspace), a.OwnerUserID, a.Name, a.ID)
 		if err != nil {
-			if store.IsNotFound(err) {
-				return errNotFound("agent")
+			return l, kelso.Wrap(problem.Internal, err, "")
+		}
+		if taken {
+			return l, errAgentNameTaken
+		}
+	}
+	l.agent = a
+	_, bound, err := userBound(ctx, q, p.Workspace, string(c.root))
+	if err != nil {
+		return l, err
+	}
+	var parent constraintSet
+	if c.lin != nil { // a login that was narrowed hands out no more than it holds
+		bound, parent = intersectScopes(bound, c.lin.scopes), c.lin.eff
+	}
+	l.scopes = req.Scopes
+	if l.scopes == nil {
+		l.scopes = intersectScopes(agentDefaultScopes, bound)
+	} else if !subsetScopes(l.scopes, bound) || slices.ContainsFunc(l.scopes, agentForbidden) {
+		return l, kelso.New(problem.InsufficientScope, "scopes beyond what you may give an agent")
+	}
+	if len(l.scopes) == 0 {
+		return l, kelso.New(problem.InsufficientScope, "your roles allow an agent no scope")
+	}
+	if l.resources["mcp"] && len(intersectScopes(l.scopes, core.MCPScopes)) == 0 {
+		return l, kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
+	}
+	if ask.Connections, err = connectionIDs(ctx, q, p.Workspace, c.root, parent.Connections, req.Connections); err != nil {
+		var ce connectionsError
+		if errors.As(err, &ce) {
+			return l, kelso.New(problem.InvalidInput, ce.Error())
+		}
+		return l, err
+	}
+	if l.cons, err = narrow(parent, ask); err != nil {
+		return l, kelso.New(problem.InvalidInput, fieldOf(err)+": more than your own login has")
+	}
+	if l.cons.Connections != nil {
+		if l.connections, err = q.ListUsableConnections(ctx, string(p.Workspace), false, l.cons.Connections, string(c.root)); err != nil {
+			return l, kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	return l, nil
+}
+
+var errAgentNameTaken = kelso.New(problem.Conflict, "you have an agent with this name already; choose another one or remove it first")
+
+// AgentLoginStepUpDetails says what a person confirms when their CLI asks for an agent's login. They may read it on a phone, away from
+// the machine that asks: which agent, on which machine, what it may do, for which connections and until when. The page of the web admin
+// has said it.
+func (s *Service) AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error) {
+	if !isDevice(p) {
+		return nil, nil
+	}
+	var out []string
+	st := s.standing(ctx, p.Workspace)
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		l, err := s.checkAgentLogin(ctx, q, p, st, agent, req)
+		if err != nil {
+			return err
+		}
+		out, err = l.lines(ctx, q, p, req)
+		return err
+	})
+	return out, st.Fault(asKelso(err), p.DPoP)
+}
+
+// lines are what a person confirms of l. They say what l really gives, also where the request leaves it out: the rest comes from the
+// sign-in that asks, and a change of it before the confirmation is used changes the lines.
+func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principal, req core.AgentLoginRequest) ([]string, error) {
+	d, err := q.GetDevice(ctx, string(p.Workspace), string(p.ID))
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	out := []string{
+		"Agent: " + l.agent.Name + " (" + l.agent.ID + "), with a login of its own",
+		"Machine: " + d.Name + " (" + d.ID + "), where you signed kelso in",
+		"Rights: " + rightsLine(l.scopes),
+	}
+	limit := func(what string, list []string) {
+		switch {
+		case list == nil:
+		case len(list) == 0 || slices.Contains(list, emptyMark):
+			out = append(out, what+": none")
+		default:
+			out = append(out, what+": "+strings.Join(list, ", "))
+		}
+	}
+	limit("Only these operations", l.cons.Ops)
+	limit("Only from these addresses", l.cons.IPAllow)
+	switch {
+	case !l.resources["mcp"]:
+		out = append(out, "Only over the API, not over MCP")
+	case !l.resources["api"]:
+		out = append(out, "Only over MCP, not over the API")
+	}
+	switch {
+	case l.cons.Connections == nil:
+		out = append(out, "Connections: all that you can use, also those you add later")
+	case len(l.connections) == 0: // the CLI's own login is limited to some that are gone
+		out = append(out, "Connections: none that you can use now")
+	}
+	for _, c := range l.connections {
+		out = append(out, "Connection: "+c.Label+" ("+c.Connector+", "+c.ID+")")
+	}
+	switch {
+	case req.TTL != 0:
+		out = append(out, "Until: "+req.TTL.String()+" after it is made, used or not")
+	case req.UntilEnded:
+		out = append(out, "Until: you end it, also if the agent doesn't work for a long time, unless a longest time of this kelso or your workspace is over")
+	default:
+		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso or your workspace has set)")
+	}
+	return out, nil
+}
+
+// rightsLine says in words what scopes allow, and names them unless they are what an agent gets by default.
+func rightsLine(scopes []string) string {
+	read, write := slices.Contains(scopes, core.ScopeOpsRead), slices.Contains(scopes, core.ScopeOpsWrite)
+	words := "may neither read nor write"
+	switch {
+	case read && write:
+		words = "may read and write"
+	case read:
+		words = "may read, not write"
+	case write:
+		words = "may write, not read"
+	}
+	sorted := slices.Sorted(slices.Values(scopes))
+	if slices.Equal(sorted, slices.Sorted(slices.Values(agentDefaultScopes))) {
+		return words
+	}
+	return words + " (" + strings.Join(sorted, ", ") + ")"
+}
+
+// CreateAgentLogin implements core.DeviceAdmin. The HTTP layer has verified the step-up over the exact request.
+func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) (core.AgentLogin, error) {
+	var out core.AgentLogin
+	st, err := s.withLiveRefreshIDs(ctx, p.Workspace, func(q *store.Queries, st core.Standing, fresh *refreshIDs) error {
+		l, err := s.checkAgentLogin(ctx, q, p, st, agent, req)
+		if err != nil {
+			return err
+		}
+		if isDevice(p) {
+			lines, err := l.lines(ctx, q, p, req)
+			if err != nil {
+				return err
 			}
+			if err := core.ShownMatches(ctx, lines); err != nil {
+				return err
+			}
+		}
+		a, err := q.LockAgent(ctx, string(p.Workspace), l.agent.ID) // its key may have changed since l was read
+		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		// Only an agent the user registered from the web session: one a device registered belongs to that device's
-		// login, whose families are the ones to delegate from (05 Act chains).
-		if a.OwnerUserID != string(p.ID) || a.ParentID != string(p.ID) || a.Status != "active" {
-			return errNotFound("agent")
+		if waits, err := q.AgentAwaitsKey(ctx, string(p.Workspace), a.ID); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		} else if waits {
+			return kelso.New(problem.Conflict, "the agent waits for a new key: bind it with the code first")
 		}
-		_, bound, err := userBound(ctx, q, p.Workspace, string(p.ID))
-		if err != nil {
-			return err
-		}
-		scopes := req.Scopes
-		if scopes == nil {
-			scopes = intersectScopes(agentDefaultScopes, bound)
-		} else if !subsetScopes(scopes, bound) || slices.ContainsFunc(scopes, agentForbidden) {
-			return kelso.New(problem.InsufficientScope, "scopes beyond what you may give an agent")
-		}
-		if len(scopes) == 0 {
-			return kelso.New(problem.InsufficientScope, "your roles allow an agent no scope")
-		}
-		if resources["mcp"] && len(intersectScopes(scopes, core.MCPScopes)) == 0 {
-			return kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
-		}
-		if req.Connections, err = connectionIDs(ctx, q, p.Workspace, core.UserID(p.ID), nil, req.Connections); err != nil {
-			var ce connectionsError
-			if errors.As(err, &ce) {
-				return kelso.New(problem.InvalidInput, ce.Error())
+		root, scopes, resources := l.root, l.scopes, l.resources
+		if a.ParentID != a.OwnerUserID { // else it would end with the CLI's login, as what is lent does
+			n, err := q.AgentToOwner(ctx, string(p.Workspace), a.ID, a.ParentID)
+			switch {
+			case store.IsUniqueViolation(err):
+				return errAgentNameTaken
+			case err != nil:
+				return kelso.Wrap(problem.Internal, err, "")
+			case n == 0:
+				return errNotFound("agent")
 			}
-			return err
+			a.ParentID = a.OwnerUserID
 		}
-		cons := constraintSet{Connections: req.Connections}
 		at, err := q.DatabaseClock(ctx, string(p.Workspace))
 		if err != nil {
 			return err
@@ -615,14 +803,17 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			end := at.Add(req.TTL)
 			notAfter = &end
 		}
-		root := core.UserID(p.ID)
 		if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
 			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded, nil); err != nil {
 				return err
 			}
 		}
+		grant := "web-agent-login"
+		if isDevice(p) {
+			grant = "cli-agent-login"
+		}
 		var parent *lineage
-		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: req.Connections, ExpiresAt: notAfter,
+		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: l.cons.Connections, ExpiresAt: notAfter,
 			RefreshTokens: map[string]string{}}
 		for _, res := range []string{"api", "mcp"} {
 			if !resources[res] {
@@ -647,8 +838,8 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			}
 			m, err := s.createFamily(ctx, q, fresh, familySpec{
 				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
-				level: core.LevelStandard, scopes: famScopes, cons: cons, wsid: wsid, jkt: a.Jkt, aud: aud,
-				notAfter: notAfter, refreshable: true, grant: "web-agent-login", kept: req.UntilEnded && parent == nil,
+				level: core.LevelStandard, scopes: famScopes, cons: l.cons, wsid: wsid, jkt: a.Jkt, aud: aud,
+				notAfter: notAfter, refreshable: true, grant: grant, kept: req.UntilEnded && parent == nil,
 			})
 			if err != nil {
 				return err
@@ -663,7 +854,10 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 				}
 			}
 		}
-		fields := map[string]any{"agent": a.ID, "by": string(p.ID), "scopes": scopes, "connections": req.Connections}
+		fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections}
+		if l.cons.Ops != nil {
+			fields["ops"] = l.cons.Ops
+		}
 		if out.UntilEnded {
 			fields["until_ended"] = true
 		}
@@ -673,7 +867,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		return s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", fields)
 	})
 	if err != nil {
-		return core.AgentLogin{}, asKelso(err)
+		return core.AgentLogin{}, st.Fault(asKelso(err), p.DPoP)
 	}
 	// No access token is returned: the agent refreshes with its own key.
 	return out, nil

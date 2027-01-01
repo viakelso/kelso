@@ -39,6 +39,7 @@ type Call struct {
 	Record   brokerlocal.ConnectionRecord
 	Manifest *state.Manifest
 	Route    *manifest.RouteMatch // the matched route of a typed op; nil for raw requests
+	Scopes   []string             // what the op needs that a session with the connector's MCP server carries out; nil without one
 	Slot     string
 	// For is whom a request without a grant serves: the consumers of its sources (brokerlocal.SourceRecord.Consumer).
 	For    []string
@@ -66,6 +67,7 @@ type Call struct {
 
 // Asks is whom the request is for and the scopes its operation needs, for state.Permit.
 func (c Call) Asks() (whom, scopes []string) {
+	scopes = c.Scopes
 	if c.Route != nil {
 		scopes = c.Route.Op.Scopes
 	}
@@ -73,6 +75,14 @@ func (c Call) Asks() (whom, scopes []string) {
 		return c.For, scopes
 	}
 	return []string{c.Grant.Act.Consumer}, scopes
+}
+
+// Way is the way the request takes to the service (manifest.WayAPI, manifest.WayTool).
+func (c Call) Way() string {
+	if c.Protocol {
+		return manifest.WayTool
+	}
+	return manifest.WayAPI
 }
 
 // Response is what the service answered, before step 12.
@@ -87,6 +97,8 @@ type Response struct {
 	Injected [][]byte
 	// Account is the account the credential belongs to, where the outbound knows it (receipt acct).
 	Account string
+	// Repeated reports whether this answers the call's second request, after a 401 and a renewal.
+	Repeated bool
 }
 
 // OutboundError is a failure of steps 10 or 11.
@@ -100,7 +112,7 @@ type OutboundError struct {
 	Repeated bool
 	Err      error // the cause; never carries the credential or the request body
 	// Detail is the refusal_detail of an endpoint_unreachable refusal (the endpoint as the fence names it and how the
-	// connect failed), a credential_moved one (the servers) or a use_not_permitted one (the reason): built by the broker from its records and its own dial,
+	// connect failed), a credential_moved one (the servers), a use_not_permitted one (the reason) or a provider_rule one (the rule): built by the broker from its records and its own dial,
 	// never from a server's answer or the credential. Empty otherwise.
 	Detail string
 }
@@ -113,11 +125,11 @@ func (e *OutboundError) refusalDetail() string {
 	return grant.RefusalDetail(e.Code, e.Detail)
 }
 
-// NotPermitted is the refusal of a request that state.Permit refused. Another error refuses the
+// NotPermitted is the refusal of a request that state.Permit or state.ProviderRule refused. Another error refuses the
 // request too, and that the store or the host's list can't be read keeps its code: only the operator can help.
 func NotPermitted(err error) *OutboundError {
 	switch code := state.Code(err); code {
-	case grant.RefusalUseNotPermitted:
+	case grant.RefusalUseNotPermitted, grant.RefusalProviderRule:
 		return &OutboundError{Code: code, Err: err, Detail: state.ReasonOf(err)}
 	case grant.RefusalStoreUnavailable:
 		return &OutboundError{Code: code, Err: err}

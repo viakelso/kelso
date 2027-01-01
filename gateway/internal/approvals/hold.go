@@ -249,7 +249,12 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 				return internal("decode", err)
 			}
 			// One from before a stop or a lower ceiling never runs (redecide), so nothing joins it.
-			if code, _ := cand.outdated(d.Principal); code != "" || !joinable(cand, sess, rc, spec, quorum) {
+			if code, _ := cand.outdated(d.Principal); code != "" || !joinable(cand, rc, spec, quorum) {
+				continue
+			}
+			if same, err := cand.sameSession(ctx, q, d); err != nil {
+				return err
+			} else if !same {
 				continue
 			}
 			if !cand.joinedBy(chain) {
@@ -318,14 +323,12 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 }
 
 // joinable reports whether a new call may join the pending approval rec instead of making its own (08 rule 4). The
-// descriptor hash and chain root already match; the call must also come from the same session (or neither from
-// one) with the same taint, web session and app, and ask under the same approver rule: spec, quorum and floor. A call
+// descriptor hash and chain root already match; the call must also come from the same session (sameSession) with the same
+// taint, web session and app, and ask under the same approver rule: spec, quorum and floor. A call
 // under a stricter rule, or in a different session, gets its own approval, so it is never decided under the
 // weaker rule of the one it would join.
-func joinable(rec record, sess *string, rc recordContext, spec core.ApproverSpec, quorum int) bool {
-	sameSession := (rec.row.SessionID == nil && sess == nil) ||
-		(rec.row.SessionID != nil && sess != nil && *rec.row.SessionID == *sess)
-	return sameSession && rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
+func joinable(rec record, rc recordContext, spec core.ApproverSpec, quorum int) bool {
+	return rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
 		rec.ctx.Floor == rc.Floor && rec.ctx.NoBatch == rc.NoBatch && int(rec.row.Quorum) == quorum && sameSpec(rec.spec, spec)
 }
 

@@ -84,7 +84,8 @@ mcp-action = {
   k: "mcp",
   for-whom,
   srv: tstr, tool: tstr,
-  tdh: bstr .size 32,            ; tool definition hash (pinned)
+  ( tdh: bstr .size 32 //        ; tool definition hash (pinned), or
+    op: tstr, ? dh: bstr .size 32 ), ; the op the tool carries out ("mail.message.get@1"), with its descriptor hash
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
   egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call (2r: the class)
 }
@@ -101,8 +102,10 @@ credential-action = {
 }
 
 ; csm, on every action: who uses the connection or begins the sign-in; absent when the gateway can't tell. Sent only to
-; brokers whose Hello.consumer_protocol is 2.
-for-whom = ( ? csm: consumer )
+; brokers whose Hello.consumer_protocol is 2 or more.
+; use, on every action: whether an AI agent may be behind the call, as far as the gateway knows; absent counts as "agent".
+; Sent only to brokers whose Hello.consumer_protocol is 3.
+for-whom = ( ? csm: consumer, ? use: "agent" / "without_agent" )
 
 ; Who uses a connection, by the gateway's own records and never by a request: kelso itself (a signed-in web session), a
 ; person's programs, or an app registered in the workspace, by its id. Which product an app belongs to is the host's word.

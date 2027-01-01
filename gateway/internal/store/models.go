@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccessBundle struct {
+	WorkspaceID string
+	ID          string
+	OwnerUserID string
+	Name        string
+	Description string
+	Version     int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type AccessBundleEntry struct {
+	WorkspaceID  string
+	BundleID     string
+	ConnectionID string
+}
+
 type Account struct {
 	ID          string
 	DisplayName string
@@ -82,6 +99,20 @@ type AgentActorJti struct {
 	WorkspaceID string
 	AgentID     string
 	JtiHash     []byte
+	ExpiresAt   time.Time
+}
+
+type AgentBundle struct {
+	WorkspaceID string
+	AgentID     string
+	BundleID    string
+}
+
+type AgentKeyCode struct {
+	WorkspaceID string
+	AgentID     string
+	CodeHash    []byte
+	Attempts    int32
 	ExpiresAt   time.Time
 }
 
@@ -326,7 +357,7 @@ type BrokerGroup struct {
 type BrokerJoinToken struct {
 	WorkspaceID     string
 	ID              string
-	GroupID         string
+	GroupID         *string
 	SecretHash      []byte
 	TrustBundleHash []byte
 	CreatedBy       string
@@ -334,6 +365,12 @@ type BrokerJoinToken struct {
 	UsedAt          *time.Time
 	UsedByBrokerID  *string
 	CreatedAt       time.Time
+	Kind            string
+	HostName        *string
+	HostScope       *string
+	HostOwner       *string
+	LocalMachine    *string
+	LocalKey        *string
 }
 
 type BrokerKeyset struct {
@@ -384,13 +421,27 @@ type BrokerSession struct {
 }
 
 type BrowserHost struct {
-	WorkspaceID  string
-	ID           string
-	Name         string
-	Status       string
-	EventsStored int64
-	Connection   int64
-	CreatedAt    time.Time
+	WorkspaceID    string
+	ID             string
+	Name           string
+	Status         string
+	EventsStored   int64
+	Connection     int64
+	CreatedAt      time.Time
+	KeyID          *string
+	IdentityPub    []byte
+	Scope          string
+	OwnerUserID    *string
+	JoinTokenID    *string
+	JoinGid        []byte
+	Sas            string
+	Version        string
+	RegisteredFrom string
+	CertNotAfter   *time.Time
+	ApprovedBy     *string
+	ApprovedAt     *time.Time
+	WithdrawnBy    *string
+	WithdrawnAt    *time.Time
 }
 
 type BrowserProfile struct {
@@ -408,6 +459,7 @@ type BrowserProfile struct {
 	EverySite       bool
 	UnclearStart    *string
 	ReleasedAt      *time.Time
+	UncertainSince  *time.Time
 }
 
 type BrowserRun struct {
@@ -690,11 +742,14 @@ type CredentialLocator struct {
 }
 
 type CredentialOrder struct {
-	WorkspaceID  string
-	ConnectionID string
-	Slot         string
-	UpTo         int64
-	ChangedAt    time.Time
+	WorkspaceID    string
+	ConnectionID   string
+	Slot           string
+	UpTo           int64
+	ChangedAt      time.Time
+	Ordered        int64
+	ConfirmedEpoch *int64
+	ConfirmedAt    *time.Time
 }
 
 type CredentialsSealed struct {
@@ -829,6 +884,16 @@ type FileStageChunk struct {
 	Last        bool
 }
 
+type FormerPoolStore struct {
+	EnrolmentID string
+	WorkspaceID string
+	PoolID      string
+	AppID       string
+	BrokerID    string
+	State       string
+	ReplacedAt  time.Time
+}
+
 type GatewayInstance struct {
 	WorkspaceID  string
 	Instance     string
@@ -942,6 +1007,13 @@ type KeyRewrapJob struct {
 	RetiredAt       *time.Time
 }
 
+type KeyRole struct {
+	KeyID     string
+	Role      string
+	RecordID  string
+	CreatedAt time.Time
+}
+
 type ManagedWorkspace struct {
 	WorkspaceID         string
 	AppID               string
@@ -955,6 +1027,14 @@ type ManagedWorkspace struct {
 	CreatedAt           time.Time
 	ChangedAt           time.Time
 	StateBefore         *string
+	PolicyRead          string
+	PolicyWrite         string
+	PolicyOutward       string
+	PolicyHighRisk      string
+	PolicySeq           int64
+	UnsettledSince      *time.Time
+	NextSettle          *time.Time
+	SettleTries         int32
 }
 
 type ManagingApp struct {
@@ -1007,6 +1087,15 @@ type ManagingAppKey struct {
 	Thumbprint string
 	AddedAt    time.Time
 	RetiredAt  *time.Time
+}
+
+type McpUsage struct {
+	WorkspaceID  string
+	ConnectionID string
+	Server       string
+	Day          string
+	Consumer     string
+	Used         int64
 }
 
 type Membership struct {
@@ -1176,15 +1265,21 @@ type PolicyVersion struct {
 }
 
 type PoolStore struct {
-	WorkspaceID string
-	PoolID      string
-	AppID       string
-	State       string
-	EnrolmentID *string
-	BrokerID    *string
-	SealingPub  []byte
-	CreatedAt   time.Time
-	ChangedAt   time.Time
+	WorkspaceID  string
+	PoolID       string
+	AppID        string
+	State        string
+	EnrolmentID  *string
+	BrokerID     *string
+	SealingPub   []byte
+	CreatedAt    time.Time
+	ChangedAt    time.Time
+	Follows      *string
+	GoneEpoch    *int64
+	GoneAt       *time.Time
+	MissingEpoch *int64
+	MissingAt    *time.Time
+	SettledAt    *time.Time
 }
 
 type ReadTaint struct {
@@ -1259,6 +1354,22 @@ type SetupMode struct {
 	ExpiresAt      time.Time
 	EndedAt        *time.Time
 	EndReason      *string
+}
+
+type SignInPlace struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	After        int64
+}
+
+type SignInsUnderWay struct {
+	WorkspaceID  string
+	ID           string
+	ConnectionID string
+	Slot         string
+	Ordered      int64
+	BegunAt      time.Time
 }
 
 type Source struct {
@@ -1359,6 +1470,11 @@ type TokenFamily struct {
 	WithAccess         bool
 	ToldEnd            *time.Time
 	EndSeenAt          *time.Time
+	Reach              string
+	HeldSince          *time.Time
+	ToldIdleS          *int32
+	ToldCount          int32
+	AwaitsKey          bool
 }
 
 type UnreachableAccount struct {
@@ -1463,6 +1579,7 @@ type Watch struct {
 	PolicyVersion    []byte
 	MaxLatencyS      int32
 	ManagedEpoch     int64
+	BeforeReset      bool
 }
 
 type WatchBatch struct {
@@ -1551,6 +1668,8 @@ type Workspace struct {
 	AccessAgeMaxS                *int32
 	AccessLimitsAsked            json.RawMessage
 	AliveAt                      time.Time
+	AccessOwnIdleMaxS            *int32
+	AccessOwnAgeMaxS             *int32
 }
 
 type WorkspaceDirectory struct {
@@ -1599,6 +1718,7 @@ type WorkspaceKeyMaterial struct {
 type WorkspaceManager struct {
 	WorkspaceID string
 	AppID       string
+	PolicySeq   int64
 }
 
 type WorkspaceRemoval struct {

@@ -91,7 +91,7 @@ func (s *State) effective(tx *store.Tx, rec brokerlocal.ConnectionRecord) (broke
 // inUse reports whether a connection holds a credential of its account. The OAuth app's slot names none.
 func inUse(tx *store.Tx, con string) bool {
 	for _, c := range tx.Credentials(con) {
-		if c.Slot != brokerlocal.SlotApp {
+		if !brokerlocal.IsAppSlot(c.Slot) {
 			return true
 		}
 	}

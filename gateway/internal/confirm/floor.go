@@ -50,11 +50,12 @@ type FloorRoutes struct {
 const routeAddPasskey = "POST /v1/me/passkeys" //nolint:gosec // G101: a route, not a credential
 
 // floorAlways are the routes whose step-up is a floor action whatever they carry: the confirmation and provider
-// settings; a personal connection's entry, which asks for a step-up only when it widens; adding or removing a passkey
+// settings; a workspace's limits on accesses and a personal connection's entry, which ask for a step-up only when they widen; adding or removing a passkey
 // (a first one aside); and what lets changes run elevated, which can activate a widening version without a step-up of
 // its own (confirming or undoing a change set, opening or extending setup mode).
 var floorAlways = map[string]bool{
 	"PUT /v1/admin/settings/confirmations":            true,
+	"PUT /v1/admin/settings/access-limits":            true,
 	"POST /v1/admin/identity-providers":               true,
 	"PUT /v1/admin/identity-providers/{idp}":          true,
 	"DELETE /v1/admin/identity-providers/{idp}":       true,

@@ -489,6 +489,16 @@ func (e *Engine) Pins(ctx context.Context, wsp core.WorkspaceID, con core.Connec
 	return p.Pins(con), p.AnyToolDefinition(con), nil
 }
 
+// HoldsSensitive reports whether a connection holds recognised sensitive text back, by its setting or by a lock or data rule,
+// read from the database if latest.
+func (e *Engine) HoldsSensitive(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) (bool, error) {
+	p, err := e.policyFor(ctx, wsp, core.DecisionContext{Latest: latest})
+	if err != nil {
+		return false, err
+	}
+	return p.HoldsSensitive(con), nil
+}
+
 // Patterns returns the owner's request patterns for a connection's service under the workspace's active policy (31
 // Classify), in order, read from the database if latest. Without an active policy it fails: a raw request is then not classified at all.
 func (e *Engine) Patterns(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) ([]manifest.Pattern, error) {

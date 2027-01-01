@@ -243,7 +243,7 @@ func (g *Gateway) authenticate(c *call) *refusal {
 
 func (g *Gateway) manage(c *call, id string, route manageRoute) (int, any, *refusal) {
 	if !slices.Contains(c.t.Scopes, scopeManage) && g.has("key set") {
-		return 0, nil, no(problem.InsufficientScope, scopeManage)
+		return 0, nil, no(problem.Unauthenticated, "") // of another workspace than home, like any caller of the kind
 	}
 	c.e.Session = c.params["session"]
 	if route.states != "" {

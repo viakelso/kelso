@@ -37,9 +37,11 @@ type capEnv struct {
 	cat    *catalog.Catalog
 	router *fakes.BrokerRouter
 	conn   string
+	pub    ed25519.PublicKey // the key grants are signed with
+	bpriv  ed25519.PrivateKey
 }
 
-func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string) *capEnv {
+func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(method, path string) string, alter ...func(*opruntime.Config)) *capEnv {
 	t.Helper()
 	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m})
 	if err != nil {
@@ -47,8 +49,8 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 	}
 	cs := conns{{Ref: core.ConnectionRef{ID: "con_c", Label: "c", Connector: c.ID, Scope: "shared"},
 		Major: c.Major, Status: catalog.StatusActive, AccountID: "owner@example.com", AccountKind: manifest.ActorBot}}
-	_, gpriv, _ := ed25519.GenerateKey(rand.Reader)
-	bpub, _, _ := ed25519.GenerateKey(rand.Reader)
+	gpub, gpriv, _ := ed25519.GenerateKey(rand.Reader)
+	bpub, bpriv, _ := ed25519.GenerateKey(rand.Reader)
 	router := &fakes.BrokerRouter{Broker: core.BrokerID(grant.BrokerID(bpub)), Func: func(req core.ExecRequest) (core.ExecResult, error) {
 		h := req.Exec.GetHttp()
 		u, err := url.Parse(h.GetUrl())
@@ -60,8 +62,8 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 			Http: &brokerv1.HttpResponse{Status: 200, BodySize: uint64(len(body)),
 				Headers: []*brokerv1.Header{{Name: "Content-Type", Value: "application/json"}}}}, Body: []byte(body)}, nil
 	}}
-	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: cs, Router: router,
-		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)),
+	cfg := opruntime.Config{Registry: reg, Connections: cs, Router: router,
+		Signer: signer{"key_g", gpriv}, Issuer: "https://gw.test", Cursors: keyOf(make([]byte, 32)), Brokers: brokerKeys{core.BrokerID(grant.BrokerID(bpub)): bpub},
 		Audit: (&auditSink{}).append,
 		Authorize: opruntime.ReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
 			json.RawMessage) error {
@@ -70,11 +72,15 @@ func newCapEnv(t *testing.T, c kit.Connector, m manifest.Manifest, answer func(m
 		WriteReads: opruntime.WriteReadAuthorizerFunc(func(context.Context, core.Principal, core.ConnectionID, string, int,
 			json.RawMessage, map[string][]string) (bool, error) {
 			return true, nil
-		})})
+		})}
+	for _, f := range alter {
+		f(&cfg)
+	}
+	rt, err := opruntime.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &capEnv{rt: rt, cat: catalog.New(reg, cs, nil), router: router, conn: "c"}
+	return &capEnv{rt: rt, cat: catalog.New(reg, cs, nil), router: router, conn: "c", pub: gpub, bpriv: bpriv}
 }
 
 func (e *capEnv) run(t *testing.T, opID, input string, outcome core.Outcome) (core.RunResult, error) {

@@ -163,3 +163,34 @@ func TestNewConnectionsOwnLock(t *testing.T) {
 		}
 	}
 }
+
+// A service's own tools open only where nothing holds sensitive text back: neither the setting nor what a person wrote, a
+// rule on whole sign-in mails included.
+func TestHoldsSensitive(t *testing.T) {
+	const mark = "connections: { team: {} }\npermissions: { shortcut: trusted-writes, sensitive: mark }\n"
+	for name, c := range map[string]struct {
+		doc  string
+		want bool
+	}{
+		"the default":           {"connections: { team: {} }\npermissions: { shortcut: trusted-writes }\n", true},
+		"let through":           {mark, false},
+		"a lock":                {mark + "masking: { locks: [{ connection: team, scope: { mailbox: '*' }, never_pass: [otp] }] }\n", true},
+		"another one's lock":    {mark + "masking: { locks: [{ connection: other, scope: { mailbox: '*' }, never_pass: [otp] }] }\n", false},
+		"a rule on codes":       {mark + "masking: { rules: [{ name: r, match: { connection: team, detector: otp }, action: drop }] }\n", true},
+		"a rule on whole mails": {mark + "masking: { rules: [{ name: r, match: { connection: team, item: auth_mail }, action: drop }] }\n", true},
+		"a rule that only marks": {mark + "masking: { rules: [{ name: r, match: { connection: team, item: auth_mail }, action: flag }] }\n",
+			false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPersonalEnv(t, nil)
+			e.activate(t, c.doc, true)
+			p, err := e.s.ActivePolicy(context.Background(), e.ta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.HoldsSensitive(core.ConnectionRef{ID: e.team, Label: "team"}); got != c.want {
+				t.Errorf("held %v, want %v", got, c.want)
+			}
+		})
+	}
+}

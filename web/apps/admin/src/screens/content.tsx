@@ -20,6 +20,8 @@ const internalTitles: Record<string, string> = {
   "kelso.content.release": "Release a withheld value",
   "kelso.team.member": "Change a member",
   "kelso.settings.team": "Change the team settings",
+  "kelso.settings.limits": "Raise the workspace's approval limits",
+  "kelso.settings.access": "Change how long agents, apps and devices keep their access",
   "kelso.policy.activate": "Activate a policy version",
 };
 

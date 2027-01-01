@@ -707,11 +707,12 @@ func (r *runner) permit(ctx context.Context, s source) error {
 	return r.h.permit(ctx, s.rec, m, s.op, slotOf(st))
 }
 
-// notPermitted reports whether a request was refused because nobody on this stream may use the connection. The host then looks at
+// notPermitted reports whether a request was refused because nobody on this stream may use the connection, or a rule of the
+// service forbids it. The host then looks at
 // once whom that is for, and tells the sources why: without this they would hear of it at its next rescan.
 func (r *runner) notPermitted(err error) bool {
 	oe, ok := errors.AsType[*verify.OutboundError](err)
-	if !ok || oe.Code != grant.RefusalUseNotPermitted {
+	if !ok || !refusesSource(oe.Code) {
 		return false
 	}
 	r.h.poke()
@@ -732,7 +733,7 @@ func (nothing) Committed() <-chan struct{} { return closed }
 // that may not use the connection is dropped, which is no failure: the stream goes on for the others.
 func (r *runner) emit(ctx context.Context, s source, acct string, status int, pages [][]byte, t0 time.Time) (watch.Ticket, error) {
 	if err := r.h.may(ctx, r, s); err != nil {
-		if state.Code(err) != grant.RefusalUseNotPermitted {
+		if !refusesSource(state.Code(err)) {
 			r.markGap(s.rec.ID)
 			return nil, err
 		}

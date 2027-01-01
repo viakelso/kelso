@@ -106,6 +106,8 @@ type app struct {
 
 	late sync.WaitGroup // what the tunnel left to be written; run waits for it
 
+	hostList struct{ scans, notes, again bool } // what runs for the pool's list, guarded by poolHost.mu
+
 	mu     sync.Mutex // guards cfg and client
 	cfg    *config
 	client *tunnel.Client       // set while `run` serves
@@ -226,10 +228,12 @@ func (a *app) wire(ctx context.Context) error {
 	}
 	a.srcs = watch.NewSources(ms, a.opts.watchClock)
 	var limits *store.Limits
+	var list func() (brokerlocal.HostList, error)
+	var lists func() ([]store.ListChange, error)
 	if a.in != nil {
-		limits = a.in.host.limits
+		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
@@ -251,9 +255,9 @@ func (a *app) wire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if tb == nil && a.in != nil { // a new store
+	if a.in != nil && (tb == nil || a.in.opened.Repin) { // a new store, or its host said so
 		tb = a.in.opened.TrustBundle
-		if err := s.PinTrustBundle(tb); err != nil {
+		if err := errors.Join(s.PinTrustBundle(tb), tunnel.ResetKeyset(a.st)); err != nil {
 			return err
 		}
 	}

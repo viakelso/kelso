@@ -46,7 +46,8 @@ Kelso was pre-release when the rename landed, so the old forms (`ten_…`, `kels
 | Vendor MCP tools (2r) | `GET /v1/connections/{c}/mcp/tools`, `POST /v1/connections/{c}/mcp` (`{tool, arguments}`) | the service's own MCP server through the broker; listing with definition hashes, pin state and class; a call needs `ops:read` for a known read tool, else `ops:write` ([31](31-rules-and-reach.md#custom-mcp-servers)) |
 | Approvals | `GET /v1/approvals`, `GET /v1/approvals/{id}`, `POST /v1/approvals/{id}/decision`, `GET /v1/approvals/{id}/wait`, `POST /v1/approvals/{id}/cancel` | decisions need a passkey assertion or reviewer-level DPoP proof |
 | Content | `POST /v1/content/releases` (`{withheld_id}`) → approval; `GET /v1/sessions/{ws}` | |
-| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling device or app ([05](05-identity-and-tokens.md#act-chains)) |
+| Agents | `POST /v1/agents` (`{name, jkt}`), `GET`, `DELETE` | registers an agent principal and its DPoP key under the calling user, device or app ([05](05-identity-and-tokens.md#act-chains)) |
+| Access bundles | `GET, POST /v1/me/access-bundles`; `GET, PUT, DELETE …/{bundle}` | a person's saved selections of connections to make agents' logins from; they give no access ([05](05-identity-and-tokens.md#access-bundles)) |
 | Sessions | `POST /v1/sessions`, `POST /v1/sessions/{ws}/close` | work sessions; creating one needs a `user` or `device` principal, or an app with `sessions:create`, which nothing grants yet ([05](05-identity-and-tokens.md#work-sessions)) |
 | Events | `GET /v1/subscriptions/{s}/events` (long-poll), `…/stream` (SSE), `POST …/ack`; `…/webhook-endpoints` planned | |
 | Audit | [12](12-audit-log.md#api) | |
@@ -195,18 +196,24 @@ it. Values may be added.
 
 `reached_service` says whether a request of the refused call may have reached the service:
 
-- `no`: certainly not. The call was refused before kelso sent anything, or every request it signed was refused by the
-  gateway's router before sending or by the broker with a proved refusal that sends nothing
-  ([06](06-broker-protocol-and-grants.md)). kelso's own declared reads, made to check or preview a call, don't count.
+- `no`: certainly not. The call was refused before kelso sent anything, for its token, its body or its choice of
+  account as well as by a rule, or every request it signed was refused by the gateway's router before sending or by
+  the broker with a proved refusal that sends nothing ([06](06-broker-protocol-and-grants.md)). kelso's own declared
+  reads, made to check or preview a call, don't count.
 - `unknown`: one may have. Every other failure of a call is `unknown`, the service's own refusals included, and
   `unknown_outcome` always is.
 
-A problem that doesn't say (one of no call, or from an older gateway) means `unknown`, and so does any other value. It
-is about this call, not about an earlier one, and `no` is no advice to retry: a denied call stays denied. A replay
-under an `Idempotency-Key` repeats what the first answer said; a key that is in use by another request, or whose request
-is still running, answers `unknown`. When it is `unknown`, the MCP text and the CLI's hint say to check a write at the
-service before sending it again, whatever the code: a service's `invalid_input` can be about the second request of a
-write whose first one is done. So does a wait for an approved call that failed, once kelso no longer keeps its error.
+A problem that doesn't say means `unknown`, and so does any other value. That is one of no call, one from an older
+gateway, or a call with an `Idempotency-Key` that was refused before kelso looked at the key: an earlier request with
+the key may have been sent, which [the key's lookup](#rest-resources) says. A call refused with `invalid_dpop` doesn't
+say it either: if a proxy or the client's network layer sent the request twice, the second copy is refused for its used
+proof while the first one runs. The member is about this request, not an earlier one or another copy of it: kelso can't
+recognise a second copy with a bearer token, so where copies can happen, send an `Idempotency-Key`. And `no` is no
+advice to retry: a denied call stays denied. A replay under an `Idempotency-Key` repeats what the first answer said; a
+key that is in use by another request, or whose request is still running, answers `unknown`. When it is `unknown`, the
+MCP text and the CLI's hint say to check a write at the service before sending it again, whatever the code: a service's
+`invalid_input` can be about the second request of a write whose first one is done. So does a wait for an approved call
+that failed, once kelso no longer keeps its error.
 
 | Code | HTTP | Meaning |
 |---|---|---|
@@ -216,6 +223,7 @@ write whose first one is done. So does a wait for an approved call that failed, 
 | `insufficient_scope`, `level_required` | 403 | with step-up hint |
 | `policy_denied`, `floor_denied`, `taint_denied` | 403 | the deciding rule's id, never more |
 | `use_not_permitted` | 403 | the connection's credential may not be used for this, or not by this caller; `reason` says why, and the detail who can change it ([40](40-oauth-app-use.md#where-it-is-decided)) |
+| `provider_rule` | 403 | the service's provider doesn't let AI agents in this way; nothing was sent. The detail names the provider and where it says so ([09](09-connectors.md#a-providers-rule)) |
 | `source_forbidden` | 403 | the service refused (permission at the service) |
 | `not_found` | 404 | unknown **or invisible** connection/op: indistinguishable on purpose |
 | `definition_changed`, `unclassified` | 409 | tier-2 tool needs review |
@@ -426,8 +434,9 @@ contract:
 - To end the access yourself, revoke the first refresh token: all that was exchanged from it ends too. Without it, revoke
   every refresh token you have.
 - After a renewal the token answer may name another `kelso_session`. Don't store it as something that stays.
-- With the old session go its pseudonyms (`[PERSON_3]`), its withheld items and its undecided approvals. Read again what is
-  needed, and ask again for what still has to be done.
+- With the old session go its pseudonyms (`[PERSON_3]`) and its withheld items: read again what is needed. Its approvals stay,
+  and one that is given runs in the session of then. In a workspace that your product manages they go too: ask again for what
+  still has to be done.
 - **An agent the app started** ends at its session's limits. Its token endpoint answers `invalid_grant` with
   `code: session_ended`. Start another agent; the person has nothing to do.
 

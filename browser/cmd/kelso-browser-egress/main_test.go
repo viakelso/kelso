@@ -125,6 +125,28 @@ func TestEndsWithoutTheDaemon(t *testing.T) {
 	})
 }
 
+// A bad host is refused before anything opens, also when a good answer follows and the input stays open.
+func TestABadHostOpensNothing(t *testing.T) {
+	in, feed := io.Pipe()
+	defer feed.Close()
+	go func() {
+		_, _ = fmt.Fprintf(feed, "%s\n%d\n", `{"listen":"127.0.0.1:0","hosts":["**"]}`, deadline.Now()+time.Minute)
+	}()
+	var out strings.Builder
+	done := make(chan error, 1)
+	go func() { done <- run(in, &out, nil) }()
+	select {
+	case err := <-done:
+		if err == nil || out.Len() != 0 {
+			t.Errorf("%v, listening on %q", err, out.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the bad host was taken")
+		_ = feed.Close()
+		<-done //nolint:errcheck // whatever it ends with, it took the bad host
+	}
+}
+
 // A private address is allowed by name, but never one of the proxy's own networks: that is where the machine and the
 // other containers are.
 func TestOwnNetworkIsRefused(t *testing.T) {
@@ -167,7 +189,6 @@ func TestNothingOpensBeforeTheFirstAnswer(t *testing.T) {
 		"no answer":       `{"listen":"127.0.0.1:0"}` + "\n",
 		"an old answer":   `{"listen":"127.0.0.1:0"}` + "\n1\n",
 		"an unknown word": `{"listen":"127.0.0.1:0","allow_all":true}` + "\n",
-		"a bad host":      `{"listen":"127.0.0.1:0","hosts":["*"]}` + "\n",
 		"nothing":         "",
 	} {
 		var out strings.Builder

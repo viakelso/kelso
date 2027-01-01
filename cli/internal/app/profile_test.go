@@ -32,6 +32,8 @@ type profiles struct {
 	tty  bool
 	// browser, when set, runs as the browser a sign-in opens (stdout then reads as a terminal).
 	browser func()
+	// said, when set, gets each piece of standard error when it is written.
+	said func(string)
 }
 
 func newProfiles(t *testing.T) *profiles {
@@ -78,8 +80,14 @@ func (p *profiles) runIn(stdin string, args ...string) result {
 	if p.browser != nil {
 		openURL = func(string) error { p.browser(); return nil }
 	}
+	stderr := writerFunc(func(b []byte) (int, error) {
+		if p.said != nil {
+			p.said(string(b))
+		}
+		return errb.Write(b)
+	})
 	code := Run(context.Background(), Env{
-		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, StdinTTY: p.tty,
+		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: stderr, StdinTTY: p.tty,
 		StdoutTTY: p.browser != nil, OpenURL: openURL,
 		Getenv: func(k string) string { return env[k] },
 		Environ: func() []string {
@@ -343,10 +351,27 @@ func TestAccountsAndDefaults(t *testing.T) {
 		t.Fatalf("env: %s %s", r.out, r.err)
 	}
 	b, _ := os.ReadFile(filepath.Join(p.userDir(), "config.toml"))
-	for _, want := range []string{`oss = "con_oss"`, `default = "github-work"`, `accounts = { github = "oss" }`} {
+	for _, want := range []string{`oss = "con_oss"`, `default = "con_work"`, `accounts = { github = "oss" }`} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("config.toml lacks %s:\n%s", want, b)
 		}
+	}
+
+	// The default stays with its connection when the name passes to another one.
+	delete(p.env, "KELSO_ACCOUNT_GITHUB")
+	p.cwd = p.home
+	p.g.Connections = []gen.Connection{connection("con_work", "github-old", "github"), connection("con_new", "github-work", "github")}
+	accts, _ = json.Marshal(p.ok(p.run("status")).json(t)["accounts"])
+	if !strings.Contains(string(accts), `{"default":true,"default_from":"profile","id":"con_work"`) {
+		t.Fatalf("after the name passed on: %s", accts)
+	}
+	// Signed out, a name can't be looked up, so it isn't saved; an id is.
+	p.g.RevokeAll()
+	p.g.ExpireAccess()
+	p.fails(p.run("account", "default", "github", "github-work"), "reauth_required", 4)
+	p.ok(p.run("account", "default", "github", "con_new"))
+	if b, _ = os.ReadFile(filepath.Join(p.userDir(), "config.toml")); !strings.Contains(string(b), `default = "con_new"`) || strings.Contains(string(b), "github-work") {
+		t.Fatalf("config.toml:\n%s", b)
 	}
 }
 
@@ -420,7 +445,7 @@ func TestChildProfileSessions(t *testing.T) {
 	p.fails(p.term("", "profile", "init", "acme-ro"), "profile_not_allowed", 2)
 	p.cwd = p.home
 	p.config(strings.ReplaceAll(childConfig, "%GW%", p.g.URL()))
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	m := p.meta("acme-ro")
 	ws := m.Child.Session.WSID
 	if len(p.g.Sessions) != 1 || ws != p.g.Sessions[0].Id || m.Child.Session.ParentLoginID != p.meta("default").LoginID ||
@@ -511,14 +536,14 @@ func TestChildProfileSessions(t *testing.T) {
 func TestChildConnectionsPinned(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	p.g.Connections = []gen.Connection{connection("con_other", "github-acme", "github"), connection("con_acme", "github-acme-old", "github")}
 	p.dropChildTokens()
 	r := p.fails(p.run("whoami", "--profile", "acme-ro"), "child_connections_changed", 4)
 	if !strings.Contains(r.err, "con_acme → con_other") {
 		t.Fatal(r.err)
 	}
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	if p.meta("acme-ro").Child.Connections["github-acme"] != "con_other" {
 		t.Fatal(p.meta("acme-ro").Child)
 	}

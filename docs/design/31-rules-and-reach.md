@@ -387,7 +387,8 @@ several has an `id`, a short name:
   within these limits (`reason`: `timeout`, `too_large`), is named with its error, the others are shown, and `complete` is
   false; the admin page and the CLI say so before they offer to pin. A call lists only its own tool's server.
 - **A connector has at most 16 servers**, which the manifest check enforces.
-- **One server at most has a sign-in of its own**; the others take the connection's credential. The servers agree on `actor`,
+- **One server at most has a sign-in of its own**, unless all share one (`client: own`, below); the others take the
+  connection's credential. The servers agree on `actor`,
   because the connection is chosen before the tool is known.
 
 **What the manifest says about a server (`mcp`).** `id`, `url` (inside the fence of its slot), `slot`, the auth `variants` it
@@ -396,11 +397,22 @@ accepts, a `header` when the credential goes there in another form, and, for a s
 - `client`: by default the sign-in registers a client at the server's authorization server. `app` uses the client in the
   connection's `app` slot instead, the owner's own OAuth app, for a server that registers none (Slack's). The secret is
   read from that slot for every exchange and refresh and never copied, so changing it needs no new sign-in.
+  `own` is for a service that wants another OAuth app for its MCP servers than for its API. The servers are on the default
+  slot, the fence has the slot `mcp`, and the second app goes in the slot `mcp_app`, set like the first
+  ([06](06-broker-protocol-and-grants.md#oauth-apps-and-callback-routing)). The sign-in is one of the connector's own OAuth
+  variants with that app; no metadata of the server is read. When it is entered it is probed like the connection's own and
+  must be the same account, so the fence of `mcp` holds the identity probe too. A renewal isn't probed again, as in every
+  slot. While the slot `mcp` is filled, the MCP servers get it and nothing else does; while it is empty, they get the
+  connection's own. Which one is decided by an action's first request, also for an operation that a tool carries out. Later
+  requests never change to the other sign-in; if theirs is gone, they fail. Failing to end the session doesn't change a finished
+  action. All servers of the connector share it. No connector uses it yet.
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without
   an account (`account_probe_failed`), before it stores a token. A pasted token is refused for such a slot, because
   nothing in it says whose it is.
+- `tools: filtered`: only operations call the server's tools while the connection holds sensitive text back
+  ([below](#operations-through-a-tool)).
 - `account: org`: the credential belongs to the organisation, so no identity probe runs with it.
 - `actor: person`: every tool call speaks as a person, whatever the connection's account is, so
   [Send as you](30-agent-permissions.md#send-as-you) applies to its outward tools.
@@ -409,6 +421,60 @@ A read tool is best classified by its exact name: a glob such as `read_*` would 
 read. The review and pins above are what the broker checks on every call; it keeps no list of tools between calls.
 Numbers in a tool's arguments go out as written, and an integer beyond 2^53 is refused (`invalid_input`, send it as a
 string), because the arguments hash is RFC 8785.
+
+### Operations through a tool
+
+A service may offer something only through its MCP server, or ask agents to come that way. An operation of kelso's own can
+then be carried out by a tool. Agents see the operation as any other, with kelso's name, input, answer and preview; it is
+not a tool of the server they call, and no owner pins it.
+
+In the manifest the operation's route names the tool in place of a method and a path:
+
+```yaml
+routes:
+  - tool:
+      name: files/search                       # <server id>/<tool>
+      returns: { "files[*].id": string }       # the fields of the answer the operation reads
+      hints: { readOnlyHint: true }            # the server's marks that have to stay as they are
+```
+
+- **The class is the operation's**, never the server's marks. The grant names the operation (`op` in the mcp action), and the
+  broker finds the operation in its own manifest: the tool has to be one of its routes, and the grant's class no weaker than
+  the operation's. The connection's `ops` and `access` bound the call; its `mcp` tier doesn't, since that is for the server's
+  tools as such. The receipt names the operation, and the call draws from its rate group. Whether the credential may be used is
+  asked with the operation's scopes for each request of the session, its first included.
+- **What the operation needs is checked before each call**, against the definition the server lists at that moment: the tool
+  is there once, it declares every argument kelso is about to send with that type, nested ones too, it requires no other, its
+  output schema has
+  each field of `returns`, and its marks are those of `hints`. A read stops too when the tool is marked as one that changes
+  something. A new description, a new optional argument or a new field stops nothing: a pin would, and an owner could do
+  nothing about it.
+- **A tool that no longer fits isn't called.** The call ends as `definition_changed` and says what is missing, in the
+  manifest's words, never the server's. It works again once the connector is updated.
+- **A failed tool may have done a part of its work.** Nothing in the answer says so. A write that may happen once at most
+  (`at_most_once`) then ends as `unknown_outcome`, unless the operation knows that nothing was done. A call the server refused
+  before it ran the tool is `invalid_input`.
+- **A question from the service** ends the call as `source_forbidden`; nothing was changed.
+- **An approval binds the tool's arguments** as it binds a JSON body.
+
+One operation can have routes of both kinds. It takes the API unless a rule of the provider keeps the caller off it
+([09](09-connectors.md#a-providers-rule)); its code asks `kit.ByTool`. It can be a
+[declared read](09-connectors.md#declared-reads) of another operation if its tool has to be marked `readOnlyHint: true`, and
+then takes its own way like any call. It can't yet carry a file or be a watch's poll.
+
+**When the content filter knows less about a server's tools.** An operation gives the filter named fields to look at; the
+server's own tools return what the server likes. A connector says `tools: filtered` for a server where that makes a
+difference, a mail server for example. Then only kelso's operations call its tools while the connection holds
+[sensitive text](10-content-pipeline.md#sensitive-text) back:
+
+- **It is one switch, the one for sensitive text.** Whoever may let that text through opens the tools with it, and the place
+  where they do says so. So the filter is never shown as on while something passes it by. The price: nobody can open the
+  tools and keep the filter for the operations.
+- **Only this one bar goes.** The connection's `mcp` tier, the pins and the approvals hold for open tools as for any server's.
+- **Held back again, they close at once,** also for a call that waits for an approval or was just decided. The caller is told
+  why (`policy_denied`), and the list of tools marks the server as `closed`.
+- The gateway decides this, as it does the filter; the broker doesn't know the setting. A provider's rule that closes a way is
+  something else: it has an error of its own (`provider_rule`), and no setting lifts it.
 
 ### MCP servers with and without sessions
 

@@ -11,6 +11,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
@@ -135,7 +136,7 @@ type PasskeyService interface {
 	// SignOut ends the caller's web session, or every session of the user with everywhere.
 	SignOut(ctx context.Context, p Principal, everywhere bool) error
 	// StepUpOptions issues a single-use challenge bound to the caller and to the exact request req, valid for
-	// StepUpTTL. Only a user's own web session or a CLI device token may ask (forbidden otherwise), and only for a
+	// StepUpLifetime. Only a user's own web session or a CLI device token may ask (forbidden otherwise), and only for a
 	// route that takes a step-up (x-kelso-step-up in the OpenAPI document; invalid_input otherwise). The service
 	// hashes req itself; requestHash is what the client computed and must match (invalid_input). The summary the
 	// user is shown, and that is logged, is derived from the route metadata and req, never supplied by the client.
@@ -170,6 +171,18 @@ const WebSessionCookie = "__Host-kelso_session"
 
 // StepUpTTL is how long a step-up challenge is valid (05 Step-up).
 const StepUpTTL = 120 * time.Second
+
+// AgentLoginStepUpTTL is StepUpTTL when a CLI asks for an agent's login: whoever runs the command often passes the link on to a person
+// who isn't watching.
+const AgentLoginStepUpTTL = 10 * time.Minute
+
+// StepUpLifetime is how long the challenge for req, asked for by p, is valid.
+func StepUpLifetime(p Principal, req StepUpRequest) time.Duration {
+	if p.ID.Kind() == ids.KindDevice && req.Method == "POST" && req.Route == "/v1/agents/{agent}/login" {
+		return AgentLoginStepUpTTL
+	}
+	return StepUpTTL
+}
 
 // ClientInfo is what the passkey service needs to know about the HTTP request.
 type ClientInfo struct {
@@ -309,8 +322,8 @@ type TokenService interface {
 	// returns the principal with its effective constraints (the intersection along the chain).
 	VerifyAccess(ctx context.Context, req AccessRequest) (Principal, error)
 	// CheckLineage re-validates a stored requester at approval execution (08 State machine, rule 3): the family and
-	// every ancestor still unrevoked and the request still inside the family's current constraints. It returns the
-	// requester as a principal with the current session taint.
+	// every ancestor still unrevoked and the request still inside the family's current constraints. A session of the request
+	// that ran out may go on in a next one, which this starts. It returns the requester in the session it acts in now.
 	CheckLineage(ctx context.Context, wsp WorkspaceID, family FamilyID, d Descriptor) (Principal, error)
 	// RevokeFamily revokes a family and its subtree immediately at every gateway instance.
 	RevokeFamily(ctx context.Context, wsp WorkspaceID, family FamilyID, reason string) error
@@ -1115,19 +1128,23 @@ type BrokerRouter interface {
 	Execute(ctx context.Context, req ExecRequest) (ExecResult, error)
 	// Propose sends a ChangeProposal to a broker and waits for its ChangeOutcome.
 	Propose(ctx context.Context, wsp WorkspaceID, brk BrokerID, p *brokerv1.ChangeProposal) (ChangeOutcome, error)
-	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected (GrantConsumer).
+	// ConsumerProtocol returns a connected broker's Hello.consumer_protocol, 0 for one that isn't connected (GrantCaller).
 	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
 }
 
-// GrantConsumer is what a grant for brk names as its consumer when p acts: "" too for a broker that would refuse the grant for
-// a field it doesn't know. It reads nothing from the database.
-func GrantConsumer(r interface {
+// GrantCaller is what a grant for brk says of p: for whom it is (Principal.Consumer) and what for (Principal.Use). Each is ""
+// for a broker that would refuse the grant for a field it doesn't know. It reads nothing from the database.
+func GrantCaller(r interface {
 	ConsumerProtocol(wsp WorkspaceID, brk BrokerID) uint32
-}, p Principal, wsp WorkspaceID, brk BrokerID) string {
-	if r.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol {
-		return ""
+}, p Principal, wsp WorkspaceID, brk BrokerID) (consumer, use string) {
+	takes := r.ConsumerProtocol(wsp, brk)
+	if takes >= grant.ConsumerProtocol {
+		consumer = p.Consumer()
 	}
-	return p.Consumer()
+	if takes >= grant.UseProtocol {
+		use = string(p.Use())
+	}
+	return consumer, use
 }
 
 // ChangeOutcome is a broker's answer to a proposal. Run is the broker's, as ExecResult.Run.
@@ -1180,6 +1197,12 @@ type Disabled struct {
 	Deleted bool
 }
 
+// SignInStart is a sign-in, or a credential that somebody sets, before its broker has answered.
+type SignInStart struct {
+	ID      string // names it among those under way
+	Ordered int64  // how many times its slot was ordered destroyed by then
+}
+
 // ExecRequest is one tunnel execution.
 type ExecRequest struct {
 	Workspace WorkspaceID
@@ -1226,6 +1249,9 @@ type OpRuntime interface {
 
 // RunRequest is one execution of an op.
 type RunRequest struct {
+	// Until, if set, is when the run's requests are over: no grant is signed after it or lasts longer. A machine that was
+	// suspended in between then sends nothing when it wakes.
+	Until      time.Time
 	Call       CallID
 	Descriptor Descriptor
 	Decision   Decision
@@ -1266,7 +1292,8 @@ type RunResult struct {
 	Grants      [][]byte       // gids, one per request
 	Receipts    [][]byte       // receipt hashes, one per grant in Grants' order: nil for a request whose receipt never came
 	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
-	Consumer    string         // for whom the grants were signed (GrantConsumer)
+	Consumer    string         // for whom the grants were signed (GrantCaller)
+	Way         string         // the way the last request took, manifest.WayAPI or WayTool; "" when none did, and for mail
 	Broker      BrokerID
 	Status      int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,

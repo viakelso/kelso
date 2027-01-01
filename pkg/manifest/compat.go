@@ -3,6 +3,7 @@ package manifest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -65,6 +66,9 @@ func CompatFindings(prev, next Manifest) []Finding {
 	if p, n := prev.Account, next.Account; p != nil && n != nil && (len(p.StableID) > 0 && !slices.Equal(p.StableID, n.StableID) ||
 		p.ActsAs != "" && (p.ActsAs != n.ActsAs || p.ActsAsFixed != n.ActsAsFixed)) {
 		l.add("account.stable_id", "compat_account", "the pins were made with it; a minor version may add it, changing it, acts_as or acts_as_fixed needs a new major")
+	}
+	if prev.Browsers != next.Browsers {
+		l.add("browsers", "compat_browsers", "it decides who can call the ops; changing it needs a new major")
 	}
 	if !jsonEqual(prev.Partitions, next.Partitions) {
 		l.add("partitions", "compat_partitions", "partitions changed")
@@ -342,12 +346,21 @@ func wireOf(op Op) string {
 	return op.Wire
 }
 
+// sameTool reports whether two routes name the same tool with the same hints. The fields an op reads may change.
+func sameTool(a, b *ToolRoute) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Name == b.Name && maps.Equal(a.Hints, b.Hints)
+}
+
 // sameRoute reports whether two routes are the same for compatibility: every field that decides what the route
-// reaches or lets through (its base, read_post, the account pin, a DELETE body, the pinned GraphQL documents).
+// reaches or lets through (its base, read_post, the account pin, a DELETE body, the pinned GraphQL documents) and which rules
+// hold for a raw request on it (raw_reads).
 func sameRoute(a, b Route) bool {
 	return a.Method == b.Method && a.Path == b.Path && slotOf(a) == slotOf(b) && a.Base == b.Base && a.ReadPost == b.ReadPost &&
 		a.Account == b.Account && a.DeleteBody == b.DeleteBody && sameSet(a.Documents, b.Documents) &&
-		a.File == b.File && a.Host == b.Host && a.Query == b.Query
+		a.File == b.File && a.Host == b.Host && a.Query == b.Query && sameSet(a.RawReads, b.RawReads) && sameTool(a.Tool, b.Tool)
 }
 
 // narrowsDocuments reports whether next is prev with fewer pinned GraphQL documents: next pins at least one, and

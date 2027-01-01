@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -26,7 +29,8 @@ import (
 //
 // Before a tool call runs, the broker lists the server's tools and refuses the call (definition_changed) unless the
 // tool's definition hashes to the grant's tdh: the gateway pinned what its owner reviewed, and a tool the server has
-// changed since never runs under that review.
+// changed since never runs under that review. A call that carries out an op (the grant's op) has no pin: the tool is a route
+// of the op in the signed manifest, and has to fit what the op needs of it (manifest.Op.ToolFits).
 
 // mcpClientName is the clientInfo the broker sends in initialize.
 const mcpClientName = "kelso-broker"
@@ -59,6 +63,9 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 		// The server takes the connection's credential and has a sign-in of its own: that slot first, while filled.
 		ck.signIn = own
 	}
+	if g.Act.Op != "" {
+		return matchOpTool(c, srv, ck)
+	}
 	if c.GetTool() == manifest.ToolsList {
 		if g.Cls.Kind != manifest.KindRead || g.Act.Egress != manifest.KindRead ||
 			!bytes.Equal(c.GetToolDefinitionHash(), make([]byte, 32)) || !jsonEqual(c.GetArguments(), listArgs) {
@@ -74,6 +81,38 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 		return bad
 	}
 	ck.write = g.Cls.Kind == manifest.KindWrite || class.Kind == manifest.KindWrite
+	return nil
+}
+
+// opTool is the op a tool call carries out and its route for the tool.
+type opTool struct {
+	op    manifest.Op
+	route manifest.Route
+}
+
+// matchOpTool is step 8 for an op's tool: the op names the tool of this server as a route, and the grant's class is no
+// weaker than the op's. The tool's own patterns don't count.
+func matchOpTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked) *refusal {
+	bad := refusedCode(8, grant.RefusalRouteMismatch)
+	g := ck.g
+	op, ok := ck.m.Router.Op(g.Act.Op)
+	if !ok {
+		return bad
+	}
+	rt, ok := manifest.OpTool(op, manifest.ToolAddress(srv.ID, c.GetTool()))
+	if !ok {
+		return bad
+	}
+	eff := make([]string, len(g.Cls.Eff))
+	for i, x := range g.Cls.Eff {
+		eff[i] = string(x)
+	}
+	if manifest.NotWeaker(manifest.OpClass(op), g.Cls.Kind, eff, g.Cls.Crit) != nil || g.Act.Egress != g.Cls.Kind {
+		return bad
+	}
+	ck.write = g.Cls.Kind == manifest.KindWrite
+	ck.group, ck.cost = ck.m.Manifest.CallRateGroup(op, rt), manifest.CallRateCost(op, rt)
+	ck.tool = &opTool{op: op, route: rt}
 	return nil
 }
 
@@ -113,30 +152,44 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	}()
 	var status uint
 	writeSent := false // a request that may write reached the service
+	var called uint32  // how often the tool's own request went out
+	frame.CallsSent = &called
+	var limited time.Duration // the server's last answer was 429: how long to wait
 	acct := ck.rec.Account
 	// The slot the session's requests use: the server's sign-in slot while it holds a credential, else the slot the
 	// server takes (the connection's own credential, of a variant the server accepts). Decided by the first request,
-	// which fails before anything is sent when its slot is empty; the session keeps it.
+	// which fails before anything is sent when its slot is empty. Later requests never change to the
+	// other sign-in, for they would run as another client: if the credential goes meanwhile, they fail. That fails the
+	// action too, unless only the end of the session is left.
 	slot, variants := ck.slot, srv.Variants
 	if ck.signIn != "" {
 		slot, variants = ck.signIn, nil
 	}
+	var scopes []string // of each request, the first ones included: a session is opened for one call
+	if ck.tool != nil {
+		scopes = ck.tool.op.Scopes
+	}
+	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
 		method := http.MethodPost
 		if r.Method != "" {
 			method = r.Method
 		}
 		do := func() (*Response, error) {
-			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Slot: slot,
+			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
 				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
-				KeepResponse: mcpclient.ResponseHeaders})
+				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
 		var empty *OutboundError
-		if err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
+		if first && err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
 			slot, variants = ck.slot, srv.Variants // the sign-in slot is empty: the connection's own credential
 			resp, err = do()
+		}
+		first = false
+		if r.Call {
+			called += timesSent(resp, err)
 		}
 		if r.Write {
 			var oe *OutboundError
@@ -147,7 +200,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			injected = append(injected, resp.Injected...)
 			resp.Injected = nil
 			if method == http.MethodPost { // the session's end doesn't change the action's status
-				status = uint(max(resp.Status, 0))
+				status, limited = uint(max(resp.Status, 0)), 0
+				if resp.Status == http.StatusTooManyRequests {
+					limited = retryAfter(resp.Header, e.c.Now())
+				}
 			}
 			if resp.Account != "" {
 				acct = resp.Account
@@ -176,11 +232,14 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		code, sent := grant.RefusalUpstreamError, true
 		var oe *OutboundError
 		var me *mcpclient.Error
+		detail := ""
 		switch {
 		case errors.Is(err, errDefinitionChanged):
 			code, sent = grant.RefusalDefinitionChanged, false
+			detail = grant.RefusalDetail(code, manifest.MisfitReason(err))
 		case errors.As(err, &oe):
 			code, sent = oe.Code, oe.Sent
+			detail = oe.refusalDetail()
 		case errors.As(err, &me):
 			sent = me.Sent
 		}
@@ -190,9 +249,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
 		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge,
 			!sent && code != grant.RefusalUpstreamError:
-			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, oe.refusalDetail()
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
 		default:
-			frame.Status, frame.Refusal = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError
+			frame.Status, frame.Refusal, frame.RetryAfterMs = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError, retryAfterMs(limited)
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		return Result{Frame: frame}
@@ -204,8 +263,35 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	return Result{Frame: frame}
 }
 
+// timesSent is how many requests of one Outbound.Do reached the service, or may have.
+func timesSent(resp *Response, err error) uint32 {
+	var n uint32
+	var oe *OutboundError
+	failed := errors.As(err, &oe)
+	if !failed || oe.Sent {
+		n++
+	}
+	if (failed && oe.Repeated) || (resp != nil && resp.Repeated) {
+		n++
+	}
+	return n
+}
+
+// retryAfter is how long a 429 asks to wait (Retry-After, in seconds or as a time), at least a second and at most a day; a
+// minute when it doesn't say.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	wait := time.Minute
+	if n, err := strconv.ParseUint(v, 10, 31); err == nil || errors.Is(err, strconv.ErrRange) { // out of range is the largest number
+		wait = time.Duration(n) * time.Second
+	} else if at, err := http.ParseTime(v); err == nil {
+		wait = at.Sub(now)
+	}
+	return min(max(wait, time.Second), 24*time.Hour)
+}
+
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
-// once its definition still hashes to the pinned one.
+// once its definition still hashes to the pinned one, or still fits the op it carries out.
 func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked) ([]byte, error) {
 	sess, _, err := mcpclient.Open(ctx, t, mcpClientName, "1", e.MaxResponse())
 	if err != nil {
@@ -228,7 +314,11 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		}
 		return json.Marshal(map[string]any{"tools": tools})
 	}
-	if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
+	if t := ck.tool; t != nil {
+		if err := t.op.ToolFits(t.route, tools, c.GetArguments()); err != nil {
+			return nil, fmt.Errorf("%w: %w", errDefinitionChanged, err)
+		}
+	} else if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
 		return nil, errDefinitionChanged
 	}
 	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), ck.write)

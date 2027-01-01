@@ -93,6 +93,9 @@ ops:
     routes: [ { method: DELETE, path: "/repos/{owner}/{repo}" } ]
 ```
 
+A route can also be a tool of one of the service's MCP servers
+([31](31-rules-and-reach.md#operations-through-a-tool)); op code calls it with `kit.CallTool`.
+
 The manifest is the single source for the broker's route checks
 ([06](06-broker-protocol-and-grants.md#verification-order-at-the-broker)) and the gateway's classification of raw
 requests. The manifest lint (`manifest.Lint`) checks consistency: ids prefixed with the connector id; reads have
@@ -289,7 +292,10 @@ runs no connector code, so a watch kind is data only:
 - `long_read: true` on a background read that gives everything written in a place since a time, page by page: one
   approval holds [for all its pages](39-long-reads.md#one-approval-for-a-whole-read). Lint refuses it on a write, on an
   op with effects or a file, on one that isn't `background` and in a connector without `account`; the op needs pages and a
-  preview;
+  preview. Each of its routes has `raw_reads`: the reads whose content a request there returns, all of them covered by the
+  op. A raw request on the route counts as all of those reads and what they cover, not as the long read, for the policy and
+  for the operations that a token or a ceiling allows, also where the route of another op fits the path. Lint
+  refuses a route without it, and a covered read that no route returns;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -305,6 +311,11 @@ runs no connector code, so a watch kind is data only:
   it can cost: that of the dearest op on its route, the route's `raw_rate_cost` where one can ask for more than the op does,
   or `raw.rate_cost` where no op route matches. Lint refuses a cost the group's burst never holds, and one above 1 on a
   watch's op, because polls are admitted by their number of requests.
+
+`browsers: true` marks a service that runs browsers for the gateway ([38](38-browser-sessions.md#the-adapter)). Such a
+connector has exactly six ops, `<connector>.profile.get` and `<connector>.session.` with `start`, `list`, `get`, `end` and
+`address`, and no raw, GraphQL or MCP tier and no events. Only the gateway itself calls them. Changing the mark needs a new
+major.
 
 The connector's Go code (gateway side) adds `Normalize`, which turns a batch's pages into events, and `Canonicalize`
 for the arguments. `Canonicalize` can't call the service (the gateway holds no credential): it sorts and normalises,
@@ -416,7 +427,7 @@ to a stable id, the current state shown to the approver, a check before a write)
 # api/manifests/github/v1.yaml: the merge lists the read op it reads through
 - id: github.pull.merge
   reads: [github.pull.get]          # at most 8; each a read op of this manifest (kind read, risk 1, no effects,
-                                    # read routes only); only ops that are not reads declare reads; lint:
+                                    # read routes only, or a tool marked readOnlyHint); only ops that are not reads declare reads; lint:
                                     # op_reads_unknown, op_reads_not_read, op_reads_unique, op_reads_on_read
   routes:                           # the write only: the GET is github.pull.get's route
     - { method: PUT, path: "/repos/{owner}/{name}/pulls/{number}/merge" }
@@ -465,6 +476,10 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   Op code that reads optional details (names for a preview) asks `kit.ReadsLeft(ctx)` (`kit.CanRead`) how many
   declared-read requests the run has left and stops there, instead of copying the limit; the conformance Ctx reports
   and enforces a case's `Reads` the same way.
+- **By a tool.** A read op with a [tool route](31-rules-and-reach.md#operations-through-a-tool) reads through it where its own
+  call would, for instance under a [provider's rule](#a-providers-rule), with the same checks, limits and entry. Only
+  `kit.ReadOp` can do that: `kit.Read` sends a request to the API. The tool has to be one that `hints` binds to
+  `readOnlyHint: true`, which the broker checks before each call. A call counts towards the server's daily limit.
 - **How it is sent.** Each declared read is its own execution with its own grant: `op` is the read op, class `read`
   with no effects, under the caller's connection, chain and call id, with `rules: ["kelso.read.<purpose>"]`
   (`lookup`, `preview`, `plan` or `check`) and an all-zero policy hash: policy decided the read before the grant was
@@ -531,6 +546,77 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   `notion.discussion.get`, `telegram.chat.membership.get`) is refused by it with `route_mismatch`, which fails the
   call with `broker_upgrade_needed` naming the read op, and the write isn't sent.
 
+## A provider's rule
+
+A service may let AI agents in only by its own MCP server and keep its API for other programs. That is the provider's rule, not
+kelso's: kelso doesn't mix it with policies, ceilings or approvals, names the provider wherever it refuses because of it, and has no
+setting to ignore it. The connector's manifest says it, so a change of the provider's is a new manifest version and no code:
+
+```yaml
+provider_rules:
+  - use: agent                          # whose calls (05 The use of a caller)
+    way: tool                           # the only way left to them: a tool of the service's MCP server
+    from: "2027-02-01T00:00:00Z"        # from when on
+    provider: Example                   # whose rule it is
+    url: https://example.com/terms      # where the provider says so
+```
+
+There are two ways to a service: its **API** (an operation's request, a raw request, a mail verb) and a **tool** of its MCP
+server (called as such, or [by an operation](31-rules-and-reach.md#operations-through-a-tool)). From the date on:
+
+- **An operation that has both ways takes its tool** for an agent, and the API for everyone else and before the date. Its code asks
+  `kit.ByTool` which it is. The name, the input and the answer stay the same.
+- **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
+  policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
+- **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
+- **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
+  It takes the gateway's word for the use.
+- **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
+- **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
+
+The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+
+Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
+time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
+
+**Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
+reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+
+## A daily limit
+
+A service may allow only a number of calls a day on its MCP server, and count some tools more than once. The server's entry in the
+manifest then says so:
+
+```yaml
+mcp:
+  - id: mail
+    url: https://mcp.example.com/mail
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles     # whose midnight ends the day
+      weights: { search_threads: 10 }    # tools that count more than once
+      url: https://example.com/limits    # where the service says so
+```
+
+- **kelso counts what it sends** to such a server: every call of a tool, by an operation or as such, with its weight, by
+  connection, day and [consumer](40-oauth-app-use.md#the-consumer). The day is that on which the gateway hands the call to the
+  broker, so a call around midnight can count for the day before its request. The broker says how often it sent the tool's own
+  request (`calls_sent`): a failed call counts, one whose answer was lost or too long too, and one repeated after a renewed
+  sign-in counts twice. What was refused before that request doesn't count, and neither do the session's other requests or the
+  list of tools. Counts are kept for 35 days.
+- **It is an estimate and is called that.** The service may count differently, and other software may use the same app there. A
+  count is written after the call, which doesn't wait for it; one that can't be written in time is lost and logged. What still
+  waits when the gateway stops is written for two more seconds, and the rest is lost without a word. So a day without a count
+  isn't shown as zero, but as one for which kelso has counted no calls.
+- **The connection's health shows it** ([22](22-user-interfaces.md)): this connection's calls and for whom they were, and the
+  sum over all of the workspace's connections to the service, since they often use one app. Of the other connections only the
+  sum is shown; with few connections it tells how much the others used. From 80 percent of the sum on, the health has the
+  warning `daily_limit_near`.
+- **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
+
+Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
+can't see their sum.
+
 ## Catalog conventions
 
 | Topic | Rule |
@@ -582,7 +668,8 @@ inside one answer) says so, in one of two ways, whichever connector and whicheve
   say. `{"to": 240, "body": 523811}` on a message: 100 of 240 recipients are listed, and the body is the start of a
   523,811-character text. A whole field is not named, and an object with nothing cut has no `truncated` at all, so a
   client checks one name on any object. The count costs nothing where kelso holds the whole list and cuts it
-  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`.
+  itself; where the service only says that there is more (GraphQL's `hasNextPage`), the value is `null`. It is `null` too where
+  the service cuts at the length the field has and gives no sign: such a field may be whole.
   `kit.CheckOp` refuses an output field named `truncated` of any other type or description, and a `kit.Truncated`
   under any other name or outside an object, so no op can use the name for something else; a call whose
   `truncated` names a field its object doesn't have fails as a connector bug. A view that hides a field (`fields`)
@@ -601,6 +688,7 @@ may wait behind them), and lists a service cuts inside the one answer kelso read
 | a Notion page's properties (`notion.page.get`, `.page.search`, `.database.query`, the page watch) | a relation's references past 25, with `has_more` | `{"relations": null}` on the property |
 | the same | a people property's users past 25; Notion gives no sign of more | `{"people": null}` on a property holding 25: it may have more |
 | the same | a title or rich text's page and person mentions past 25; no sign of more either | `{"text": null}` on a property whose text holds 25 such mentions |
+| an event's title, description and location (every Google Calendar read, the event watch) | the text past what Calendar saves (1024, 8192 and 1024); no sign of it | `{"description": null}` on an event whose text is that long: it may be whole |
 
 These stay `truncated` rather than pages: the object read is one item, and the rest sits behind a different
 endpoint per field (Confluence's page labels, Notion's page-property item) that no op reads yet; an op that does
@@ -683,7 +771,7 @@ the event description read were lower, and rise to its 200000:
 | Setting | Default | What it bounds |
 |---|---|---|
 | `max_items` | 100 | the messages one list, search, draft list or thread page or history record returns, and the message ids a message summary's `references` lists (1.11.0; the root and the nearest, as the mail connector's, [32](32-mail.md#ops)). A list page also stays within the request cap of one op run (below); a page asks for 20 unless it says, a thread page for `max_items`. A history record's messages and references past it are named in `truncated` (1.13.0) |
-| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts; its own limit on a description is reported near 8192 characters, so a longer one is refused by Google (its answer, not `invalid_input`), never cut |
+| `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
 
@@ -872,6 +960,14 @@ search, attachment upload and download). It refuses a Data Center connection (`i
   comments, and new pages are published.
 - **An update names the version it read.** If the page moved on, it is refused with `conflict` before any write, so an
   agent never overwrites a change it didn't see. Archived, draft and trashed pages aren't written to.
+
+### Long reads
+
+`github.repo.activity.list` (GitHub 1.21.0; `owner`, `name`, one of `since` and `resume`, `limit`, `cursor`) gives
+everything written or changed in a repository since a time. [39](39-long-reads.md) has its output, its order, what it
+covers and what it can't show. It reads the repository's issues, issue comments and review comments by their last change,
+and the reviews of each pull request it gives. Its items are of several types, so its identity names where each item's own
+type stands (`type_at`).
 
 ### Links between items
 

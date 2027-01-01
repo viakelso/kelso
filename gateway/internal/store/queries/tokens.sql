@@ -8,13 +8,15 @@
 -- ---------------------------------------------------------------------------------------------------------------
 
 -- name: InsertTokenFamily :one
+-- reach follows from the list, so that no caller can write a word that contradicts it.
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, wsid, dpop_jkt,
-  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted)
+  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted, reach)
 VALUES (
   @workspace_id, @id, @principal_id, sqlc.narg(parent_family_id), @root_principal_id, @level, @scopes, @constraints,
   sqlc.narg(wsid), sqlc.narg(dpop_jkt), sqlc.narg(client_id), @depth, @not_after, sqlc.narg(auth_time),
-  @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted)
+  @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted,
+  CASE WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = @workspace_id), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now;
@@ -46,7 +48,7 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        (kelso_family_end(f, w, true) <= clock_timestamp())::boolean AS access_ended,
        coalesce(kelso_fixed_end(f, w) <= clock_timestamp(), false)::boolean AS past_ceiling,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS access_end,
-       coalesce(f.counts_for, '')::text AS counts_for,
+       coalesce(f.counts_for, '')::text AS counts_for, f.awaits_key,
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
@@ -104,13 +106,17 @@ RETURNING not_after;
 
 -- name: NarrowTokenFamily :execrows
 -- Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
--- version, so tokens carrying the old cv are recognisable.
+-- version, so tokens carrying the old cv are recognisable. One that gets its first list of connections reaches no later one
+-- from then on.
 UPDATE token_families
-SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1
+SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1,
+    reach = CASE WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE reach END
 WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 
 -- name: RevokeTokenFamilyTree :many
 -- Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
+-- Whatever locks or changes several families takes them by depth and then id, so parents before children: two that meet would else
+-- wait for each other, Postgres would end one, and a stop that is ended leaves the access alive.
 WITH RECURSIVE tree AS (
   SELECT f.id, 0 AS hop FROM token_families f WHERE f.workspace_id = @workspace_id AND f.id = @id
   UNION ALL
@@ -118,9 +124,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = @workspace_id AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
-WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id;
 
 -- name: RevokePrincipalFamilyTrees :many
@@ -132,9 +143,14 @@ WITH RECURSIVE tree AS (
   FROM token_families f
   JOIN tree t ON f.parent_family_id = t.id
   WHERE f.workspace_id = @workspace_id AND t.hop < 16
+), locked AS (
+  SELECT tf.id FROM token_families tf
+  WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+  ORDER BY tf.depth, tf.id
+  FOR NO KEY UPDATE
 )
 UPDATE token_families tf SET revoked_at = @revoked_at, revoked_reason = @reason
-WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT tree.id FROM tree) AND tf.revoked_at IS NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (SELECT locked.id FROM locked)
 RETURNING tf.id;
 
 -- name: ListTokenFamiliesByRoot :many
@@ -243,6 +259,24 @@ WHERE workspace_id = @workspace_id AND parent_id = @parent_id AND status = 'acti
 ORDER BY id
 LIMIT @lim;
 
+-- name: ListAgentsForDevice :many
+-- Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
+SELECT * FROM agents
+WHERE workspace_id = @workspace_id AND (parent_id = @device OR parent_id = owner_user_id AND app_id IS NULL)
+  AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+ORDER BY id
+LIMIT @lim;
+
+-- name: AgentToOwner :execrows
+-- The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
+UPDATE agents SET parent_id = owner_user_id
+WHERE workspace_id = @workspace_id AND id = @id AND parent_id = @parent_id AND status = 'active';
+
+-- name: HasOwnAgentNamed :one
+-- Whether a person has another active agent of that name that belongs to them.
+SELECT EXISTS (SELECT 1 FROM agents
+WHERE workspace_id = @workspace_id AND parent_id = @owner_user_id AND app_id IS NULL AND name = @name AND id <> @id AND status = 'active');
+
 -- name: ListAgentsByApp :many
 -- Those that an app registered for one person.
 SELECT * FROM agents
@@ -278,6 +312,15 @@ SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR 
 -- Records that a session goes on in another one, once, and never for a closed session.
 UPDATE work_sessions SET continued_by = @continued_by::text
 WHERE workspace_id = @workspace_id AND id = @id AND continued_by IS NULL AND closed_at IS NULL;
+
+-- name: SessionWentOnIn :one
+-- Whether the session now is one that the session held went on in, with none closed from there on.
+WITH RECURSIVE s AS (
+  SELECT h.id, h.closed_at, h.continued_by FROM work_sessions h WHERE h.workspace_id = @workspace_id AND h.id = @held
+  UNION ALL
+  SELECT w.id, w.closed_at, w.continued_by FROM s JOIN work_sessions w ON w.workspace_id = @workspace_id AND w.id = s.continued_by
+)
+SELECT (EXISTS (SELECT 1 FROM s WHERE s.id = @now::text) AND NOT EXISTS (SELECT 1 FROM s WHERE s.closed_at IS NOT NULL))::boolean AS went_on;
 
 -- name: MoveFamilySession :execrows
 UPDATE token_families SET wsid = @wsid::text
@@ -467,11 +510,11 @@ LIMIT @lim;
 -- name: LockPrincipalFamilies :many
 -- A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
 -- Families before the principal's row, the order a refresh takes them in (renewed, then touch), so the two can't
--- deadlock; by id, so two sweeps take them in one order.
+-- deadlock; in the order of RevokeTokenFamilyTree.
 SELECT f.id, (kelso_family_end(f, w) > clock_timestamp())::boolean AS live FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = @workspace_id AND f.principal_id = @principal_id AND f.revoked_at IS NULL
-ORDER BY f.id
+ORDER BY f.depth, f.id
 FOR UPDATE OF f;
 
 -- name: ListEndedAccesses :many
@@ -493,7 +536,8 @@ FOR UPDATE OF f;
 
 -- name: LockAccessLimits :one
 -- The limits of a workspace's accesses and those last asked for, locked against another change; and whether it has had an access.
-SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.access_limits_asked,
+SELECT w.access_idle_default_s, w.access_idle_max_s, w.access_age_max_s, w.access_limits_asked, w.access_own_idle_max_s,
+  w.access_own_age_max_s,
   EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.refreshable AND f.parent_family_id IS NULL) AS used
 FROM workspaces w WHERE w.workspace_id = @workspace_id
 FOR NO KEY UPDATE OF w;
@@ -504,8 +548,12 @@ FOR NO KEY UPDATE OF w;
 -- anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
 UPDATE token_families f SET use_lag_s = least(157680000, f.use_lag_s + extract(epoch FROM kelso_pause(f, w)))::integer
 FROM workspaces w
-WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.counts_for = f.id AND f.revoked_at IS NULL
-  AND kelso_pause(f, w) > interval '0';
+WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.id IN (
+  SELECT a.id FROM token_families a
+  JOIN workspaces aw ON aw.workspace_id = a.workspace_id
+  WHERE a.workspace_id = @workspace_id AND a.counts_for = a.id AND a.revoked_at IS NULL AND kelso_pause(a, aw) > interval '0'
+  ORDER BY a.depth, a.id
+  FOR NO KEY UPDATE OF a);
 
 -- name: LockAlive :exec
 SELECT 1 FROM workspaces WHERE workspace_id = @workspace_id FOR NO KEY UPDATE;
@@ -519,6 +567,30 @@ UPDATE workspaces SET access_idle_default_s = sqlc.narg(idle_default_s), access_
   access_age_max_s = sqlc.narg(age_max_s), access_limits_asked = @asked
 WHERE workspace_id = @workspace_id;
 
+-- name: SetOwnAccessLimits :exec
+UPDATE workspaces SET access_own_idle_max_s = sqlc.narg(idle_max_s), access_own_age_max_s = sqlc.narg(age_max_s)
+WHERE workspace_id = @workspace_id;
+
+-- name: HoldAccessesOff :many
+-- Before the workspace's limits change to these: the living accesses that would end sooner by them, and within the notice, get
+-- the notice, but never longer than they had. In the order of RevokeTokenFamilyTree; each is a root.
+WITH reached AS (
+  SELECT f.id FROM token_families f
+  JOIN workspaces w ON w.workspace_id = f.workspace_id
+  WHERE f.workspace_id = @workspace_id AND f.parent_family_id IS NULL AND f.refreshable AND f.revoked_at IS NULL
+    AND kelso_family_end(f, w, true) > clock_timestamp()
+    AND kelso_access_end_under(f, w, sqlc.narg(idle_max_s), sqlc.narg(age_max_s))
+      < least(kelso_family_end(f, w, true), clock_timestamp() + make_interval(secs => @notice_s::integer))
+  ORDER BY f.id
+  FOR NO KEY UPDATE OF f
+)
+UPDATE token_families f
+SET not_before = greatest(f.not_before, least(kelso_family_end(f, w, true), clock_timestamp() + make_interval(secs => @notice_s::integer))),
+  held_since = clock_timestamp()
+FROM workspaces w
+WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.id IN (SELECT reached.id FROM reached)
+RETURNING f.id, f.root_principal_id, coalesce(f.app_id, f.principal_id)::text AS holder;
+
 -- name: ListLivingAccesses :many
 -- The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
 -- in seconds since 1970, and 0 where there is none.
@@ -526,7 +598,10 @@ SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lift
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
        coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
-       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now,
+       kelso_access_end_by(f, w)::text AS ended_by, coalesce(extract(epoch FROM f.last_used_at), 0)::bigint AS last_used,
+       coalesce(extract(epoch FROM f.not_before), 0)::bigint AS not_before,
+       coalesce(extract(epoch FROM f.held_since), 0)::bigint AS held_since, coalesce(f.told_idle_s, 0)::bigint AS told_idle_s, f.told_count
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
@@ -540,7 +615,10 @@ SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lift
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
        coalesce(extract(epoch FROM kelso_fixed_end(f, w)), 0)::bigint AS fixed_end,
        coalesce(extract(epoch FROM f.not_after), 0)::bigint AS chosen_end, coalesce(kelso_idle_s(f, w), 0)::bigint AS idle_s, coalesce(extract(epoch FROM f.told_end), 0)::bigint AS told_end,
-       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now
+       extract(epoch FROM f.created_at)::bigint AS given_at, extract(epoch FROM clock_timestamp())::bigint AS now,
+       kelso_access_end_by(f, w)::text AS ended_by, coalesce(extract(epoch FROM f.last_used_at), 0)::bigint AS last_used,
+       coalesce(extract(epoch FROM f.not_before), 0)::bigint AS not_before,
+       coalesce(extract(epoch FROM f.held_since), 0)::bigint AS held_since, coalesce(f.told_idle_s, 0)::bigint AS told_idle_s, f.told_count
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
 WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.root_principal_id = @root_principal_id AND f.principal_id = @principal_id
@@ -548,8 +626,9 @@ WHERE f.workspace_id = @workspace_id AND f.id = @id AND f.root_principal_id = @r
   AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp();
 
 -- name: ToldAccessEnd :exec
--- The person was told that this access ends then (seconds since 1970).
-UPDATE token_families SET told_end = to_timestamp(@ends_at::bigint) WHERE workspace_id = @workspace_id AND id = @id;
+-- The person was told that this access ends then (seconds since 1970), and of this time without use of the workspace.
+UPDATE token_families SET told_end = to_timestamp(@ends_at::bigint), told_idle_s = sqlc.narg(idle_s), told_count = told_count + 1
+WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListEndedUnseen :many
 -- The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
@@ -590,16 +669,28 @@ FOR NO KEY UPDATE OF f;
 
 -- name: LiftIdleLimit :exec
 -- Whether the default limit without use ends these accesses, with what was exchanged from them or lent.
-UPDATE token_families SET idle_lifted = @lifted
-WHERE workspace_id = @workspace_id AND counts_for = ANY(@ids::text[]) AND revoked_at IS NULL;
+UPDATE token_families tf SET idle_lifted = @lifted
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.counts_for = ANY(@ids::text[]) AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE);
 
 -- name: LiftChosenEnd :execrows
 -- Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
 -- was lent for less keeps its own.
-UPDATE token_families f SET not_after = NULL
-FROM token_families a
-WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::text[]) AND f.workspace_id = a.workspace_id AND f.counts_for = a.id
-  AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL;
+UPDATE token_families tf SET not_after = NULL
+WHERE tf.workspace_id = @workspace_id AND tf.id IN (
+  SELECT f.id FROM token_families f
+  JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+  WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::text[])
+    AND f.not_after = a.not_after AND f.refreshable AND f.revoked_at IS NULL
+  ORDER BY f.depth, f.id
+  FOR NO KEY UPDATE OF f);
+
+-- name: AccessChosenEnd :one
+-- The end that was chosen for an access. Until the transaction ends nobody takes it off.
+SELECT not_after FROM token_families WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
 
 -- name: ListUnusedRefreshTokens :many
 -- The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
@@ -647,3 +738,65 @@ WHERE c.workspace_id = @workspace_id AND (c.status <> 'removed' OR @removed::boo
                                                         WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
                                                           AND b.scope = 'workspace'))) END)
 ORDER BY c.label, c.id;
+
+-- name: LockAgent :one
+-- An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
+SELECT * FROM agents WHERE workspace_id = @workspace_id AND id = @id FOR NO KEY UPDATE;
+
+-- name: AgentAwaitsKey :one
+SELECT EXISTS (SELECT 1 FROM token_families
+  WHERE workspace_id = @workspace_id AND principal_id = @agent_id AND awaits_key AND revoked_at IS NULL)::boolean AS awaits;
+
+-- name: ListAgentAccessFamilies :many
+-- The living families of an agent's own accesses, the accesses first, each kind by the last use or the newest: what a reset lets go
+-- on, and what a new key is bound to. What was lent to the agent isn't its own.
+SELECT f.id, f.parent_family_id, f.wsid, f.resource, f.not_after, f.idle_lifted, f.awaits_key FROM token_families f
+JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND f.principal_id = @agent_id AND a.principal_id = f.principal_id
+  AND f.refreshable AND f.revoked_at IS NULL AND a.revoked_at IS NULL
+  AND kelso_family_end(f, w, true) > clock_timestamp() AND kelso_family_end(a, w, true) > clock_timestamp()
+  AND NOT kelso_session_closed(f.workspace_id, f.wsid)
+ORDER BY f.depth, f.last_used_at DESC NULLS LAST, f.created_at DESC, f.id;
+
+-- name: FollowFamily :execrows
+-- The family @id goes on for @was, as it is, and waits for a key. It keeps the key of the one before until then: without one it would
+-- be a family of bearer tokens.
+INSERT INTO token_families (
+  workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
+  dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid,
+  idle_lifted, told_end, held_since, told_idle_s, told_count, reach, awaits_key)
+SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
+  constraints_version, wsid, dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable,
+  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, reach, true
+FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
+
+-- name: FollowUse :exec
+-- A reset is no use of the access: its last one stays what it was (a new family counts as used when it is made).
+UPDATE token_families n SET last_used_at = o.last_used_at, use_lag_s = o.use_lag_s
+FROM token_families o
+WHERE n.workspace_id = @workspace_id AND n.id = @id::text AND o.workspace_id = n.workspace_id AND o.id = @was::text;
+
+-- name: BindFamilyKey :execrows
+UPDATE token_families SET dpop_jkt = @jkt::text, awaits_key = false, renewed_at = clock_timestamp()
+WHERE workspace_id = @workspace_id AND id = @id AND awaits_key AND revoked_at IS NULL;
+
+-- name: SetAgentKey :exec
+UPDATE agents SET jkt = @jkt WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: PutAgentKeyCode :one
+INSERT INTO agent_key_codes (workspace_id, agent_id, code_hash, expires_at)
+VALUES (@workspace_id, @agent_id, @code_hash, clock_timestamp() + make_interval(secs => @ttl_s::integer))
+ON CONFLICT (workspace_id, agent_id) DO UPDATE SET code_hash = excluded.code_hash, attempts = 0, expires_at = excluded.expires_at
+RETURNING expires_at;
+
+-- name: LockAgentKeyCode :one
+SELECT code_hash, attempts, (expires_at > clock_timestamp())::boolean AS in_time FROM agent_key_codes
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id
+FOR UPDATE;
+
+-- name: MissAgentKeyCode :exec
+UPDATE agent_key_codes SET attempts = attempts + 1 WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
+-- name: DropAgentKeyCode :exec
+DELETE FROM agent_key_codes WHERE workspace_id = @workspace_id AND agent_id = @agent_id;

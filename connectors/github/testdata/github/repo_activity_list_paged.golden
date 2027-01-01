@@ -1,0 +1,233 @@
+{
+  "args": {
+    "limit": 3,
+    "name": "site",
+    "owner": "kelso-test",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  "input": {
+    "limit": 3,
+    "name": "site",
+    "owner": "kelso-test",
+    "since": "2026-01-01T00:00:00Z"
+  },
+  "op": "github.repo.activity.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "at": "2026-01-15T09:30:00Z",
+          "author": "kelso-other",
+          "changed_at": "2026-01-15T09:30:00Z",
+          "id": "8800102",
+          "kind": "pull",
+          "number": 2,
+          "state": "open",
+          "text": "Inlines the critical CSS. @kelso-octo could you review?",
+          "title": "Speed up the landing page",
+          "type": "github.issue",
+          "url": "https://github.com/kelso-test/site/pull/2",
+          "version": "2026-01-15T09:30:00Z"
+        },
+        {
+          "at": "2026-01-15T09:30:00Z",
+          "author": "kelso-other",
+          "changed_at": "2026-01-15T09:30:00Z",
+          "id": "8800120",
+          "kind": "issue",
+          "number": 20,
+          "state": "open",
+          "title": "Launch checklist",
+          "type": "github.issue",
+          "url": "https://github.com/kelso-test/site/issues/20",
+          "version": "2026-01-15T09:30:00Z"
+        },
+        {
+          "at": "2026-01-15T09:30:00Z",
+          "author": "kelso-other",
+          "changed_at": "2026-01-15T09:30:00Z",
+          "id": "8800121",
+          "kind": "issue",
+          "number": 21,
+          "state": "open",
+          "title": "Compress hero images",
+          "type": "github.issue",
+          "url": "https://github.com/kelso-test/site/issues/21",
+          "version": "2026-01-15T09:30:00Z"
+        }
+      ],
+      "next": "kc1.AXsicyI6IjIwMjYtMDEtMDFUMDA6MDA6MDBaIiwidSI6IjIwMjYtMDEtMTVUMDk6Mjg6MDBaIiwicCI6eyJsIjpbeyJ0IjoiMjAyNi0wMS0xNVQwOTozMDowMFoiLCJpIjo4ODAwMTIxfSx7InQiOiIyMDI2LTAxLTAxVDAwOjAwOjAwWiJ9LHsidCI6IjIwMjYtMDEtMDFUMDA6MDA6MDBaIn1dLCJjIjoiMjAyNi0wMS0xNVQwOToyODowMFoifX1W8FsZokElP8UlNIo1vWDjiLzJwSmN5M0_CISNUJkSbg",
+      "not_covered": [
+        {
+          "what": "deletions"
+        },
+        {
+          "what": "review_changes"
+        },
+        {
+          "kinds": [
+            "commits",
+            "commit_comments",
+            "discussions",
+            "releases",
+            "files",
+            "labels",
+            "assignees",
+            "state_events",
+            "reactions"
+          ],
+          "what": "other_content"
+        },
+        {
+          "what": "reviews"
+        }
+      ],
+      "place": {
+        "id": "kelso-test/site",
+        "type": "github.repo"
+      },
+      "since": "2026-01-01T00:00:00Z"
+    },
+    {
+      "complete": true,
+      "covered_until": "2026-01-15T09:28:00Z",
+      "items": [
+        {
+          "at": "2026-01-15T09:30:00Z",
+          "author": "kelso-other",
+          "changed_at": "2026-01-15T09:30:00Z",
+          "id": "8800122",
+          "kind": "issue",
+          "number": 22,
+          "state": "closed",
+          "title": "Set cache headers",
+          "type": "github.issue",
+          "url": "https://github.com/kelso-test/site/issues/22",
+          "version": "2026-01-15T09:30:00Z"
+        },
+        {
+          "at": "2026-01-15T09:30:00Z",
+          "author": "kelso-other",
+          "author_association": "MEMBER",
+          "changed_at": "2026-01-15T09:30:00Z",
+          "id": "8840001",
+          "kind": "review_comment",
+          "number": 2,
+          "text": "Does this still work in print?",
+          "type": "github.review_comment",
+          "url": "https://github.com/kelso-test/site/pull/2#discussion_r8840001",
+          "version": "2026-01-15T09:30:00Z"
+        }
+      ],
+      "not_covered": [
+        {
+          "what": "deletions"
+        },
+        {
+          "what": "review_changes"
+        },
+        {
+          "kinds": [
+            "commits",
+            "commit_comments",
+            "discussions",
+            "releases",
+            "files",
+            "labels",
+            "assignees",
+            "state_events",
+            "reactions"
+          ],
+          "what": "other_content"
+        },
+        {
+          "what": "reviews"
+        }
+      ],
+      "place": {
+        "id": "kelso-test/site",
+        "type": "github.repo"
+      },
+      "resume": "kv1.eyJ1IjoiMjAyNi0wMS0xNVQwOToyODowMFoifalq8pRuGet2U59JFiqf2-uIRx3qg5VWLLfkQo92s29P",
+      "since": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/issues?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated&state=all"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/issues/comments?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/comments?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/2/reviews?page=1&per_page=100"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/issues?direction=asc&per_page=100&since=2026-01-15T09%3A29%3A59Z&sort=updated&state=all"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/issues/comments?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated"
+    },
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 200,
+      "url": "https://api.github.com/repos/kelso-test/site/pulls/comments?direction=asc&per_page=100&since=2025-12-31T23%3A59%3A59Z&sort=updated"
+    }
+  ],
+  "summary": "Read everything written in kelso-test/site since 2026-01-01T00:00:00Z",
+  "targets": {
+    "name": [
+      "site"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/site"
+    ]
+  }
+}

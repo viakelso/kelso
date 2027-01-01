@@ -67,7 +67,7 @@ func TestSeveralAccountsTakeAnAccountArgument(t *testing.T) {
 		t.Fatalf("without account: %v %+v", err, res)
 	}
 	p := structured(t, res)["problem"].(map[string]any)
-	if p["code"] != "account_ambiguous" || len(p["choices"].([]any)) != 2 ||
+	if p["code"] != "account_ambiguous" || p["reached_service"] != "no" || len(p["choices"].([]any)) != 2 ||
 		!strings.Contains(texts(res)[0], "github@home-github (octo), github@work-github") {
 		t.Fatalf("without account: %v %q", p, texts(res))
 	}

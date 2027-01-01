@@ -36,7 +36,7 @@ What works today:
 - connectors for Atlassian, GitHub, GitLab, Google, Linear, mail over IMAP and SMTP, Mattermost, Notion, Slack and
   Telegram: typed operations, files, and raw HTTP and GraphQL requests; a service's own MCP tools where it has them;
 - passkeys, sign-in through an OpenID Connect provider, step-up, DPoP-bound tokens; agents with their own key and a
-  narrowed, short-lived token from `kelso agent token` (run the agent as another OS user or in a sandbox if it must not
+  narrowed login of their own from `kelso agent token` (run the agent as another OS user or in a sandbox if it must not
   read your own login);
 - agent permissions by category, service and action, and a policy language for the rest;
 - approvals in the web admin or the CLI, one by one or in groups, with notifications;
@@ -93,7 +93,7 @@ kelso connections list
 kelso login --admin                     # 15 minutes at the top level, for admin changes
                                         # (--remote when the browser is on another machine, e.g. over SSH)
 kelso policy apply policy.yaml          # test, push and activate a policy (passkey step-up when it widens)
-kelso agent token my-agent --connections github --ttl 1h --out ~/.config/kelso-agent   # default ttl 8h
+kelso agent token my-agent --connections github --out ~/.config/kelso-agent   # a login of its own; confirm the link once
 KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp   # the agent's MCP server, as the agent
 ```
 

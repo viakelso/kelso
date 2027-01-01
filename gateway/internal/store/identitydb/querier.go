@@ -57,7 +57,8 @@ type Querier interface {
 	// entry comes back for the drop's own audit record.
 	DropAuditOutbox(ctx context.Context, id int64) (DropAuditOutboxRow, error)
 	DropDeadGatewayLeases(ctx context.Context) error
-	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
+	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made. A
+	// managed one is being made for as long as that takes.
 	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
 	DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error)
 	EndGatewayLease(ctx context.Context, instance string) error
@@ -82,6 +83,8 @@ type Querier interface {
 	// now(): a clock that was ahead can have left a since that is still to come.
 	ForgetReachable(ctx context.Context) (int64, error)
 	ForgetUnreachable(ctx context.Context, accountID string) error
+	FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error)
+	FormerPoolStoreGone(ctx context.Context, enrolmentID string) error
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.
@@ -102,9 +105,14 @@ type Querier interface {
 	// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.
 	// removing and final are of the deletion's record, which an ordinary workspace has too.
 	GetManagedStanding(ctx context.Context, workspaceID string) (GetManagedStandingRow, error)
+	GetManagedWorkspace(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error)
+	GetManagedWorkspaceByExternalID(ctx context.Context, appID string, externalID string) (ManagedWorkspace, error)
+	GetManagedWorkspaceForUpdate(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error)
 	GetManagingApp(ctx context.Context, id string) (ManagingApp, error)
 	// Every change of an app or its keys holds this row, so two at once can't add a third key or both see the old ceiling.
 	GetManagingAppForUpdate(ctx context.Context, id string) (ManagingApp, error)
+	// What the live check for the management routes needs, of one moment. No row: the app has no such working manage key.
+	GetManagingAppStanding(ctx context.Context, kid string, iD string) (GetManagingAppStandingRow, error)
 	// A session by id with its grant for the workspace, whatever their state (callers check revoked_at, ended_at and the
 	// expiries), the provenance of the passkey that admitted it (NULL without one) and the account's status.
 	GetSessionByID(ctx context.Context, workspaceID string, iD string) (GetSessionByIDRow, error)
@@ -112,6 +120,7 @@ type Querier interface {
 	// the grant not ended and unexpired, with the account's status, how the grant was given and the provenance of the
 	// passkey that admitted the session (NULL without one).
 	GetSessionForWorkspace(ctx context.Context, workspaceID string, iDHash []byte, now time.Time) (GetSessionForWorkspaceRow, error)
+	GetUnsettledWorkspace(ctx context.Context, workspaceID string) (ManagedWorkspace, error)
 	GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error)
 	// The gateway processes that run on this database (16 Background work, gateway_leases), by the database's clock.
 	HoldGatewayLease(ctx context.Context, instance string, secs float64) error
@@ -123,6 +132,8 @@ type Querier interface {
 	// before the secret is checked, inside the located workspace only.
 	InsertCredentialLocator(ctx context.Context, kind string, publicID string, workspaceID string, expiresAt *time.Time) error
 	InsertInstance(ctx context.Context, rpID string, origin string, operatorWorkspace string) (Instance, error)
+	// None when the app has a workspace with this external_id that isn't deleted.
+	InsertManagedWorkspace(ctx context.Context, arg InsertManagedWorkspaceParams) (int64, error)
 	// Managing apps and their keys (37 The ceiling and the stop, Keys).
 	InsertManagingApp(ctx context.Context, arg InsertManagingAppParams) error
 	InsertManagingAppKey(ctx context.Context, arg InsertManagingAppKeyParams) error
@@ -131,6 +142,9 @@ type Querier interface {
 	KeepCredentialLocator(ctx context.Context, kind string, publicID string) error
 	// Whoever is counted already keeps the place for another hour. 0: not counted within the hour.
 	KeepManagingAppPlace(ctx context.Context, arg KeepManagingAppPlaceParams) (int64, error)
+	// What a key is: a browser host's, or a broker's or pool's (38 Enrolment). A claim is made once and never changes.
+	KeyRoleClaim(ctx context.Context, keyID string, role string, recordID string, now time.Time) error
+	KeyRoleOf(ctx context.Context, keyID string) ([]KeyRoleOfRow, error)
 	// Every active passkey of the account, whatever it reaches: a registration excludes them all (credential ids are
 	// unique per instance).
 	ListAccountPasskeys(ctx context.Context, accountID string) ([]AccountPasskey, error)
@@ -147,12 +161,16 @@ type Querier interface {
 	ListDirectoryWorkspaces(ctx context.Context) ([]string, error)
 	// Those of the workspaces whose keys a deletion destroyed.
 	ListKeylessWorkspaces(ctx context.Context, workspaces []string) ([]string, error)
+	// Oldest first, after the workspace @after, which is empty for the first page. A deleted one has no external_id to be found by.
+	ListManagedWorkspaces(ctx context.Context, arg ListManagedWorkspacesParams) ([]ManagedWorkspace, error)
 	ListManagingAppKeys(ctx context.Context, appID string) ([]ManagingAppKey, error)
 	ListManagingApps(ctx context.Context) ([]ManagingApp, error)
 	// The account's active passkeys that reach the workspace: not one whose passkey.registered for it is still in the
 	// audit outbox (PasskeyRegistrationPending).
 	ListReachingPasskeys(ctx context.Context, accountID string, workspaceID string) ([]AccountPasskey, error)
 	ListUnreachable(ctx context.Context, most int32) ([]ListUnreachableRow, error)
+	// Those that are due, in that order. One in deletion is left alone: settling would write what is being removed.
+	ListUnsettledWorkspaces(ctx context.Context, now *time.Time, lim int32) ([]ListUnsettledWorkspacesRow, error)
 	// The records of workspaces that are deleted (11 Deletion and crypto-shredding). Only the schema's functions change them.
 	// The deletions, and the restores, that aren't finished, oldest first, and the time by which their times count.
 	ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRemovalsRow, error)
@@ -199,14 +217,29 @@ type Querier interface {
 	// What a store's tunnel is admitted by on this side.
 	PoolStoreAdmission(ctx context.Context, workspaceID string) ([]PoolStoreAdmissionRow, error)
 	PoolStoreBind(ctx context.Context, arg PoolStoreBindParams) error
+	// The next one is inserted: in a closed workspace only an insert is refused.
+	PoolStoreForget(ctx context.Context, workspaceID string) error
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// The pool said it at this epoch. Said again there, it keeps its time.
+	PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// Before PoolStoreForget. A store that was never offered leaves nothing.
+	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
+	// Said again at the same epoch, it keeps its time. A late word of an older connection changes nothing.
+	PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
+	// A store that is there after all, or that the pool hasn't called gone at its present connection.
+	PoolStoreRemoveAgain(ctx context.Context, now time.Time, workspaceID string) error
+	PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
 	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error
 	// What the pool is still to be asked for.
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
+	// The stores that their pool still has to make or remove.
+	PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow, error)
 	PoolTokenUsed(ctx context.Context, now time.Time, joinTokenID string) error
 	PoolWithdraw(ctx context.Context, joinTokenID string) error
+	// None when another gateway took it up, the app chose again or it is finished.
+	PostponeSettling(ctx context.Context, nextSettle *time.Time, workspaceID string, seen *time.Time) (int64, error)
 	// The caller holds the app's row.
 	PruneManagingAppCounts(ctx context.Context, appID string, limited string, since time.Time) error
 	// SKIP LOCKED: two requests at once would otherwise wait for each other in different orders.
@@ -250,6 +283,9 @@ type Querier interface {
 	RevokeAccountSessions(ctx context.Context, now time.Time, accountID string, reason string) (int64, error)
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
+	SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error)
+	// None when the app chose again meanwhile.
+	SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error)
 	// 0: it was used before.
 	SpendManagingAppJTI(ctx context.Context, appID string, kind string, jtiHash []byte, expiresAt time.Time) (int64, error)
 	StartManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)

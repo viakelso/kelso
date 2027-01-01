@@ -49,11 +49,11 @@ type world struct {
 	home core.WorkspaceID
 	// outside is what Config.Outside answers.
 	outside func(core.WorkspaceID) (string, error)
-	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, last how often what was left had to be
-	// given up, and woken how often the job was.
-	kept, last int
-	woken      atomic.Int64
-	withdrawn  []core.WorkspaceID
+	// kept is how many drafts can't be ended, withdrawn whose approvals were cancelled, tries how often drafts were to be ended,
+	// last how often what was left had to be given up, and woken how often the job was.
+	kept, tries, last int
+	woken             atomic.Int64
+	withdrawn         []core.WorkspaceID
 }
 
 func newWorld(t *testing.T, opts ...keys.Option) *world {
@@ -92,6 +92,7 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 		Drafts: func(_ context.Context, _ core.WorkspaceID, last bool) (int, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
+			w.tries++
 			if last && w.kept > 0 {
 				w.kept, w.last = 0, w.last+1
 			}
@@ -352,10 +353,12 @@ func (w *world) calls(wsp core.WorkspaceID) {
 	}
 }
 
-// began makes the deletion one that began that long ago.
-func (w *world) began(wsp core.WorkspaceID, ago time.Duration) {
+// over makes the grace period one that ended that long ago.
+func (w *world) over(wsp core.WorkspaceID, ago time.Duration) {
 	w.t.Helper()
-	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET closed_at = now() - $2::interval WHERE workspace_id = $1`, string(wsp), ago)
+	for _, table := range []string{"workspace_fences", w.fix.Ident("workspace_removals")} {
+		w.fix.Exec(`UPDATE `+table+` SET rows_after = now() - $2::interval WHERE workspace_id = $1`, string(wsp), ago)
+	}
 }
 
 // A call that doesn't end holds the seal back. Who runs the gateway is told which one, for only they can end it.
@@ -364,7 +367,7 @@ func TestTheCallThatHoldsTheSealBackIsNamed(t *testing.T) {
 	a := w.workspace("alice")
 	w.calls(a)
 	w.begin(a, 0)
-	w.began(a, 10*time.Minute) // until then it is waited for before the connections are stopped
+	w.over(a, 10*time.Minute) // until then it is waited for before the connections are stopped
 	_, err := w.remover().Round(t.Context())
 	for _, want := range []string{string(a), "haven't ended: 2", "call_old", "demo.item.create@1", "con_a", "gw_hangs"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -396,7 +399,7 @@ func TestDeletionGoesOnAfterACrash(t *testing.T) {
 		what string
 		how  func(string) (string, string)
 	}{
-		{"kelso_close", called}, {"stopped_in", noted}, {"settled_in", noted}, {"drafts_in", noted}, {"final_at", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
+		{"kelso_close", called}, {"stopped_in", noted}, {"final_at", noted}, {"settled_in", noted}, {"drafts_in", noted}, {"kelso_outside_done", called}, {"outside_at", noted}, {"sealed_at", noted}, {"kelso_seal", called},
 		{"log_kept_at", noted}, {"kelso_end_keys", called}, {"keys_destroyed_at", noted}, {"kelso_remove_rows", called},
 		{"kelso_clear_workspace", called}, {"rows_removed_at", noted}, {"log_removed_at", noted},
 	} {

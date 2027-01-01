@@ -19,6 +19,7 @@ func TestOpAndForGrant(t *testing.T) {
 		{grant.Action{K: grant.ActionHTTP, Op: "http.raw"}, "con_a", 2, receipts.OpTierHTTP},
 		{grant.Action{K: grant.ActionHTTP, Op: "graphql.raw"}, "con_a", 2, receipts.OpTierGraphQL},
 		{grant.Action{K: grant.ActionMCP, Srv: "s", Tool: "t"}, "con_a", 2, receipts.OpTierMCP},
+		{grant.Action{K: grant.ActionMCP, Op: "github.issue.get@1", Srv: "s", Tool: "t"}, "con_a", 2, "github.issue.get@1"},
 		{grant.Action{K: grant.ActionCredential, Op: "put"}, "con_a", 2, "put"},
 		{grant.Action{K: grant.ActionStream, Op: "stop"}, "con_a", 2, "stop"},
 		// No valid v2 receipt: kept at v1 rather than lose the receipt.

@@ -134,7 +134,7 @@ func newEnv(t *testing.T) *env {
 		Connection: func(context.Context, core.Principal, string) (core.ConnectionRef, error) {
 			return core.ConnectionRef{}, nil
 		},
-		Approvers: approvals.NewResolver(st), InternalOps: twoperson.OpNames(), RuleOps: twoperson.OpNames(), Clients: e.apps})
+		Approvers: approvals.NewResolver(st), InternalOps: heldOps, RuleOps: heldOps, Clients: e.apps})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1069,6 +1069,20 @@ func TestRuleOpsNameConfirmations(t *testing.T) {
 	for _, op := range twoperson.OpNames() {
 		if !slices.Contains(twoperson.RuleOps(), op) {
 			t.Fatalf("%s is not a rule op", op)
+		}
+	}
+}
+
+// heldOps are this package's ops and those that others hold through HoldFor.
+var heldOps = append(twoperson.OpNames(), core.OpSettingsConfirmations, core.OpSettingsIdP, core.OpSettingsLimits, core.OpSettingsAccess)
+
+// The approvals table names the ops that need no connection: a held op that is missing there can't be asked for at all.
+func TestTheDatabaseTakesEveryHeldOp(t *testing.T) {
+	e := newEnv(t)
+	e.admin("bea")
+	for _, op := range heldOps {
+		if a, err := e.tp.HoldFor(e.ctx, e.a, op, map[string]string{"base": "x"}, "A change", []string{"a reason"}); err != nil || a.Op != op {
+			t.Errorf("%s: %+v %v", op, a.Op, err)
 		}
 	}
 }

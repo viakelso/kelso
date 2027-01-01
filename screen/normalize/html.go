@@ -181,8 +181,12 @@ func emitText(dst, src *mapped, a, b int, data []byte) {
 			tmp.emit([]byte("�"), src, a+i, a+i+1)
 			i++
 		default:
-			tmp.copyRange(src, a+i, a+i+1)
-			i++
+			end := i + 1
+			for end < len(raw) && raw[end] != '&' && raw[end] != '\r' && raw[end] != 0 {
+				end++
+			}
+			tmp.copyRange(src, a+i, a+end)
+			i = end
 		}
 	}
 	if bytes.Equal(tmp.b, data) {

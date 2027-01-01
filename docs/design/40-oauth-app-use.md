@@ -206,7 +206,8 @@ renewals. So this design relies on neither answer:
 The gateway derives the consumer from its own records and signs it into every grant. *Built:* it names kelso itself, a
 person's programs, or the app by its id. The [receipt](12-audit-log.md#the-receipt) and the log's entry repeat it, and
 reconciliation compares the two. An app's watch has a source of its own that names the app; one that names nobody is
-that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The broker finds
+that of the workspace's people and their programs. The receipt of a poll names nobody: its source does. The calls
+at a browser provider ([38](38-browser-sessions.md)) name nobody yet. The broker finds
 the app's product in the host's list, so far only when a sign-in begins. A grant names nobody when the gateway doesn't
 know for whom it is. A broker that doesn't announce that it takes the field everywhere (`consumer_protocol` 2) gets
 grants without it and records no consent.
@@ -243,6 +244,14 @@ whether the broker is [hosted](#standalone-or-hosted). An app stands in it once.
 consumer, and its own people can't sign in again on their connections. `host-list apply` warns of that, and says how
 many sign-ins it concerns. A withdrawal names the id too, so it stops holding for an app that leaves the product: the
 command counts those as well. The list belongs to one broker, so a host with several applies it on each.
+
+**A broker pool has one list for all its stores** (`kelso-broker pool host-list`). It always counts as hosted. A store reads it
+whenever it needs it and takes none of its own, so a change counts in every store at once; each writes every change into its own
+change log, in order. One that isn't in use, or couldn't write, catches up when it is opened or the list is applied again. A new store isn't
+used before it has written down with which list it begins. The pool
+keeps the last 100 changes for that; a store that missed more has an entry with the code `changes_missing` in their place. The
+command asks the stores in use whose sign-ins the change concerns, and says how many it couldn't ask. It waits 15 seconds for them
+in all. If somebody else changes the list while it asks, it asks once more, and then gives up without a change.
 
 An app that the list doesn't name is recorded without a consent. It is another consumer than anybody who has one, so its
 sign-in on their credential is refused like a listed app's. Only a gateway that doesn't say who begins, because it is
@@ -693,8 +702,8 @@ For the first version:
 
 1. App and the list `authorized_for` on each credential, the state *withdrawn* with the connection, the pending
    sign-in that fixes them, and the host's list with its products. *Built.* A broker pool keeps the list for all its
-   stores; until it does, a managed workspace's sign-in records the app but no consent. The list's other entries come
-   with the step that reads them.
+   stores. A managed workspace's sign-in records a consent once the list names the product of its managing app. The
+   list's other entries come with the step that reads them.
 2. The decision and the mode (*both built*), and the consumer in every grant and source
    (*built*).
 3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in

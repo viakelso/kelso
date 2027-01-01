@@ -92,10 +92,11 @@ export interface paths {
          * Token endpoint (device_code, token-exchange, refresh_token, authorization_code, client_credentials).
          * @description DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
          *
-         *     Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-         *     grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-         *     managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-         *     need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+         *     For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+         *     management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+         *     `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+         *     managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+         *     refresh token. A management token lives for 5 minutes and opens no other route. The
          *     assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
          *     `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
          *     such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -577,6 +578,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/access-bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's access bundles, saved selections of connections with a name.
+         * @description A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+         *     reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+         *     gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+         */
+        get: operations["listAccessBundles"];
+        put?: never;
+        /**
+         * Save a selection of connections under a name.
+         * @description At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+         */
+        post: operations["createAccessBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/access-bundles/{bundle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the caller's access bundles. */
+        get: operations["getAccessBundle"];
+        /**
+         * Replace an access bundle.
+         * @description Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+         *     agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+         */
+        put: operations["updateAccessBundle"];
+        post?: never;
+        /**
+         * Delete an access bundle.
+         * @description The agents authorized from it keep what they have.
+         */
+        delete: operations["deleteAccessBundle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/accesses/{holder}/keep": {
         parameters: {
             query?: never;
@@ -905,16 +958,66 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
-         * @description A user's web session only, with a passkey step-up: the agent must have been registered under the user
-         *     itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+         * Give an agent that the caller registered an access of its own (step-up). Shown once.
+         * @description A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+         *     outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+         *     for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+         *     end it. The
          *     gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
          *     user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
          *     may give an agent) and the connection constraint asked for, and the end asked for. The answer
-         *     carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-         *     import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+         *     carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+         *     import`, and `kelso agent token` keeps them in the agent's directory.
          */
         post: operations["createAgentLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an agent's key away and give out a code for a new one (step-up).
+         * @description For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+         *     web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+         *     had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+         *     are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+         *     them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+         *     another code and ends the one before. 409 when the agent has no access of its own.
+         */
+        post: operations["resetAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a new key to an agent that waits for one, with the code of its person.
+         * @description The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+         *     DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+         *     refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+         *     the person has to ask for another code.
+         */
+        post: operations["bindAgentKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2185,8 +2288,8 @@ export interface paths {
          *     (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
          *     A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
          *     last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-         *     (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-         *     server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+         *     (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+         *     credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
          *     connect call.
          *     A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
          *     is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -2418,7 +2521,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+         * Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
          * @description The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
          *     each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
          *     it can't open it. The broker opens it only while the connection has that destination: after a change of its
@@ -2428,9 +2531,9 @@ export interface paths {
          *     refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
          *     person to confirm again, if the target is otherwise the one shown.
          *
-         *     For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+         *     For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
          *     (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-         *     the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+         *     the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
          *     --slot app) is stricter: the secret then never passes through a page or client the gateway serves
          *     (06 OAuth apps).
          */
@@ -3503,6 +3606,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/settings/access-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The longest times that this workspace sets for the access of agents, apps and devices. */
+        get: operations["getAccessLimits"];
+        /**
+         * Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+         * @description If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+         *     runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+         *     goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+         *     While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+         *     admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+         */
+        put: operations["putAccessLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/settings/access-limits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whom these limits would reach, without storing them. */
+        post: operations["previewAccessLimits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/settings/team": {
         parameters: {
             query?: never;
@@ -3878,14 +4023,22 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a workspace and destroy its credentials.
+         * Delete a workspace, and its credentials after the grace period.
          * @description In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
          *     workspace of a customer who came back.
          *
-         *     All credentials are ordered destroyed at once; the rows follow after the grace period of 7 days, in which the
-         *     workspace can be restored without its credentials. A repeat carries the order out again, also after it was
-         *     confirmed, and never starts a new grace period; with grace none it ends a running one. Take the outcomes of what
-         *     was sent before (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+         *     cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+         *     broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+         *     are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+         *     gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+         *     one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+         *     back.
+         *
+         *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+         *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+         *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -3960,7 +4113,9 @@ export interface paths {
         put?: never;
         /**
          * Take back the app's own deletion within its grace period.
-         * @description The workspace returns to the state it had before, without its credentials: every account has to be connected again.
+         * @description The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+         *     disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+         *     watches resumed.
          *     A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
          *     deletion it changes nothing.
          */
@@ -4237,7 +4392,7 @@ export interface components {
          * @description Stable error code; the registry is api/problem.
          * @enum {string}
          */
-        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "keys_differ" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
+        ErrorCode: "invalid_input" | "unauthenticated" | "invalid_dpop" | "insufficient_scope" | "level_required" | "policy_denied" | "floor_denied" | "taint_denied" | "use_not_permitted" | "provider_rule" | "source_forbidden" | "not_found" | "definition_changed" | "unclassified" | "conflict" | "cursor_invalid" | "masking_required" | "too_many_pending" | "rate_limited" | "broker_unavailable" | "broker_store_unavailable" | "broker_refused" | "unknown_outcome" | "upstream_error" | "transient" | "step_up_required" | "connection_pending" | "broker_upgrade_needed" | "oauth_state_unknown" | "target_unresolved" | "withheld_by_filter" | "unknown_pseudonym" | "no_eligible_approver" | "approval_expired" | "approval_closed" | "session_inherit_required" | "tls_binding_missing" | "internal" | "watch_not_allowed" | "watch_kind_unknown" | "limit_exceeded" | "subscription_gone" | "invalid_client" | "consent_required" | "withheld_expired" | "taint_source_unknown" | "file_type_refused" | "file_too_large" | "file_handle_gone" | "file_external" | "file_too_large_for_mcp" | "file_policy_changed" | "file_changed" | "file_not_in_target" | "upload_unsupported" | "digest_missing" | "file_refused" | "profile_ambiguous" | "profile_not_allowed" | "folder_ambiguous" | "account_ambiguous" | "account_unknown" | "outside_focus" | "reauth_required" | "session_required" | "session_ended" | "not_groupable" | "actor_mismatch" | "person_token_shared" | "confirmation_method_mismatch" | "upstream_unavailable" | "upstream_auth_failed" | "confirmation_stale" | "step_up_denied" | "authorization_inactive" | "authorization_expired" | "change_set_stale" | "change_set_not_allowed" | "invite_invalid" | "last_owner" | "floor_passkey_required" | "password_only_provider" | "not_a_member" | "personal_connection" | "upstream_hosts_changed" | "host_only" | "provider_secret_missing" | "workspace_mismatch" | "workspace_unknown" | "membership_inconsistent" | "user_disabled" | "not_implemented" | "client_approval_disabled" | "client_decision_invalid" | "client_approval_refused" | "assertion_invalid" | "keys_differ" | "app_stopped" | "workspace_creating" | "workspace_suspended" | "workspace_deleting" | "workspace_deleted" | "user_unknown" | "ceiling_denied" | "app_limit_reached" | "check_unavailable" | "connect_code_invalid";
         /** @description The place whose limit refused the request, and who can change it. Absent when the refusal isn't one of a limit, or the problem doesn't say. It adds nothing to what detail and refusal name. If several limits refuse, one is named; another may remain. */
         DecidedBy: {
             /** @description kelso (a rule no setting changes), service (its own permissions), broker (the connection's ceiling), operator (the gateway's configuration), authorization (what the token was given), workspace (its policy), connection (what the owner of a personal connection set for it) or protection (the floor and the protection against steering). Values may be added; show an unknown one as it is. */
@@ -4265,7 +4420,7 @@ export interface components {
             reason?: string;
             decided_by?: components["schemas"]["DecidedBy"];
             /**
-             * @description Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
+             * @description Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
              * @enum {string}
              */
             reached_service?: "no" | "unknown";
@@ -4762,6 +4917,11 @@ export interface components {
                 [key: string]: string;
             };
         };
+        AgentKeyCode: {
+            /** @description Shown once, as XXXX-XXXX. */
+            code: string;
+            expires_at: components["schemas"]["Time"];
+        };
         EndingAccess: {
             /** @description Who holds it - a device (dev_), an agent (agt_) or an app (app_). */
             holder: string;
@@ -4776,7 +4936,7 @@ export interface components {
             name: string;
             ended_at: components["schemas"]["Time"];
             /**
-             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this gateway allows.
+             * @description It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
              * @enum {string}
              */
             reason: "authorization_inactive" | "authorization_expired";
@@ -4793,6 +4953,111 @@ export interface components {
             until_ended: boolean;
             /** @description The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false. */
             chosen?: boolean;
+            /**
+             * @description Whose limit ends_at comes from: an end that the user chose, whoever runs this kelso (its default included), or the workspace's admins. Absent without ends_at.
+             * @enum {string}
+             */
+            limited_by?: "person" | "operator" | "workspace";
+            /**
+             * Format: int64
+             * @description The time without use after which it ends, in seconds. Only with unless_used.
+             */
+            idle_limit_s?: number;
+        };
+        /** @description Both are sent, and answered, each time. */
+        AccessLimits: {
+            /**
+             * Format: int32
+             * @description The longest time without use in seconds, also for an access that its user keeps. At least a day; 0 for none.
+             */
+            idle_max_s?: number;
+            /**
+             * Format: int32
+             * @description The longest time in all in seconds, used or not. At least a day; 0 for none.
+             */
+            age_max_s?: number;
+        };
+        AccessLimitsView: {
+            workspace: components["schemas"]["AccessLimits"];
+            /** @description The limits of whoever runs this kelso, in seconds, 0 for none. The shortest limit holds. */
+            operator: {
+                /**
+                 * Format: int32
+                 * @description The time without use that holds unless the user keeps the access.
+                 */
+                idle_default_s: number;
+                /** Format: int32 */
+                idle_max_s: number;
+                /** Format: int32 */
+                age_max_s: number;
+            };
+        };
+        /** @description The accesses that would end within 7 days under the limits if nobody used them or gave them again. */
+        AccessLimitsPreview: {
+            /** @description A time gets longer or goes away, so PUT needs step-up. */
+            loosens: boolean;
+            /** @description The caller's own, the nearest end first. */
+            own: components["schemas"]["EndingAccess"][];
+            /** @description Other members, with how many each. Which ones is only for them to see. */
+            others: components["schemas"]["ReachedMember"][];
+        };
+        ReachedMember: {
+            user: string;
+            /** @description How many of the member's agents, apps and devices. */
+            count: number;
+        };
+        AccessBundleList: {
+            items: components["schemas"]["AccessBundle"][];
+        };
+        AccessBundle: {
+            /** @description bdl_… */
+            id: string;
+            name: string;
+            description?: string;
+            /**
+             * Format: int32
+             * @description Name it when replacing the bundle.
+             */
+            version: number;
+            entries: components["schemas"]["AccessBundleEntry"][];
+            /** @description The active agents that were authorized from it. A note by the page or the command line that made them, so it can be incomplete. They keep what they have when the bundle changes. */
+            agents: components["schemas"]["NamedRef"][];
+            created_at: components["schemas"]["Time"];
+            updated_at: components["schemas"]["Time"];
+        };
+        AccessBundleEntry: {
+            /** @description The connection's id. */
+            connection: string;
+            /** @description Its present label; absent when the person can't use it. */
+            readonly label?: string;
+            /**
+             * @description unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+             * @enum {string}
+             */
+            readonly state: "usable" | "unavailable" | "removed";
+        };
+        AccessBundleItem: {
+            /** @description The id or label of a connection the person can use. The id is kept. */
+            connection: string;
+        };
+        AccessBundleCreate: {
+            name: string;
+            description?: string;
+            entries: components["schemas"]["AccessBundleItem"][];
+        };
+        AccessBundleUpdate: {
+            name: string;
+            description?: string;
+            entries: components["schemas"]["AccessBundleItem"][];
+            /**
+             * Format: int32
+             * @description The version that was read.
+             */
+            version: number;
+        };
+        NamedRef: {
+            id: string;
+            name: string;
         };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
@@ -4821,6 +5086,13 @@ export interface components {
             connection_labels?: {
                 [key: string]: string;
             };
+            /**
+             * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+             * @enum {string}
+             */
+            reach: "fixed" | "all";
+            /** @description Agents: the access bundles it was authorized from, as far as the page or the command line said so. */
+            bundles?: components["schemas"]["NamedRef"][];
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
@@ -5152,9 +5424,9 @@ export interface components {
              *     (for example the OAuth app's client secret, slot app, which is never entered in the web admin).
              */
             local_credential_command?: string;
-            /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret, which is set only on the broker host). Absent when the gateway doesn't know the connector's manifest. */
+            /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest. */
             credential_slots?: string[];
-            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. Absent otherwise. */
+            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
             mcp_sign_in_slot?: string;
             slot_check?: components["schemas"]["ConnectionSlotCheck"];
             /** @description What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none. */
@@ -5476,8 +5748,32 @@ export interface components {
             broker: components["schemas"]["ConnectionHealthBroker"];
             calls: components["schemas"]["ConnectionHealthCalls"];
             watches: components["schemas"]["ConnectionHealthWatches"];
+            /** @description For each MCP server of the service that has a daily limit, about how much of it is used today. Absent when none has. */
+            usage?: components["schemas"]["ConnectionHealthUsage"][];
             /** @description Most severe first. */
             issues: components["schemas"]["ConnectionHealthIssue"][];
+        };
+        /** @description An estimate by the calls kelso sent. The service alone decides when its limit is reached: it may count differently, other software may use the same app there, and the workspace's connections may use one app or several. */
+        ConnectionHealthUsage: {
+            /** @description The server's id, empty for the connector's only one. */
+            server: string;
+            /** @description The calls a day that the service allows. */
+            limit: number;
+            /** @description This connection's calls today, each as often as the service counts it. Absent when kelso has counted none: none was sent, or the count was lost. */
+            used?: number;
+            /** @description The same for all connections of the workspace to this service together. With few connections it tells how much the others used. */
+            used_by_all?: number;
+            /** @description When the day of the limit ends. */
+            resets_at: components["schemas"]["Time"];
+            /** @description Where the service names the limit. */
+            source: string;
+            /** @description For whom this connection's calls were, most first. */
+            callers: components["schemas"]["ConnectionHealthCaller"][];
+        };
+        ConnectionHealthCaller: {
+            /** @description kelso, programs or an app's id; empty when it isn't known. */
+            consumer: string;
+            used: number;
         };
         /** @description The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code). */
         ConnectionHealthProbe: {
@@ -5548,10 +5844,10 @@ export interface components {
         };
         ConnectionHealthIssue: {
             /**
-             * @description sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+             * @description daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
              * @enum {string}
              */
-            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared";
+            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared" | "daily_limit_near";
             /** @enum {string} */
             severity: "error" | "warning" | "info";
             /** @description What is wrong */
@@ -5719,6 +6015,8 @@ export interface components {
              * @enum {string}
              */
             reason?: "timeout" | "too_large";
+            /** @description True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark). */
+            closed?: boolean;
         };
         MCPTool: {
             /** @description The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here. */
@@ -6995,10 +7293,10 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused";
             /**
-             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
              * @enum {string}
              */
-            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped";
+            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped" | "reset";
             /** @enum {string} */
             source_status?: "active" | "degraded" | "failing" | "pending";
             /** @description The effective latency cap of the watch. */
@@ -7691,7 +7989,7 @@ export interface components {
          * @enum {string}
          */
         ManagedWorkspaceState: "creating" | "active" | "suspended" | "deleting" | "deleted";
-        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them. */
+        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included. */
         ManagedPolicy: {
             shortcut?: components["schemas"]["Shortcut"];
             read?: components["schemas"]["Permission"];
@@ -7732,7 +8030,7 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then. */
+            /** @description In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
@@ -8008,6 +8306,8 @@ export interface components {
         WatchPath: string;
         SubscriptionPath: string;
         FileHandlePath: string;
+        /** @description The id of an access bundle of the caller. */
+        BundlePath: string;
         /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
         HolderPath: string;
         AppPath: string;
@@ -8809,6 +9109,128 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listAccessBundles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bundles, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessBundleCreate"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessBundleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The bundle now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     keepAccess: {
         parameters: {
             query?: never;
@@ -9281,6 +9703,8 @@ export interface operations {
                     name: string;
                     /** @description RFC 7638 thumbprint of the agent's DPoP key */
                     jkt: string;
+                    /** @description The ids of the caller's access bundles that the agent is authorized from. A note for its person; it gives no access. Only with the person's own login. One that isn't theirs is not_found. */
+                    bundles?: string[];
                 };
             };
         };
@@ -9314,6 +9738,8 @@ export interface operations {
                 "application/json": {
                     /** @description The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use. */
                     connections?: string[];
+                    /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
+                    ops?: string[];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
                     /** @description Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */
@@ -9332,6 +9758,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKeyCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    bindAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                DPoP?: components["parameters"]["DPoPHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The logins, once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        logins: components["schemas"]["AgentLogin"][];
+                    };
                 };
             };
             default: components["responses"]["Problem"];
@@ -13171,6 +13656,92 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits, beside those of whoever runs this kelso. The ETag is the limits' own. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["parameters"]["IfMatch"];
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessLimits"];
+            };
+        };
+        responses: {
+            /** @description The limits that hold now. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsView"];
+                };
+            };
+            /** @description Held for a second owner or admin (kelso.settings.access@1). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    previewAccessLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessLimits"];
+            };
+        };
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessLimitsPreview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getTeamSettings: {
         parameters: {
             query?: never;
@@ -13946,7 +14517,7 @@ export interface operations {
     deleteManagedWorkspace: {
         parameters: {
             query?: {
-                /** @description none: no grace period, so nothing can be restored. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
+                /** @description none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period. */
                 grace?: "none";
             };
             header?: never;

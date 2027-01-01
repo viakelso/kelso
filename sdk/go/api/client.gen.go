@@ -209,10 +209,11 @@ type ClientInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -226,10 +227,11 @@ type ClientInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -716,8 +718,8 @@ type ClientInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -739,8 +741,8 @@ type ClientInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -755,7 +757,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
 	CheckConnection(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -766,9 +768,9 @@ type ClientInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -777,7 +779,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
 	PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -788,9 +790,9 @@ type ClientInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -1338,6 +1340,51 @@ type ClientInterface interface {
 	// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
 	SetRecoveryKey(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+	//
+	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+	GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithBody(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimits(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAccessLimitsWithBody Whom these limits would reach, without storing them.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PreviewAccessLimits Whom these limits would reach, without storing them.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimits(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetConfirmationSettings How the workspace confirms step-ups and approvals.
 	//
 	// Corresponds with GET /v1/admin/settings/confirmations (the `GetConfirmationSettings` operationId).
@@ -1528,35 +1575,75 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateAgentLoginWithBody Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
+	//
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithBody(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -2470,10 +2557,147 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspace Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListManagingAppKeys The app's own keys, both sets.
+	//
+	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+	ListManagingAppKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+	//
+	// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+	// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+	//
+	// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+	RetireManagingAppKey(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetMe The calling principal, its workspace, roles, level and scopes.
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundleWithBody Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundle Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAccessBundle Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAccessBundle One of the caller's access bundles.
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundleWithBody Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundle Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	//
@@ -3279,10 +3503,11 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -3306,10 +3531,11 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -4296,8 +4522,8 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -4329,8 +4555,8 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -4355,7 +4581,7 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionIdPat
 	return c.Client.Do(req)
 }
 
-// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -4366,9 +4592,9 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionIdPat
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -4387,7 +4613,7 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 	return c.Client.Do(req)
 }
 
-// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -4398,9 +4624,9 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -5508,6 +5734,101 @@ func (c *Client) SetRecoveryKey(ctx context.Context, params *SetRecoveryKeyParam
 	return c.Client.Do(req)
 }
 
+// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+//
+// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+func (c *Client) GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessLimitsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAccessLimitsWithBody Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *Client) PutAccessLimitsWithBody(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAccessLimitsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAccessLimits Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *Client) PutAccessLimits(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAccessLimitsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimitsWithBody Whom these limits would reach, without storing them.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimitsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimits Whom these limits would reach, without storing them.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimits(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetConfirmationSettings How the workspace confirms step-ups and approvals.
 //
 // Corresponds with GET /v1/admin/settings/confirmations (the `GetConfirmationSettings` operationId).
@@ -5978,15 +6299,61 @@ func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// CreateAgentLoginWithBody Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
+//
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes any type of body and a specified content type.
 //
@@ -6003,21 +6370,45 @@ func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, par
 	return c.Client.Do(req)
 }
 
-// CreateAgentLogin Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 func (c *Client) CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateAgentLoginRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *Client) ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetAgentKeyRequest(c.Server, agent, params)
 	if err != nil {
 		return nil, err
 	}
@@ -7810,11 +8201,298 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 	return c.Client.Do(req)
 }
 
+// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *Client) ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedWorkspacesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspace Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *Client) GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequestWithBody(c.Server, ws, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspace Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequest(c.Server, ws, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListManagingAppKeys The app's own keys, both sets.
+//
+// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+func (c *Client) ListManagingAppKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagingAppKeysRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetireManagingAppKey Retire one of the app's keys for good; only the operator adds keys.
+//
+// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+//
+// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+func (c *Client) RetireManagingAppKey(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetireManagingAppKeyRequest(c.Server, kid)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetMe The calling principal, its workspace, roles, level and scopes.
 //
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *Client) ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAccessBundlesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundleWithBody Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundle Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAccessBundle Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAccessBundle One of the caller's access bundles.
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *Client) GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundleWithBody Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequestWithBody(c.Server, bundle, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundle Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequest(c.Server, bundle, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13357,6 +14035,139 @@ func NewSetRecoveryKeyRequestWithBody(server string, params *SetRecoveryKeyParam
 	return req, nil
 }
 
+// NewGetAccessLimitsRequest constructs an http.Request for the GetAccessLimits method
+func NewGetAccessLimitsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutAccessLimitsRequest calls the generic PutAccessLimits builder with application/json body
+func NewPutAccessLimitsRequest(server string, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutAccessLimitsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPutAccessLimitsRequestWithBody constructs an http.Request for the PutAccessLimits method, with any body, and a specified content type
+func NewPutAccessLimitsRequestWithBody(server string, params *PutAccessLimitsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", *params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+		if params.KelsoStepUp != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewPreviewAccessLimitsRequest calls the generic PreviewAccessLimits builder with application/json body
+func NewPreviewAccessLimitsRequest(server string, body PreviewAccessLimitsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewAccessLimitsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPreviewAccessLimitsRequestWithBody constructs an http.Request for the PreviewAccessLimits method, with any body, and a specified content type
+func NewPreviewAccessLimitsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/settings/access-limits/preview"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetConfirmationSettingsRequest constructs an http.Request for the GetConfirmationSettings method
 func NewGetConfirmationSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -14333,6 +15144,68 @@ func NewDeleteAgentRequest(server string, agent string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewBindAgentKeyRequest calls the generic BindAgentKey builder with application/json body
+func NewBindAgentKeyRequest(server string, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBindAgentKeyRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewBindAgentKeyRequestWithBody constructs an http.Request for the BindAgentKey method, with any body, and a specified content type
+func NewBindAgentKeyRequestWithBody(server string, agent string, params *BindAgentKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/key"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.DPoP != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "DPoP", *params.DPoP, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("DPoP", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewCreateAgentLoginRequest calls the generic CreateAgentLogin builder with application/json body
 func NewCreateAgentLoginRequest(server string, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -14376,6 +15249,55 @@ func NewCreateAgentLoginRequestWithBody(server string, agent string, params *Cre
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResetAgentKeyRequest constructs an http.Request for the ResetAgentKey method
+func NewResetAgentKeyRequest(server string, agent string, params *ResetAgentKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/reset"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -17196,6 +18118,278 @@ func NewInviteRegisterOptionsRequestWithBody(server string, contentType string, 
 	return req, nil
 }
 
+// NewListManagedWorkspacesRequest constructs an http.Request for the ListManagedWorkspaces method
+func NewListManagedWorkspacesRequest(server string, params *ListManagedWorkspacesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ExternalId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "external_id", *params.ExternalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateManagedWorkspaceRequest calls the generic CreateManagedWorkspace builder with application/json body
+func NewCreateManagedWorkspaceRequest(server string, body CreateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateManagedWorkspaceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateManagedWorkspaceRequestWithBody constructs an http.Request for the CreateManagedWorkspace method, with any body, and a specified content type
+func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
+func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateManagedWorkspaceRequest calls the generic UpdateManagedWorkspace builder with application/json body
+func NewUpdateManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateManagedWorkspaceRequestWithBody(server, ws, "application/json", bodyReader)
+}
+
+// NewUpdateManagedWorkspaceRequestWithBody constructs an http.Request for the UpdateManagedWorkspace method, with any body, and a specified content type
+func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspacePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListManagingAppKeysRequest constructs an http.Request for the ListManagingAppKeys method
+func NewListManagingAppKeysRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managing-app/keys"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRetireManagingAppKeyRequest constructs an http.Request for the RetireManagingAppKey method
+func NewRetireManagingAppKeyRequest(server string, kid string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "kid", kid, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managing-app/keys/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetMeRequest constructs an http.Request for the GetMe method
 func NewGetMeRequest(server string) (*http.Request, error) {
 	var err error
@@ -17219,6 +18413,203 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListAccessBundlesRequest constructs an http.Request for the ListAccessBundles method
+func NewListAccessBundlesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateAccessBundleRequest calls the generic CreateAccessBundle builder with application/json body
+func NewCreateAccessBundleRequest(server string, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAccessBundleRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateAccessBundleRequestWithBody constructs an http.Request for the CreateAccessBundle method, with any body, and a specified content type
+func NewCreateAccessBundleRequestWithBody(server string, params *CreateAccessBundleParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteAccessBundleRequest constructs an http.Request for the DeleteAccessBundle method
+func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAccessBundleRequest constructs an http.Request for the GetAccessBundle method
+func NewGetAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateAccessBundleRequest calls the generic UpdateAccessBundle builder with application/json body
+func NewUpdateAccessBundleRequest(server string, bundle BundlePath, body UpdateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAccessBundleRequestWithBody(server, bundle, "application/json", bodyReader)
+}
+
+// NewUpdateAccessBundleRequestWithBody constructs an http.Request for the UpdateAccessBundle method, with any body, and a specified content type
+func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -19769,10 +21160,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -19786,10 +21178,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 	//
-	// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-	// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-	// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-	// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+	// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+	// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+	// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+	// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+	// refresh token. A management token lives for 5 minutes and opens no other route. The
 	// assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 	// `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 	// such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -20302,8 +21695,8 @@ type ClientWithResponsesInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -20325,8 +21718,8 @@ type ClientWithResponsesInterface interface {
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-	// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-	// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+	// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 	// connect call.
 	// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 	// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -20341,7 +21734,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
 	CheckConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
 
-	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -20352,9 +21745,9 @@ type ClientWithResponsesInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -20363,7 +21756,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
 	PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
 
-	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
 	// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 	// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -20374,9 +21767,9 @@ type ClientWithResponsesInterface interface {
 	// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 	// person to confirm again, if the target is otherwise the one shown.
 	//
-	// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+	// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 	// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-	// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+	// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 	// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 	// (06 OAuth apps).
 	//
@@ -20962,6 +22355,53 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
 	SetRecoveryKeyWithResponse(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetRecoveryKeyResponse, error)
 
+	// GetAccessLimitsWithResponse The longest times that this workspace sets for the access of agents, apps and devices.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+	GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error)
+
+	// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error)
+
+	// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+	//
+	// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+	// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+	// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+	// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+	// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+	PutAccessLimitsWithResponse(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error)
+
+	// PreviewAccessLimitsWithBodyWithResponse Whom these limits would reach, without storing them.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error)
+
+	// PreviewAccessLimitsWithResponse Whom these limits would reach, without storing them.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+	PreviewAccessLimitsWithResponse(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error)
+
 	// GetConfirmationSettingsWithResponse How the workspace confirms step-ups and approvals.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -21176,35 +22616,77 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*DeleteAgentResponse, error)
 
-	// CreateAgentLoginWithBodyWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
+	// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
+	// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
+	//
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithBodyWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error)
 
-	// CreateAgentLoginWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+	// CreateAgentLoginWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
-	// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-	// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+	// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+	// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+	// end it. The
 	// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 	// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 	// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-	// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-	// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+	// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+	// import`, and `kelso agent token` keeps them in the agent's directory.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error)
+
+	// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error)
 
 	// ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -22176,12 +23658,163 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptionsWithResponse(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error)
 
+	// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error)
+
+	// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// ListManagingAppKeysWithResponse The app's own keys, both sets.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+	ListManagingAppKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListManagingAppKeysResponse, error)
+
+	// RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.
+	//
+	// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+	// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+	RetireManagingAppKeyWithResponse(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*RetireManagingAppKeyResponse, error)
+
 	// GetMeWithResponse The calling principal, its workspace, roles, level and scopes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error)
+
+	// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// CreateAccessBundleWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// DeleteAccessBundleWithResponse Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
+
+	// GetAccessBundleWithResponse One of the caller's access bundles.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
 
 	// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
 	//
@@ -26839,6 +28472,171 @@ func (r SetRecoveryKeyResponse) ContentType() string {
 	return ""
 }
 
+// GetAccessLimitsResponse200Headers the declared response headers of an HTTP 200 response for GetAccessLimits
+type GetAccessLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type GetAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetAccessLimitsResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAccessLimitsResponse) GetJSON200() *AccessLimitsView {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAccessLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// PutAccessLimitsResponse200Headers the declared response headers of an HTTP 200 response for PutAccessLimits
+type PutAccessLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type PutAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsView
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Approval
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *PutAccessLimitsResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutAccessLimitsResponse) GetJSON200() *AccessLimitsView {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r PutAccessLimitsResponse) GetJSON202() *Approval {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PutAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutAccessLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PreviewAccessLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessLimitsPreview
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewAccessLimitsResponse) GetJSON200() *AccessLimitsPreview {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PreviewAccessLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewAccessLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewAccessLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewAccessLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetConfirmationSettingsResponse200Headers the declared response headers of an HTTP 200 response for GetConfirmationSettings
 type GetConfirmationSettingsResponse200Headers struct {
 	ETag *string
@@ -27841,6 +29639,58 @@ func (r DeleteAgentResponse) ContentType() string {
 	return ""
 }
 
+type BindAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Logins []AgentLogin `json:"logins"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BindAgentKeyResponse) GetJSON200() *struct {
+	Logins []AgentLogin `json:"logins"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BindAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BindAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BindAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BindAgentKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateAgentLoginResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -27883,6 +29733,54 @@ func (r CreateAgentLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateAgentLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentKeyCode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ResetAgentKeyResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResetAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetAgentKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -30725,6 +32623,305 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 	return ""
 }
 
+type ListManagedWorkspacesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspacePage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedWorkspacesResponse) GetJSON200() *ManagedWorkspacePage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagedWorkspacesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagedWorkspacesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagedWorkspacesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagedWorkspacesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagedWorkspacesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListManagingAppKeysResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []ManagingAppKey `json:"items"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagingAppKeysResponse) GetJSON200() *struct {
+	Items []ManagingAppKey `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagingAppKeysResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagingAppKeysResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagingAppKeysResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagingAppKeysResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagingAppKeysResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RetireManagingAppKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagingAppKey
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RetireManagingAppKeyResponse) GetJSON200() *ManagingAppKey {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RetireManagingAppKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RetireManagingAppKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RetireManagingAppKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RetireManagingAppKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RetireManagingAppKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetMeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -30767,6 +32964,239 @@ func (r GetMeResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetMeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAccessBundlesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundleList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAccessBundlesResponse) GetJSON200() *AccessBundleList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAccessBundlesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAccessBundlesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAccessBundlesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAccessBundlesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAccessBundlesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAccessBundleResponse) GetJSON201() *AccessBundle {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAccessBundleResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -33440,10 +35870,11 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -33463,10 +35894,11 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 //
 // DPoP proof in the `DPoP` header (RFC 9449). A `DPoP-Nonce` may be demanded with use_dpop_nonce.
 //
-// Not built yet, and refused with unsupported_grant_type until then, for managing apps (37 Acting for a user): the
-// grant `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
-// managed workspace; and `client_credentials` with the scope `workspaces:manage`, for the management routes. Both
-// need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no refresh token. The
+// For managing apps (37 Acting for a user): `client_credentials` with the scope `workspaces:manage`, for the
+// management routes; and, not built yet and refused with unsupported_grant_type until then, the grant
+// `urn:ietf:params:oauth:grant-type:jwt-bearer` with `assertion`, for a token that acts for one user of one
+// managed workspace. Both need private_key_jwt with a key of the set for that purpose, and a DPoP proof, and give no
+// refresh token. A management token lives for 5 minutes and opens no other route. The
 // assertion alone says what the token may do, so `scope` isn't sent beside it; `resource` may be left out and is
 // `<issuer>/v1`. A refusal of 37 Refusals carries `code` and `can_pass` beside the standard `error`; a protocol error
 // such as use_dpop_nonce carries neither. A 429 or 503 has `Retry-After`.
@@ -34279,8 +36711,8 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -34308,8 +36740,8 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is never tried: the broker says only whether a credential is there that was entered for the
-// server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
+// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
+// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
 // connect call.
 // A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
 // is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
@@ -34330,7 +36762,7 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 	return ParseCheckConnectionResponse(rsp)
 }
 
-// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -34341,9 +36773,9 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -34358,7 +36790,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 	return ParsePutConnectionCredentialResponse(rsp)
 }
 
-// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slot app).
+// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 //
 // The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
 // each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
@@ -34369,9 +36801,9 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 // refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
 // person to confirm again, if the target is otherwise the one shown.
 //
-// For slot "app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
+// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
 // (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows it. Setting the app on the broker host (kelso-broker credential set
+// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
 // --slot app) is stricter: the secret then never passes through a page or client the gateway serves
 // (06 OAuth apps).
 //
@@ -35293,6 +37725,83 @@ func (c *ClientWithResponses) SetRecoveryKeyWithResponse(ctx context.Context, pa
 	return ParseSetRecoveryKeyResponse(rsp)
 }
 
+// GetAccessLimitsWithResponse The longest times that this workspace sets for the access of agents, apps and devices.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+func (c *ClientWithResponses) GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error) {
+	rsp, err := c.GetAccessLimits(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccessLimitsResponse(rsp)
+}
+
+// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *ClientWithResponses) PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
+	rsp, err := c.PutAccessLimitsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAccessLimitsResponse(rsp)
+}
+
+// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
+//
+// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
+// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
+// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
+func (c *ClientWithResponses) PutAccessLimitsWithResponse(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
+	rsp, err := c.PutAccessLimits(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAccessLimitsResponse(rsp)
+}
+
+// PreviewAccessLimitsWithBodyWithResponse Whom these limits would reach, without storing them.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *ClientWithResponses) PreviewAccessLimitsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
+	rsp, err := c.PreviewAccessLimitsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAccessLimitsResponse(rsp)
+}
+
+// PreviewAccessLimitsWithResponse Whom these limits would reach, without storing them.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *ClientWithResponses) PreviewAccessLimitsWithResponse(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
+	rsp, err := c.PreviewAccessLimits(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAccessLimitsResponse(rsp)
+}
+
 // GetConfirmationSettingsWithResponse How the workspace confirms step-ups and approvals.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -35675,15 +38184,53 @@ func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent
 	return ParseDeleteAgentResponse(rsp)
 }
 
-// CreateAgentLoginWithBodyWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKeyWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
+// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKey(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
+// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
+//
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35696,15 +38243,17 @@ func (c *ClientWithResponses) CreateAgentLoginWithBodyWithResponse(ctx context.C
 	return ParseCreateAgentLoginResponse(rsp)
 }
 
-// CreateAgentLoginWithResponse Issue a login for an agent registered under the calling user (web admin, step-up). Shown once.
+// CreateAgentLoginWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
-// A user's web session only, with a passkey step-up: the agent must have been registered under the user
-// itself (POST /v1/agents from the web session), with the thumbprint of a key the page generated for it. The
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
 // gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
 // user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
 // may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once; the page puts them, with the key, into a login file for `kelso agent
-// import`. The CLI's own path is `kelso agent token` (token exchange from its device login).
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -35715,6 +38264,26 @@ func (c *ClientWithResponses) CreateAgentLoginWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseCreateAgentLoginResponse(rsp)
+}
+
+// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *ClientWithResponses) ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error) {
+	rsp, err := c.ResetAgentKey(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetAgentKeyResponse(rsp)
 }
 
 // ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
@@ -37209,6 +39778,140 @@ func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Cont
 	return ParseInviteRegisterOptionsResponse(rsp)
 }
 
+// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *ClientWithResponses) ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error) {
+	rsp, err := c.ListManagedWorkspaces(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagedWorkspacesResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspaceWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspace(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error) {
+	rsp, err := c.GetManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspaceWithBody(ctx, ws, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspace(ctx, ws, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
+}
+
+// ListManagingAppKeysWithResponse The app's own keys, both sets.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
+func (c *ClientWithResponses) ListManagingAppKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListManagingAppKeysResponse, error) {
+	rsp, err := c.ListManagingAppKeys(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagingAppKeysResponse(rsp)
+}
+
+// RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.
+//
+// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
+// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
+func (c *ClientWithResponses) RetireManagingAppKeyWithResponse(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*RetireManagingAppKeyResponse, error) {
+	rsp, err := c.RetireManagingAppKey(ctx, kid, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRetireManagingAppKeyResponse(rsp)
+}
+
 // GetMeWithResponse The calling principal, its workspace, roles, level and scopes.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -37220,6 +39923,113 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *ClientWithResponses) ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error) {
+	rsp, err := c.ListAccessBundles(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAccessBundlesResponse(rsp)
+}
+
+// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// CreateAccessBundleWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundle(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// DeleteAccessBundleWithResponse Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAccessBundleResponse(rsp)
+}
+
+// GetAccessBundleWithResponse One of the caller's access bundles.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *ClientWithResponses) GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error) {
+	rsp, err := c.GetAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundle(ctx, bundle, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
 }
 
 // RemoveChosenEndWithResponse Take the chosen end off an agent's login.
@@ -41100,6 +43910,138 @@ func ParseSetRecoveryKeyResponse(rsp *http.Response) (*SetRecoveryKeyResponse, e
 	return response, nil
 }
 
+// ParseGetAccessLimitsResponse parses an HTTP response from a GetAccessLimitsWithResponse call
+func ParseGetAccessLimitsResponse(rsp *http.Response) (*GetAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetAccessLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePutAccessLimitsResponse parses an HTTP response from a PutAccessLimitsWithResponse call
+func ParsePutAccessLimitsResponse(rsp *http.Response) (*PutAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Approval
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers PutAccessLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewAccessLimitsResponse parses an HTTP response from a PreviewAccessLimitsWithResponse call
+func ParsePreviewAccessLimitsResponse(rsp *http.Response) (*PreviewAccessLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewAccessLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessLimitsPreview
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetConfirmationSettingsResponse parses an HTTP response from a GetConfirmationSettingsWithResponse call
 func ParseGetConfirmationSettingsResponse(rsp *http.Response) (*GetConfirmationSettingsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -41823,6 +44765,41 @@ func ParseDeleteAgentResponse(rsp *http.Response) (*DeleteAgentResponse, error) 
 	return response, nil
 }
 
+// ParseBindAgentKeyResponse parses an HTTP response from a BindAgentKeyWithResponse call
+func ParseBindAgentKeyResponse(rsp *http.Response) (*BindAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BindAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Logins []AgentLogin `json:"logins"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateAgentLoginResponse parses an HTTP response from a CreateAgentLoginWithResponse call
 func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -41839,6 +44816,39 @@ func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest AgentLogin
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetAgentKeyResponse parses an HTTP response from a ResetAgentKeyWithResponse call
+func ParseResetAgentKeyResponse(rsp *http.Response) (*ResetAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -43910,6 +46920,213 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	return response, nil
 }
 
+// ParseListManagedWorkspacesResponse parses an HTTP response from a ListManagedWorkspacesWithResponse call
+func ParseListManagedWorkspacesResponse(rsp *http.Response) (*ListManagedWorkspacesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedWorkspacesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspacePage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateManagedWorkspaceResponse parses an HTTP response from a CreateManagedWorkspaceWithResponse call
+func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
+func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateManagedWorkspaceResponse parses an HTTP response from a UpdateManagedWorkspaceWithResponse call
+func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagingAppKeysResponse parses an HTTP response from a ListManagingAppKeysWithResponse call
+func ParseListManagingAppKeysResponse(rsp *http.Response) (*ListManagingAppKeysResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagingAppKeysResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []ManagingAppKey `json:"items"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRetireManagingAppKeyResponse parses an HTTP response from a RetireManagingAppKeyWithResponse call
+func ParseRetireManagingAppKeyResponse(rsp *http.Response) (*RetireManagingAppKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RetireManagingAppKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagingAppKey
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetMeResponse parses an HTTP response from a GetMeWithResponse call
 func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -43926,6 +47143,167 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAccessBundlesResponse parses an HTTP response from a ListAccessBundlesWithResponse call
+func ParseListAccessBundlesResponse(rsp *http.Response) (*ListAccessBundlesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAccessBundlesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundleList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateAccessBundleResponse parses an HTTP response from a CreateAccessBundleWithResponse call
+func ParseCreateAccessBundleResponse(rsp *http.Response) (*CreateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAccessBundleResponse parses an HTTP response from a DeleteAccessBundleWithResponse call
+func ParseDeleteAccessBundleResponse(rsp *http.Response) (*DeleteAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAccessBundleResponse parses an HTTP response from a GetAccessBundleWithResponse call
+func ParseGetAccessBundleResponse(rsp *http.Response) (*GetAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAccessBundleResponse parses an HTTP response from a UpdateAccessBundleWithResponse call
+func ParseUpdateAccessBundleResponse(rsp *http.Response) (*UpdateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

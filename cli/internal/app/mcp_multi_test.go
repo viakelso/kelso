@@ -152,7 +152,7 @@ focus = { services = ["github"] }
 func TestMCPServesTheChildOverItsParent(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	p.cwd = p.mkdir("work/acme")
 	appendConfig(t, p, "[[folder]]\npath = \"~/work/acme\"\nprofiles = [\"default\", \"acme-ro\"]\ndefault = \"default\"\n")
 	p.g.MCP = perProfileServer()

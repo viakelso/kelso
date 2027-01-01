@@ -69,11 +69,18 @@ const (
 	SlotDefault = "default"
 	SlotOAuth   = "oauth"
 	SlotApp     = "app"
+	// SlotMCP holds the sign-in to a service's MCP servers, where they can have one beside the connection's own.
+	// SlotMCPApp holds the OAuth client of that sign-in, where it has one of its own (manifest MCP.Client "own").
+	SlotMCP    = "mcp"
+	SlotMCPApp = "mcp_app"
 	// SlotStream holds an app-level token for a push stream, and SlotWebhook a webhook verification secret (23 Near real
 	// time, Webhook ingress). The ceiling and the fence treat them like any other slot.
 	SlotStream  = "stream"
 	SlotWebhook = "webhook"
 )
+
+// IsAppSlot reports whether slot holds an OAuth client's id and secret, and so never a credential of an account.
+func IsAppSlot(slot string) bool { return slot == SlotApp || slot == SlotMCPApp }
 
 // ConnectionRecord is a connection as the broker stores and enforces it.
 type ConnectionRecord struct {
@@ -166,6 +173,7 @@ const (
 	CodeSealMismatch           = "seal_mismatch"
 	CodeEntryUsed              = "entry_used"         // the same sealed credential came before
 	CodeEntryEnded             = "entry_ended"        // the number it is sealed with is no longer good
+	CodeChangesMissing         = "changes_missing"    // of a pool's host list: changes between the two digests aren't in this log
 	CodeConnectionUnknown      = "connection_unknown" // the broker has no such connection; for NARROW nothing else
 )
 

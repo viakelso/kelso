@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +28,27 @@ func SeedProvidedProfile(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, prov
 	if _, err := db.Admin.Exec(t.Context(), `INSERT INTO connections (workspace_id, id, label, connector, connector_major, scope, status, origin, browser_provider_id)
 		VALUES ($1, $2, 'provided', 'browser', 1, 'shared', 'active', 'tunnel', $3)`, string(wsp), id, provider); err != nil {
 		t.Fatal(err)
+	}
+	return id
+}
+
+// SeedBrowserRun adds a browser that runs at a provider in a workspace, with the provider's connection, and returns its id.
+func SeedBrowserRun(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, root string) string {
+	t.Helper()
+	group, provider, id := ids.New(ids.PrefixBrokerGroup), ids.New(ids.PrefixConnection), ids.New(ids.PrefixBrowserRun)
+	for _, st := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, 'browsers')`, []any{string(wsp), group}},
+		{`INSERT INTO connections (workspace_id, id, label, connector, connector_major, scope, status, origin, broker_group_id)
+			VALUES ($1, $2, 'acme', 'acme', 1, 'shared', 'active', 'tunnel', $3)`, []any{string(wsp), provider, group}},
+		{`INSERT INTO browser_runs (workspace_id, id, provider_id, root, external_id, state, holds, sent_at)
+			VALUES ($1, $2, $3, $4, 'there', 'ending', false, now())`, []any{string(wsp), id, provider, root}},
+	} {
+		if _, err := db.Admin.Exec(t.Context(), st.sql, st.args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return id
 }
@@ -70,4 +93,72 @@ func WaitsForLock(t testing.TB, db *testkit.DB) bool {
 		t.Fatal(err)
 	}
 	return n > 0
+}
+
+// HoldWorkspaceRow locks the row of a workspace table with this id until release, as a transaction under way would.
+func HoldWorkspaceRow(t testing.TB, db *testkit.DB, table, id string) (release func()) {
+	t.Helper()
+	return Uncommitted(t, db, "SELECT 1 FROM "+pgx.Identifier{db.Schema, table}.Sanitize()+" WHERE id = $1 FOR UPDATE", id).Rollback
+}
+
+// OpenTx is a transaction that a test keeps open.
+type OpenTx struct{ Commit, Rollback func() }
+
+// Uncommitted runs sql in a transaction that stays open, with its locks, until the test commits or rolls it back. sql
+// must change or lock a row.
+func Uncommitted(t testing.TB, db *testkit.DB, sql string, args ...any) OpenTx {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := sync.OnceFunc(func() { _ = tx.Rollback(ctx) })
+	t.Cleanup(rollback)
+	tag, err := tx.Exec(ctx, sql, args...)
+	if err != nil || tag.RowsAffected() == 0 {
+		rollback()
+		t.Fatalf("%d rows: %v", tag.RowsAffected(), err)
+	}
+	return OpenTx{Rollback: rollback, Commit: func() {
+		if err := tx.Commit(ctx); err != nil {
+			t.Error(err)
+		}
+	}}
+}
+
+// Exec runs sql in the test's database, as somebody with all rights does, and returns why it failed.
+func Exec(t testing.TB, db *testkit.DB, sql string, args ...any) error {
+	t.Helper()
+	_, err := db.Admin.Exec(context.WithoutCancel(t.Context()), sql, args...)
+	return err
+}
+
+// Waiting is how many statements that name table wait for a lock in the test's database.
+func Waiting(t testing.TB, db *testkit.DB, table string) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+		AND wait_event_type = 'Lock' AND position($1 IN query) > 0`, table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// KeyRoles are the keys that have a role (key_roles on the identity side), with their role.
+func KeyRoles(t testing.TB, db *testkit.DB) map[string]string {
+	t.Helper()
+	rows, err := db.Admin.Query(t.Context(), `SELECT key_id, role FROM `+pgx.Identifier{db.IdentitySchema, "key_roles"}.Sanitize())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type claim struct{ Key, Role string }
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[claim])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := map[string]string{}
+	for _, c := range all {
+		roles[c.Key] = c.Role
+	}
+	return roles
 }

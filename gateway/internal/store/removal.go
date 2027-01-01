@@ -25,18 +25,18 @@ const RemovalBatch = 1000
 // RemovalOrder are the workspace's tables in an order in which their rows can go, and LogRemovalOrder those that wait for the
 // audit log's time.
 var (
-	RemovalOrder = strings.Fields(`agent_actor_jtis app_consents approval_decisions approval_statements authorization_codes broker_cas
+	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
 		broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credentials_sealed device_authorizations devices enrol_codes
 		event_dead_letters event_queue file_handles file_stage_chunks gateway_instances idempotency_keys invites
-		kept_items key_rewrap_jobs notify_settings notify_staged oauth_client_jtis oauth_clients oauth_flows
+		kept_items key_rewrap_jobs mcp_usage notify_settings notify_staged oauth_client_jtis oauth_clients oauth_flows
 		oidc_links owner_offers passkey_enrolments pats policy_active read_taints refresh_tokens role_bindings
 		services setup_modes taint_reader_sessions upstream_consumed_tokens upstream_events upstream_keys
 		upstream_requests upstream_sessions watch_batches watches workspace_key_material workspace_keys
-		workspace_manager write_marks agents apps browser_sessions change_sets file_stages identity_providers policy_versions roles
+		workspace_manager write_marks access_bundles agents apps browser_sessions change_sets file_stages identity_providers policy_versions roles
 		sources withheld_items approvals subscriptions token_families connections work_sessions
-		credential_orders store_standings brokers
+		credential_orders sign_ins_under_way sign_in_places store_standings brokers
 		browser_hosts users broker_groups`)
 	LogRemovalOrder = strings.Fields(`audit_cosignatures audit_checkpoints audit_tree_hashes audit_entries audit_heads
 		audit_outbox_delivered workspaces`)
@@ -238,8 +238,6 @@ func (i *Identity) MarkDeleting(ctx context.Context, wsp ids.WorkspaceID, gen in
 				}
 			}
 		}
-		// A store of the workspace at a broker pool is marked here, in this transaction: from "deleting" on it takes no
-		// credential any more (37 Destroying a credential). No pool can be used yet.
 		_, err = q.ManagedDeleting(ctx, string(wsp), gen)
 		return err
 	})
@@ -285,8 +283,7 @@ func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 			return err
 		}
 		if asApp {
-			// Read under the lock, which every change of the record needs. A part of the deletion that rules a restore out has its
-			// check here too, such as a store at a broker pool that was handed over for its removal.
+			// Read under the lock, which every change of the record needs.
 			operators, err := identitydb.New(tx).RestoredFromOperator(ctx, &gen, string(wsp))
 			if err != nil {
 				return err
@@ -311,9 +308,30 @@ func (i *Identity) Removing(ctx context.Context, wsp ids.WorkspaceID) (r Removal
 	return r, err
 }
 
-// StepRemoval records, once, that one of the steps before StepFinal is done.
-func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_step($1, $2, $3)`, gen, string(step))
+// HadPoolStore reports whether a broker pool was ever asked for a store of the workspace. The answer stays when the store is gone.
+func (i *Identity) HadPoolStore(ctx context.Context, wsp ids.WorkspaceID) (had bool, err error) {
+	err = i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreGet(ctx, string(wsp))
+		had = len(rows) > 0
+		return err
+	})
+	return had, err
+}
+
+// StepRemoval records, once, that one of the steps that NoteRemoval doesn't know is done, and writes the entries with it.
+func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep, entries ...HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		var first bool
+		if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(step)).Scan(&first); err != nil || !first {
+			return err
+		}
+		for _, e := range entries {
+			if err := e.write(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SealRemoval ends all writing for the workspace on the identity side for good.

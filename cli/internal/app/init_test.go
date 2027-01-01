@@ -138,7 +138,7 @@ func TestInitChildWithReadOps(t *testing.T) {
 	r := p.ok(p.run("init", "--profile", "default", "--accounts", "default=github-work,jira-acme", "--child", "acme-ro"))
 	f, src := p.configFile(t)
 	c := f.Profile["acme-ro"]
-	if c == nil || !c.IsChild() || c.Parent != "default" || !slices.Equal(c.Connections, []string{"con_j", "con_w"}) || c.TTL != "8h" {
+	if c == nil || !c.IsChild() || c.Parent != "default" || !slices.Equal(c.Connections, []string{"con_j", "con_w"}) || c.TTL != "" {
 		t.Fatalf("child %+v\n%s", c, src)
 	}
 	// Reads of the child's accounts: a verb glob where every op of the service with that verb is a read, ids where
@@ -250,8 +250,8 @@ func TestOpGlobMatch(t *testing.T) {
 // takes effect at once (the previous tokens revoked, the child minted again), the output saying which.
 func TestInitChangesAMintedChild(t *testing.T) {
 	p, _ := initWorld(t)
-	p.ok(p.run("init", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "*.get"))
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.run("init", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "*.get", "--child-ttl", "8h"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	minted := len(p.g.Exchanges)
 	if minted == 0 || p.g.FamilyRevoked() {
 		t.Fatalf("exchanges %v", p.g.Exchanges)
@@ -334,8 +334,8 @@ func TestWiderLimits(t *testing.T) {
 // through with the one init minted, without a restart.
 func TestInitNarrowsAChildARunningServerUses(t *testing.T) {
 	p, _ := initWorld(t)
-	p.ok(p.run("init", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "*.get"))
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.run("init", "--profile", "default", "--accounts", "default=github-work", "--child", "acme-ro", "--child-ops", "*.get", "--child-ttl", "8h"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	p.g.MCP = perProfileServer()
 	cs, stop := runMCPProfiles(t, p, "--profile", "acme-ro")
 	call := func() {

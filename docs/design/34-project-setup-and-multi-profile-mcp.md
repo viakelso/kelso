@@ -39,8 +39,9 @@ the new entry is nested under it, and the summary says which entry applied befor
    (enter skips). Aliases are profile settings (`[profile.<name>.accounts.<service>]`), as `kelso account alias`
    writes them.
 5. **Child profile** (optional, off by default): a name (default `<parent>-<folder>`), the parent (one of the chosen
-   login profiles), the ops it may run (read only, everything, or globs), and the token lifetime (default `8h`, the
-   CLI's existing child default). Its connections are the chosen accounts of the parent, written as ids. The child
+   login profiles), and the ops it may run (read only, everything, or globs). It gets a login of its own, which the person
+   confirms in the browser ([24](24-agent-interface.md#soft-and-hard-limits-per-folder)); `--child-ttl` lends it a part of the
+   parent's sign-in instead. Its connections are the chosen accounts of the parent, written as ids. The child
    is added to the folder's profiles.
 6. **Default profile** when the folder allows two or more: preselected the child when one is made, else the
    existing default, else the first profile. "None" is offered and means every command names its profile
@@ -51,7 +52,7 @@ the new entry is nested under it, and the summary says which entry applied befor
 9. **Write and test read**: `config.toml` is changed under its lock and checked whole before it is replaced, as
    every config edit is. Then, per profile, kelso resolves the folder as a command run there would and reads through
    it: the accounts it sees and how many ops its catalog shows under the folder's view. A child is minted here when
-   the wizard runs on a terminal (its work session is a person's act,
+   the wizard runs on a terminal (its login is a person's act,
    [24](24-agent-interface.md#soft-and-hard-limits-per-folder)); without one the summary says that
    `kelso profile init <child>` does it.
 
@@ -133,7 +134,7 @@ read one line at a time and end with `cancelled` at the end of input.
 | `--child <name>` | make (or update) a child profile and allow it here |
 | `--child-parent <profile>` | its parent (default: the only login profile chosen) |
 | `--child-ops read\|all\|<glob>,<glob>` | what it may run (default `read`) |
-| `--child-ttl 8h` | its token lifetime (default the CLI's child default, `8h`) |
+| `--child-ttl 8h` | lend it a part of the parent's sign-in, with tokens of this lifetime that renew by themselves (default: a login of its own; an existing child keeps the kind it has) |
 | `--dry-run` | print the summary and the entry, write nothing |
 | `--yes` | no prompts and no confirmation (implied without a terminal) |
 | `--no-test` | skip the test read |
@@ -152,7 +153,7 @@ covers a write in any manifest that passes it.
 
 ### Changing a child's limits
 
-A child with a work session renews by itself from config.toml, without a person, while its parent is signed in. So
+A lent child with a work session renews by itself from config.toml, without a person, while its parent is signed in. So
 `kelso init` treats a change to an existing child's `connections`, `ops` or `ttl` by direction:
 
 - **Wider** (an account it didn't have, an op glob no old glob covers, a longer lifetime; a child with no
@@ -162,7 +163,8 @@ A child with a work session renews by itself from config.toml, without a person,
   without a terminal, since its first mint (`kelso profile init`) needs a person anyway.
 - **Narrower** or wider, once written: the tokens minted with the previous limits are revoked at the gateway (every
   family, the per-resource ones too) and the child is minted again at once, which needs no terminal while its work
-  session lives. If the gateway doesn't confirm the revocation, the tokens are deleted here and the output says they
+  session lives. A login of the child's own takes a person's confirmation instead: without a terminal the child stops until
+  `kelso profile init` has run. If the gateway doesn't confirm the revocation, the tokens are deleted here and the output says they
   end with their family. A `kelso mcp` already running as the child needs no restart: the gateway refuses its cached
   token, and the SDK, on `invalid_token`, reads the token store again and finds the new one.
 - The output says what happened: `child.change` (`new`, `unchanged`, `narrowed`, `widened`), `child.minted` (it

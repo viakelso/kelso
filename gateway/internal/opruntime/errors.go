@@ -80,7 +80,7 @@ func ErrorFor(err error) error {
 
 // unconfirmed makes a failure of an at_most_once write whose change may have been made unknown_outcome (09 Catalog
 // conventions: idempotency), for every op alike, so no caller retries it into a second issue, comment or message.
-// It is one when the service answered a request of the op's own over HTTP (every such request of a write op is a
+// It is one when a tool of the op's own ran, or the service answered a request of the op's own over HTTP (every such request of a write op is a
 // write; its reads are declared reads, which don't count) and the op then failed with a class that doesn't say no:
 // transient (a 5xx, a 408, a service's own internal error in a 200) or an answer that isn't what the op expects
 // (kit.ErrUpstreamBody). A step before the last counts too: the gateway can't tell which one makes the change.
@@ -92,17 +92,21 @@ func ErrorFor(err error) error {
 // mail connector maps itself.
 func (c *runCtx) unconfirmed(err error) error {
 	c.mu.Lock()
-	status := c.httpStatus
+	status, toolRan := c.httpStatus, c.toolRan
 	c.mu.Unlock()
-	if c.op.Idempotency != manifest.IdempotencyAtMostOnce || status == 0 || kit.IsNotDone(err) {
+	if c.op.Idempotency != manifest.IdempotencyAtMostOnce || status == 0 && !toolRan || kit.IsNotDone(err) {
 		return err
 	}
 	var se *kit.Error
 	if !errors.Is(err, kit.ErrUpstreamBody) && (!errors.As(err, &se) || se.Class != kit.ErrTransient) {
 		return err
 	}
-	return kelso.Wrap(problem.UnknownOutcome, err, "the service may have made the change but did not confirm it (last status "+
-		strconv.Itoa(status)+"); check there before trying again")
+	last := ""
+	if status != 0 {
+		last = " (last status " + strconv.Itoa(status) + ")"
+	}
+	return kelso.Wrap(problem.UnknownOutcome, err, "the service may have made the change but did not confirm it"+last+
+		"; check there before trying again")
 }
 
 // noteStop records that a request of the run's own ended with err. Such an error is never the service's refusal, which is

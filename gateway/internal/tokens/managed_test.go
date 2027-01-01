@@ -60,6 +60,12 @@ func (h *halfway) Standing(ctx context.Context, wsp core.WorkspaceID) core.Stand
 
 func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	t.Helper()
+	return setupManagedAfter(t, func(*managedEnv) {}, mod...)
+}
+
+// setupManagedAfter is setupManaged with what before does while the workspace isn't managed yet.
+func setupManagedAfter(t *testing.T, before func(*managedEnv), mod ...func(*tokens.Config)) *managedEnv {
+	t.Helper()
 	m := &managedEnv{gap: &between{}}
 	m.env = setupDeps(t, func(d *tokens.Deps) {
 		// The home workspace is another one: it is never managed.
@@ -103,6 +109,7 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	m.dev = m.login(m.user, m.dk, "ops:read agents:mint")
 	m.a, m.ak = m.agent(m.mustVerify(m.dev.AccessToken, m.dk), "a")
 	m.agt = m.mustExchange(m.dev.AccessToken, m.a, m.ak, exch{})
+	before(m)
 	storetest.Manage(t, m.db, string(m.wsp), string(m.app))
 	storetest.SetFamilyKey(t, m.db, string(m.wsp), "act-1")
 	m.p, m.ap = m.mustVerify(m.dev.AccessToken, m.dk), m.mustVerify(m.agt.AccessToken, m.ak)
@@ -280,7 +287,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 			t.Errorf("being deleted, %s: %#v", use, err)
 		}
 	}
-	if err := m.svc.MaySign(core.WithEnding(m.ctx), m.p); err != nil {
+	if err := m.svc.MaySign(core.WithEnding(m.ctx), m.p); code(err) != problem.WorkspaceDeleting {
 		t.Errorf("being deleted, the grant that ends a draft: %v", err)
 	}
 	if err := m.idn.UndoRemoval(m.ctx, m.wsp, 2, false, store.HomeEntry{}); err != nil {
@@ -387,8 +394,8 @@ func TestAStopWithinOneCheck(t *testing.T) {
 
 // A renewal of a scheduled draft goes on while the workspace rests, whoever asked for the draft, and not where it ends for good
 // or the two sides disagree. A stop hides neither: the keeper and the signer go by the same rule in every combination, and the
-// exception is the renewal's alone. The ending of a draft goes on in a workspace that is being deleted, until it is gone, whoever
-// stopped or suspended it before; in every other one it waits like a call.
+// exception is the renewal's alone. The ending of a draft goes on once the workspace's deletion is recorded as final, whoever
+// stopped or suspended it before; until then, and in every other one, it waits like a call.
 func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 	m := setupManaged(t)
 	renewal, ending := core.WithRenewal(m.ctx), core.WithEnding(m.ctx)
@@ -423,6 +430,7 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 			}
 		}
 	}
+	final := func() func() { return storetest.SetFinal(t, m.db, string(m.wsp)) }
 	const goesOn, ends = true, false
 	for _, stopped := range []bool{false, true} {
 		if stopped {
@@ -439,11 +447,13 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 			{"suspended by the app", set(`suspended_by_app = true`), goesOn},
 			{"suspended by the operator", set(`suspended_by_operator = true`), goesOn},
 			{"deleting", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`), goesOn},
-			{"deleting for good", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`), ends},
-			{"deleting without grace", set(`state = 'deleting', deleted_by = 'by_app'`), ends},
-			{"suspended by both, then deleting", set(`state = 'deleting', deleted_by = 'by_app', suspended_by_app = true, suspended_by_operator = true`), ends},
-			{"deleting, unknown to the workspace", both(set(`state = 'deleting', deleted_by = 'by_app'`), lose(false)), ends},
-			{"deleting, the workspace side restored", both(set(`state = 'deleting', deleted_by = 'by_app'`), restore(false)), ends},
+			{"deleting, the grace period over by this clock", set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`), goesOn},
+			{"deleting without grace, not final yet", set(`state = 'deleting', deleted_by = 'by_app'`), goesOn},
+			{"final", both(set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2000-01-01'`), final), ends},
+			{"final, a clock that is behind", both(set(`state = 'deleting', deleted_by = 'by_app', restorable_until = '2200-01-01'`), final), ends},
+			{"final, suspended by both before", both(set(`state = 'deleting', deleted_by = 'by_app', suspended_by_app = true, suspended_by_operator = true`), final), ends},
+			{"deleting, unknown to the workspace", both(both(set(`state = 'deleting', deleted_by = 'by_app'`), final), lose(false)), ends},
+			{"deleting, the workspace side restored", both(both(set(`state = 'deleting', deleted_by = 'by_app'`), final), restore(false)), ends},
 			{"deleted", set(`state = 'deleted', deleted_by = 'by_app', external_id = NULL`), ends},
 			{"creating", set(`state = 'creating'`), ends},
 			{"unknown to the workspace", lose(false), ends},
@@ -464,8 +474,8 @@ func TestRenewalsWhileAWorkspaceRests(t *testing.T) {
 			}
 			_, inUse, _ := m.live.InUse(m.ctx, m.wsp)
 			_, may, _ := m.live.MayEnd(m.ctx, m.wsp)
-			deleting := strings.Contains(c.name, "deleting") && !strings.Contains(c.name, ",") || c.name == "suspended by both, then deleting"
-			if err := m.svc.MaySign(ending, m.p); may != (inUse || deleting) || (err == nil) != (called == nil || deleting) {
+			gone := strings.HasPrefix(c.name, "final")
+			if err := m.svc.MaySign(ending, m.p); may != (inUse || gone) || (err == nil) != (called == nil || gone) {
 				t.Errorf("stopped %v, %s: the keeper ends drafts %v, the signer says %v", stopped, c.name, may, err)
 			}
 			undo()

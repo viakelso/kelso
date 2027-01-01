@@ -176,6 +176,7 @@ type TokenResult struct {
 	Session         SessionID
 	AccessEnds      time.Time // when the access ends if nothing more happens; zero for never
 	DPoPNonce       string
+	History         string // only to a managing app: the database's history the answer was read from (37)
 }
 
 // AuthorizeRequest is the authorization request (GET /oauth2/authorize).
@@ -320,7 +321,8 @@ type TokenAdmin interface {
 	ListAgents(ctx context.Context, p Principal, page TokenPage) ([]AgentRecord, string, error)
 	// CreateAgent registers an agent principal under p with the RFC 7638 thumbprint of its DPoP key (05 Agent identity,
 	// step 2). p is a user's web session, a device or an agent token, never an app.
-	CreateAgent(ctx context.Context, p Principal, name, jkt string) (AgentRecord, error)
+	// bundles are the ids of the person's access bundles it is authorized from: a note, which gives nothing.
+	CreateAgent(ctx context.Context, p Principal, name, jkt string, bundles ...string) (AgentRecord, error)
 	// DeleteAgent revokes an agent p registered (or one in p's tree) and every family it holds.
 	DeleteAgent(ctx context.Context, p Principal, agent AgentID) error
 	// CreateSession creates a work session (users and devices only; an app gets insufficient_scope, an agent session_inherit_required).
@@ -390,6 +392,7 @@ type NearEnd struct {
 	EndingAccess
 	Family FamilyID
 	Told   bool // of this end
+	Notice int  // how many notices of an end there were before
 }
 
 // EndedAccess is an access that ended by itself.
@@ -428,8 +431,25 @@ type DeviceAdmin interface {
 	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)
 	// EndSeen says that the user has seen that the accesses of a holder ended.
 	EndSeen(ctx context.Context, p Principal, holder string) error
-	// CreateAgentLogin mints login families for an agent the user registered from the web session.
+	// CreateAgentLogin mints login families for an agent that p registered: the user's web session, or a signed-in CLI of theirs.
+	// The agent then belongs to the user.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
+	// ResetAgentKey ends every token of an agent of the user, pauses its watches, and returns a code with which its machine binds a
+	// new key to its accesses.
+	ResetAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
+	// BindAgentKey binds the key that req proves to an agent that waits for one. Nobody is signed in: the code is what allows it.
+	BindAgentKey(ctx context.Context, wsp WorkspaceID, agent AgentID, req AgentKeyRequest) ([]AgentLogin, error)
+}
+
+// AgentKeyCode is the code for a new key of an agent. It works once, until ExpiresAt.
+type AgentKeyCode struct {
+	Code      string
+	ExpiresAt time.Time
+}
+
+// AgentKeyRequest redeems an AgentKeyCode. DPoP is a proof by the new key over the request.
+type AgentKeyRequest struct {
+	Code, DPoP, Method, URL string
 }
 
 // Keep is what a person can say about how long an access of theirs lasts (05 The clock).
@@ -448,12 +468,38 @@ const (
 
 // AccessEnd is when an access ends if nothing more happens.
 type AccessEnd struct {
-	At         *time.Time // nil: never
-	UnlessUsed bool       // each use moves At
-	Soon       bool       // near enough to tell its person
-	Kept       bool       // KeepUntilEnded
-	Chosen     bool       // the person chose an end for this login of an agent, and may take it off
+	At         *time.Time    // nil: never
+	UnlessUsed bool          // each use moves At
+	Soon       bool          // near enough to tell its person
+	Kept       bool          // KeepUntilEnded
+	Chosen     bool          // the person chose an end for this login of an agent, and may take it off
+	LimitedBy  LimitedBy     // whose limit At comes from, "" without one
+	IdleLimit  time.Duration // the time without use that ends it, when UnlessUsed
 }
+
+// WorkspaceIdle is the workspace's time without use where that ends the access, 0 otherwise. A notice names it.
+func (e AccessEnd) WorkspaceIdle() time.Duration {
+	if e.LimitedBy != LimitedByWorkspace || !e.UnlessUsed {
+		return 0
+	}
+	return e.IdleLimit
+}
+
+// LimitedBy says whose limit ends an access.
+type LimitedBy string
+
+// Those who can limit an access (05 The clock).
+const (
+	LimitedByPerson    LimitedBy = "person"
+	LimitedByOperator  LimitedBy = "operator" // the 30 days that hold when nobody set anything included
+	LimitedByWorkspace LimitedBy = "workspace"
+)
+
+// What a login reaches, chosen when it is made (token_families.reach).
+const (
+	ReachFixed = "fixed" // the connections in its list, no later one
+	ReachAll   = "all"   // every connection its person can use, later ones too
+)
 
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {
@@ -471,6 +517,8 @@ type SignedInDevice struct {
 	Scopes           []string
 	Connections      []string          // ids; nil: not limited, empty: it reaches none
 	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
+	Reach            string            // ReachFixed or ReachAll
+	Bundles          []Named           // agents: the access bundles they were authorized from
 	ExpiresAt        *time.Time
 	Families         int
 	Access           *AccessEnd // nil: it holds none of its own, but was lent one
@@ -485,6 +533,7 @@ type AgentLoginRequest struct {
 	Connections []string      // ids or labels; nil: every connection the user can use
 	TTL         time.Duration // 0: no chosen end
 	UntilEnded  bool          // as KeepUntilEnded
+	Ops         []string      // globs of the ops the agent may call; nil: all
 	Scopes      []string      // nil: the default agent scopes within the user's roles
 	Resources   []string      // "api", "mcp"; nil: both
 	StepUp      *StepUpAssertion

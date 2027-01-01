@@ -27,7 +27,7 @@ type Folder struct {
 // FolderListOut is the folders inside the connection's folder limit.
 type FolderListOut struct {
 	Items     []Folder      `json:"items"`
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 var roles = map[string]string{`\drafts`: "drafts", `\sent`: "sent", `\trash`: "trash", `\junk`: "junk",
@@ -594,7 +594,7 @@ type RawDraft struct {
 	// RawExact: raw is the draft's bytes exactly; mail.draft.send sends only such a draft.
 	RawExact bool `json:"raw_exact" doc:"raw holds the draft's bytes exactly (they are UTF-8); mail.draft.send sends only such drafts."`
 	// Truncated: to, cc and bcc past max_recipients (raw holds them all).
-	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say. Absent when nothing was cut."`
+	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
 // DraftRawGet reads a draft's exact bytes: what mail.draft.send checks and sends (its declared read).
