@@ -649,6 +649,9 @@ func (s *session) hello(permit []byte) error {
 		if executor, ok := c.Exec.(interface{ StagingProtocol() uint32 }); ok {
 			h.StagingProtocol = executor.StagingProtocol()
 		}
+		if executor, ok := c.Exec.(interface{ SealedStagingProtocol() uint32 }); ok {
+			h.SealedStagingProtocol = executor.SealedStagingProtocol()
+		}
 	}
 	if !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}) {
 		return errSessionEnded

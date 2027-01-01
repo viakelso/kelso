@@ -729,11 +729,23 @@ metadata is sealed with its credential, not retained in retry outcomes, and resp
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
 generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
 
+Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
+closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
+identity probe, a durable claim reserves one of five service-reaching tries in the original thirty-minute session.
+An uncertain send is not replayed; a proven pre-send failure costs no try. Restart destroys unspent numbers but lets
+the same durable session prepare another. TLS/transport/refusal codes contain no service text; account metadata
+remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
+and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
+sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
+guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+
 ### Shared app limits in a broker pool
 
-Stores using one app in one service workspace contend for the provider's method-group budget. The pool counts
+Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
 calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
-turn per store and class rather than a request queue. A service's 429 wait applies to that shared budget. A store's
+turn per store and class rather than a request queue. Waiting calls precede urgent polls across stores;
+background reads can starve behind sustained calls or polls. A service's 429 wait applies to that shared budget,
+capped at ten minutes before a retry; another refusal starts another wait. A store's
 narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory
 count. These limits protect availability within one pool; they don't create a distributed service-wide counter.
 Socket Mode content delivery is disabled in pools until its routing can keep customers apart. Polling remains

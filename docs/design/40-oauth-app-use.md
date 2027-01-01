@@ -146,9 +146,13 @@ calendar alone. B can't read mail with it, and can't send raw requests or use MC
   is a new consent too. No consent is a token that an app's request entered, one that was being checked when the
   withdrawal came, or an [old entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change) that the
   gateway sends again. *Built.*
+- **A staged typed entry in a managed workspace** is its product's consent, bound to that session and generation.
+  The broker records it encrypted with the token and its probed identity, without an OAuth app, and renews it only
+  when activation commits. A failed, expired or dropped try renews nothing. Ordinary pasted-entry behaviour stays as
+  above; the staged path gives no guest product consent and does not establish who owns a Telegram bot.
 - **Whoever runs the host can end a withdrawal by entering a token there.** Somebody who may enter a token may manage
-  the connection, so the broker takes it for a consent. In a managed workspace no token comes through the gateway:
-  there it is always the operator of the host, not the person who withdrew. The change log on the host shows it. A
+  the connection, so the broker takes it for a consent. Ordinary token entry over a managed store's tunnel stays
+  refused; the session-bound staged path above relays only ciphertext. The change log on the host shows local entry. A
   token that is nobody's consent, because the list names no product, is stored, and the command says that a withdrawal
   goes on.
 - **In a managed workspace a withdrawal doesn't depend on the product's name.** There is one consumer. So where a
