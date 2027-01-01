@@ -44,10 +44,12 @@ SELECT * FROM approvals WHERE workspace_id = @workspace_id AND id = @id FOR UPDA
 -- Newest first, strictly after the (created_at, id) cursor; pass a far-future time and '' for the first page.
 -- An empty status list means every status; an empty filter (connection, op, requester) matches every row; op
 -- matches an op id at any version or one op@version; since is inclusive (pass the zero time for none).
+-- An open approval whose expiry is over at now counts as expired (the zero time: as it is stored).
 SELECT * FROM approvals
 WHERE workspace_id = @workspace_id
   AND (created_at, id) < (@before_created::timestamptz, @before_id::text)
-  AND (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
+  AND (cardinality(@statuses::text[]) = 0 OR
+    CASE WHEN status IN ('pending', 'approved') AND expires_at <= @now::timestamptz THEN 'expired' ELSE status END = ANY(@statuses::text[]))
   AND (@connection_id::text = '' OR connection_id = @connection_id::text)
   AND (@op::text = '' OR op = @op::text OR (position('@' in @op::text) = 0 AND split_part(op, '@', 1) = @op::text))
   AND (@requester::text = '' OR @requester::text = ANY(chain))

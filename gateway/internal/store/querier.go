@@ -129,6 +129,7 @@ type Querier interface {
 	// Newest first, strictly after the (created_at, id) cursor; pass a far-future time and '' for the first page.
 	// An empty status list means every status; an empty filter (connection, op, requester) matches every row; op
 	// matches an op id at any version or one op@version; since is inclusive (pass the zero time for none).
+	// An open approval whose expiry is over at now counts as expired (the zero time: as it is stored).
 	ApprovalList(ctx context.Context, arg ApprovalListParams) ([]Approval, error)
 	// The newest consumed statement of an approval: executing needs it unexpired.
 	ApprovalLiveStatement(ctx context.Context, workspaceID string, approvalID string) ([]ApprovalStatement, error)

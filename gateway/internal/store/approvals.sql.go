@@ -851,13 +851,14 @@ const approvalList = `-- name: ApprovalList :many
 SELECT workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, session_id, connection_id, op, tier, action, dh, rh, bind, bh, n, effects, critical, summary, preview, context, input_enc, input_wdek, input_kref, rules, policy_version, approvers, quorum, status, broker_id, created_at, expires_at, decided_at, executed_at, result_summary, result_code, executor, managed_epoch, managed_narrowings FROM approvals
 WHERE workspace_id = $1
   AND (created_at, id) < ($2::timestamptz, $3::text)
-  AND (cardinality($4::text[]) = 0 OR status = ANY($4::text[]))
-  AND ($5::text = '' OR connection_id = $5::text)
-  AND ($6::text = '' OR op = $6::text OR (position('@' in $6::text) = 0 AND split_part(op, '@', 1) = $6::text))
-  AND ($7::text = '' OR $7::text = ANY(chain))
-  AND created_at >= $8::timestamptz
+  AND (cardinality($4::text[]) = 0 OR
+    CASE WHEN status IN ('pending', 'approved') AND expires_at <= $5::timestamptz THEN 'expired' ELSE status END = ANY($4::text[]))
+  AND ($6::text = '' OR connection_id = $6::text)
+  AND ($7::text = '' OR op = $7::text OR (position('@' in $7::text) = 0 AND split_part(op, '@', 1) = $7::text))
+  AND ($8::text = '' OR $8::text = ANY(chain))
+  AND created_at >= $9::timestamptz
 ORDER BY created_at DESC, id DESC
-LIMIT $9
+LIMIT $10
 `
 
 type ApprovalListParams struct {
@@ -865,6 +866,7 @@ type ApprovalListParams struct {
 	BeforeCreated time.Time
 	BeforeID      string
 	Statuses      []string
+	Now           time.Time
 	ConnectionID  string
 	Op            string
 	Requester     string
@@ -875,12 +877,14 @@ type ApprovalListParams struct {
 // Newest first, strictly after the (created_at, id) cursor; pass a far-future time and ” for the first page.
 // An empty status list means every status; an empty filter (connection, op, requester) matches every row; op
 // matches an op id at any version or one op@version; since is inclusive (pass the zero time for none).
+// An open approval whose expiry is over at now counts as expired (the zero time: as it is stored).
 func (q *Queries) ApprovalList(ctx context.Context, arg ApprovalListParams) ([]Approval, error) {
 	rows, err := q.db.Query(ctx, approvalList,
 		arg.WorkspaceID,
 		arg.BeforeCreated,
 		arg.BeforeID,
 		arg.Statuses,
+		arg.Now,
 		arg.ConnectionID,
 		arg.Op,
 		arg.Requester,
