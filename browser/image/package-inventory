@@ -1,0 +1,34 @@
+#!/bin/sh
+# Keep Debian's complete copyright records; their License aliases are not normalized SPDX expressions.
+set -eu
+root=${1:?usage: package-inventory ROOT OUTPUT [PACKAGE...]}
+root=${root%/}
+out=${2:?usage: package-inventory ROOT OUTPUT [PACKAGE...]}
+shift 2
+mkdir -p "$out/copyright"
+# Package records may refer to Debian's shared license texts instead of repeating them.
+if [ -d "$root/usr/share/common-licenses" ]; then
+  cp -RL "$root/usr/share/common-licenses" "$out/"
+fi
+printf 'package\tversion\tarchitecture\tsource\tsource_version\tlicense_records\tsource_url\n' > "$out/packages.tsv"
+if [ "$#" = 0 ]; then
+  # Debian package names cannot hold whitespace.
+  packages=$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${binary:Package}\n')
+  [ -n "$packages" ] || { echo 'no installed packages' >&2; exit 1; }
+  # shellcheck disable=SC2086
+  set -- $packages
+fi
+for package in "$@"; do
+  status=$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${db:Status-Status}' "$package")
+  [ "$status" = installed ] || continue
+  name=${package%%:*}
+  copyright=$root/usr/share/doc/$name/copyright
+  [ -s "$copyright" ] || { echo "no copyright record for $package" >&2; exit 1; }
+  cp -L "$copyright" "$out/copyright/$name"
+  licenses=$(sed -n 's/^License: //p' "$copyright" | sort -u | paste -sd ',' -)
+  [ -n "$licenses" ] || licenses=SEE-COPYRIGHT
+  source=$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${source:Package}' "$package")
+  source_version=$(dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${source:Version}' "$package")
+  dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t' "$package" >> "$out/packages.tsv"
+  printf '%s\thttps://snapshot.debian.org/package/%s/%s/\n' "$licenses" "$source" "$source_version" >> "$out/packages.tsv"
+done

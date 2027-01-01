@@ -739,9 +739,17 @@ That process passes them on to CDP and to the live view, and the browser's user 
 root on Linux with rootful Docker, Docker's VM on Docker Desktop. So a worker's machine, or its Docker, is for that
 purpose.
 
-The image is built by kelso, from Debian's Chromium and Neko's server. A build at least weekly in CI, so that a broken
-update shows, is planned. It isn't published before the first release of kelso; until then the worker builds it itself.
-The worker reports the browser's age and warns after 30 days.
+The image is built by kelso, from Debian's Chromium and Neko's server. Its base digests, Neko commit and dated Debian
+and Debian-security indexes are pinned. The small snapshot-refresh script advances the package inputs; builds do not
+choose packages by the day they happen to run. The [image inventory](../../browser/image/README.md#inventory) includes
+installed packages, exact source versions, complete copyright records and Go notices. JPEG capture copies only the
+plugins it uses. Browser images have traceable inputs, not a byte-identical rebuild promise; published revisions will
+have signed output digests. Gateway and broker reproducibility is unchanged.
+
+Images are not published yet; setup still builds from a checkout. Independent Chromium refreshes and reporting the
+installed and newer compatible Chromium versions are planned separately. Unknown stays unknown, and an older choice
+asks first; an age or metadata deadline does not stop a running browser. A periodic native real-browser test is planned
+so that a broken update shows before publication.
 
 ### The way out
 

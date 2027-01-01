@@ -49,7 +49,7 @@ that worker's machine if sign-in waits. A historical connection number is not pr
 
 ## Update or remove
 
-Update the CLI and rerun setup from the checkout, or with `--source DIR`. It warns that active browsers end and waits for
+Update the CLI and the source checkout, then rerun setup from that checkout, or with `--source DIR`. It warns that active browsers end and waits for
 someone signing in to finish and for saving to complete. `--yes` does not bypass that wait. `--interrupt-sign-in` explicitly
 ends it instead. If the gateway cannot report sign-ins, update the gateway first or explicitly choose that override.
 A page opened during the update may need reopening. An unclean worker stop warns that some profiles may not have been

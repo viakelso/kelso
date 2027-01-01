@@ -1,0 +1,55 @@
+# Building browser images
+
+The worker and browser targets build from the pinned base digests in `Dockerfile`. Debian and Debian-security package
+indexes come from its two dated snapshots. Builds keep Debian's archive-signature and package-hash checks; only the
+historical indexes' expiry is ignored. A build on a later day does not silently fetch newer packages. These images
+have traceable inputs, inventories and output digests; they do not promise byte-identical rebuilds. The gateway's and
+broker's release reproducibility is unchanged.
+
+On Linux, advance both package sources after reviewing Debian's Chromium security update:
+
+```sh
+scripts/browser-image-snapshot.sh                         # snapshots as of now, UTC
+scripts/browser-image-snapshot.sh 20270101T000000Z         # an explicit snapshot
+make browser-image
+make browser-sign-in
+make browser-worker
+```
+
+The refresh script needs Bash, GNU date and curl. It checks both archive locations before replacing either default.
+Base-image and Neko source pins are reviewed separately. Images remain local; these commands publish nothing.
+Independent browser revision delivery is separate work. There is no automatic browser update here.
+
+## Inventory
+
+Both runtime targets contain `/usr/share/kelso-image`. Export the same records without starting a worker:
+
+```sh
+inventory_dir=$(mktemp -d)
+docker build -f browser/image/Dockerfile --target inventory --output "type=local,dest=$inventory_dir" .
+```
+
+The output has `browser/` and `worker/` directories, each with:
+
+- The build Dockerfile and dated APT source configuration.
+- `debian/packages.tsv`: installed binary package/version/architecture, exact source package/version, the copyright
+  record's License aliases, and a snapshot source link. `debian/copyright/` and `debian/common-licenses/` retain complete
+  records and shared texts, including those whose licenses cannot be reduced to one identifier. Aliases are not
+  normalized SPDX expressions.
+- `go/`: the existing release collector's package-level notices, module versions/checksums and Go version. The worker
+  and browser programs have separate dependency inventories; Neko has its own notices and license.
+- In the browser, `copied-plugins/` records the source packages and complete copyrights of the four copied JPEG
+  plugins, plus their file hashes. It lists these as copied components, not installed full plugin bundles.
+
+A missing package copyright or Go dependency license fails the build. Inventories and source links support review;
+they do not establish blanket codec redistribution clearance or replace corresponding-source obligations before
+publication.
+
+## JPEG runtime
+
+The current picture path needs GStreamer's app, videoconvertscale, jpeg and ximagesrc plugins, plus its core elements.
+The runtime copies these plugins from the pinned Debian packages instead of installing the audio/video plugin bundles.
+The JPEG view does not forward audio; its unused PulseAudio server is removed. Chromium retains its own package
+requirements. Whether a codec can be removed from Chromium depends on that binary's actual linkage, independently of
+what the JPEG view needs. Run the isolated real sign-in/save/agent-reuse case after changing this set; metadata and
+cross-compilation checks alone do not prove native arm64 browser startup.

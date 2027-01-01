@@ -68,6 +68,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
   paste and coalesces pointer movement.
 
+- Browser images pin dated Debian package sources and export package, source and license inventories. The JPEG view
+  keeps only its required GStreamer plugins; local builds no longer choose package versions from the current day.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
