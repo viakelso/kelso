@@ -7228,8 +7228,10 @@ type Connection struct {
 	AppClientId  *string `json:"app_client_id,omitempty"`
 
 	// Broker The broker that holds the connection's record and credentials; absent until a broker has recorded it.
-	Broker      *string `json:"broker,omitempty"`
-	BrokerGroup string  `json:"broker_group"`
+	Broker *string `json:"broker,omitempty"`
+
+	// BrokerGroup Empty for a managed user.
+	BrokerGroup string `json:"broker_group"`
 
 	// Config The connection's config (its host, for connectors whose fence takes one). It can't change over the tunnel: a connection for another host is a new connection.
 	Config           *map[string]string `json:"config,omitempty"`
@@ -8889,7 +8891,7 @@ type ManagedConnection struct {
 	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
-	// ServiceAccess Once destruction is ordered, what this individual disconnect did at the service. kelso has deleted or is deleting its own copy; the service may still list the access until the person removes it there.
+	// ServiceAccess Once the account is disconnected or its user removed, what that did at the service, which may still list the access until the person removes it there. Absent for a connection that only the deletion of its workspace ended: the workspace's service_access counts those.
 	ServiceAccess *ManagedServiceAccess `json:"service_access,omitempty"`
 
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
@@ -9037,14 +9039,14 @@ type ManagedServiceAccess struct {
 	// Page The connector's manual revocation page, when known.
 	Page *string `json:"page,omitempty"`
 
-	// Reason A stable reason code; empty when none is needed.
+	// Reason A stable reason code; empty when none is needed. With not_attempted: individual_disconnect_not_supported, the account was disconnected, which doesn't end the access at the service yet; user_removed, its user was removed, which doesn't either; credential_out_of_reach, the credential was in a store that the workspace has no more, so nobody can end the access with it.
 	Reason string `json:"reason"`
 
-	// State not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+	// State not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
 	State ManagedServiceAccessState `json:"state"`
 }
 
-// ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+// ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
 type ManagedServiceAccessState string
 
 // ManagedUser defines model for ManagedUser.
@@ -9230,7 +9232,7 @@ type Me struct {
 	// Access When the caller's own access ends, as the lists of devices and connected apps say it: warn the person when soon is true. Absent for a web session, a token without renewal, and an agent that works with the access of somebody else.
 	Access *AccessEnd `json:"access,omitempty"`
 
-	// AccessPage Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+	// AccessPage Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself. Absent for a managed user, who has no page on this gateway.
 	AccessPage *string `json:"access_page,omitempty"`
 
 	// Account The person's account (29 Account). It carries no verified address yet.
@@ -9243,7 +9245,8 @@ type Me struct {
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
 	// settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-	// before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
+	// before it asks. Absent when the gateway has no confirmation settings, for an app and its agents, and in another
+	// workspace than the gateway's own.
 	ConfirmationMethod *ConfirmMethod `json:"confirmation_method,omitempty"`
 
 	// ConfirmationMethodChangedAt When the confirmation method last changed; absent while it never did. Every user sees a notice for 7 days

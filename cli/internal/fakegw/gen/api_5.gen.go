@@ -1229,7 +1229,7 @@ type MCPToolPin string
 // was sent.
 type ManagedOutcomeStatus string
 
-// ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+// ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
 type ManagedServiceAccessState string
 
 // ManagedWorkspacePage defines model for ManagedWorkspacePage.

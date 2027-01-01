@@ -4908,6 +4908,8 @@ func (c *ClientWithResponses) ConfirmWithPasskeyWithBodyWithResponse(ctx context
 
 // GetConnectionWithResponse One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
 //
+// A managed user's token and its derived agents get the reduced view of GET /v1/connections, without an ETag.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/connections/{connection} (the `GetConnection` operationId).

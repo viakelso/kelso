@@ -85,10 +85,14 @@ func (g *Gateway) userRoutes() map[string]struct {
 }
 
 func (g *Gateway) userConnections(c *call) (int, any, *refusal) {
-	items := []any{}
+	items, q := []any{}, c.r.URL.Query()
+	status := q.Get("status")
 	for _, k := range c.w.Connections {
-		if k.UserID == c.u.ID && k.State == "active" && slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
-			m := g.connectionView(c, k)
+		if k.UserID != c.u.ID || !slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
+			continue
+		}
+		m := g.connectionView(c, k)
+		if status == m["status"] || status == "" && (k.State == "active" || q.Get("include_removed") == "true") {
 			items = append(items, m)
 		}
 	}
@@ -97,15 +101,18 @@ func (g *Gateway) userConnections(c *call) (int, any, *refusal) {
 
 func (g *Gateway) connectionView(c *call, k *connection) map[string]any {
 	m := map[string]any{"id": k.ID, "label": k.Label, "connector": k.Connector, "connector_major": 1,
-		"scope": "personal", "owner": c.u.ID, "status": "active", "health": "ok", "state": "ok", "broker_group": "pool",
+		"scope": "personal", "owner": c.u.ID, "status": "active", "health": "ok", "state": "ok", "broker_group": "",
 		"origin": "tunnel", "account_id": k.Account, "account_label": k.Label, "created_at": stamp(k.Created)}
+	if k.State != "active" {
+		m["status"], m["state"] = "removed", "removed"
+	}
 	g.sayIDSteady(m)
 	return m
 }
 
 func (g *Gateway) userConnection(c *call) (int, any, *refusal) {
 	k := c.w.connection(c.params["connection"])
-	if k == nil || k.UserID != c.u.ID || k.State != "active" || !slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
+	if k == nil || k.UserID != c.u.ID || !slices.Contains(c.a.Ceiling.Connectors, k.Connector) {
 		return 0, nil, no(problem.NotFound, "")
 	}
 	return http.StatusOK, g.connectionView(c, k), nil

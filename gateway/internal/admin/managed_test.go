@@ -297,6 +297,8 @@ func TestNothingIsOrderedOfAnotherStore(t *testing.T) {
 	for _, what := range []string{"disconnected", "a repeat"} {
 		if v, err := w.admin.EndManaged(w.ctx, w.wsp, byDesk, id, false); err != nil || v.State != core.ManagedDisabled || v.Ordered || v.Destroyed != nil || !v.Beyond {
 			t.Errorf("%s: %+v %v", what, v, err)
+		} else if a := v.ServiceAccess; a == nil || a.State != "not_attempted" || a.Reason != "credential_out_of_reach" || a.Page == "" || a.Instructions == "" {
+			t.Errorf("%s: at the service %+v", what, a)
 		}
 	}
 	if err := w.admin.DestroyAgain(w.ctx, w.wsp, byDesk, core.UserID(*w.connection(string(id)).OwnerUserID)); err != nil {
@@ -396,4 +398,22 @@ func TestManagedDisconnectStatesServiceAccessWasNotAttempted(t *testing.T) {
 	}
 	check(ended)
 	check(w.managed(id))
+}
+
+// The removal of a user is no disconnect of theirs, and what only the workspace's deletion ended is in the workspace's own answer.
+func TestManagedServiceAccessNamesWhatEndedTheConnection(t *testing.T) {
+	w := newWorld(t)
+	id := w.ofUser("own", "u1")
+	user, fix := *w.connection(string(id)).OwnerUserID, team.New(t, w.db)
+	fix.Exec(`UPDATE connections SET status = 'disabled', end_stop = 0 WHERE id = $1`, string(id))
+	if err := w.admin.DestroyAgain(w.ctx, w.wsp, byDesk, core.UserID(user)); err != nil {
+		t.Fatal(err)
+	}
+	if c := w.managed(id); !c.Ordered || c.ServiceAccess != nil {
+		t.Errorf("ended by the deletion: %+v", c.ServiceAccess)
+	}
+	fix.Exec(`UPDATE users SET status = 'left', left_at = now() WHERE id = $1`, user)
+	if a := w.managed(id).ServiceAccess; a == nil || a.State != "not_attempted" || a.Reason != "user_removed" || a.Page == "" || a.Instructions == "" {
+		t.Errorf("its user was removed: %+v", a)
+	}
 }

@@ -1208,7 +1208,7 @@ export interface paths {
         };
         /**
          * Visible connections.
-         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). A managed user's token and its derived agents instead see only that user's own accepted personal connections, within their token constraints and the host's connector ceiling; they need no ordinary app consent and learn nothing about another user's accounts. Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
+         * @description The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). A managed user's token and its derived agents instead see only that user's own accepted personal connections, within their token constraints and the host's connector ceiling; they need no ordinary app consent and learn nothing about another user's accounts. Each item is then reduced, here and on GET /v1/connections/{connection}: which account it is (id, label, connector, scope, owner and the account_ fields but account_admin), whether it works (status, state, health and its code and time), abilities, drafts, origin and created_at. broker_group is empty, and everything about how the operator runs it is absent. Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
          */
         get: operations["listConnections"];
         put?: never;
@@ -1226,7 +1226,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One visible connection, by id or label; a removed one too (read only, with its local_delete_command). */
+        /**
+         * One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
+         * @description A managed user's token and its derived agents get the reduced view of GET /v1/connections, without an ETag.
+         */
         get: operations["getConnection"];
         put?: never;
         post?: never;
@@ -4630,7 +4633,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The connectors the app can offer, with whose OAuth app, and what each service will ask the person for. */
+        /**
+         * The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+         * @description Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+         *     the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+         *     unless the ceiling or the operator's settings already leave the connector out.
+         */
         get: operations["listManagedConnectors"];
         put?: never;
         post?: never;
@@ -5491,7 +5499,7 @@ export interface components {
             access?: components["schemas"]["AccessEnd"];
             /**
              * Format: uri
-             * @description Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+             * @description Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself. Absent for a managed user, who has no page on this gateway.
              */
             access_page?: string;
             /** @description The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none. */
@@ -5512,7 +5520,8 @@ export interface components {
              * @description How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
              *     per_person the caller's default (their passkey when they have one, otherwise at the provider when its
              *     settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-             *     before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
+             *     before it asks. Absent when the gateway has no confirmation settings, for an app and its agents, and in another
+             *     workspace than the gateway's own.
              */
             confirmation_method?: components["schemas"]["ConfirmMethod"];
             /**
@@ -6282,6 +6291,7 @@ export interface components {
             /** @enum {string} */
             scope: "shared" | "personal";
             owner?: string;
+            /** @description Empty for a managed user. */
             broker_group: string;
             /** @description The broker that holds the connection's record and credentials; absent until a broker has recorded it. */
             broker?: string;
@@ -9356,20 +9366,21 @@ export interface components {
             connector: string;
             /** @description The service's name for people. */
             name: string;
-            offered: boolean;
+            /** @description Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later. */
+            offered?: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
-            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "unsupported";
+            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "unsupported";
             /**
              * @description When offered: whose OAuth app the service's page will name.
              * @enum {string}
              */
             oauth_app?: "own" | "host";
-            /** @description When offered: what the service will ask the person for, in English words for people. */
+            /** @description When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it. */
             asks_for?: string[];
-            /** @description When offered: whether that includes writing. */
+            /** @description Beside asks_for: whether that includes writing. */
             asks_to_write?: boolean;
         };
         ConnectSessionCreate: {
@@ -9460,11 +9471,13 @@ export interface components {
              *     person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
              *     the session for another user than the one it was made for. service_refused, an administrator must approve
              *     first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+             *     refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+             *     person has to connect again and agree to lasting access.
              *     setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
              *     kelso.
              * @enum {string}
              */
-            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "setup_error" | "kelso_error";
+            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "setup_error" | "kelso_error";
         };
         /** @description A deadline passed. Nothing was connected. */
         ConnectSessionExpired: {
@@ -9550,16 +9563,16 @@ export interface components {
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             scheduled_left?: components["schemas"]["ScheduledLeft"];
-            /** @description Once destruction is ordered, what this individual disconnect did at the service. kelso has deleted or is deleting its own copy; the service may still list the access until the person removes it there. */
+            /** @description Once the account is disconnected or its user removed, what that did at the service, which may still list the access until the person removes it there. Absent for a connection that only the deletion of its workspace ended: the workspace's service_access counts those. */
             service_access?: components["schemas"]["ManagedServiceAccess"];
         };
         ManagedServiceAccess: {
             /**
-             * @description not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+             * @description not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
              * @enum {string}
              */
             state: "not_attempted" | "ending" | "ended" | "not_ended" | "not_known";
-            /** @description A stable reason code; empty when none is needed. */
+            /** @description A stable reason code; empty when none is needed. With not_attempted: individual_disconnect_not_supported, the account was disconnected, which doesn't end the access at the service yet; user_removed, its user was removed, which doesn't either; credential_out_of_reach, the credential was in a store that the workspace has no more, so nobody can end the access with it. */
             reason: string;
             /** @description The connector's manual revocation page, when known. */
             page?: string;
@@ -16819,7 +16832,10 @@ export interface operations {
     };
     listManagedConnectors: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description One of the app's workspaces. */
+                workspace?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

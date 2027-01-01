@@ -652,7 +652,7 @@ func (a *Admin) checked(ctx context.Context, c store.Connection) (gen.CheckConne
 	}
 	if c.HealthCode != "" && a.managed(ctx, c.WorkspaceID) {
 		if err := a.tx(ctx, func(q *store.Queries) error {
-			hs, err := a.healthSources(ctx, q, core.WorkspaceID(c.WorkspaceID), true, &c)
+			hs, err := a.healthSources(ctx, q, core.WorkspaceID(c.WorkspaceID), true, c)
 			if err == nil {
 				hs.input(a, c, a.now()).tellHost(&views[0])
 			}
