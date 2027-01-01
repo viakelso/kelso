@@ -6,6 +6,7 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
 - `fake`: a gateway in memory, with the broker and the service it needs. It speaks HTTPS on loopback and follows the
   contract: DPoP with a nonce each time, assertions, the refusals, both state machines, one event queue.
 - `Gateway`: the suite a gateway has to pass. The fake passes it, and fails it with any one of its checks removed.
+- `Management`: the management-only suite, using the same contract checks, client authentication and DPoP cases. It runs against both the fake and a real gateway with a broker pool (`conformance/e2e`, `TestRealManagedWorkspaces`). It does not require user assertions or connect sessions, and does not replace either full suite.
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 

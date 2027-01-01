@@ -147,3 +147,14 @@ func TestRefusalsAreTheDesigns(t *testing.T) {
 		t.Errorf("%d refusals, design 37 has %d", len(managed.Refusals), n)
 	}
 }
+
+func TestFakePassesManagement(t *testing.T) {
+	_, tg := target(t)
+	findings, err := managed.Management(t.Context(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+}
