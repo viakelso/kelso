@@ -120,6 +120,18 @@ type Config struct {
 	// Cut, optional, ends a browser host's connections numbered below below on every gateway process, and names those
 	// that didn't confirm it (*browsers.Service.CutEverywhere).
 	Cut func(ctx context.Context, host string, below int64) (unreached []string)
+	// Managed, optional, says whether an app manages the workspace. Its OAuth apps are then the business of the broker pool's host,
+	// and the texts say so.
+	Managed func(ctx context.Context, wsp core.WorkspaceID) (bool, error)
+}
+
+// managed reports whether an app manages the workspace. It only chooses a text, so an error counts as no.
+func (a *Admin) managed(ctx context.Context, wsp string) bool {
+	if a.cfg.Managed == nil {
+		return false
+	}
+	is, err := a.cfg.Managed(ctx, core.WorkspaceID(wsp))
+	return is && err == nil
 }
 
 // Drafts ends the items kelso keeps alive on connections the gateway has stopped, and says what is left.

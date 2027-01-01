@@ -1,6 +1,8 @@
 package outbound_test
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -176,6 +178,14 @@ func TestAppsChangeDuringASignIn(t *testing.T) {
 // stays, is not tried again with the same secrets, and goes on when the right one is entered.
 func TestReplacingAnAppsSecret(t *testing.T) {
 	w := newHostWorld(t)
+	var said bytes.Buffer
+	w.apps.Log = slog.New(slog.NewTextHandler(&said, nil))
+	told := func(when string, want bool) {
+		t.Helper()
+		if got := strings.Contains(said.String(), "the service refuses an OAuth app"); got != want {
+			t.Errorf("%s: the host's log says %q", when, &said)
+		}
+	}
 	c := fakes.GitHubClient
 	w.enter(c.ID, "", c.Secret)
 	w.allow(c.ID, true)
@@ -201,10 +211,12 @@ func TestReplacingAnAppsSecret(t *testing.T) {
 	// A code is exchanged the same way.
 	w.registered(c.ID, c.Secret)
 	w.connectOAuth(w.connection("github", true))
+	told("one of the two was taken", false)
 
 	w.registered(c.ID, third)
 	before, _ := stored(t, w.world, con)
 	renew("the service is first", 2, brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
+	told("both were refused", true)
 	renew("both were refused", 0, brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
 	if after, _ := stored(t, w.world, con); after.Version != before.Version {
 		t.Error("the credential changed")
@@ -217,6 +229,42 @@ func TestReplacingAnAppsSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	renew("the one before has ended", 1, brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
+}
+
+// The host learns from its log that an app's secret is for another server than the one that the connector names now: at a new
+// sign-in, and at the end of one that was open.
+func TestTheHostIsToldOfASecretForAnotherServer(t *testing.T) {
+	c := fakes.GitHubClient
+	for _, open := range []bool{false, true} {
+		w := newHostWorld(t)
+		var said bytes.Buffer
+		w.apps.Log = slog.New(slog.NewTextHandler(&said, nil))
+		con := w.connection("github", true)
+		elsewhere := func() {
+			if _, err := w.apps.SetSecret(w.ctx, "github", c.ID, "", []string{"https://elsewhere.example"}, []byte(c.Secret)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var code, st string
+		if open {
+			w.enter(c.ID, "", c.Secret)
+		} else {
+			elsewhere()
+		}
+		w.allow(c.ID, true)
+		b, err := w.oauth.Begin(w.ctx, con, "", nil, "", state.SourceTunnel)
+		if open {
+			if err != nil || said.Len() != 0 {
+				t.Fatalf("%v, the host's log says %q", err, &said)
+			}
+			code, st = w.consent(b.AuthorizeURL)
+			elsewhere()
+			_, err = w.oauth.Complete(w.ctx, con, "", st, code, "")
+		}
+		if refusal(err) != grant.RefusalCredentialMoved || strings.Count(said.String(), "wasn't entered for the server") != 1 {
+			t.Errorf("open %v: %v, the host's log says %q", open, err, &said)
+		}
+	}
 }
 
 // Another product's app with the same client id takes over neither a sign-in that is open nor what was signed in with before.

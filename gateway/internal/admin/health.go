@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -72,6 +73,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 	}
 	var rows []store.Connection
 	var v viewer
+	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
 		if v, err = a.viewerOf(ctx, q, p, nil); err != nil {
@@ -80,7 +82,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 		if rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace)); err != nil {
 			return internal(err)
 		}
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, nil)
 		return err
 	}); err != nil {
 		return nil, err
@@ -107,9 +109,10 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 	if err != nil {
 		return nil, err
 	}
+	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, &c)
 		return err
 	}); err != nil {
 		return nil, err
@@ -132,16 +135,18 @@ type healthSources struct {
 	usage    []store.MCPUsageSinceRow // today's and yesterday's of every connection (health_usage.go)
 	// sharedPerson is the workspace's shared_person_accounts setting (14 Shared and personal connections).
 	sharedPerson bool
+	managed      bool // an app manages the workspace
 }
 
 // maxHealthBrokers bounds the brokers read; a workspace has a handful.
 const maxHealthBrokers = 1000
 
-// healthSources reads the sources of the report of every connection of in, or of one's (one != nil).
-func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.WorkspaceID, one *store.Connection) (healthSources, error) {
+// healthSources reads the sources of the report of every connection of in, or of one's (one != nil). managed is what Admin.managed
+// says of in, asked before q's transaction: the answer may need one of its own.
+func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.WorkspaceID, managed bool, one *store.Connection) (healthSources, error) {
 	wsp := string(in)
 	hs := healthSources{activity: map[string]store.ConnectionActivity{}, watches: map[string]store.ConnectionWatchSummaryRow{},
-		brokers: map[string]store.Broker{}, online: map[core.BrokerID]bool{}}
+		brokers: map[string]store.Broker{}, online: map[core.BrokerID]bool{}, managed: managed}
 	var con *string
 	if one != nil {
 		con = &one.ID
@@ -202,6 +207,7 @@ type healthInput struct {
 	oauth       bool   // the connector has an oauth2 variant: a sign-in can replace the credential
 	token       bool   // the connector has a token variant: a pasted token can
 	holders     string // after a check refused with account_pinned_elsewhere: who holds the account, as the caller may know it
+	managed     bool   // an app manages the workspace: the OAuth app is its broker pool's host's
 	mcpOnly     bool   // the broker holds a credential for the MCP server only, none for the service itself
 	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
 	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
@@ -213,8 +219,40 @@ type healthInput struct {
 	locale string
 }
 
+// hostsApp reports whether a refusal is about the OAuth app of the pool's host, which nobody in the workspace can enter. An MCP
+// server's sign-in has a client of its own, and a pasted credential has none.
+func (in healthInput) hostsApp(refusal string) bool {
+	if !in.managed || in.mcpOnly {
+		return false
+	}
+	return refusal == grant.RefusalOAuthClientRejected ||
+		refusal == grant.RefusalCredentialMoved && in.activity != nil && in.activity.CredentialSource == credentialOAuth
+}
+
+// tellHost has a connection's page say the same of the host's OAuth app as the report does.
+func (in healthInput) tellHost(v *gen.Connection) {
+	if v.HealthCode != nil && in.hostsApp(*v.HealthCode) {
+		v.HealthCode = ptr(httpapi.ReasonHostApp)
+	}
+}
+
+// HostsApp reports whether a connection's own sign-in was made with an OAuth app of its broker pool's host. It only chooses a
+// text, so an error counts as no.
+func (a *Admin) HostsApp(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+	if !a.managed(ctx, string(wsp)) {
+		return false
+	}
+	var acts []store.ConnectionActivity
+	err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+		id := string(con)
+		acts, err = q.ConnectionActivityList(ctx, string(wsp), &id)
+		return err
+	})
+	return err == nil && len(acts) == 1 && acts[0].CredentialSource == credentialOAuth
+}
+
 func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healthInput {
-	in := healthInput{conn: c, now: now, personShared: a.personShared(c, hs.sharedPerson)}
+	in := healthInput{conn: c, now: now, personShared: a.personShared(c, hs.sharedPerson), managed: hs.managed}
 	if _, kind := a.kindOf(c); kind == "" {
 		in.kindUnknown = true
 	}
@@ -411,6 +449,11 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	moved := probeFailed && c.HealthCode == grant.RefusalCredentialMoved ||
 		errAfterGood && lastErr.Refusal != nil && *lastErr.Refusal == grant.RefusalCredentialMoved
 	switch {
+	case probeFailed && in.hostsApp(c.HealthCode),
+		errAfterGood && lastErr.Detail != nil && strings.HasSuffix(*lastErr.Detail, core.HostAppText): // the runtime knows what the call used
+		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
+		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error,
+			t.hostApp, gen.ConnectionHealthFixActionNone, t.askHost(c.Connector), ""))
 	case moved:
 		r.Credential.State = gen.ConnectionHealthCredentialStateRejected
 		label, cmd := t.enterAgain, "kelso connections credential "+c.Label+" --rotate"

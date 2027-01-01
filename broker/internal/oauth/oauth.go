@@ -620,7 +620,10 @@ func (m *Manager) appClientID(rec brokerlocal.ConnectionRecord, slot string) (st
 		case err != nil:
 			return "", false, refusal(grant.RefusalStoreUnavailable, "")
 		}
-		return app.ClientID, true, appServers(rec, app)
+		if err = appServers(rec, app); err != nil {
+			m.c.Apps.NoUse(rec.Connector, app.ClientID, grant.RefusalCredentialMoved)
+		}
+		return app.ClientID, true, err
 	}
 	var app store.CredentialMeta
 	_ = m.c.State.Store().View(func(tx *store.Tx) error {

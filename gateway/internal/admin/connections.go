@@ -698,16 +698,19 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, kelso.New(problem.NotFound, "connection")
 	}
 	c := rows[0]
+	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, &c)
 		return err
 	}); err != nil {
 		return nil, err
 	}
 	view := a.connectionView(c)
-	st := connectionState(c, report(hs.input(a, c, a.now())))
+	in := hs.input(a, c, a.now())
+	st := connectionState(c, report(in))
 	view.State = &st
+	in.tellHost(&view)
 	v.mark(&view)
 	views := []gen.Connection{view}
 	if err := a.withPersonShared(ctx, rows, views); err != nil {

@@ -9,6 +9,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -74,7 +75,7 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
 	rc.addOpenings(&res)
 	if err != nil {
-		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slotToFill(m, srv), srv.Client == manifest.MCPClientOwn)
+		return res, r.mcpRefused(ctx, d.Workspace, conn, m, srv, ErrorFor(err))
 	}
 	res.Output = out
 	if mc.Tool != manifest.ToolsList {
@@ -89,6 +90,16 @@ func slotToFill(m *manifest.Manifest, srv *manifest.MCP) string {
 		return slot
 	}
 	return srv.CredentialSlot()
+}
+
+// mcpRefused is err, a refusal of a request to server srv, as people are told it. A sign-in of the server's own has no app of a
+// broker pool's host (hostsApp).
+func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn catalog.Connection, m *manifest.Manifest, srv *manifest.MCP, err error) error {
+	slot := slotToFill(m, srv)
+	if slot == brokerlocal.SlotDefault {
+		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
+	}
+	return emptySlot(err, conn.Ref.Label, slot, srv.Client == manifest.MCPClientOwn)
 }
 
 // emptySlot names what to do about a refusal for an empty credential slot (credential_missing): the connection's MCP

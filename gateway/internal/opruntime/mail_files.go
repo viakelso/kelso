@@ -256,7 +256,8 @@ func (c *runCtx) MailUpload(req *kit.MailRequest, body kit.UploadBody) (answer *
 			Detail: "the staged bytes did not match the approved file; nothing was sent or saved"}
 	}
 	c.mailAnswered(p.Verb, r)
-	return mailResult(res)
+	out, err := mailResult(res)
+	return out, c.hostsApp(err)
 }
 
 // MailUpload implements kit.MailUploader for Plan: it records the step's request hash and stops, as Mail does.

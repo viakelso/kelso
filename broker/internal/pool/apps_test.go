@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
@@ -409,6 +410,32 @@ func TestTheLogNamesAMissingApp(t *testing.T) {
 			if !strings.Contains(lines[i], w) {
 				t.Errorf("line %d lacks %s: %s", i, w, lines[i])
 			}
+		}
+	}
+}
+
+// An app that is there and of no use is in the host's log as well, once for each reason, and the line says who has the secret.
+func TestTheLogNamesAnAppOfNoUse(t *testing.T) {
+	s, _, _ := newApps(t)
+	var said bytes.Buffer
+	s.Log = slog.New(slog.NewTextHandler(&said, nil))
+	enter(t, s, "shared", "", "host-secret")
+	enter(t, s, "own", app1, "own-secret")
+	for range 2 {
+		for _, client := range []string{"shared", "own"} {
+			s.Of(app1).NoUse("github", client, grant.RefusalOAuthClientRejected)
+			s.Of(app1).NoUse("github", client, grant.RefusalCredentialMoved)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(said.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("%d lines:\n%s", len(lines), &said)
+	}
+	for i, want := range []string{"the service refuses", "wasn't entered for the server", "the service refuses", "wasn't entered for the server"} {
+		client := []string{"shared", "own"}[i/2]
+		if l := lines[i]; !strings.Contains(l, want) || !strings.Contains(l, "connector=github client_id="+client+" managing_app="+app1) ||
+			strings.Contains(l, "its owner has to give you the secret") != (client == "own") || strings.Contains(l, "-secret") {
+			t.Errorf("line %d: %s", i, l)
 		}
 	}
 }
