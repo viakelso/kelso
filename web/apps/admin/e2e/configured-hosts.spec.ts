@@ -15,7 +15,7 @@ test("a provider's site is created with the step-up", async ({ signedIn: page, m
   await axe(page, "new connection with a host");
   await page.getByRole("button", { name: "Create connection" }).click();
   // The dialog names the host as the form does, beside the other capitalised labels.
-  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText(/Host\s*acme\.atlassian\.net/);
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText(/Host:\s*acme\.atlassian\.net/);
   await confirmStepUp(page, "Create a connection");
   await expect(page.getByTestId("connection-fence")).toContainText("https://acme.atlassian.net/rest/api/2/");
   await expect(page.getByText(/^Fixed for this connection: another host is a new connection/)).toBeVisible();
@@ -79,7 +79,7 @@ test("a connector's settings are asked with their defaults and need no confirmat
   await page.getByLabel("Label").fill("mail-big");
   await axe(page, "new connection with settings");
   await page.getByRole("button", { name: "Create connection" }).click();
-  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText(/max_items\s*500/);
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText(/max_items:\s*500/);
   await confirmStepUp(page, "Create a connection");
   const creates = (await mockLog()).log.filter((x) => x.method === "POST" && x.path === "/v1/admin/connections");
   expect(JSON.parse(creates.at(-1)!.requestBody)).toMatchObject({ connector: "google", config: { max_items: "500" } });

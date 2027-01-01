@@ -26,6 +26,13 @@ the public API. Neither has an endpoint of its own ([ADR-0021](../adr/0021-api-f
 
 ## The CLI
 
+The root help starts with the Connect page or the installer's login line before listing commands. A first login
+without an address gives the same direction. Command-specific help can explain its results; `kelso call --help`
+explains the `⟦untrusted:…⟧` markers, including service text written by the caller and read back.
+
+Before `kelso permissions set` saves, its summary begins **If saved**. A denied, held or dry-run change gets no
+saved message; a successful write names its saved version and prints the resulting settings.
+
 `kelso` (in `cli/`, built on `sdk/go`) is the reference client. Its use by agents (the `key=value` grammar, the agent
 catalog, profiles with a central folder map, several accounts per service, and `kelso mcp` per profile) is designed
 in [24](24-agent-interface.md):
@@ -427,11 +434,16 @@ These are tested and release-blocking:
   `kelso agent token`, with its actual saved directory quoted for the shell. API-only logins get no MCP commands.
 - **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
   pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. The admin
-  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
+  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
+  with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
-  passkey signs, and the passkey prompt starts only from a second confirmation. Adopting or creating a connection
+  passkey signs. The page loads them before enabling one confirmation: its own full account and every gateway line
+  form one review list, without cutting action names or leaving any line out. That confirmation starts the passkey prompt.
+  A challenge too close to expiry is refreshed on the click; unchanged
+  gateway details proceed to the prompt, while changed details are shown and need confirmation again. The gateway
+  heading applies only to its own lines, after the page's account. Adopting or creating a connection
   carries who may use it the same way (shared: the workspace's members; personal: only its owner and agents acting
   for them), and the dialog's own account names the choice too. An adoption also says when the account's details are not
   known ([06](06-broker-protocol-and-grants.md#change-proposals), Lost outcomes).

@@ -277,6 +277,9 @@ func (inv *invocation) noteHandoverRules(ctx context.Context, s *session, agent 
 		return
 	}
 	person := me.JSON200.Principal
+	if chain := me.JSON200.Chain; chain != nil && len(*chain) > 0 {
+		person = (*chain)[0]
+	}
 	q := api.AgentRulesQuery{Connections: choice.Connections, EveryShared: choice.EveryShared, HandoverFrom: &person, HandoverAgent: &agent}
 	r, err := s.admin().PreviewAgentRulesWithResponse(ctx, q)
 	if err := check(r, err, http.StatusOK); err != nil {

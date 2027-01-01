@@ -4951,7 +4951,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-	CloseBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error)
+	CloseBrowserSessionWithResponse(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error)
 
 	// GetCatalogWithResponse Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	//

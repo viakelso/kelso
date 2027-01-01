@@ -3081,6 +3081,7 @@ type GetBrowserSessionResponseObject interface {
 
 type CloseBrowserSessionRequestObject struct {
 	Session string `json:"session"`
+	Params  CloseBrowserSessionParams
 }
 
 type GetCatalogdefaultApplicationProblemPlusJSONResponse struct {

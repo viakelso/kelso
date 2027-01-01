@@ -4176,6 +4176,7 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: openBrowserSession
+      x-kelso-cli: kelso browser open
       x-kelso-workspace: home
       x-kelso-scopes: [ops:write]
       summary: Open a browser profile for the agent that asks, or ask a person whether it may.
@@ -4249,12 +4250,17 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: closeBrowserSession
+      x-kelso-cli: kelso browser close
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: End a browser session, or take back the request for one. Closing it again changes nothing.
       x-kelso-stability: alpha
       parameters:
         - { name: session, in: path, required: true, schema: { type: string } }
+        - name: only_without_person
+          in: query
+          schema: { type: boolean, default: false }
+          description: Automatic cleanup leaves a session with person control alone, checked under the profile lock.
       responses:
         "204": { description: It ends. The profile is free once its browser is known to be gone. }
         default: { $ref: "#/components/responses/Problem" }

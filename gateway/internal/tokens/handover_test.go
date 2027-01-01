@@ -565,3 +565,28 @@ func TestHandOverRechecksActionLimitsAtAcceptance(t *testing.T) {
 		t.Fatal("a refused handover changed its owner")
 	}
 }
+
+// A closed login's action limits do not force a named choice for the healthy access that will actually move.
+func TestHandOverIgnoresEndedActionLimits(t *testing.T) {
+	e := setup(t)
+	ada := e.addUser("ada")
+	work := e.connection("work")
+	a, _ := e.agent(e.web(ada), "nightly")
+	limited, err := e.svc.CreateAgentLogin(e.ctx, e.web(ada), a.ID, core.AgentLoginRequest{Connections: []string{work}, May: map[string][]string{work: {"read"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.CloseSession(e.ctx, e.web(ada), limited.Session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(ada), a.ID, core.AgentLoginRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.signedInAs(e.web(ada), "nightly").HandoverNamedConnections {
+		t.Fatal("the page treats a stopped login as access that will move")
+	}
+	o := e.offer(e.web(ada), a.ID, core.ConnectionChoice{EveryShared: true})
+	if o.RequiresNamedConnections {
+		t.Fatal("the offer includes the stopped login's action limits")
+	}
+}

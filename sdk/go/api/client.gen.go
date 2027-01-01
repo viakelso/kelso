@@ -776,8 +776,8 @@ func (c *Client) GetBrowserSessionAddress(ctx context.Context, session string, r
 // CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
 //
 // Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-func (c *Client) CloseBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCloseBrowserSessionRequest(c.Server, session)
+func (c *Client) CloseBrowserSession(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCloseBrowserSessionRequest(c.Server, session, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2323,7 +2323,7 @@ func NewBeginUpstreamRequest(server string, body BeginUpstreamJSONRequestBody) (
 }
 
 // NewCloseBrowserSessionRequest constructs an http.Request for the CloseBrowserSession method
-func NewCloseBrowserSessionRequest(server string, session string) (*http.Request, error) {
+func NewCloseBrowserSessionRequest(server string, session string, params *CloseBrowserSessionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2346,6 +2346,33 @@ func NewCloseBrowserSessionRequest(server string, session string) (*http.Request
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.OnlyWithoutPerson != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "only_without_person", *params.OnlyWithoutPerson, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)

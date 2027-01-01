@@ -284,7 +284,7 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.Level = core.Level(f.Level)
 		}
 		cs := view.Constraints
-		if v.Kind == "agent" && (f.ParentFamilyID == nil || f.WithAccess) && len(cs.May) > 0 {
+		if v.Kind == "agent" && f.Refreshable && !slices.Contains(stopped, f.ID) && (f.ParentFamilyID == nil || f.WithAccess) && len(cs.May) > 0 {
 			v.HandoverNamedConnections = true
 		}
 		if refused[f.ID] {
