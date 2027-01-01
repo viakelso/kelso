@@ -843,6 +843,115 @@ func TestAFailedHandOutDeliversNothing(t *testing.T) {
 	}
 }
 
+// A session mark is part of hand-out, including a tracker that returns after its context ended.
+type delayedDeliveryMark struct {
+	core.TaintTracker
+	calls          *int
+	ignoreDeadline bool
+}
+
+func (m delayedDeliveryMark) RaiseTo(ctx context.Context, w core.WorkspaceID, s core.SessionID, t core.Taint) error {
+	*m.calls++
+	if *m.calls == 1 {
+		if m.ignoreDeadline {
+			time.Sleep(300 * time.Millisecond)
+		} else {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+	}
+	return m.TaintTracker.RaiseTo(ctx, w, s, t)
+}
+
+func TestAMarkThatTookTooLongIsTriedAgain(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(testReadName(false, stream), func(t *testing.T) {
+			calls, prepared := 0, 0
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Clock = core.SystemClock{}
+				cfg.Recheck, cfg.AccessTimeout = 100*time.Millisecond, time.Second
+				cfg.Limits.MaxDeliveries = 1
+				cfg.Taints = delayedDeliveryMark{TaintTracker: cfg.Taints, calls: &calls, ignoreDeadline: true}
+				cfg.Delivery = endingPolicy{end: func() { prepared++ }}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "high", "v1", "untrusted", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			if stream {
+				reader, err := w.q.Stream(w.ctx, w.appX, sub.ID, "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second)
+				defer cancel()
+				d, err := reader.Next(ctx)
+				if err != nil || !strings.Contains(string(d.Event), string(ev.ID)) {
+					t.Fatalf("delivery: %s, %v", d.Event, err)
+				}
+			} else {
+				page, err := w.q.Read(w.ctx, w.appX, sub.ID, "", 1, time.Second)
+				if err != nil || len(page.Events) != 1 {
+					t.Fatalf("delivery: %v, %v", page.Events, err)
+				}
+			}
+			if prepared < 2 || calls < 2 {
+				t.Fatalf("stale preparation handed out: preparations=%d marks=%d", prepared, calls)
+			}
+			if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 1 {
+				t.Fatalf("deliveries=%d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestATokenThatExpiresDuringTheMarkGetsNothing(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(testReadName(false, stream), func(t *testing.T) {
+			calls := 0
+			w := newWorld(t, func(cfg *events.QueueConfig) {
+				cfg.Clock = core.SystemClock{}
+				cfg.Recheck, cfg.AccessTimeout = time.Minute, time.Second
+				cfg.Limits.MaxDeliveries = 1
+				cfg.Taints = delayedDeliveryMark{TaintTracker: cfg.Taints, calls: &calls}
+			})
+			sub := w.create(w.appX, core.SubscriptionRequest{})
+			ev := w.event(newSource(), "high", "v1", "untrusted", core.TaintHigh)
+			w.enqueue(sub.ID, ev)
+			p := w.appX
+			p.TokenExpiresAt = time.Now().Add(150 * time.Millisecond)
+			if stream {
+				reader, err := w.q.Stream(w.ctx, p, sub.ID, "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				d, err := reader.Next(w.ctx)
+				if len(d.Event) != 0 || kelso.CodeOf(err) != problem.Unauthenticated {
+					t.Fatalf("expired delivery: %s, %v", d.Event, err)
+				}
+			} else {
+				page, err := w.q.Read(w.ctx, p, sub.ID, "", 1, time.Second)
+				if len(page.Events) != 0 || kelso.CodeOf(err) != problem.Unauthenticated {
+					t.Fatalf("expired delivery: %v, %v", page.Events, err)
+				}
+			}
+			if calls != 1 {
+				t.Fatalf("marks=%d, want 1 delayed mark", calls)
+			}
+			if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 0 {
+				t.Fatalf("deliveries=%d, want none", n)
+			}
+			if got := w.read(w.appX, sub.ID, "", 1); len(got.Events) != 1 {
+				t.Fatal("undelivered event was used up")
+			}
+		})
+	}
+}
+
 // If the count has to wait until what was prepared is too old, a waiting request and a stream prepare it again, and the event comes
 // once: neither ends with an error that a client would have to repeat the request for.
 func TestACountThatTookTooLongIsTriedAgain(t *testing.T) {
@@ -874,8 +983,7 @@ func TestACountThatTookTooLongIsTriedAgain(t *testing.T) {
 			prepared, stalled := false, false
 			w = newWorld(t, func(cfg *events.QueueConfig) {
 				cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, time.Minute, 1
-				raise := cfg.Taints
-				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Delivery = endingPolicy{end: func() { prepared = true }}
 				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 					if prepared && !stalled { // the last check before the count
 						stalled = true
@@ -925,8 +1033,7 @@ func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
 			prepared, freed := false, make(chan struct{})
 			w = newWorld(t, func(cfg *events.QueueConfig) {
 				cfg.Clock, cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = core.SystemClock{}, 10*time.Minute, time.Minute, 1
-				raise := cfg.Taints
-				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Delivery = endingPolicy{end: func() { prepared = true }}
 				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 					if prepared && p.TokenExpiresAt.Equal(expires) { // the last check before the count
 						resume := storetest.StallTable(t, w.db, "event_queue")
@@ -951,17 +1058,6 @@ func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
 			}
 		})
 	}
-}
-
-// onRaise calls raised after a reader's session was marked with what was prepared for it.
-type onRaise struct {
-	core.TaintTracker
-	raised func()
-}
-
-func (o onRaise) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, t core.Taint) error {
-	defer o.raised()
-	return o.TaintTracker.RaiseTo(ctx, wsp, s, t)
 }
 
 // lateSource is a DeliveryPolicy whose answer about one source always comes too late.
