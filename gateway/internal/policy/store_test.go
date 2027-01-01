@@ -351,6 +351,7 @@ func TestStoreWritesMoveTheExpectedVersion(t *testing.T) {
 		t.Fatalf("a version that is only stored: %v, expected %+v", err, expected)
 	}
 	con := func(label string) core.ConnectionRef { return core.ConnectionRef{ID: conID(label), Label: label} }
+	seedConnections(t, e.db, string(e.ta), "mail", "chat")
 	if v, err = s.EnsureConnection(ectx, e.ta, con("mail"), "", nil, owner); err != nil || *expected != (core.PolicyExpected{ETag: v.ETag, Version: v.Version}) || v.Version == first {
 		t.Fatalf("a new connection: %+v %v, expected %+v", v, err, expected)
 	}

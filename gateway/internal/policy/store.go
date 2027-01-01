@@ -531,6 +531,8 @@ func (s *Store) insert(ctx context.Context, wsp core.WorkspaceID, author core.Pr
 // as a widening); the stored widening flag and the audit still compare with the active version. probe ends a change
 // the gate would hold with errGateHolds, storing and holding nothing.
 type insertOpts struct {
+	// prepare runs under the policy lock, before build; any connection locks come after that lock.
+	prepare      func(q *store.Queries, prev *Document) error
 	within       func(q *store.Queries, v core.PolicyVersion) error
 	ifMatch      string
 	fromDefaults bool
@@ -583,6 +585,11 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			prev = pp.Document()
 		} else if o.fromDefaults {
 			if prev, err = cloneDocument(nil); err != nil {
+				return err
+			}
+		}
+		if o.prepare != nil {
+			if err := o.prepare(q, prev); err != nil {
 				return err
 			}
 		}
@@ -947,7 +954,33 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 		}
 	}
 	var base *Document
-	o := insertOpts{gateBase: func() *Document { return base }, probe: s.gate != nil && shortcut != "" && con.Scope != scopePersonal}
+	o := insertOpts{prepare: func(q *store.Queries, _ *Document) error {
+		rows, err := q.ConnectionGet(ctx, string(wsp), string(con.ID))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		var owners []string
+		if con.Owner != "" {
+			owners = append(owners, string(con.Owner))
+		}
+		if len(rows) == 1 && rows[0].OwnerUserID != nil {
+			owners = append(owners, *rows[0].OwnerUserID)
+		}
+		if _, err = q.UserHoldAll(ctx, string(wsp), owners); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		rows, err = q.ConnectionGetForUpdate(ctx, string(wsp), string(con.ID))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(rows) != 1 || (rows[0].Status != "pending" && rows[0].Status != "active") || rows[0].EndStop != nil {
+			return kelso.New(problem.Conflict, "connection is no longer pending or active")
+		}
+		if rows[0].OwnerUserID != nil && !slices.Contains(owners, *rows[0].OwnerUserID) {
+			return kelso.New(problem.Conflict, "connection owner changed")
+		}
+		return nil
+	}, gateBase: func() *Document { return base }, probe: s.gate != nil && shortcut != "" && con.Scope != scopePersonal}
 	if con.Scope == scopePersonal {
 		o.ensured = key
 	}
@@ -961,7 +994,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 	if v, err = s.ensureConnection(ctx, wsp, con, "", locks, by, ix, o, &base); err != nil || base == nil {
 		return v, err // base is nil when the entry was there already (written meanwhile): it keeps its settings
 	}
-	_, err = s.insertWith(ctx, wsp, by, true, "policy.created", insertOpts{}, func(prev *Document) (*Document, *Policy, string, bool, error) {
+	_, err = s.insertWith(ctx, wsp, by, true, "policy.created", insertOpts{prepare: o.prepare}, func(prev *Document) (*Document, *Policy, string, bool, error) {
 		if prev == nil {
 			return nil, nil, "", true, nil
 		}

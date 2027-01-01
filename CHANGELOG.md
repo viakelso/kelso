@@ -12,6 +12,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   and policy entries and default locks are written only for a newly activated account. Connect API routes
   remain unavailable while their browser adapter and managed-user integration are completed.
 
+- Unused managed connection proposals release their policy entries and default locks through keeper cleanup, including
+  after restart. Policy initialization requires a live connection row, and concurrent permission changes are preserved.
+
 - A managed sign-in can be cancelled even when its begin answer was lost, without reopening sign-in after access ends.
   The broker accepts an unknown-number drop with the original binding and expires cancellations for never-begun attempts.
 

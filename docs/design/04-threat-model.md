@@ -384,7 +384,10 @@ clock window; begin checks its signed expiry again under the store lock before a
 Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.
 They grant no permission to use an OAuth app: the pool host still controls that choice. The real port signs live actions
 only for the stored user and manager, keeps proposed accounts private until accepted completion, and records a fixed
-retirement for a late activation. Browser HTTP protections must be in place before the Connect routes open.
+retirement for a late activation. Policy initialization checks the locked connection row in its own transaction;
+ended rows add no entry. Keeper reconciliation removes an abandoned unpublished proposal's entry and default locks
+from the latest locked policy, independently of session retention, without changing published accounts or owners'
+separate permission entries. Browser HTTP protections must be in place before the Connect routes open.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the

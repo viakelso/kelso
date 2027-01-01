@@ -365,3 +365,11 @@ RETURNING connections.id;
 -- name: ConnectionsAtBroker :one
 -- Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
 SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'pending' AND NOT (status = 'removed' AND label = id);
+
+-- name: ConnectionAbandonedPolicies :many
+-- Only never-published proposals carry this marker. Policy reconciliation holds the policy lock first;
+-- then holds their owners and locks the rows by id before reading them again.
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[])
+  AND status = 'removed' AND label = id AND account_id IS NULL
+ORDER BY id;

@@ -23,6 +23,40 @@ func (q *Queries) ConnectionAbandon(ctx context.Context, now time.Time, workspac
 	return err
 }
 
+const connectionAbandonedPolicies = `-- name: ConnectionAbandonedPolicies :many
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = $1 AND id = ANY($2::text[])
+  AND status = 'removed' AND label = id AND account_id IS NULL
+ORDER BY id
+`
+
+type ConnectionAbandonedPoliciesRow struct {
+	ID          string
+	OwnerUserID *string
+}
+
+// Only never-published proposals carry this marker. Policy reconciliation holds the policy lock first;
+// then holds their owners and locks the rows by id before reading them again.
+func (q *Queries) ConnectionAbandonedPolicies(ctx context.Context, workspaceID string, ids []string) ([]ConnectionAbandonedPoliciesRow, error) {
+	rows, err := q.db.Query(ctx, connectionAbandonedPolicies, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConnectionAbandonedPoliciesRow{}
+	for rows.Next() {
+		var i ConnectionAbandonedPoliciesRow
+		if err := rows.Scan(&i.ID, &i.OwnerUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectionAccountHolders = `-- name: ConnectionAccountHolders :many
 SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision, browser_provider_id, browsers_unknown FROM connections WHERE workspace_id = $1 AND broker_id = $2::text AND connector = $3
   AND account_id IS NOT NULL ORDER BY label, id LIMIT 100
