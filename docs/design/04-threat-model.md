@@ -388,6 +388,14 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
   answer stay at the broker, and kelso sends no answer
   ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
+- **A remembered protocol is not authority.** A cached MCP version is bound to the connection, server id and exact
+  endpoint. It skips discovery only: each action still checks the fence, credential, tool definition and grant. A removed
+  connection cannot acquire an orphan cache entry from an in-flight negotiation.
+- **A question the client cannot preserve.** Confirmation parsing bounds size, question and choice counts, rejects
+  ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
+  state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
+  executor does not advertise the answering capability until the complete person-facing flow is available
+  ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never

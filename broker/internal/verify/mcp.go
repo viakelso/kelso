@@ -147,6 +147,7 @@ var errDefinitionChanged = errors.New("tool definition changed")
 // step 13.
 func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, srv *manifest.MCP, ck *checked, frame *brokerv1.ExecResult, t0 time.Time) Result {
 	maxb := e.responseLimit(ck)
+	remaining := e.MaxResponse() // recovery shares the action's allowance, including refused replies
 	var injected [][]byte
 	defer func() {
 		for _, s := range injected {
@@ -174,6 +175,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	}
 	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
+		if remaining <= 0 {
+			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge}
+		}
+		limit := min(maxb, remaining)
 		method := http.MethodPost
 		if r.Method != "" {
 			method = r.Method
@@ -181,7 +186,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		do := func() (*Response, error) {
 			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
-				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
+				MaxResponseBytes: limit, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
@@ -219,16 +224,19 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if err != nil {
 			return nil, err
 		}
-		if resp.Truncated || int64(len(resp.Body)) > maxb {
+		if resp.Truncated || int64(len(resp.Body)) > limit {
+			remaining = 0
 			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
 		}
-		body, code := decodeBody(resp.Header, resp.Body, maxb, ck.m.Manifest.Limits != nil && ck.m.Manifest.Limits.Decompress)
+		body, code := decodeBody(resp.Header, resp.Body, limit, ck.m.Manifest.Limits != nil && ck.m.Manifest.Limits.Decompress)
 		if code != "" {
+			remaining = 0
 			return nil, &OutboundError{Code: code, Sent: true}
 		}
+		remaining -= int64(len(body))
 		return &mcpclient.Response{Status: resp.Status, Header: resp.Header, Body: body}, nil
 	}
-	out, err := e.runRemoteMCP(ctx, transport, c, ck)
+	out, err := e.runRemoteMCP(ctx, transport, c, ck, srv.URL)
 	if !manifest.PinChecked(ck.m.Manifest, slot) {
 		// The session ran on the server's own slot (its sign-in, or a token only it takes): no identity probe checked
 		// whose that credential is, so the receipt names no account rather than the connection's pinned one, and
@@ -299,17 +307,28 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
 // once its definition still hashes to the pinned one, or still fits the op it carries out.
-func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked) ([]byte, error) {
-	sess, _, err := mcpclient.Open(ctx, t, mcpClientName, "1", e.MaxResponse())
-	if err != nil {
-		return nil, err
+func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, endpoint string) ([]byte, error) {
+	var sess *mcpclient.Session
+	var tools []json.RawMessage
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), endpoint, attempt > 0)
+		if err == nil {
+			tools, err = sess.ListTools(ctx)
+		}
+		if err == nil {
+			break
+		}
+		if sess != nil {
+			_ = sess.Close(ctx)
+		}
+		if attempt > 0 || !mcpclient.VersionRejected(err) {
+			return nil, err
+		}
+		_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), endpoint)
 	}
-	// The session ends with the action; the server's answer to the DELETE doesn't change the action's outcome.
+	// Recovery ends before a tool can be sent. A call error, including a version error, never enters this loop.
 	defer func() { _ = sess.Close(ctx) }()
-	tools, err := sess.ListTools(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if c.GetTool() == manifest.ToolsList {
 		for _, name := range sess.Dropped {
 			if manifest.ValidToolName(name) {
@@ -346,4 +365,22 @@ func pinned(tools []json.RawMessage, tool string, tdh []byte) bool {
 		ok = err == nil && grant.EqualHash(h, tdh)
 	}
 	return n == 1 && ok
+}
+
+// openRemoteMCP learns once per connection endpoint. A cached stateless server needs no handshake on later calls;
+// legacy servers still initialize each action's session, as their protocol requires.
+func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, fresh bool) (*mcpclient.Session, error) {
+	st := e.c.State.Store()
+	known := ""
+	if !fresh {
+		known, _ = st.MCPProtocol(con, server, endpoint)
+	}
+	sess, info, err := mcpclient.Open(ctx, t, mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()})
+	if err != nil {
+		return nil, err
+	}
+	if info.ProtocolVersion != known {
+		_ = st.PutMCPProtocol(con, server, endpoint, info.ProtocolVersion)
+	}
+	return sess, nil
 }
