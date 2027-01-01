@@ -110,8 +110,13 @@ func TestViewStream(t *testing.T) {
 	if _, err := g.OpenView(session, "dee", 0); !errors.Is(err, browserhost.ErrRefused) || !strings.Contains(err.Error(), "LIMIT") {
 		t.Errorf("a fourth viewer: %v", err)
 	}
-	// A viewer's account is made once its stream is there, not before OpenView returns.
-	eventually(t, "Neko has three viewers", func() bool { return len(n.Viewers()) == 3 })
+	// A viewer's account is made once its stream is there, not before OpenView returns. Its WebSocket says that the
+	// making is over: an account that Neko has but the host hasn't finished is removed once the take-over below ends its
+	// stream, and the viewer gets another only with its next stream.
+	eventually(t, "Neko has three viewers", func() bool {
+		v := n.Viewers()
+		return len(v) == 3 && n.Connected(v[0]) && n.Connected(v[1]) && n.Connected(v[2])
+	})
 
 	g.TakeOver(session, "ann")
 	closedBy(t, ann, "NUMBER")
