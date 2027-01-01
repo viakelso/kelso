@@ -2626,7 +2626,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving. */
+        /** Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name. */
         post: operations["updateBrokerGroup"];
         delete?: never;
         options?: never;
@@ -3087,7 +3087,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused watch (policy is evaluated again; only allow resumes). */
+        /** Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes). */
         post: operations["resumeWatch"];
         delete?: never;
         options?: never;
@@ -5202,6 +5202,8 @@ export interface components {
             without_agent_at?: components["schemas"]["Time"];
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
+            /** @description Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code. */
+            awaits_key?: boolean;
             /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
             access?: components["schemas"]["AccessEnd"];
         };
@@ -5606,6 +5608,7 @@ export interface components {
             /** @default 1 */
             major: number;
             label: string;
+            /** @description The id of the broker group (bgr_…). A name is refused. */
             broker_group: string;
             /**
              * @description Who may use the connection. Without it: personal while the caller is the workspace's only active member, else shared (the connector list's default_scope). It can't be changed later.
@@ -7093,7 +7096,7 @@ export interface components {
             name: string;
         };
         BrokerMove: {
-            /** @description The target group */
+            /** @description The id of the target group (bgr_…). A name is refused. */
             group: string;
         };
         BrokerMoved: {
@@ -7410,7 +7413,7 @@ export interface components {
             items: components["schemas"]["WatchKind"][];
         };
         WatchCreate: {
-            /** @description Connection id (con_…) or label. */
+            /** @description Connection id (con_…) or label. In a change set only the id. */
             connection: string;
             kind: string;
             args?: components["schemas"]["JSONObject"];
@@ -8444,6 +8447,8 @@ export interface components {
         DPoPHeader: string;
         /** @description Connection id (con_…) or label. */
         ConnectionPath: string;
+        /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+        ConnectionIdPath: string;
         ApprovalPath: string;
         WatchPath: string;
         SubscriptionPath: string;
@@ -11471,8 +11476,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11502,8 +11507,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11557,8 +11562,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11585,8 +11590,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11609,8 +11614,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11688,8 +11693,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11714,8 +11719,8 @@ export interface operations {
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11745,8 +11750,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11772,8 +11777,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11808,8 +11813,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11839,8 +11844,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11870,8 +11875,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11928,8 +11933,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -11967,8 +11972,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -12157,6 +12162,7 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
+                /** @description Broker group id (bgr_…). A name is refused. */
                 group: string;
             };
             cookie?: never;
@@ -12188,6 +12194,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
+                /** @description Broker group id (bgr_…). A name is refused. */
                 group: string;
             };
             cookie?: never;
@@ -14568,8 +14575,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -14624,8 +14631,8 @@ export interface operations {
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };
@@ -14655,8 +14662,8 @@ export interface operations {
                 "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
             };
             path: {
-                /** @description Connection id (con_…) or label. */
-                connection: components["parameters"]["ConnectionPath"];
+                /** @description Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a name can lead to another connection by the time the change is made. */
+                connection: components["parameters"]["ConnectionIdPath"];
             };
             cookie?: never;
         };

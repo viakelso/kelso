@@ -474,3 +474,57 @@ func TestNotificationWithoutARepoIsWithheld(t *testing.T) {
 		t.Fatalf("page %+v, want only thread 1 and complete false", page)
 	}
 }
+
+// What an operation gives as owner and name is what the next one takes, whatever letters GitHub answers with.
+func TestARepositoryGoesIntoTheNextOperation(t *testing.T) {
+	m := loadManifest(t)
+	for _, op := range []struct {
+		kit.AnyOp
+		id, in, answer string
+	}{
+		{github.LinkResolve, "github.link.resolve", `{"link":"https://github.com/Kubernetes/Website/issues/7"}`, ""},
+		{github.RepoGet, "github.repo.get", `{"owner":"kubernetes","name":"website"}`, ""},
+		{github.RepoList, "github.repo.list", `{}`, "list"},
+	} {
+		answer := `{"id":5,"full_name":"Kubernetes/Website","name":"Website","owner":{"login":"Kubernetes"},"visibility":"public"}`
+		if op.answer == "list" {
+			answer = "[" + answer + "]"
+		}
+		out, err := op.Invoke(newStub(t, m, op.id, func(*kit.Prepared) *kit.Response { return jsonResp(200, answer) }), []byte(op.in))
+		if err != nil {
+			t.Fatalf("%s: %v", op.id, err)
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Owner, Name string
+			Items       []struct{ Owner, Name string }
+		}
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Items) > 0 {
+			got.Owner, got.Name = got.Items[0].Owner, got.Items[0].Name
+		}
+		next, err := json.Marshal(map[string]any{"owner": got.Owner, "name": got.Name, "number": 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := github.IssueGet.Describe(newStub(t, m, "github.issue.get", nil), next)
+		if err != nil || !slices.Equal(d.Targets["repo"], []string{"kubernetes/website"}) {
+			t.Errorf("%s: %s into github.issue.get: %v, %v", op.id, next, d.Targets, err)
+		}
+	}
+}
+
+// Whoever approves the read, and the log, see the repository, and nothing else of the link, which can hold a token.
+func TestALinksSummaryNamesItsRepositoryAlone(t *testing.T) {
+	token := canary.New("link-token")
+	d, err := github.LinkResolve.Describe(newStub(t, loadManifest(t), "github.link.resolve", nil),
+		[]byte(`{"link":"https://github.com/Kelso-Test/Widgets/issues/7?token=`+token+`#x"}`))
+	if err != nil || d.Summary != "Find what a link into kelso-test/widgets points to" {
+		t.Errorf("summary %q, %v", d.Summary, err)
+	}
+}

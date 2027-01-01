@@ -517,7 +517,7 @@ func NewGetPersonalPolicyRequest(server string, connection ConnectionPath) (*htt
 }
 
 // NewPutPersonalPolicyRequest calls the generic PutPersonalPolicy builder with application/json body
-func NewPutPersonalPolicyRequest(server string, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody) (*http.Request, error) {
+func NewPutPersonalPolicyRequest(server string, connection ConnectionIdPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -528,7 +528,7 @@ func NewPutPersonalPolicyRequest(server string, connection ConnectionPath, param
 }
 
 // NewPutPersonalPolicyRequestWithBody constructs an http.Request for the PutPersonalPolicy method, with any body, and a specified content type
-func NewPutPersonalPolicyRequestWithBody(server string, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewPutPersonalPolicyRequestWithBody(server string, connection ConnectionIdPath, params *PutPersonalPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -590,7 +590,7 @@ func NewPutPersonalPolicyRequestWithBody(server string, connection ConnectionPat
 }
 
 // NewFollowWorkspacePolicyRequest constructs an http.Request for the FollowWorkspacePolicy method
-func NewFollowWorkspacePolicyRequest(server string, connection ConnectionPath, params *FollowWorkspacePolicyParams) (*http.Request, error) {
+func NewFollowWorkspacePolicyRequest(server string, connection ConnectionIdPath, params *FollowWorkspacePolicyParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -4432,14 +4432,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/broker-groups/{group}/join-tokens (the `CreateJoinToken` operationId).
 	CreateJoinTokenWithResponse(ctx context.Context, group string, params *CreateJoinTokenParams, body CreateJoinTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateJoinTokenResponse, error)
 
-	// UpdateBrokerGroupWithBodyWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroupWithBodyWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/broker-groups/{group}/settings (the `UpdateBrokerGroup` operationId).
 	UpdateBrokerGroupWithBodyWithResponse(ctx context.Context, group string, params *UpdateBrokerGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBrokerGroupResponse, error)
 
-	// UpdateBrokerGroupWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroupWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4829,28 +4829,28 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-	AdoptConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error)
+	AdoptConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error)
 
 	// AdoptConnectionWithResponse Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-	AdoptConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error)
+	AdoptConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error)
 
 	// NarrowConnectionCeilingWithBodyWithResponse Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-	NarrowConnectionCeilingWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error)
+	NarrowConnectionCeilingWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error)
 
 	// NarrowConnectionCeilingWithResponse Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-	NarrowConnectionCeilingWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error)
+	NarrowConnectionCeilingWithResponse(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error)
 
 	// CheckConnectionWithBodyWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
@@ -4873,7 +4873,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-	CheckConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
+	CheckConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
 
 	// CheckConnectionWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
@@ -4896,7 +4896,7 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-	CheckConnectionWithResponse(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
+	CheckConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error)
 
 	// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
@@ -4918,7 +4918,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-	PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
+	PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
 
 	// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
@@ -4940,7 +4940,7 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-	PutConnectionCredentialWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
+	PutConnectionCredentialWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error)
 
 	// DisableConnectionWithResponse Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 	//
@@ -4949,7 +4949,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
-	DisableConnectionWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*DisableConnectionResponse, error)
+	DisableConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*DisableConnectionResponse, error)
 
 	// GetConnectionHealthWithResponse One connection's health report (see listConnectionHealth), by id or label.
 	//
@@ -4970,7 +4970,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-	ListHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error)
+	ListHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error)
 
 	// ListHeldMailWithResponse List an intake connection's newest mail with what the forwarder check says of each (step-up).
 	//
@@ -4984,21 +4984,21 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-	ListHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error)
+	ListHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error)
 
 	// DropHeldMailWithBodyWithResponse Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-	DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error)
+	DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error)
 
 	// DropHeldMailWithResponse Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-	DropHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error)
+	DropHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error)
 
 	// OpenHeldMailWithBodyWithResponse Read one message of an intake connection whole, for the owner (step-up).
 	//
@@ -5008,7 +5008,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-	OpenHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error)
+	OpenHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error)
 
 	// OpenHeldMailWithResponse Read one message of an intake connection whole, for the owner (step-up).
 	//
@@ -5018,21 +5018,21 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-	OpenHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error)
+	OpenHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error)
 
 	// ReleaseHeldMailWithBodyWithResponse Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-	ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error)
+	ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error)
 
 	// ReleaseHeldMailWithResponse Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-	ReleaseHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error)
+	ReleaseHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error)
 
 	// GetConnectionMembersWithResponse Who may use a shared connection (everyone when unset); a personal connection's is its owner.
 	//
@@ -5046,28 +5046,28 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-	PutConnectionMembersWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error)
+	PutConnectionMembersWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error)
 
 	// PutConnectionMembersWithResponse Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-	PutConnectionMembersWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error)
+	PutConnectionMembersWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error)
 
 	// BeginConnectionOAuthWithBodyWithResponse Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-	BeginConnectionOAuthWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error)
+	BeginConnectionOAuthWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error)
 
 	// BeginConnectionOAuthWithResponse Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-	BeginConnectionOAuthWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error)
+	BeginConnectionOAuthWithResponse(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error)
 
 	// GetConnectionOAuthFlowWithResponse The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 	//
@@ -5109,7 +5109,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-	RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error)
+	RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error)
 
 	// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
@@ -5127,7 +5127,7 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-	RefreshConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error)
+	RefreshConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error)
 
 	// PrepareConnectionRefreshConfirmationWithResponse Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
 	//
@@ -5140,7 +5140,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
-	PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error)
+	PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error)
 
 	// RemoveConnectionWithResponse Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	//
@@ -5149,21 +5149,21 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
-	RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error)
+	RemoveConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error)
 
 	// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-	RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
+	RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
 
 	// RenameConnectionWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-	RenameConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
+	RenameConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error)
 
 	// GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
@@ -6614,14 +6614,14 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-	PutPersonalPolicyWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error)
+	PutPersonalPolicyWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error)
 
 	// PutPersonalPolicyWithResponse Set the owner's entry for a personal connection (owner only; step-up when it widens).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-	PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error)
+	PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error)
 
 	// FollowWorkspacePolicyWithResponse Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
 	//
@@ -6633,7 +6633,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
-	FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error)
+	FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionIdPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error)
 
 	// ListWatchKindsWithResponse The watch kinds of a connection's manifest that the caller may watch.
 	//
@@ -7663,7 +7663,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/watches/{watch}/pause (the `PauseWatch` operationId).
 	PauseWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*PauseWatchResponse, error)
 
-	// ResumeWatchWithResponse Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -19763,7 +19763,7 @@ func (c *ClientWithResponses) CreateJoinTokenWithResponse(ctx context.Context, g
 	return ParseCreateJoinTokenResponse(rsp)
 }
 
-// UpdateBrokerGroupWithBodyWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+// UpdateBrokerGroupWithBodyWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -19776,7 +19776,7 @@ func (c *ClientWithResponses) UpdateBrokerGroupWithBodyWithResponse(ctx context.
 	return ParseUpdateBrokerGroupResponse(rsp)
 }
 
-// UpdateBrokerGroupWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+// UpdateBrokerGroupWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

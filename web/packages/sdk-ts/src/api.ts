@@ -51,6 +51,7 @@ export const routes = {
   deleteAccessBundle: ["DELETE", "/v1/me/access-bundles/{bundle}"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
+  resetAgentKey: ["POST", "/v1/agents/{agent}/reset"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
   listCLIDownloads: ["GET", "/v1/downloads/cli"],
   getDeviceAuthorization: ["GET", "/v1/device-authorizations/{user_code}"],
@@ -350,6 +351,8 @@ export class Api {
   deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
   createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
+  /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
+  resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
 

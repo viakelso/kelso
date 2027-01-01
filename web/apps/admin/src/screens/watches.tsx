@@ -1,7 +1,8 @@
 // Watches (22 Screens; 23 Events and watches). Each watch an app or CLI keeps on a connection, per app or per user,
 // with its status, its source's cadence and state, its latency cap and the latency the source meets now, and when
 // the gateway last accepted a batch and a gap from it. An admin may pause or delete any watch; only the chain that
-// owns a watch resumes it (its app, or `kelso watches resume` on the CLI that made it). The connection page shows a
+// owns a watch resumes it (its app, or `kelso watches resume` on the CLI that made it), except for one from before an agent's new
+// key: that one its person lets go on here. The connection page shows a
 // connection's failing or degraded sources, and on a connection with a stream kind says what real time needs.
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Dialog, Field, PlainText, Select } from "@kelso/ui";
@@ -104,6 +105,8 @@ export function groupWatches<T extends { app?: string; owner?: string }>(items: 
 export interface Names {
   connections: Map<string, string>;
   apps: Map<string, string>;
+  /** The user's own agents: only they let the watches of these go on after a new key. */
+  agents: Map<string, string>;
   me: string | undefined;
   lang: Lang;
   t: WatchesText;
@@ -114,9 +117,11 @@ export function useNames(lang: Lang = "en"): Names {
   const { api, me } = useSession();
   const cons = useLoad(() => api.listConnections(), [api]);
   const apps = useLoad(() => api.listApps({ limit: 200 }).catch((e: unknown) => (e instanceof ApiError && (e.status === 403 || e.status === 404) ? { items: [], complete: true } : Promise.reject(e))), [api]);
+  const devices = useLoad(() => api.listSignedInDevices().catch((e: unknown) => (e instanceof ApiError ? { items: [] } : Promise.reject(e))), [api]);
   return {
     connections: new Map((cons.data?.items ?? []).map((c) => [c.id, c.label])),
     apps: new Map((apps.data?.items ?? []).map((a) => [a.id, a.name])),
+    agents: new Map((devices.data?.items ?? []).filter((d) => d.kind === "agent").map((d) => [d.id, d.name || d.id])),
     me: me?.principal,
     lang,
     t: watchesText[lang],
@@ -148,6 +153,8 @@ export function GroupHeading({ by, id, names, nested }: { by: GroupBy; id: strin
 /** UserName shows an owner: "you" for this user, else the principal id. */
 export function UserName({ id, names }: { id: string | undefined; names: Names }) {
   if (!id) return <span>{names.t.unknownUser}</span>;
+  const agent = names.agents.get(id);
+  if (agent) return <PlainText escaped={agent} max={64} />;
   return id === names.me ? <span>{names.t.you}</span> : <Code className="text-xs">{id}</Code>;
 }
 
@@ -166,12 +173,14 @@ export function OwnOnly({ what, sentence }: { what: string; sentence?: string })
 }
 
 /** WatchEntry is one watch with its status and actions. */
-function WatchEntry({ w, names, onPause, onDelete, busy }: { w: Watch; names: Names; onPause: () => void; onDelete: () => void; busy: boolean }) {
+function WatchEntry({ w, names, onPause, onGoOn, onDelete, busy }: { w: Watch; names: Names; onPause: () => void; onGoOn: () => void; onDelete: () => void; busy: boolean }) {
   const { t, lang } = names;
   const state = sourceState(w, t);
   const cadence = cadenceText(w, t);
   const f = t.fields;
   const label = names.connections.get(w.connection);
+  const reset = w.status === "paused" && w.paused_reason === "reset";
+  const mine = reset && names.agents.has(w.owner);
   return (
     <Card data-testid="watch" data-id={w.id} data-status={w.status}>
       <CardHeader className="gap-1">
@@ -200,6 +209,11 @@ function WatchEntry({ w, names, onPause, onDelete, busy }: { w: Watch; names: Na
                 {t.pause}
               </Button>
             ) : null}
+            {mine ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={onGoOn} aria-label={t.goOnLabel(w.kind, label ?? w.connection)}>
+                {t.goOn}
+              </Button>
+            ) : null}
             <Button size="sm" variant="outline" disabled={busy} onClick={onDelete} aria-label={t.deleteLabel(w.kind, label ?? w.connection)}>
               {t.delete}
             </Button>
@@ -214,10 +228,14 @@ function WatchEntry({ w, names, onPause, onDelete, busy }: { w: Watch; names: Na
         ) : null}
         {w.status === "paused" ? (
           <p className="text-muted-foreground" data-testid="watch-paused">
-            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {w.app ? t.resumeApp : t.resumeCli}
+            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {mine ? t.resumeYou : reset ? t.resumePerson : w.app ? t.resumeApp : t.resumeCli}
           </p>
         ) : null}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          <dt className="text-muted-foreground">{f.made}</dt>
+          <dd>
+            {when(w.created_at)} ({relative(w.created_at, undefined, lang)})
+          </dd>
           <dt className="text-muted-foreground">{f.events}</dt>
           <dd className="font-mono text-xs break-all">{w.events.join(", ") || "—"}</dd>
           <dt className="text-muted-foreground">{f.latency}</dt>
@@ -260,6 +278,10 @@ export function WatchList({ only, by = "app", heading = true, nested = false, la
     await api.pauseWatch(w.id);
     list.reload();
   });
+  const goOn = useAction(async (w: Watch) => {
+    await api.resumeWatch(w.id);
+    list.reload();
+  });
   const del = useAction(async (w: Watch) => {
     await api.deleteWatch(w.id);
     setConfirm(null);
@@ -270,7 +292,7 @@ export function WatchList({ only, by = "app", heading = true, nested = false, la
   return (
     <div className="flex flex-col gap-3">
       {list.loading && !list.data ? <Loading what={t.loading} lang={lang} /> : null}
-      <ErrorAlert error={list.error ?? pause.error} />
+      <ErrorAlert error={list.error ?? pause.error ?? goOn.error} />
       {list.data && items.length === 0 ? (
         <>
           <Empty title={t.emptyTitle}>{t.emptyBody}</Empty>
@@ -284,7 +306,7 @@ export function WatchList({ only, by = "app", heading = true, nested = false, la
           <ul className="flex flex-col gap-2">
             {ws.map((w) => (
               <li key={w.id}>
-                <WatchEntry w={w} names={names} busy={pause.busy || del.busy} onPause={() => void pause.run(w)} onDelete={() => setConfirm(w)} />
+                <WatchEntry w={w} names={names} busy={pause.busy || goOn.busy || del.busy} onPause={() => void pause.run(w)} onGoOn={() => void goOn.run(w)} onDelete={() => setConfirm(w)} />
               </li>
             ))}
           </ul>

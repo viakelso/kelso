@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1342,6 +1343,148 @@ func TestNoneEndsAnEndingSession(t *testing.T) {
 	w.isOver(id, stateEnding, "closed")
 	w.hello(con, &v1.ProfileState{Number: 1, Presence: v1.Presence_PRESENCE_NONE})
 	w.isOver(id, stateEnded, "closed")
+}
+
+// The job that ends leases sleeps while there is none. It hears of the first one; it has the later ones in view.
+func TestFirstLeaseIsAnnounced(t *testing.T) {
+	w := testWorld(t)
+	var leased atomic.Int32
+	w.cfg.Leased = func() { leased.Add(1) }
+	w.restart()
+	con := w.profile("shop")
+	w.ran(w.agent(w.owner.ID), con)
+	if n := leased.Load(); n != 1 {
+		t.Errorf("told %d times of the first lease", n)
+	}
+	w.clock.Advance(Lease / 2)
+	if !w.renew(con, 0) || leased.Load() != 1 {
+		t.Errorf("told %d times after a renewal", leased.Load())
+	}
+}
+
+// A host that was given up never gives its word, and its key never opens anything again. So its sessions end and its profiles are
+// uncertain no more. One that was only withdrawn can come back.
+func TestHostGivenUp(t *testing.T) {
+	status := func(w *world, s string) {
+		w.exec("UPDATE browser_hosts SET status = '%s' WHERE id = '%s'", s, w.host)
+		w.sweep()
+	}
+	free := func(w *world, con string) {
+		w.Helper()
+		if got := w.wanted(con); got.SessionID != nil || got.UncertainSince != nil || got.LeaseEnd != nil || got.Want != nil {
+			w.Errorf("%+v", got)
+		}
+	}
+	t.Run("its browser runs", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		id := w.ran(w.agent(w.owner.ID), con)
+		status(w, "gone")
+		w.isOver(id, stateEnded, "host_gone")
+		free(w, con)
+	})
+	t.Run("it is away", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		p := w.agent(w.owner.ID)
+		first, second := w.ran(p, con), w.approved(p, con)
+		w.clock.Advance(Lease)
+		w.sweep()
+		status(w, "removed")
+		w.isOver(first, stateEnding, "lease_ended")
+		if w.wanted(con).UncertainSince == nil {
+			t.Error("a withdrawn host frees its profile")
+		}
+		status(w, "gone")
+		w.isOver(first, stateEnded, "lease_ended")
+		w.isOver(second, stateEnded, "host_off")
+		free(w, con)
+	})
+	t.Run("the gateway knows of no session", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		w.hello(con, &v1.ProfileState{Number: 9, Presence: v1.Presence_PRESENCE_RUNNING})
+		status(w, "gone")
+		free(w, con)
+		n := 0
+		for _, e := range w.audit.Entries() {
+			if e.Event == EventProfileFreed && e.Fields["connection"] == con && e.Fields["host"] == w.host {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the audit log tells %d times that the profile is free", n)
+		}
+	})
+}
+
+// lock holds the profile's row until the test ends.
+func (w *world) lock(con string) {
+	w.Helper()
+	held, release, over := make(chan error, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		_ = w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			_, err := q.BrowserProfileLock(w.ctx, string(w.wsp), con)
+			held <- err
+			<-release
+			return err
+		})
+	}()
+	w.Cleanup(func() { close(release); <-over })
+	if err := <-held; err != nil {
+		w.Fatal(err)
+	}
+}
+
+// One profile that can't be changed, or whose row somebody holds, keeps the access of no other one going. What failed is told.
+func TestOneProfileHoldsUpNoOther(t *testing.T) {
+	for name, block := range map[string]func(w *world, con string){
+		"it fails": func(w *world, con string) {
+			w.exec(`CREATE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it stays'; END $$`)
+			w.exec(`CREATE TRIGGER stays BEFORE UPDATE ON browser_profiles FOR EACH ROW WHEN (OLD.connection_id = '%s') EXECUTE FUNCTION stays()`, con)
+		},
+		"it is locked": (*world).lock,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			cons := []string{w.profile("shop"), w.profile("bank")}
+			slices.Sort(cons) // the order of a round
+			var ids []string
+			for _, con := range cons {
+				ids = append(ids, w.ran(w.agent(w.owner.ID), con))
+			}
+			w.clock.Advance(Lease)
+			block(w, cons[0])
+			ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
+			defer cancel()
+			if err := w.s().Sweep(ctx); err == nil || !strings.Contains(err.Error(), cons[0]) || strings.Contains(err.Error(), cons[1]) {
+				t.Errorf("what failed is told as %v", err)
+			}
+			w.isOver(ids[0], stateReady, "")
+			w.isOver(ids[1], stateEnding, "lease_ended")
+		})
+	}
+}
+
+// A round may be used up before it has come to every profile. The next one goes on behind the last it tried, or the first few slow
+// ones would use up each.
+func TestTheNextRoundGoesOnBehind(t *testing.T) {
+	w := testWorld(t)
+	cons := []string{w.profile("shop"), w.profile("bank")}
+	slices.Sort(cons)
+	w.ran(w.agent(w.owner.ID), cons[0])
+	id := w.ran(w.agent(w.owner.ID), cons[1])
+	w.clock.Advance(Lease)
+	w.lock(cons[0])
+	for range 2 {
+		ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second) // less than one profile may take
+		if err := w.s().Sweep(ctx); err == nil {
+			t.Error("a round that was used up says nothing")
+		}
+		cancel()
+	}
+	w.isOver(id, stateEnding, "lease_ended")
 }
 
 // No time frees a profile whose host is away, whoever asks for it.

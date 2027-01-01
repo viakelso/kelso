@@ -285,15 +285,33 @@ func runBrokerRevoke(ctx context.Context, inv *invocation) error {
 	return inv.print(r.JSON200, brokerColumns)
 }
 
+// brokerGroupID is the id of the broker group that ref, an id or a name, refers to: a change names it by the id only.
+func brokerGroupID(ctx context.Context, s *session, ref string) (string, error) {
+	return idByName(ctx, ref, named[api.BrokerGroup]{what: "broker group", prefix: "bgr_", list: "kelso brokers groups",
+		page: func(ctx context.Context, _ *string) ([]api.BrokerGroup, *string, bool, error) {
+			r, err := s.admin().ListBrokerGroupsWithResponse(ctx)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return nil, nil, false, err
+			}
+			return r.JSON200.Items, nil, true, nil
+		},
+		ref: func(g api.BrokerGroup) (string, string) { return g.Id, g.Name },
+	})
+}
+
 func runBrokerMove(ctx context.Context, inv *invocation) error {
 	s, err := inv.open()
 	if err != nil {
 		return err
 	}
 	brk := inv.str("broker")
-	body := api.BrokerMove{Group: inv.str("group")}
+	group, err := brokerGroupID(ctx, s, inv.str("group"))
+	if err != nil {
+		return err
+	}
+	body := api.BrokerMove{Group: group}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/brokers/{broker}/move",
-		map[string]string{"broker": brk}, body, fmt.Sprintf("Move broker %s to group %s", brk, body.Group))
+		map[string]string{"broker": brk}, body, fmt.Sprintf("Move broker %s to group %s", brk, inv.str("group")))
 	if err != nil {
 		return err
 	}
@@ -313,7 +331,6 @@ func runBrokerGroupSet(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	group := inv.str("group")
 	body := api.BrokerGroupUpdate{}
 	if n := inv.str("name"); n != "" {
 		body.Name = &n
@@ -340,8 +357,12 @@ func runBrokerGroupSet(ctx context.Context, inv *invocation) error {
 	if body.Name == nil && body.Labels == nil && body.RequiredAssurance == nil {
 		return clierr.Usage("nothing to change: give --name, --label, --clear-labels or --assurance")
 	}
+	group, err := brokerGroupID(ctx, s, inv.str("group"))
+	if err != nil {
+		return err
+	}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/broker-groups/{group}/settings",
-		map[string]string{"group": group}, body, fmt.Sprintf("Change broker group %s", group))
+		map[string]string{"group": group}, body, fmt.Sprintf("Change broker group %s", inv.str("group")))
 	if err != nil {
 		return err
 	}
@@ -359,7 +380,6 @@ func runJoinToken(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	group := inv.str("group")
 	body := api.CreateJoinTokenJSONRequestBody{}
 	if ttl := inv.str("ttl"); ttl != "" {
 		d, err := time.ParseDuration(ttl)
@@ -368,8 +388,12 @@ func runJoinToken(ctx context.Context, inv *invocation) error {
 		}
 		body.Ttl = &ttl
 	}
+	group, err := brokerGroupID(ctx, s, inv.str("group"))
+	if err != nil {
+		return err
+	}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/broker-groups/{group}/join-tokens",
-		map[string]string{"group": group}, body, fmt.Sprintf("Create a join token for broker group %s", group))
+		map[string]string{"group": group}, body, fmt.Sprintf("Create a join token for broker group %s", inv.str("group")))
 	if err != nil {
 		return err
 	}

@@ -302,6 +302,11 @@ func (inv *invocation) mintChildNow(ctx context.Context, name string, opt mintOp
 	if err != nil {
 		return nil, nil, err
 	}
+	unlock, err := lockLogin(ctx, c.store)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
 	old, _ := c.store.LoadMeta()
 	if _, err := inv.prepareChild(c); err != nil {
 		return nil, nil, err

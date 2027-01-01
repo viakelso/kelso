@@ -532,6 +532,8 @@ type SignedInDevice struct {
 	// LimitsUnreadable: this gateway can't read the limits stored for one of its families, or for one that family was lent from,
 	// and refuses that family. Connections and May are about the others.
 	LimitsUnreadable bool
+	// AwaitsKey: the agent was reset, and nothing of it works before its machine has entered the code (BindAgentKey).
+	AwaitsKey bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.

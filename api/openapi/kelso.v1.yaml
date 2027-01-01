@@ -1513,7 +1513,7 @@ paths:
         refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
         the person has to ask for another code.
       x-kelso-stability: beta
-      x-kelso-cli: none
+      x-kelso-cli: kelso agent key
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/DPoPHeader"
@@ -3064,7 +3064,7 @@ paths:
         opaque: [record]
       x-kelso-cli: kelso connections adopt
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3094,7 +3094,7 @@ paths:
         fields: [label]
       x-kelso-cli: kelso connections rename
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3165,7 +3165,7 @@ paths:
         # slots added or dropped, the scopes a new sign-in asks for): admin.RefreshStepUpDetails.
       x-kelso-cli: kelso connections refresh
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: false
@@ -3195,7 +3195,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-cli: kelso connections refresh (a broker in confirmed mode)
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
       responses:
         "200":
           description: The statement to confirm.
@@ -3232,7 +3232,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-cli: kelso connections check
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
       requestBody:
         required: false
         content:
@@ -3311,7 +3311,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-cli: kelso connections disable
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
       responses:
         "200":
           description: >-
@@ -3332,7 +3332,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-cli: kelso connections ceiling
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
         required: true
@@ -3365,7 +3365,7 @@ paths:
         fields: []
       x-kelso-cli: kelso connections remove
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       responses:
         "200":
@@ -3394,7 +3394,7 @@ paths:
         fields: [folder]
       x-kelso-cli: none (the admin's held mail view)
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3428,7 +3428,7 @@ paths:
         fields: [folder, uid]
       x-kelso-cli: none (the admin's held mail view)
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3455,7 +3455,7 @@ paths:
         fields: [folder, uids]
       x-kelso-cli: none (the admin's held mail view)
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3482,7 +3482,7 @@ paths:
         fields: [folder, uids]
       x-kelso-cli: none (the admin's held mail view)
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3550,7 +3550,7 @@ paths:
         opaque: [sealed, number]
       x-kelso-cli: kelso connections credential
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3587,7 +3587,7 @@ paths:
         fields: [scopes, variant, slot]
       x-kelso-cli: kelso connections oauth
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         content:
@@ -3798,15 +3798,15 @@ paths:
       summary: >-
         Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy
         conditions on a connection's broker read, so the change applies to every connection of the group at its next
-        call. A required assurance above an active member broker's is refused. Join commands and requests naming the
-        group by its old name stop resolving.
+        call. A required assurance above an active member broker's is refused. Changes name the group
+        by its id, so none of them is affected by a new name.
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Change broker group {group}"
         fields: [name, labels, required_assurance]
       x-kelso-cli: kelso brokers group-set
       parameters:
-        - { name: group, in: path, required: true, schema: { type: string } }
+        - { name: group, in: path, required: true, description: Broker group id (bgr_…). A name is refused., schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -3833,7 +3833,7 @@ paths:
         fields: [ttl]
       x-kelso-cli: kelso brokers join-token
       parameters:
-        - { name: group, in: path, required: true, schema: { type: string } }
+        - { name: group, in: path, required: true, description: Broker group id (bgr_…). A name is refused., schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -4461,8 +4461,8 @@ paths:
       tags: [events]
       operationId: resumeWatch
       x-kelso-workspace: any
-      x-kelso-scopes: [events:watch]
-      summary: Resume a paused watch (policy is evaluated again; only allow resumes).
+      x-kelso-scopes: [events:watch, events:read]
+      summary: Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
       x-kelso-stability: beta
       x-kelso-cli: kelso watches resume
       parameters:
@@ -5952,7 +5952,7 @@ paths:
         summary: "Change who may use {connection}"
         fields: [users, everyone]
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
         required: true
@@ -5996,7 +5996,7 @@ paths:
         summary: "Change your permissions for {connection}"
         fields: [shortcut, marked, unknown, tool_definitions, sensitive, rules]
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
         - $ref: "#/components/parameters/IfMatch"
       requestBody:
@@ -6028,7 +6028,7 @@ paths:
       x-kelso-step-up:
         summary: "Let {connection} follow the workspace again"
       parameters:
-        - $ref: "#/components/parameters/ConnectionPath"
+        - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
       responses:
         "200":
@@ -6680,6 +6680,14 @@ components:
       in: path
       required: true
       description: Connection id (con_…) or label.
+      schema: { type: string }
+    ConnectionIdPath:
+      name: connection
+      in: path
+      required: true
+      description: >-
+        Connection id (con_…). A name is refused with invalid_input: a change names what it changes by the id, because a
+        name can lead to another connection by the time the change is made.
       schema: { type: string }
     ApprovalPath:
       name: approval
@@ -7845,6 +7853,7 @@ components:
           description: When the user stated that no AI agent or model is behind this device; absent while they haven't.
           allOf: [{ $ref: "#/components/schemas/Time" }]
         stopped: { type: boolean, description: "True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list." }
+        awaits_key: { type: boolean, description: "Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code." }
         access:
           description: The access it holds itself; absent when it was only lent one, which ends with the lender's.
           allOf: [{ $ref: "#/components/schemas/AccessEnd" }]
@@ -8443,7 +8452,7 @@ components:
         connector: { type: string }
         major: { type: integer, minimum: 1, default: 1 }
         label: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
-        broker_group: { type: string }
+        broker_group: { type: string, description: The id of the broker group (bgr_…). A name is refused. }
         scope:
           type: string
           enum: [shared, personal]
@@ -10368,7 +10377,7 @@ components:
       type: object
       required: [group]
       properties:
-        group: { type: string, description: The target group, by id or name. }
+        group: { type: string, description: The id of the target group (bgr_…). A name is refused. }
     BrokerMoved:
       type: object
       required: [broker, from, connections]
@@ -10804,7 +10813,7 @@ components:
       required: [connection, kind, events, subscription]
       additionalProperties: false
       properties:
-        connection: { type: string, description: Connection id (con_…) or label. }
+        connection: { type: string, description: "Connection id (con_…) or label. In a change set only the id." }
         kind: { type: string, maxLength: 128 }
         args: { $ref: "#/components/schemas/JSONObject" }
         events: { type: array, minItems: 1, maxItems: 32, items: { type: string } }

@@ -222,6 +222,11 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	out := config.Store{Dir: dir}
+	unlock, err := lockLogin(ctx, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
 		if err == nil {
 			return clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",
@@ -284,6 +289,19 @@ func (inv *invocation) takeBack(ctx context.Context, s *session, id string) {
 	} else {
 		inv.note("Agent %s was registered but not set up; it is removed again.", id)
 	}
+}
+
+// lockLogin takes the directory out for a command that puts a login into it (config.Store.LockLogin).
+func lockLogin(ctx context.Context, out config.Store) (func(), error) {
+	unlock, err := out.LockLogin(ctx)
+	if errors.Is(err, config.ErrLoginBusy) {
+		return nil, clierr.New("conflict", clierr.ExitOther, "another command is putting a login into "+output.Clean(out.Dir)+" right now",
+			"wait until it is done, and look at what it did")
+	}
+	if err != nil {
+		return nil, configError(err)
+	}
+	return unlock, nil
 }
 
 // newAgent is an agent that was registered and gets a login.
@@ -596,16 +614,8 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("the login file's key is not a P-256 key")
 	}
-	toks := &kelso.Tokens{Session: f.Session}
-	switch {
-	case f.RefreshTokens[kelso.ResourceAPI] != "":
-		toks.Refresh = f.RefreshTokens[kelso.ResourceAPI]
-		if rt := f.RefreshTokens[kelso.ResourceMCP]; rt != "" {
-			toks.Exchanged = map[string]string{kelso.ResourceMCP: rt}
-		}
-	case f.RefreshTokens[kelso.ResourceMCP] != "":
-		toks.Refresh = f.RefreshTokens[kelso.ResourceMCP]
-	default:
+	toks, err := loginTokens(f.RefreshTokens, f.Session)
+	if err != nil {
 		return clierr.Usage("the login file holds no refresh token")
 	}
 	if !f.ExpiresAt.IsZero() && !inv.env.Now().Before(f.ExpiresAt) {
@@ -660,6 +670,11 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	out := config.Store{Dir: dir}
+	unlock, err := lockLogin(ctx, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
 		if err == nil {
 			return clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",

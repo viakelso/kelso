@@ -227,10 +227,10 @@ func (s *Store) personalEffect(ctx context.Context, q *store.Queries, wsp core.W
 			e.keeps, e.keepKeys = append(e.keeps, c.Label), append(e.keepKeys, c.key())
 		}
 		for _, r := range o.loosened {
-			e.loosened = append(e.loosened, personalLine(c.Label, r))
+			e.loosened = append(e.loosened, personalLine(c, r))
 		}
 		for _, r := range o.refused {
-			e.refused = append(e.refused, personalLine(c.Label, r))
+			e.refused = append(e.refused, personalLine(c, r))
 		}
 	}
 	for _, l := range [][]string{e.lines, e.mine, e.keeps, e.loosened, e.refused} {
@@ -322,7 +322,7 @@ func (s *Store) activationChecks(ctx context.Context, q *store.Queries, wsp core
 		}
 		o := othersChange{c, effectOnOthers(prev, next, c, ix, upstream, s.clock.Now())}
 		for _, r := range o.refused {
-			no = append(no, personalLine(c.Label, r))
+			no = append(no, personalLine(c, r))
 		}
 		if len(o.refused) > 0 {
 			stopped = append(stopped, string(c.ID))

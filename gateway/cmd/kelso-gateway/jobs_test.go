@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -164,7 +165,7 @@ func TestEveryJobServesEveryWorkspace(t *testing.T) {
 			}
 			all := home.backgroundJobs(home.audit)
 			for _, j := range all {
-				if !slices.Contains([]string{logJob, notifyJob, ordersJob, deletionJob, accountsJob, managedJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
+				if !slices.Contains([]string{logJob, notifyJob, ordersJob, deletionJob, accountsJob, managedJob, browsersJob}, j.Name) && !slices.ContainsFunc(todo, func(w work) bool { return w.job == j.Name }) {
 					t.Errorf("nothing is tried of the job %q", j.Name) // those have tests of their own
 				}
 			}
@@ -260,6 +261,61 @@ func TestAnOpenOrderIsDue(t *testing.T) {
 	due("no order", 0)
 	fix.Exec(`INSERT INTO credential_orders (workspace_id, connection_id, slot, up_to, changed_at) VALUES ($1, 'con_a', 'default', 3, now())`, wsp)
 	due("an open order", time.Minute)
+}
+
+// A lease that runs out ends the access to a browser with nobody asking, and so does an hour in the queue. Nothing else happens
+// in the workspace then. What is over already makes nothing due, or the job would run for as long as a worker is away.
+func TestABrowsersLeaseIsDue(t *testing.T) {
+	home, other, _ := newSides(t)
+	fix, wsp := team.New(t, home.db), string(home.cfg.Workspace)
+	all := home.backgroundJobs(home.audit)
+	job := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == browsersJob })]
+	due := func(what string, from, to time.Duration) {
+		t.Helper()
+		if next, err := job.Run(t.Context(), home.cfg.Workspace); err != nil || next < from || next > to {
+			t.Errorf("%s: next round in %s, %v, want %s to %s", what, next, err, from, to)
+		}
+	}
+	due("no browser", 0, 0)
+	fix.Exec(`INSERT INTO browser_hosts (workspace_id, id, name) VALUES ($1, 'brh_a', 'den')`, wsp)
+	fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, browser_host_id, status, origin)
+		VALUES ($1, 'con_b', 'shop', 'browser', 1, 'brh_a', 'active', 'tunnel')`, wsp)
+	fix.Exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level) VALUES ($1, 'fam_b', $2, $2, 'standard')`, wsp, string(home.ownerID))
+	session := `INSERT INTO browser_sessions (workspace_id, id, connection_id, family_id, work_session_id, purpose, start_url, length_s, state, created_at, queued_at, turn_at)
+		VALUES ($1, $2, 'con_b', 'fam_b', 'ws_b', 'p', '', 60, $3, now(), now(), `
+	fix.Exec(session+`now())`, wsp, "brs_a", "ready")
+	fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes, session_id, lease_end)
+		VALUES ($1, 'con_b', '{a.example}', 0, 'brs_a', now() + interval '2 minutes')`, wsp)
+	due("a lease", time.Minute, 2*time.Minute)
+	if next, err := job.Run(t.Context(), other.cfg.Workspace); err != nil || next != 0 {
+		t.Errorf("a workspace without browsers: %s, %v", next, err)
+	}
+	fix.Exec(`UPDATE browser_profiles SET lease_end = now() - interval '1 second' WHERE workspace_id = $1`, wsp)
+	due("the lease ran out", 0, 0)
+	if n := fix.Count(`SELECT count(*) FROM browser_sessions WHERE workspace_id = $1 AND state = 'ending' AND end_reason = 'lease_ended'`, wsp); n != 1 {
+		t.Error("the session goes on")
+	}
+	fix.Exec(session+`NULL)`, wsp, "brs_b", "waiting")
+	due("one waits", 50*time.Minute, time.Hour)
+	fix.Exec(`UPDATE browser_sessions SET queued_at = now() - interval '2 hours' WHERE workspace_id = $1 AND id = 'brs_b'`, wsp)
+	due("it has waited too long", 0, 0)
+	if n := fix.Count(`SELECT count(*) FROM browser_sessions WHERE workspace_id = $1 AND id = 'brs_b' AND end_reason = 'waited_too_long'`, wsp); n != 1 {
+		t.Error("it still waits")
+	}
+
+	// One that can't be ended is told of, and the job can still be woken for the others.
+	fix.Exec(session+`now())`, wsp, "brs_c", "ready")
+	for _, sql := range []string{
+		`UPDATE browser_profiles SET session_id = 'brs_c', lease_end = now() - interval '1 second', uncertain_since = NULL WHERE connection_id = 'con_b'`,
+		`CREATE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it stays'; END $$`,
+		`CREATE TRIGGER stays BEFORE UPDATE ON browser_sessions FOR EACH ROW EXECUTE FUNCTION stays()`,
+	} {
+		fix.Exec(sql)
+	}
+	var p *jobs.Partly
+	if _, err := job.Run(t.Context(), home.cfg.Workspace); !errors.As(err, &p) || p.Next >= 0 || !strings.Contains(err.Error(), "con_b") {
+		t.Errorf("a profile that fails: %v", err)
+	}
 }
 
 // A stop that a broker hasn't confirmed makes the job due by itself: a minute after the stop, and again and again until it

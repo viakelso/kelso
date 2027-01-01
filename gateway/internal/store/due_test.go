@@ -36,7 +36,6 @@ var notDue = map[string]string{
 	"broker_pools.expires_at":                   "identity side; refused when a pool joins",
 	"brokers.cert_not_after":                    "the TLS handshake refuses it; the broker renews it itself",
 	"browser_hosts.cert_not_after":              "the TLS handshake refuses it; the browser host renews it itself",
-	"browser_profiles.lease_end":                "no person can enrol a browser host yet: tunnelhub.NewHostToken has no caller; whoever gives it one makes browsers.Sweep a job",
 	"browser_runs.next_try":                     "nothing starts a browser at a provider yet; whoever does adds the job",
 	"change_sets.expires_at":                    "refused when decided; marked at the next read of the list",
 	"confirm_challenges.upstream_exp":           "refused when confirmed; the row goes by its expires_at",
