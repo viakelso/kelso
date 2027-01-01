@@ -160,16 +160,16 @@ A connection added before this release gets the line once, when the upgraded gat
 ## A second app for Google's MCP servers
 
 You don't need this today: kelso's operations use Google's API. Google also runs MCP servers for AI agents, and lets only an
-OAuth app in that is marked for them. To make kelso ready for the ones for Gmail and Drive, or to give agents their tools as they
-are, add a second app to the same connection:
+OAuth app in that is marked for them. To make kelso ready for the ones for Gmail, Calendar and Drive, or to give agents their tools as
+they are, add a second app to the same connection:
 
-1. Enable the MCP APIs you want in the project, beside the APIs themselves: Gmail's (`gmailmcp.googleapis.com`) and Drive's
-   (`drivemcp.googleapis.com`).
+1. Enable the MCP APIs you want in the project, beside the APIs themselves: Gmail's (`gmailmcp.googleapis.com`), Calendar's
+   (`calendarmcp.googleapis.com`) and Drive's (`drivemcp.googleapis.com`).
 2. Create another client under Clients: Application type **Web application**, with **Use this client for an AI-powered agent**
    ticked and the same redirect URI as the first. Leave the first client unmarked: Google asks for a client of its own for each
    kind of use.
 3. On the connection's page, set this client under the app for the MCP servers, then sign in there with the **same account**.
-   Another account is refused (`account_mismatch`). A connection made before google 1.24.0 is updated first (Connector
+   Another account is refused (`account_mismatch`). A connection made before google 1.25.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
 Until you have signed in there, calls of Google's MCP servers are refused. kelso never uses the first sign-in for them.

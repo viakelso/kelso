@@ -130,6 +130,17 @@ func TestLintRules(t *testing.T) {
 		{"op_raw_reads", func(m *Manifest) {
 			longList(m, []string{"github.issue.get"}).Covers = []string{"github.issue.get", "github.issue.list"}
 		}}, // one that no route returns
+		{"op_raw_reads", func(m *Manifest) { // a write's own route can't be passed off as a read
+			o := op(m, "github.issue.comment.create")
+			o.Routes[0].RawReads = []string{"github.issue.get"}
+		}},
+		{"op_find", func(m *Manifest) { // the op isn't the end of a kept item
+			op(m, "github.issue.get").Routes[0].Find = &Find{Items: "/items", ID: "/id", At: "/at", Text: "/text", Show: []string{"/id"}}
+		}},
+		{"op_raw_reads", func(m *Manifest) { // no read has this route
+			o := op(m, "github.issue.comment.create")
+			o.Routes = append(o.Routes, Route{Method: "GET", Path: "/repos/{owner}/{repo}/nowhere", RawReads: []string{"github.issue.get"}})
+		}},
 		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // not itself, and the other has another route
 		{"op_raw_reads", func(m *Manifest) {
 			o := op(m, "github.issue.get")
@@ -463,9 +474,21 @@ func TestLintRawReads(t *testing.T) {
 	get := slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.issue.get" })
 	// One that asks on its way for what another read's route gives leaves itself out there.
 	m.Ops[list].Routes = append(m.Ops[list].Routes, Route{Method: "GET", Path: m.Ops[get].Routes[0].Path, RawReads: []string{"github.issue.get"}})
+	// So does a write that looks at something first, on a GET route.
+	create := slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.issue.comment.create" })
+	m.Ops[create].Routes = append(m.Ops[create].Routes, Route{Method: "GET", Path: m.Ops[get].Routes[0].Path, RawReads: []string{"github.issue.get"}})
 	for _, f := range Lint(m) {
 		if f.Code == "op_raw_reads" {
 			t.Errorf("%+v", f)
 		}
+	}
+	// A raw request there stays the read it was.
+	r, err := NewRouter(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.Classify("GET", "/repos/o/r/issues/1")
+	if err != nil || c.Kind != KindRead || slices.Contains(c.Ops, "github.issue.comment.create@1") {
+		t.Errorf("a raw read is %+v, %v", c, err)
 	}
 }

@@ -1014,6 +1014,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		ChangeSets: sets, ChangeSetPolicy: pstore, ChangeSetAgentName: agentName(st),
 		Notifications: g.notify, // ADR-0054
 		Content:       g.content,
+		Browsers:      g.browsers,
 		Accounts:      accounts,
 		Recovery:      recoveryKeys{st: sd, db: st, alog: alog, ws: cfg.Workspace}}) // ADR-0045
 	if err != nil {

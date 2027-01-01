@@ -239,15 +239,13 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 	h := &brokerHost{w: w}
 	w.installerApproves(b, h, tok, inst)
 	waitFor(t, "the broker to connect", 2*time.Minute, func() bool { return w.brokerConnected(b, h.id) })
-	w.waitOutput(inst, regexp.MustCompile(`(Connector \(github)`), 2*time.Minute)
-	_, _ = io.WriteString(answer, "\n") // no connection now
 	_ = answer.Close()
 	select {
 	case <-inst.Done:
 	case <-time.After(2 * time.Minute):
 		t.Fatalf("the installer didn't finish:\n%s", inst.Out.String())
 	}
-	if inst.Err != nil || !strings.Contains(inst.Out.String(), "\nDone\nSign in with the CLI:\n\n    kelso login ") {
+	if inst.Err != nil || !strings.Contains(inst.Out.String(), "\nDone\nOpen kelso:\n\n    "+w.origin+"\n\nSign in with the CLI:\n\n    kelso login ") {
 		t.Fatalf("installer: %v\n%s", inst.Err, inst.Out.String())
 	}
 
@@ -291,6 +289,14 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 	out, err = runInstaller(t, env, rerunStdin, args[1:]...)
 	if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+w.gid) {
 		t.Fatalf("re-run: %v\n%s", err, out)
+	}
+	// The scripts in the install folder are the commands that the pages name, for the programs in the containers.
+	for name, arg := range map[string][]string{"kelso-broker": {"status"}, "kelso-gateway": {"admin", "enrol-code", "--check"}} {
+		cmd := exec.Command(filepath.Join(dir, name), arg...)          //nolint:gosec // G204: what the installer wrote
+		cmd.Env = append(env, "KELSO_GATEWAY_IMAGE=nothing.invalid/x") // compose prefers the shell's to .env's
+		if b, err := cmd.CombinedOutput(); err != nil || name == "kelso-broker" && !strings.Contains(string(b), h.id) {
+			t.Errorf("%s %v: %v\n%s", name, arg, err, b)
+		}
 	}
 	waitFor(t, "the broker to reconnect", 2*time.Minute, func() bool { return w.brokerConnected(b, h.id) })
 }

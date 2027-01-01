@@ -561,6 +561,29 @@ type BrowserHost struct {
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
 
+// BrowserSession defines model for BrowserSession.
+type BrowserSession struct {
+	// Approval The approval it waits for, while it is asked.
+	Approval  *string `json:"approval,omitempty"`
+	EndReason *string `json:"end_reason,omitempty"`
+	EndsBy    *Time   `json:"ends_by,omitempty"`
+
+	// Id "brs_" and a random part.
+	Id string `json:"id"`
+
+	// LengthS How long its agent may use it, in seconds. A person's time doesn't count.
+	LengthS int `json:"length_s"`
+
+	// Profile The label of its browser profile.
+	Profile string `json:"profile"`
+
+	// State asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+	State BrowserSessionState `json:"state"`
+
+	// WaitsFor Why it waits longer than for the sessions before it, and who can change that.
+	WaitsFor *string `json:"waits_for,omitempty"`
+}
+
 // CLIDownloadArch defines model for CLIDownload.Arch.
 type CLIDownloadArch string
 
@@ -2077,6 +2100,18 @@ type ServerInterface interface {
 	// BeginUpstream Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
 	// (POST /v1/auth/upstream/begin)
 	BeginUpstream(w http.ResponseWriter, r *http.Request)
+	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
+	// (POST /v1/browser-sessions)
+	OpenBrowserSession(w http.ResponseWriter, r *http.Request)
+	// GetBrowserSession A browser session, for the access that opened it, in its work session.
+	// (GET /v1/browser-sessions/{session})
+	GetBrowserSession(w http.ResponseWriter, r *http.Request, session string)
+	// GetBrowserSessionAddress Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+	// (POST /v1/browser-sessions/{session}/address)
+	GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request, session string)
+	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
+	// (POST /v1/browser-sessions/{session}/close)
+	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string)
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	// (GET /v1/catalog)
 	GetCatalog(w http.ResponseWriter, r *http.Request)
@@ -4372,6 +4407,14 @@ type GetStepUpHandOff200JSONResponse StepUpHandOff
 type CompleteStepUpHandOffRequestObject struct {
 	ChallengeId string `json:"challenge_id"`
 	Body        *CompleteStepUpHandOffJSONRequestBody
+}
+
+type OpenBrowserSessionRequestObject struct {
+	Body *OpenBrowserSessionJSONRequestBody
+}
+
+type GetBrowserSessionAddressRequestObject struct {
+	Session string `json:"session"`
 }
 
 type ListConnectorsRequestObject struct {

@@ -283,6 +283,8 @@ type Querier interface {
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
 	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
+	// Every profile that is in use, whoever may see it.
+	BrowserProfileLabels(ctx context.Context, workspaceID string) ([]BrowserProfileLabelsRow, error)
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -342,6 +344,10 @@ type Querier interface {
 	BrowserSessionGet(ctx context.Context, workspaceID string, iD string) ([]BrowserSession, error)
 	BrowserSessionInsert(ctx context.Context, arg BrowserSessionInsertParams) error
 	BrowserSessionQueue(ctx context.Context, now time.Time, approvalID *string, workspaceID string, iD string) (int64, error)
+	// The session that was opened by the same request before, if it hasn't ended.
+	BrowserSessionSame(ctx context.Context, arg BrowserSessionSameParams) ([]string, error)
+	// Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+	BrowserSessionSameAsked(ctx context.Context, arg BrowserSessionSameAskedParams) ([]*string, error)
 	BrowserSessionSet(ctx context.Context, arg BrowserSessionSetParams) error
 	// The hash of a new token for the session's agent, in place of the one before.
 	BrowserSessionToken(ctx context.Context, token []byte, number int64, workspaceID string, iD string) error

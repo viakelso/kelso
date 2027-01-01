@@ -321,6 +321,14 @@ func (s *Service) Address(ctx context.Context, by core.Principal, id string) (st
 		} else if now.ID != run.ID {
 			return kelso.New(problem.Conflict, "the browser changed; ask again")
 		}
+		if lost = p.over(0); lost == "" {
+			if lost, err = p.lost(b); err != nil {
+				return err
+			}
+		}
+		if lost != "" {
+			return p.end(b, lost)
+		}
 		if b.State == stateReady {
 			b.State, b.ActiveAt = stateActive, &p.now
 			if err := p.save(b); err != nil {
@@ -330,6 +338,9 @@ func (s *Service) Address(ctx context.Context, by core.Principal, id string) (st
 		return p.s.audit(p.ctx, p.q, core.AuditConfig, EventAddressGiven, map[string]any{"session": b.ID, "connection": b.ConnectionID, "principal": string(by.ID)})
 	}); err != nil {
 		return "", err
+	}
+	if lost != "" {
+		return "", kelso.New(problem.PolicyDenied, "the browser session ends: "+lost)
 	}
 	return address, nil
 }

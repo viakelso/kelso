@@ -60,7 +60,10 @@ func TestRawDraftMethodsRefused(t *testing.T) {
 			}
 		}
 	}
-	if _, err := r.Classify("GET", "/chat.scheduledMessages.list"); err != nil {
-		t.Errorf("raw listing: %v", err)
+	// slack.draft.discard looks there too, but a raw request is a read of the list, by every name of it.
+	c, err := r.Classify("GET", "/chat.scheduledMessages.list")
+	if err != nil || c.Kind != manifest.KindRead || len(c.Effects) != 0 || slices.Contains(c.Ops, "slack.draft.discard@1") ||
+		!c.RawAllowed(func(op string) bool { return op == "slack.draft.list@1" }) {
+		t.Errorf("raw listing: %+v %v", c, err)
 	}
 }

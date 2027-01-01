@@ -128,6 +128,7 @@ type Config struct {
 	WorkspaceAgents core.WorkspaceAgentAdmin // agents that belong to the workspace
 	// Connections lists the workspace's connections, for the preview of the rules that hold for these agents.
 	Connections  func(ctx context.Context, wsp core.WorkspaceID) ([]catalog.Connection, error)
+	Browsers     BrowserSessions // browser sessions (browsersessions.go)
 	Content      ContentReleases // content release (content.go)
 	CLIDownloads *downloads.Set  // optional: the CLI builds served under /downloads/cli/
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names

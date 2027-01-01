@@ -188,9 +188,10 @@ type checked struct {
 	rec   brokerlocal.ConnectionRecord
 	m     *state.Manifest
 	route *manifest.RouteMatch
-	tool  *opTool // the op a remote MCP action carries out (mcp.go)
-	group string  // the rate group the request draws from (manifest.CallRateGroup); "" for none
-	cost  int     // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
+	find  *manifest.Wanted // the item that a request on a route with find is for
+	tool  *opTool          // the op a remote MCP action carries out (mcp.go)
+	group string           // the rate group the request draws from (manifest.CallRateGroup); "" for none
+	cost  int              // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
 	// background: the grant's op is background work (manifest.Op.Background), so it takes only what the connection's limit
 	// and its rate group can spare. Step 8 holds the request to that op's routes.
 	background bool
@@ -845,6 +846,13 @@ func (e *Executor) matchRoute(req *brokerv1.ExecRequest, body []byte, ck *checke
 		if len(body) > 0 && !manifest.BodyAllowed(match.Route) {
 			return bad
 		}
+		if f := match.Route.Find; f != nil {
+			w, err := f.Wants(body)
+			if err != nil {
+				return bad
+			}
+			ck.find = &w
+		}
 		// A route with pinned GraphQL documents carries one of them, or nothing is sent: a read grant on a
 		// single-URL GraphQL API can't carry a mutation, whatever the gateway put in the body (manifest.CheckDocument).
 		if len(match.Route.Documents) > 0 {
@@ -976,8 +984,13 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		}
 	}
 	url, _ := grant.NormalizeURL(hr.GetUrl()) // step 7 hashed it, so it normalises
+	header := ck.header.Clone()
+	if ck.find != nil { // the body says which item is wanted, and that is the broker's to know
+		body = nil
+		header.Del("Content-Type")
+	}
 	resp, err := e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route, Slot: ck.slot,
-		Method: hr.GetMethod(), URL: url, Header: ck.header.Clone(), Body: body, Write: ck.write,
+		Method: hr.GetMethod(), URL: url, Header: header, Body: body, Write: ck.write,
 		MaxResponseBytes: maxb, Redirects: redir})
 	if err != nil {
 		var oe *OutboundError
@@ -1041,6 +1054,9 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		if !ok || got != ck.rec.Account {
 			return after(brokerv1.ExecResult_REFUSED, grant.RefusalAccountMismatch)
 		}
+	}
+	if ck.find != nil {
+		resp.Body = ck.route.Route.Find.Answer(resp.Body, *ck.find)
 	}
 	h := resp.Header.Clone()
 	if h == nil {

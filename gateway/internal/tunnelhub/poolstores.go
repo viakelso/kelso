@@ -370,8 +370,8 @@ func (l *poolLink) former(ctx context.Context, ref *brokerv1.StoreRef) (bool, er
 	if err := l.h.cfg.Pools.FormerBack(ctx, core.WorkspaceID(ref.GetWorkspace()), f.EnrolmentID, l.epoch); err != nil {
 		return false, err
 	}
-	switch {
-	case f.AppID == "": // its host removes it
+	switch f.AppID {
+	case "": // its host removes it
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_REMOVED)
 	default:
 		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
