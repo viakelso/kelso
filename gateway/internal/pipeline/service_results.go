@@ -33,9 +33,6 @@ func (s *Results) readService(ctx context.Context, wsp core.WorkspaceID, p core.
 	if !found {
 		return resultEntry{}, false
 	}
-	if saved.Status == "unknown" && saved.Code == core.ServiceQuestionEndedCode {
-		return resultEntry{err: kelso.New(problem.UnknownOutcome, saved.Detail), origin: saved.Origin}, true
-	}
 	var result serviceResult
 	if len(saved.Payload) > serviceResultMaxBytes || json.Unmarshal(saved.Payload, &result) != nil || result.V != 1 {
 		return resultEntry{err: keptBack(kelso.New(problem.NotFound, "service_question_result_unavailable: the call's kept result is unavailable")), refused: true}, true

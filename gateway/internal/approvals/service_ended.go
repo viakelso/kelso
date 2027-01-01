@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -37,9 +39,11 @@ func (s *Service) ServiceQuestionEnded(ctx context.Context, wsp core.WorkspaceID
 	return s.endServiceQuestions(ctx, wsp, broker, run, id, notice.GetReason() == brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED)
 }
 
+// endServiceQuestions closes the approvals of questions nobody waits for any more. The recovery job then ends their
+// calls, as it does for every question that ended without an answer (ServiceWork).
 func (s *Service) endServiceQuestions(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64, continuation string, withdrawn bool) error {
 	for ctx.Err() == nil {
-		params := store.ServiceQuestionEndedWorkParams{WorkspaceID: string(wsp), BrokerID: string(broker), Run: run, Continuation: continuation, Now: s.now(), PageSize: sweepBatch}
+		params := store.ServiceQuestionEndedWorkParams{WorkspaceID: string(wsp), BrokerID: string(broker), Run: run, Continuation: continuation, PageSize: sweepBatch}
 		var ids []string
 		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) { ids, err = q.ServiceQuestionEndedWork(ctx, params); return err }); err != nil {
 			return err
@@ -61,68 +65,35 @@ func (s *Service) endServiceQuestion(ctx context.Context, wsp core.WorkspaceID, 
 	changed := false
 	var audience core.Audience
 	id := core.ApprovalID(params.ApprovalID)
-	detail := "The service no longer waits for this answer. No response to this question was sent. The call's outcome is unknown; do not repeat it."
+	detail := serviceStoppedWaiting
 	if withdrawn {
-		detail = "The service withdrew its question. No response to this question was sent. The call's outcome is unknown; do not repeat it."
+		detail = "the service withdrew its question"
 	}
 	err := audit.Ran(ctx, wsp, core.AuditApproval, func(ctx context.Context) error {
 		return s.tx(ctx, wsp, func(q *store.Queries) error {
 			ctx = store.Join(ctx, q)
+			changed = false
 			rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
-			if err != nil {
+			if err != nil || len(rows) != 1 {
 				return err
-			}
-			if len(rows) != 1 {
-				return nil
 			}
 			rec, err := decodeRecord(rows[0])
 			if err != nil {
 				return err
 			}
-			calls, err := q.ServiceQuestionCallLock(ctx, string(wsp), rec.row.CallID)
+			// Again under the lock a claim takes: once an answer has its executor, the outcome is that one's.
+			if still, err := q.ServiceQuestionEndedWork(ctx, params); err != nil || len(still) != 1 {
+				return err
+			}
+			ended, err := q.ApprovalEnd(ctx, store.ApprovalEndParams{WorkspaceID: string(wsp), ID: string(id), Status: string(core.ApprovalUnknown), FromStatus: []string{rec.row.Status}, Now: s.now(), ResultCode: optionalString(core.ServiceQuestionEndedCode), ResultSummary: optionalString(detail)})
 			if err != nil {
 				return err
 			}
-			eligible, err := q.ServiceQuestionEndedWork(ctx, params)
-			if err != nil {
-				return err
-			}
-			if len(eligible) != 1 {
-				return nil
-			}
-			if len(calls) != 1 || !rec.ctx.ServiceQuestion || rec.ctx.Origin == nil {
-				return internal("service question closure", errBadRecord)
-			}
-			closedAt := s.now()
-			if params.BrokerID == "" {
-				questions, err := q.ServiceQuestionGet(ctx, string(wsp), string(id))
-				if err != nil {
-					return err
-				}
-				if len(questions) != 1 {
-					return internal("service question expiry", errBadRecord)
-				}
-				if questions[0].Deadline.Before(closedAt) {
-					closedAt = questions[0].Deadline
-				}
-			}
-			if err := s.endServiceCallIn(ctx, q, calls[0], *rec.ctx.Origin, "unknown", core.ServiceQuestionEndedCode, detail, []byte(`{"ended":true}`), closedAt); err != nil {
-				return err
-			}
-			if !Terminal(rec.status()) {
-				ended, err := q.ApprovalEnd(ctx, store.ApprovalEndParams{WorkspaceID: string(wsp), ID: string(id), Status: string(core.ApprovalUnknown), FromStatus: []string{rec.row.Status}, Now: s.now(), ResultCode: optionalString(core.ServiceQuestionEndedCode), ResultSummary: optionalString(detail)})
-				if err != nil {
-					return err
-				}
-				if len(ended) != 1 {
-					return internal("end service question", errBadRecord)
-				}
-			}
-			if err := s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: s.now(), Fields: rec.logged(map[string]any{"approval": string(id), "result": "unknown", "code": core.ServiceQuestionEndedCode, "op": rec.row.Op, "connection": string(rec.connection()), "call": rec.row.CallID})}); err != nil {
-				return err
+			if len(ended) != 1 {
+				return internal("end service question", errBadRecord)
 			}
 			changed, audience = true, rec.audience()
-			return nil
+			return s.cfg.Audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditApproval, Event: EventFinished, Time: s.now(), Fields: rec.logged(map[string]any{"approval": string(id), "result": "unknown", "code": core.ServiceQuestionEndedCode, "op": rec.row.Op, "connection": string(rec.connection()), "call": rec.row.CallID})})
 		})
 	})
 	if err == nil && changed {
@@ -130,4 +101,15 @@ func (s *Service) endServiceQuestion(ctx context.Context, wsp core.WorkspaceID, 
 		s.emit(ctx, wsp, audience, SystemFailed, id, map[string]any{"status": string(core.ApprovalUnknown), "code": core.ServiceQuestionEndedCode})
 	}
 	return err
+}
+
+const serviceStoppedWaiting = "the service no longer waits for this answer"
+
+// unansweredLive is why a live question ended before its answer was on its way.
+func unansweredLive(rec record) error {
+	detail := serviceStoppedWaiting
+	if rec.status() == core.ApprovalUnknown {
+		detail = deref(rec.row.ResultSummary)
+	}
+	return core.UnansweredLive(kelso.New(problem.ApprovalClosed, detail))
 }

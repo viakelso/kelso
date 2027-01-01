@@ -1676,8 +1676,9 @@ type Querier interface {
 	ServiceQuestionCallsDrop(ctx context.Context, workspaceID string, now time.Time) error
 	ServiceQuestionCallsExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionCall, error)
 	ServiceQuestionChooseAnswer(ctx context.Context, nonce []byte, workspaceID string, approvalID string, now time.Time) (int64, error)
-	// A notice is bound to the broker's current run and exact active round. A new run ends its older pending live
-	// questions; an executor already owns a response's durable outcome. Without a broker, only pending deadlines are swept.
+	// The live questions nobody waits for any more: the one a notice names, in the broker's current run, or without a
+	// continuation every one of an earlier run. An executor already owns its answer's outcome. Stateless questions have no
+	// run and never match.
 	ServiceQuestionEndedWork(ctx context.Context, arg ServiceQuestionEndedWorkParams) ([]string, error)
 	ServiceQuestionExecutorLive(ctx context.Context, executor string, workspaceID string) (bool, error)
 	ServiceQuestionFind(ctx context.Context, workspaceID string, brokerID string, connectionID string, continuation string) ([]ServiceQuestion, error)

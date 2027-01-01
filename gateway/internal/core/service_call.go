@@ -143,10 +143,10 @@ type ServiceClaim struct {
 }
 
 type ServiceStoredResult struct {
-	Payload      []byte
-	Origin       Origin
-	Status       string
-	Code, Detail string
+	Payload []byte
+	Origin  Origin
+	Status  string
 }
 
+// ServiceQuestionEndedCode is the result code of an approval whose live question ended before its answer.
 const ServiceQuestionEndedCode = "service_question_ended"

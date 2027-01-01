@@ -253,7 +253,9 @@ func (p *Pipeline) MaintainServiceQuestions(ctx context.Context, wsp core.Worksp
 				_, err = p.runService(callCtx, wsp, id, cl)
 			}
 			end()
-			if err != nil && kelso.CodeOf(err) != problem.ApprovalClosed {
+			// A question that ended without an answer has this recorded outcome; the round didn't fail.
+			over := cl.Refusal != nil && kelso.CodeOf(err) == problem.UnknownOutcome
+			if err != nil && !over && kelso.CodeOf(err) != problem.ApprovalClosed {
 				failed = errors.Join(failed, err)
 			}
 		}

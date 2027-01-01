@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -73,7 +74,8 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		endFails bool
 		live     string // what becomes of a live session's question
 	}{{false, 1, false, false, ""}, {true, 1, false, false, ""}, {false, 2, false, false, ""}, {true, 2, false, false, ""}, {false, 1, true, false, ""}, {true, 1, true, false, ""}, {false, 1, false, true, ""}, {true, 1, false, true, ""},
-		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"}} {
+		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"},
+		{true, 1, false, false, "noticed"}, {true, 1, false, false, "restarted"}, {true, 1, false, false, "expired"}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -234,6 +236,44 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 					t.Fatal("parent permission ended before the action", e)
 				}
 			}
+			if tc.live == "noticed" || tc.live == "restarted" || tc.live == "expired" {
+				// Nobody answers: the recovery job alone ends the call, and with it everything that waited for it.
+				reason := "no longer waits"
+				switch tc.live {
+				case "noticed":
+					reason = "withdrew"
+					err = w.svc.ServiceQuestionEnded(w.ctx, w.wsp, broker, run, &brokerv1.ServiceQuestionEnd{Continuation: pending.Continuation, Reason: brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED})
+				case "restarted":
+					w.exec(fmt.Sprintf("UPDATE brokers SET runs = %d WHERE workspace_id = '%s' AND id = '%s'", run+1, w.wsp, broker))
+					err = w.svc.ServiceBrokerRun(w.ctx, w.wsp, broker, run+1)
+				case "expired":
+					w.clock.Advance(2 * time.Hour)
+					_, err = w.svc.Sweep(w.ctx, w.wsp)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if left, err := w.svc.LeftOver(w.ctx, []core.WorkspaceID{w.wsp}); err != nil || len(left) != 1 {
+					t.Fatal("the recovery search does not find the ended question", left, err)
+				}
+				if err := pl.MaintainServiceQuestions(w.ctx, w.wsp); err != nil {
+					t.Fatal(err)
+				}
+				w.liveUnanswered(pl, kelso.New(problem.UnknownOutcome, ""), id, parent, reason)
+				if open, err := w.store.OpenStarts(w.ctx, []core.WorkspaceID{w.wsp}); err != nil || len(open) != 0 {
+					t.Fatal("the call's start record stayed open", open, err)
+				}
+				ends := 0
+				for _, e := range w.audit.Entries() {
+					if e.Event == "call.failed" {
+						ends++
+					}
+				}
+				if ends != 1 {
+					t.Fatal("the call's end is not entered exactly once", ends)
+				}
+				return
+			}
 			zero := 0
 			st, err := w.svc.ServiceStatement(w.ctx, w.owner, id, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
 			if err != nil {
@@ -380,7 +420,7 @@ func (w *world) liveUnanswered(pl *pipeline.Pipeline, err error, id, parent core
 	}
 	for _, id := range ids {
 		a, err := w.svc.Get(w.ctx, w.wsp, id)
-		if err != nil || a.Status != core.ApprovalUnknown || a.ServiceStatus != "unknown" {
+		if err != nil || a.Status != core.ApprovalUnknown && a.Status != core.ApprovalExpired || a.ServiceStatus != "unknown" {
 			w.t.Fatal("the interrupted live call did not end as unknown", err, a.Status, a.ServiceStatus)
 		}
 		for _, want := range []string{"No response to", "was sent", "do not repeat it", reason} {

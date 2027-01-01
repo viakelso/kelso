@@ -275,19 +275,17 @@ WHERE workspace_id = @workspace_id AND status = 'pending' AND expires_at > @now
 SELECT * FROM approval_statements WHERE workspace_id = @workspace_id AND approval_id = @approval_id ORDER BY iat DESC;
 
 -- name: ServiceQuestionEndedWork :many
--- A notice is bound to the broker's current run and exact active round. A new run ends its older pending live
--- questions; an executor already owns a response's durable outcome. Without a broker, only pending deadlines are swept.
+-- The live questions nobody waits for any more: the one a notice names, in the broker's current run, or without a
+-- continuation every one of an earlier run. An executor already owns its answer's outcome. Stateless questions have no
+-- run and never match.
 SELECT s.approval_id FROM service_questions s
 JOIN approvals a ON a.workspace_id = s.workspace_id AND a.id = s.approval_id
 JOIN service_question_calls c ON c.workspace_id = s.workspace_id AND c.call_id = s.call_id AND c.active_approval = s.approval_id
 WHERE s.workspace_id = @workspace_id
   AND (@approval_id::text = '' OR s.approval_id = @approval_id)
-  AND (c.status = 'pending' OR @continuation::text <> '' AND c.status = 'executing')
-  AND CASE WHEN @broker_id::text = '' THEN s.deadline <= @now::timestamptz
-    ELSE s.broker_id = @broker_id AND EXISTS (
-      SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = @run::bigint)
-      AND COALESCE((a.context->>'service_broker_run')::bigint, 0) > 0
-      AND CASE WHEN @continuation::text = '' THEN (a.context->>'service_broker_run')::bigint < @run
-        ELSE s.continuation = @continuation AND (a.context->>'service_broker_run')::bigint = @run END
-    END
+  AND c.status = 'pending' AND a.status IN ('pending', 'approved')
+  AND s.broker_id = @broker_id AND EXISTS (
+    SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = @run::bigint)
+  AND CASE WHEN @continuation::text = '' THEN (a.context->>'service_broker_run')::bigint < @run
+    ELSE s.continuation = @continuation AND (a.context->>'service_broker_run')::bigint = @run END
 ORDER BY s.approval_id LIMIT @page_size;

@@ -886,7 +886,7 @@ const serviceQuestionWork = `-- name: ServiceQuestionWork :many
 SELECT c.call_id, c.active_approval FROM service_question_calls c
 JOIN approvals a ON a.workspace_id = c.workspace_id AND a.id = c.active_approval
 WHERE c.workspace_id = $1 AND c.call_id > $2
-  AND (c.status = 'pending' AND a.status IN ('approved', 'denied', 'expired', 'cancelled', 'failed')
+  AND (c.status = 'pending' AND a.status IN ('approved', 'denied', 'expired', 'cancelled', 'failed', 'unknown')
        OR c.status = 'executing' AND NOT kelso_lease_live(c.executor))
 ORDER BY c.call_id LIMIT $3
 `

@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
-	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -30,7 +28,7 @@ func (w *world) brokerRun(run int64) {
  SELECT workspace_id,'%s',broker_group_id,'\x00','\x00','\x00','active','test','join_test',%d FROM connections WHERE workspace_id='%s' AND id='%s'`, broker, run, w.wsp, w.con))
 }
 
-func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
+func TestALiveEndNoticeClosesOnlyItsQuestion(t *testing.T) {
 	for _, reason := range []brokerv1.ServiceQuestionEnd_Reason{brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED, brokerv1.ServiceQuestionEnd_STREAM_LOST, brokerv1.ServiceQuestionEnd_SESSION_GONE} {
 		t.Run(reason.String(), func(t *testing.T) {
 			w, h := liveServiceWorld(t, 2)
@@ -54,16 +52,16 @@ func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
 					t.Fatal("another run or question closed this approval", err)
 				}
 			}
-			now := w.clock.Now()
 			if err := w.svc.ServiceQuestionEnded(w.ctx, w.wsp, broker, 2, notice); err != nil {
 				t.Fatal(err)
 			}
 			a, err = w.svc.Get(w.ctx, w.wsp, a.ID)
-			if err != nil || a.Status != core.ApprovalUnknown || a.ServiceStatus != "unknown" || !strings.Contains(a.ServiceDetail, "No response to this question was sent") {
-				t.Fatal("ended question remained answerable", err)
+			want := "no longer waits"
+			if reason == brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED {
+				want = "withdrew"
 			}
-			if reason == brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED && !strings.Contains(a.ServiceDetail, "withdrew") {
-				t.Fatal("service withdrawal was lost")
+			if err != nil || a.Status != core.ApprovalUnknown || a.Result == nil || a.Result.Code != core.ServiceQuestionEndedCode || !strings.Contains(a.Result.Summary, want) {
+				t.Fatal("ended question remained answerable, or lost its reason", err, a.Status, a.Result)
 			}
 			zero := 0
 			if _, err := w.svc.ServiceStatement(w.ctx, w.owner, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &zero}}); kelso.CodeOf(err) != problem.ApprovalClosed {
@@ -72,54 +70,17 @@ func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
 			if _, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID); err == nil {
 				t.Fatal("ended question could be dispatched")
 			}
-			kept, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
-			if err != nil || !found || kept.Status != "unknown" || kept.Code != core.ServiceQuestionEndedCode {
-				t.Fatal("requester lost the known ending", err)
-			}
-			clear(kept.Payload)
-			if _, found, err := w.svc.StoredServiceResult(w.ctx, w.owner, a); err != nil || found {
-				t.Fatal("another principal could read the result", err)
-			}
-			var version int64
-			check := func() error {
-				return w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-					calls, err := q.ServiceQuestionCallGet(w.ctx, string(w.wsp), string(h.Call))
-					if err != nil {
-						return err
-					}
-					questions, err := q.ServiceQuestionGet(w.ctx, string(w.wsp), string(a.ID))
-					if err != nil {
-						return err
-					}
-					if len(calls) != 1 || len(questions) != 1 || !calls[0].DropAt.Equal(now.Add(approvals.DefaultServiceRetention)) || !questions[0].DropAt.Equal(calls[0].DropAt) {
-						t.Error("retention did not start at the known ending")
-					}
-					if len(calls) == 1 {
-						if version != 0 && version != calls[0].Version {
-							t.Error("duplicate notice changed a closed call")
-						}
-						version = calls[0].Version
-					}
-					return nil
-				})
-			}
-			if err := check(); err != nil {
-				t.Fatal(err)
-			}
-			w.clock.Advance(time.Minute)
-			if err := w.svc.ServiceQuestionEnded(w.ctx, w.wsp, broker, 2, notice); err != nil {
-				t.Fatal(err)
-			}
-			if err := check(); err != nil {
-				t.Fatal(err)
+			entries := len(w.audit.Entries())
+			if err := w.svc.ServiceQuestionEnded(w.ctx, w.wsp, broker, 2, notice); err != nil || len(w.audit.Entries()) != entries {
+				t.Fatal("a duplicate notice changed a closed question", err)
 			}
 		})
 	}
 }
 
-// The broker drops a question before it says so, and a claimed answer reaches it only afterwards: both ends agree that
-// nothing was sent. A new run says less: the answer may have gone out before the restart, which its executor finds out.
-func TestAnEndWhileAnAnswerIsOnItsWayClosesTheCallOnce(t *testing.T) {
+// Once an answer has its executor, the executor alone finds out what became of it: the answer may have been on its way
+// before the question ended.
+func TestAnEndWhileAnAnswerIsOnItsWayLeavesTheCallToItsExecutor(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprint("restart ", restart), func(t *testing.T) {
 			w, h := liveServiceWorld(t, 1)
@@ -148,8 +109,8 @@ func TestAnEndWhileAnAnswerIsOnItsWayClosesTheCallOnce(t *testing.T) {
 			err = w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
 				return w.svc.EndServiceCallIn(w.ctx, q, w.wsp, h.Call, cl.Version, cl.Executor, h.Origin, "completed", "", "", []byte(`{"v":1}`))
 			})
-			if restart && err != nil || !restart && kelso.CodeOf(err) != problem.ApprovalClosed {
-				t.Fatal("the call ended twice, or its executor lost it to a restart", err)
+			if err != nil {
+				t.Fatal("the executor lost the call it was answering", err)
 			}
 		})
 	}
@@ -202,34 +163,5 @@ func TestAnEarlierRunCannotPublishANewLiveQuestion(t *testing.T) {
 	h.Service.Question.Run = 1
 	if _, err := w.svc.Hold(w.ctx, h); err == nil {
 		t.Fatal("an earlier broker run published a live question")
-	}
-}
-
-func TestALostLiveEndNoticeFallsBackToTheDeclaredDeadline(t *testing.T) {
-	w, h := liveServiceWorld(t, 1)
-	a, err := w.svc.Hold(w.ctx, h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.UnixMilli(h.Service.Question.Pending.Deadline)
-	w.clock.Advance(deadline.Sub(w.clock.Now()) + time.Hour)
-	if err := w.svc.SweepServiceQuestions(w.ctx, w.wsp); err != nil {
-		t.Fatal(err)
-	}
-	current, err := w.svc.Get(w.ctx, w.wsp, a.ID)
-	if err != nil || current.Status != core.ApprovalUnknown || !strings.Contains(current.ServiceDetail, "No response") {
-		t.Fatal("missed notice left an expired prompt", err)
-	}
-	if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-		calls, err := q.ServiceQuestionCallGet(w.ctx, string(w.wsp), string(h.Call))
-		if err != nil {
-			return err
-		}
-		if len(calls) != 1 || !calls[0].DropAt.Equal(deadline.Add(approvals.DefaultServiceRetention)) {
-			t.Error("a delayed sweep extended retention past the service deadline")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 }

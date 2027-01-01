@@ -153,13 +153,14 @@ current definition and the sign-in. The result, or the next question, comes from
   cancellation or a lost stream only after that answer.
 - **When the service stops waiting.** It may cancel the question, finish the call, or lose the stream or session. The
   broker then closes its side and sends one short notice in `Health`: the continuation's id and a fixed reason, no service
-  text. It is best effort. The gateway closes the approval as unknown, says that no response to this question was sent,
-  and starts the retention clock. A result that the service sends without waiting for the answer is not delivered.
+  text. It is best effort. The gateway closes the approval as unknown at once. Its recovery job then ends the call, with
+  kelso's own approval of it, its audit entry and the start of the retention clock, and says that no response to this
+  question was sent. A result that the service sends without waiting for the answer is not delivered.
 - **Broker and gateway restarts.** A new broker run ends every live question still pending from an earlier one; the
   gateway knows the run from `Hello`. A reconnect of the same run, or a gateway restart, keeps them. An answer already on
   its way keeps its own outcome.
-- **What slips through** ends at its deadline (then retention counts from the deadline) or at the answer. The page then
-  says that the service no longer waits and that nothing was sent.
+- **What slips through** ends at the answer, or expires at its deadline. The page then says that the service no longer
+  waits and that nothing was sent.
 - **A refused answer.** If access, policy, consent, the definition or the sign-in no longer allow the answer, nothing is
   sent, and person and agent read why. The call's outcome is still unknown, because the service had begun it. The broker
   isn't told when the gateway refuses, so the service's stream can stay open until the question's deadline.

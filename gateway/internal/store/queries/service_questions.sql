@@ -127,7 +127,7 @@ WHERE c.workspace_id = @workspace_id AND (c.original_approval = @approval_id OR 
 SELECT c.call_id, c.active_approval FROM service_question_calls c
 JOIN approvals a ON a.workspace_id = c.workspace_id AND a.id = c.active_approval
 WHERE c.workspace_id = @workspace_id AND c.call_id > @after
-  AND (c.status = 'pending' AND a.status IN ('approved', 'denied', 'expired', 'cancelled', 'failed')
+  AND (c.status = 'pending' AND a.status IN ('approved', 'denied', 'expired', 'cancelled', 'failed', 'unknown')
        OR c.status = 'executing' AND NOT kelso_lease_live(c.executor))
 ORDER BY c.call_id LIMIT @lim;
 

@@ -160,6 +160,10 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 		}
 		out.Refusal = err
 	}
+	if st := rec.status(); out.Live && !out.Recover && (st == core.ApprovalUnknown || st == core.ApprovalExpired) {
+		// The service stopped waiting. What has changed in kelso since isn't why.
+		out.Refusal = unansweredLive(rec)
+	}
 	out.Claimed = core.Claimed{Approval: rec.view(nil, true), Descriptor: descriptor, Decision: decision, Input: held.Call.Input, RH: rec.row.Rh,
 		Again: func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {
 			d, _, e := s.redecide(ctx, rec, held.Call, s.now(), conn)
@@ -175,9 +179,6 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 // even under a retention shorter than one request; after restart its intent remains uncertain and cannot be sent again.
 func (s *Service) SweepServiceQuestions(ctx context.Context, wsp core.WorkspaceID) error {
 	s.retryServiceReleases(ctx, wsp)
-	if err := s.endServiceQuestions(ctx, wsp, "", 0, "", false); err != nil {
-		return err
-	}
 	return s.tx(ctx, wsp, func(q *store.Queries) error {
 		if err := q.ServiceQuestionAnswersDrop(ctx, string(wsp), s.now()); err != nil {
 			return err
