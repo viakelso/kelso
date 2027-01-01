@@ -3012,6 +3012,22 @@ func (r UpdateUserResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetUserLeavingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetUserLeavingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetWorkspaceSettingsResponse) GetJSON200() *WorkspaceSettings {
 	return r.JSON200

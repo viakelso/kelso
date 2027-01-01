@@ -1474,6 +1474,19 @@ type ClientInterface interface {
 	// Corresponds with PATCH /v1/admin/users/{user} (the `UpdateUser` operationId).
 	UpdateUser(ctx context.Context, user UserPath, params *UpdateUserParams, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	//
+	// For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+	// After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+	// a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+	// watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+	// meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+	// somebody disables them or the service ends the access. A connection keeps its account, so another account is
+	// connected as a connection of its own.
+	//
+	// Corresponds with GET /v1/admin/users/{user}/leaving (the `GetUserLeaving` operationId).
+	GetUserLeaving(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	//
 	// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
@@ -3436,6 +3449,29 @@ func (c *Client) PutTeamSettings(ctx context.Context, params *PutTeamSettingsPar
 // Corresponds with POST /v1/admin/setup-mode/end (the `EndSetupMode` operationId).
 func (c *Client) EndSetupMode(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewEndSetupModeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+//
+// For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+// After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+// a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+// watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+// meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+// somebody disables them or the service ends the access. A connection keeps its account, so another account is
+// connected as a connection of its own.
+//
+// Corresponds with GET /v1/admin/users/{user}/leaving (the `GetUserLeaving` operationId).
+func (c *Client) GetUserLeaving(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetUserLeavingRequest(c.Server, user)
 	if err != nil {
 		return nil, err
 	}

@@ -3844,6 +3844,32 @@ export interface paths {
         patch: operations["updateUser"];
         trace?: never;
     };
+    "/v1/admin/users/{user}/leaving": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+         * @description For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+         *     After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+         *     a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+         *     watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+         *     meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+         *     somebody disables them or the service ends the access. A connection keeps its account, so another account is
+         *     connected as a connection of its own.
+         */
+        get: operations["getUserLeaving"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users/{user}/roles/{role}": {
         parameters: {
             query?: never;
@@ -5572,6 +5598,50 @@ export interface components {
             code: string;
             /** @description Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service. */
             retrying: boolean;
+        };
+        MemberLeaving: {
+            /** @description Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person. */
+            shared_theirs: components["schemas"]["LeavingConnection"][];
+            /** @description Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed. */
+            shared_unknown: components["schemas"]["LeavingConnection"][];
+            /** @description The member's agents that can still work, the last used first. */
+            agents: components["schemas"]["LeavingAgent"][];
+            /** @description The apps that the member let in and that still have access. */
+            apps: components["schemas"]["LeavingApp"][];
+            /** @description The member's personal connections that are in use. */
+            personal: components["schemas"]["LeavingConnection"][];
+            /** @description The watches of the member, their agents and their apps, the paused ones too; a removal deletes them. */
+            watches: number;
+            /** @description Those of the watches that aren't paused; disabling pauses them. */
+            watches_active: number;
+            /** @description The drafts kelso keeps at services with their personal connections; a removal deletes them. */
+            drafts: number;
+            /** @description The requests of the member, their agents and their apps that wait for a decision; a removal cancels them. */
+            requests: number;
+            /** @description The open invites the member made; they stop working. */
+            invites: number;
+        };
+        LeavingConnection: {
+            id: string;
+            label: string;
+            connector: string;
+            /** @description Display-escaped. */
+            account_label?: string;
+            /**
+             * @description In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+             * @enum {string}
+             */
+            reason?: "same_account" | "signed_in";
+        };
+        LeavingAgent: {
+            id: string;
+            name: string;
+            /** @description Absent when it was never used. */
+            last_used_at?: components["schemas"]["Time"];
+        };
+        LeavingApp: {
+            id: string;
+            name: string;
         };
         MembershipEnded: {
             /** @description The drafts of the member's personal connections; absent when there were none. */
@@ -14295,6 +14365,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Approval"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getUserLeaving: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user: components["parameters"]["UserPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the removal would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberLeaving"];
                 };
             };
             default: components["responses"]["Problem"];

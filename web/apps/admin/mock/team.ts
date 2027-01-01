@@ -93,6 +93,8 @@ export class TeamWorld {
   idpRequired = false;
   /** An admin set tool_definitions: pinned for the member's connection. */
   pinned = false;
+  /** What a removal does to others can't be read. */
+  leavingFails = false;
   /** Registrations and provider round trips begun from an invite, by challenge id or state. */
   registering = new Map<string, { token: string; name: string }>();
   linking = new Map<string, { token: string; name: string; jkt: string; returnTo: string }>();
@@ -227,6 +229,28 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return { items: [...tw.users.values()], complete: true };
   });
   route("GET", "/v1/admin/users/{user}", {}, (c) => (manager(c), target(c)));
+  // With the personal connection (teamControl), GitHub is signed in with Bob's account and nobody knows whose Slack's is.
+  route("GET", "/v1/admin/users/{user}/leaving", {}, (c) => {
+    manager(c);
+    const t = target(c);
+    if (tw.leavingFails) throw new MockError(429, "rate_limited");
+    const of = (x: S["Connection"]): S["LeavingConnection"] => ({ id: x.id, label: x.label, connector: x.connector, ...(x.account_label ? { account_label: x.account_label } : {}) });
+    const all = [...d.connections.values()].filter((x) => x.status === "active" || x.status === "pending");
+    const known = t.id === bobID && d.connections.has(bobMailID);
+    const shared = (connector: string) => (known ? all.filter((x) => x.scope === "shared" && x.connector === connector).map(of) : []);
+    return {
+      shared_theirs: [...shared("github").map((x) => ({ ...x, reason: "signed_in" as const })), ...shared("linear").map((x) => ({ ...x, reason: "same_account" as const }))],
+      shared_unknown: shared("slack"),
+      agents: known ? [{ id: "agt_bobsdeploybobsdeploybobsde", name: "deploy-bot", last_used_at: iso(Date.now() - 2 * 3600e3) }, { id: "agt_bobsunusedbobsunusedbobsun", name: "draft-bot" }] : [],
+      apps: known ? [{ id: "app_boardboardboardboardboardb", name: "Board" }] : [],
+      personal: all.filter((x) => x.scope === "personal" && x.owner === t.id).map(of),
+      watches: known ? 3 : 0,
+      watches_active: known ? 1 : 0,
+      drafts: 0,
+      requests: known ? 2 : 0,
+      invites: known ? 1 : 0,
+    } satisfies S["MemberLeaving"];
+  });
   route("PATCH", "/v1/admin/users/{user}", { stepUp: true }, (c) => {
     const v = manager(c);
     const t = target(c);
@@ -514,7 +538,7 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -525,6 +549,7 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; on
   if (b.idpRequired !== undefined) tw.idpRequired = b.idpRequired;
   if (b.loosened) tw.loosened.add(bobMailID);
   tw.pinned = !!b.pinned;
+  tw.leavingFails = !!b.leavingFails;
   if (b.fullBefore) tw.policies.set(bobMailID, { entry: { shortcut: "full-access", rules: [] }, version: 1 });
   if (b.personal) {
     const gmail = [...d.connections.values()].find((c) => c.connector === "google");

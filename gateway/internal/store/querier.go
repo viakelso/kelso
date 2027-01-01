@@ -480,8 +480,9 @@ type Querier interface {
 	// refusal names (a connection removed while the broker was offline may still hold its account there).
 	ConnectionAccountHolders(ctx context.Context, workspaceID string, brokerID string, connector string) ([]Connection, error)
 	// A credential was set through the gateway (put, rotate, OAuth completion) or checked: how, and its reported expiry.
-	// An empty source (a check) keeps the one recorded.
-	ConnectionActivityCredential(ctx context.Context, workspaceID string, connectionID string, source string, expiresAt *time.Time) error
+	// An empty source (a check) keeps the one recorded, and who set it. @set_by is the principal that set it: a user, or a user's device.
+	// Anybody else, such as the broker for a sign-in begun on its host, is recorded as nobody known.
+	ConnectionActivityCredential(ctx context.Context, arg ConnectionActivityCredentialParams) error
 	// A call failed after the decision. A rate_limited answer also sets rate_limited_until (NULL leaves it). Like
 	// ConnectionActivityOK, it locks the row only when it changes it: a failure the same as the one last recorded (code,
 	// refusal and detail: the view tells issues apart by all three), recorded after @error_before (the caller passes now
@@ -562,6 +563,7 @@ type Querier interface {
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 	// run and revision are the record's place in the broker's order; NULL keeps what the connection has.
+	// When it is another account than before, nobody knows who set its credential; the first account of a connection tells nothing.
 	ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error
 	// The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
@@ -573,6 +575,7 @@ type Querier interface {
 	// only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
 	// record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
 	// was stopped the gateway first gets the digest alone.
+	// As in ConnectionReported, another account than before forgets who set the credential; a sign-in names its person after this.
 	ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error)
 	// The display label of the account a broker-local credential change pinned, from the broker's change outcome
 	// (cleaned by the caller): stored only while the connection still holds that account, so a label never describes
@@ -1174,9 +1177,16 @@ type Querier interface {
 	MemberInviteLinkChallenge(ctx context.Context, arg MemberInviteLinkChallengeParams) error
 	// The leave procedure's workspace side: the users row stays, with status left (29 Leaving).
 	MemberLeave(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	// What else of the user's stops: watches, and of them the active ones, the drafts kelso keeps with their personal connections, their
+	// requests that wait for a decision (MemberWaitingRequests), and the open invites they made.
+	MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error)
 	// The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
 	// name).
 	MemberListConnectionMembers(ctx context.Context, workspaceID string, connectionID string) ([]MemberListConnectionMembersRow, error)
+	// The user's agents that can still work, by the time of their last use, the latest first; 0: never used.
+	MemberLivingAgents(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAgentsRow, error)
+	// The apps that hold a living access of the user, by name.
+	MemberLivingApps(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAppsRow, error)
 	// The user's personal connections that are not removed (disabled ones too: the broker may not have applied the
 	// narrowing yet).
 	MemberPersonalConnections(ctx context.Context, workspaceID string, userID string) ([]Connection, error)
@@ -1186,6 +1196,8 @@ type Querier interface {
 	MemberRevokeFamilies(ctx context.Context, now time.Time, reason string, workspaceID string, userID string) ([]string, error)
 	// PATs of the user, of the user's agents and of the user's devices.
 	MemberRevokePATs(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
+	// The shared connections in use that have an account at their service, and who last set its credential ('' when nobody knows).
+	MemberSharedAccounts(ctx context.Context, workspaceID string) ([]MemberSharedAccountsRow, error)
 	// Spends an invite's link challenge once, at the provider's callback: unspent, undenied, unexpired, of no user and
 	// naming an invite. A link challenge of a signed-in user names a provider and its user, and never matches.
 	MemberSpendInviteLinkChallenge(ctx context.Context, now time.Time, workspaceID string, iD string) ([]MemberSpendInviteLinkChallengeRow, error)
@@ -1195,6 +1207,8 @@ type Querier interface {
 	// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
 	// holds workspace-wide), and whether the user is an active member of the workspace.
 	MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
+	// The requests of the user, their agents and their apps that wait for a decision.
+	MemberWaitingRequests(ctx context.Context, workspaceID string, userID string, now time.Time) ([]string, error)
 	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error)
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints

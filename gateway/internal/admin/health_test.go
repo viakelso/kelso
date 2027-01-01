@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -350,4 +352,62 @@ func TestConnectionActivityDoesNotSerialiseCalls(t *testing.T) {
 		return act.CallFailed(w.ctx, q, failed(b.Add(81*time.Second), "not_found", "call_benign_later"))
 	})
 	lastCall("a benign failure a minute later", "call_benign_later")
+}
+
+// Who set a connection's credential is the person who pasted it or began the sign-in, also when another instance got the service's
+// answer. A check, like a renewal, is no sign-in and leaves it; a sign-in begun on the broker's host makes it unknown.
+func TestWhoSetTheCredential(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	by := func() string {
+		t.Helper()
+		var out string
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &c.Id)
+			if err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil {
+				out = *rows[0].CredentialSetBy
+			}
+			return err
+		})
+		return out
+	}
+	other, err := admin.New(w.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(at *admin.Admin) {
+		t.Helper()
+		res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := strings.TrimPrefix(res.(gen.BeginConnectionOAuth200JSONResponse).AuthorizeUrl, "https://auth.fakes.test/authorize?state=")
+		if _, err := at.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("good")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if by() != "" {
+		t.Fatalf("before any credential: %q", by())
+	}
+	for i, at := range []*admin.Admin{w.admin, other} {
+		signIn(at)
+		if by() != string(w.owner) {
+			t.Fatalf("signed in at instance %d: %q", i, by())
+		}
+		somebody := w.join("cy" + strconv.Itoa(i))
+		w.q(func(q *store.Queries) error { // a check by somebody else
+			return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: c.Id,
+				SetBy: string(somebody)})
+		})
+		if by() != string(w.owner) {
+			t.Fatalf("after a check: %q", by())
+		}
+		w.q(func(q *store.Queries) error {
+			return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: c.Id,
+				Source: "oauth", SetBy: string(w.broker.brk)}) // begun on the broker's host
+		})
+		if by() != "" {
+			t.Fatalf("after a sign-in on the host: %q", by())
+		}
+	}
 }
