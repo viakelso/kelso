@@ -119,6 +119,90 @@ func TestRemovalEndsOnlyEligibleGitHubTokens(t *testing.T) {
 	}
 }
 
+// Another sign-in for the same connection may have left a second token that works. Ending the live one is then not the end of
+// the connection's access.
+func TestAnotherSignInKeepsTheEndingFromBeingCertain(t *testing.T) {
+	policy := func(_ *store.Tx, r brokerlocal.ConnectionRecord, _ bool) (brokerlocal.ConnectionRecord, error) {
+		return r, nil
+	}
+	for name, tc := range map[string]struct {
+		stage, drop, activate bool
+		reconnect             bool
+	}{
+		"begun":                      {},
+		"begun for a reconnect":      {reconnect: true},
+		"staged":                     {stage: true},
+		"staged, then dropped":       {stage: true, drop: true},
+		"replaced the earlier token": {stage: true, activate: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, c, ref, env := endingPeer(t, true, false)
+			zero := time.Duration(0)
+			c.p.c.EndingFor = &zero
+			st := c.store(workspaceA)
+			second := canary.New("second-access")
+			env.Tokens.Add(second, fakes.Grant{Service: fakes.ServiceGitHub, Client: fakes.GitHubClient.ID, Account: fakes.GitHubLogin, Expires: time.Now().Add(time.Hour)})
+			deadline := time.Now().Add(time.Minute).UnixMilli()
+			binding := store.StageBinding{Session: "cse_second", Connection: con, Slot: "default", Owner: "usr_a"}
+			if tc.reconnect {
+				binding.Connection, binding.Reconnect = "con_proposed", con
+			}
+			var out store.StageOutcome
+			if err := st.Update(func(tx *store.Tx) error {
+				rec, _, err := tx.Record(con)
+				if err != nil {
+					return err
+				}
+				rec.Scope, rec.Owner = brokerlocal.ScopePersonal, "usr_a"
+				if err := tx.PutRecord(rec); err != nil {
+					return err
+				}
+				out, err = tx.BeginStage(binding, deadline)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.stage {
+				secret, err := oauth.EncodeTokens(oauth.Tokens{Access: []byte(second), IssuedHere: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The live credential of the rig is at version 2.
+				sealed, err := st.Seal(t.Context(), store.Credential{Connection: con, Slot: "default", Kind: store.KindOAuth2, Secret: store.NewSecret(secret), Generation: out.Generation, App: &store.App{Client: fakes.GitHubClient.ID}}, 3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.Update(func(tx *store.Tx) error {
+					var err error
+					if out, err = tx.PutStaged(binding, out.Generation, sealed, deadline, store.StageAccount{Connector: "github", ID: "1"}, policy); err != nil {
+						return err
+					}
+					if tc.drop {
+						out, err = tx.DropStage(binding, out.Generation)
+					}
+					if tc.activate {
+						out, err = tx.ActivateStaged(binding, out.Generation, sealed, 2, true, policy)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if want := map[bool]string{true: "activated"}[tc.activate]; want != "" && out.Status != want {
+					t.Fatalf("the second sign-in is %s (%s)", out.Status, out.Code)
+				}
+			}
+			endingOrder(c, ref, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION)
+			gone := c.next().GetRemoved()
+			if gone == nil || len(gone.Accesses) != 1 || gone.Accesses[0].Result != brokerv1.AccessEnding_RESULT_NOT_KNOWN {
+				t.Fatalf("ending with another sign-in: %v", gone)
+			}
+			if n := len(env.Requests(fakes.HostGitHubAPI)); n != 1 {
+				t.Fatalf("%d requests, want the live token's one", n)
+			}
+		})
+	}
+}
+
 // A lost answer may have ended the old token; replay is safe, but a later refusal cannot make that past known.
 func TestEndingRetryAndDeadlineSurviveBrokerAndGatewayStops(t *testing.T) {
 	r, c, ref, env := endingPeer(t, true, false)

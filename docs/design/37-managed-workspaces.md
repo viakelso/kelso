@@ -1759,7 +1759,9 @@ allow is refused with that state's code:
 - **Access not ended at services.** `service_access` in the workspace answer and permanent deletion record groups known
   connections by service: `service`, `ended`, `not_ended`, `not_known`, `page` and `instructions`. An access is ended only
   when every eligible token was confirmed ended by the service; refusal or ineligibility is not ended, and lost answers,
-  missing results or unconfirmed stores are not known. These counts say nothing of which accounts they were; no account
+  missing results or unconfirmed stores are not known. So is a connection for which another sign-in was begun, dropped or
+  replaced the earlier one, because that may have left a second token at the service. A sign-in that never became a
+  connection isn't counted. These counts say nothing of which accounts they were; no account
   or connection identity is retained in the permanent record. Only independent GitHub tokens obtained by this broker
   without a refresh pair are attempted; other accesses name their manual page. The page and sentence come from the release manifest and are the same regardless of other uses.
   An empty array means no known accesses; absent on an older record means there is no inventory, not that access ended.

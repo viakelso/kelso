@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -11,6 +12,9 @@ import (
 
 var ErrEnding = errors.New("store: ending access before removal")
 var keyEnding = []byte("ending")
+
+// slotOtherSignIn stands in an ending for what other sign-ins may have left. No credential has this slot.
+const slotOtherSignIn = "other sign-in"
 
 // Ending stays in the workspace's own store until its keys and files are destroyed.
 type Ending struct {
@@ -80,7 +84,12 @@ func (s *Store) BeginEnding(workspaceDeletion bool, now time.Time, budget time.D
 		if err != nil {
 			return err
 		}
+		others, err := t.otherSignIns()
+		if err != nil {
+			return err
+		}
 		for _, rec := range records {
+			unsure := false
 			for _, c := range t.Credentials(rec.ID) {
 				if c.Kind == KindApp {
 					continue
@@ -89,8 +98,13 @@ func (s *Store) BeginEnding(workspaceDeletion bool, now time.Time, budget time.D
 				if workspaceDeletion && rec.Connector == "github" && c.Kind == KindOAuth2 {
 					slot.State = "not_known"
 					slot.Done = false
+					unsure = others[rec.ID]
 				}
 				out.Slots = append(out.Slots, slot)
+			}
+			if unsure {
+				// Ending the live token says nothing of the other one, so the connection's access is never said to have ended.
+				out.Slots = append(out.Slots, EndingSlot{Connection: rec.ID, Slot: slotOtherSignIn, Service: rec.Connector, State: "not_known", Done: true})
 			}
 		}
 		return t.putEnding(out)
@@ -99,6 +113,38 @@ func (s *Store) BeginEnding(workspaceDeletion bool, now time.Time, budget time.D
 		s.ending.Store(true)
 	}
 	return out, err
+}
+
+// otherSignIns names the connections for which a staged sign-in may have left a token at the service besides the live one: an
+// attempt that is pending, was dropped or expired, or an activation that replaced an earlier credential.
+func (t *Tx) otherSignIns() (map[string]bool, error) {
+	others := map[string]bool{}
+	if !t.s.managed {
+		return others, nil
+	}
+	if err := t.tx.Bucket(bucketStageOutcomes).ForEach(func(_, b []byte) error {
+		var out StageOutcome
+		if err := dcbor.Unmarshal(b, &out); err != nil {
+			return fmt.Errorf("%w: stage outcome", ErrCorrupt)
+		}
+		if out.Status != "activated" || out.Reconnected {
+			others[out.Connection] = true
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	pending, err := t.pendingStages()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pending {
+		others[p.Binding.Connection] = true
+		if p.Binding.Reconnect != "" {
+			others[p.Binding.Reconnect] = true
+		}
+	}
+	return others, nil
 }
 
 // EndingState is available while ordinary reads, writes and catch-up are fenced.
