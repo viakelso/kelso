@@ -24,6 +24,7 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/outbound.Outbound.credential": "usable",
 		"internal/outbound.Outbound.do":         "usable", // again after a renewal
 		"internal/outbound.download.request":    "permitSlot",
+		"internal/pool.Pool.endToken":           "EndingCredential", // the ending mark and original slot fence
 		"internal/streams.runner.emit":          "may",
 	}
 	undecided := map[string]string{

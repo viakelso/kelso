@@ -1078,8 +1078,11 @@ func TestTheEndOfAStore(t *testing.T) {
 
 	// The same after the deletion has recorded that the credentials are destroyed, and has sealed the workspace.
 	word := ""
-	note := func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }
-	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, note)); err != nil || word != "destroyed" {
+	note := func(credentials string, _ json.RawMessage) (store.HomeEntry, error) {
+		word = credentials
+		return store.HomeEntry{}, nil
+	}
+	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, nil, note)); err != nil || word != "destroyed" {
 		t.Fatalf("the record says %q, %v", word, err)
 	}
 	fix := team.New(t, p.db)
@@ -1129,7 +1132,7 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 		}, "removed", "destroyed"},
 		"an older connection's word comes late": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			back(p.connectPool(pool), old)
-			if err := p.pools().FormerGone(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
+			if err := p.pools().FormerGone(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1, nil); err != nil {
 				p.t.Fatal(err)
 			}
 		}, "removing", "waiting"},
@@ -1191,7 +1194,10 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 			word := ""
 			err := errors.Join(p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}),
 				p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}),
-				p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }))
+				p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, nil, func(credentials string, _ json.RawMessage) (store.HomeEntry, error) {
+					word = credentials
+					return store.HomeEntry{}, nil
+				}))
 			if tc.want == "waiting" {
 				if err == nil || !strings.Contains(err.Error(), "hasn't ended") || word != "" {
 					t.Errorf("the unconfirmed former store did not stop outside cleanup: %q, %v", word, err)

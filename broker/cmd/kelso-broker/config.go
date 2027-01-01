@@ -33,6 +33,8 @@ type config struct {
 	GatewayIdentity string `json:"gateway_identity"`
 	// Pool: the folder holds a broker pool (pool.go), and no workspace or group is its own.
 	Pool bool `json:"pool,omitempty"`
+	// ServiceEndingFor is a pool host's retention window: empty means seven days, "none" one short attempt, otherwise a Go duration.
+	ServiceEndingFor string `json:"service_ending_for,omitempty"`
 	// JoinGatewayIdentity is the gateway identity the broker joined under; the short authentication string covers
 	// it and never changes.
 	JoinGatewayIdentity string `json:"join_gateway_identity"`

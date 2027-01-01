@@ -105,3 +105,8 @@ func (s *Stack) RestoreManaged(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Store addresses the existing local command socket of this workspace's store.
+func (h *PoolHost) Store(workspace string) *BrokerHost {
+	return &BrokerHost{Dir: filepath.Join(h.Dir, "stores", workspace), Bin: h.Bin, Services: h.Services, a: h.a}
+}

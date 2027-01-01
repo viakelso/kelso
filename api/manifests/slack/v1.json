@@ -180,6 +180,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "Open Slack app settings, choose the app and revoke its access, asking your workspace owner if needed; tools using that same access may stop too.",
+    "page": "https://slack.com/help/articles/360003125231-Remove-apps-and-custom-integrations-from-your-workspace"
+  },
   "fence": {
     "default": [
       "https://slack.com/api/"

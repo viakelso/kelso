@@ -30,6 +30,10 @@
     "get_reads": false
   },
   "contract": 1,
+  "end_access": {
+    "instructions": "Open BotFather in Telegram, select your bot and revoke its token; tools that use that token will stop working.",
+    "page": "https://t.me/BotFather"
+  },
   "fence": {
     "default": [
       "https://api.telegram.org/"
@@ -1521,7 +1525,7 @@
     }
   ],
   "title": "Telegram",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "watches": {
     "telegram.update.membership_changed": {
       "cadence": {

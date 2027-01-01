@@ -214,3 +214,10 @@ func (c *Collector) Add(store string, highest uint64, rs []Retirement, part, par
 func appendPart(b, p []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(b, uint32(len(p))), p...) //nolint:gosec // G115: a frame is far smaller
 }
+
+// AccessEnding is terminal metadata from a store, scoped to a connection without an account name or credential.
+type AccessEnding struct {
+	Connection string `json:"connection" cbor:"connection"`
+	Service    string `json:"service" cbor:"service"`
+	State      string `json:"state" cbor:"state"`
+}

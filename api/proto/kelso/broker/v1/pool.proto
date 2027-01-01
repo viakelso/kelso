@@ -172,12 +172,31 @@ message StorePermit {
 // RemoveStore orders a managed workspace's store, its credentials and its keys removed for good.
 message RemoveStore {
   StoreRef store = 1;
+  enum Purpose {
+    PURPOSE_REMOVE_ONLY = 0;
+    PURPOSE_WORKSPACE_DELETION = 1;
+  }
+  // Missing and unknown purposes remove the store without ending service access.
+  Purpose purpose = 2;
 }
 
 // StoreRemoved: the store and its keys are gone, now or since long ago. It wins over every older frame about the store. The
 // pool also sends it instead of StoreStanding, and about a store that the workspace had before its present one.
 message StoreRemoved {
   StoreRef store = 1;
+  repeated AccessEnding accesses = 2;
+}
+
+// AccessEnding names no account or credential. The gateway retains only service counts after deletion.
+message AccessEnding {
+  string connection = 1;
+  string service = 2;
+  enum Result {
+    RESULT_NOT_KNOWN = 0;
+    RESULT_ENDED = 1;
+    RESULT_NOT_ENDED = 2;
+  }
+  Result result = 3;
 }
 
 // StoreRefusal answers a frame about a store that isn't carried out. It holds no secret and no content.

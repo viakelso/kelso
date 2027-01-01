@@ -118,7 +118,7 @@ func testReturnedStore(t *testing.T, w *world, a core.WorkspaceID, former, settl
 		w.must(w.pools.Settle(ctx, a, time.Now()))
 	} else {
 		if former {
-			w.must(w.pools.FormerGone(ctx, a, "enr_old", epoch))
+			w.must(w.pools.FormerGone(ctx, a, "enr_old", epoch, nil))
 		}
 		w.pool = func(core.WorkspaceID) (bool, error) { return true, nil }
 	}

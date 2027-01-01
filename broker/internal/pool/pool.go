@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +36,9 @@ const (
 
 // Config is what a pool runs with. The caller holds the pool's lock from before it read the keys until the process ends.
 type Config struct {
+	// EndingFor is the host's retention window; nil means seven days, zero means one attempt of at most ten seconds.
+	EndingFor    *time.Duration
+	HTTP         *http.Client
 	Dir          string // the pool's folder
 	Identity     *tunnel.Identity
 	Gateway      *tunnel.Gateway
@@ -97,6 +101,9 @@ type Pool struct {
 func New(c Config) (*Pool, error) {
 	if c.Dir == "" || c.Identity == nil || c.Gateway == nil || c.Certificates == nil || c.Keys == nil || c.Register == nil || c.Open == nil {
 		return nil, errors.New("pool: incomplete configuration")
+	}
+	if c.EndingFor != nil && *c.EndingFor < 0 {
+		return nil, errors.New("pool: negative service ending window")
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -352,7 +359,7 @@ func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 			})
 		}
 	case *brokerv1.PoolGatewayFrame_Remove:
-		p.order(l, m.Remove.GetStore())
+		p.order(l, m.Remove.GetStore(), m.Remove.GetPurpose())
 	case *brokerv1.PoolGatewayFrame_Refusal:
 		p.hand(l, m.Refusal.GetStore(), 0, func(t *member) func() { return func() { p.refused(t, m.Refusal.GetCode()) } })
 	}
@@ -360,13 +367,13 @@ func (p *Pool) receive(l *link, fr *brokerv1.PoolGatewayFrame) {
 
 // order gives an order to remove a store to the workspace's lane, also when the store isn't the present one: the gateway keeps
 // asking until it gets an answer.
-func (p *Pool) order(l *link, ref *brokerv1.StoreRef) {
+func (p *Pool) order(l *link, ref *brokerv1.StoreRef, purpose brokerv1.RemoveStore_Purpose) {
 	if !poolwire.ValidRef(ref.GetEnrolmentId(), ref.GetWorkspace(), ref.GetBrokerId()) {
 		return
 	}
 	p.mu.Lock()
 	t := p.memberLocked(ref.GetWorkspace())
-	ok := p.tryLocked(t, job{link: l, do: func() { p.remove(l, t, ref) }})
+	ok := p.tryLocked(t, job{link: l, do: func() { p.remove(l, t, ref, purpose) }})
 	p.mu.Unlock()
 	if !ok {
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_UNAVAILABLE)

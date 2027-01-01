@@ -85,7 +85,7 @@
 #   1.4.0  The identity probe says whether the account is a person or a bot (06 Identity probe).
 #   1.3.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
 id: mattermost
-version: 1.18.0
+version: 1.19.0
 contract: 1
 title: Mattermost
 
@@ -97,6 +97,10 @@ config:
     description: "The most ids one user list names (its users are read in one request), from 1 up."
     pattern: "^[1-9][0-9]*$"
     default: "100"
+
+end_access:
+  page: https://docs.mattermost.com/developer/personal-access-tokens
+  instructions: "On your Mattermost server open Profile, Security, Personal Access Tokens and revoke the token."
 
 auth:
   variants:
