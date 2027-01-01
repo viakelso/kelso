@@ -202,10 +202,14 @@ func calID(s string) string {
 }
 
 func (c *Calendar) calendarList(w http.ResponseWriter, _ *http.Request, _ Grant) {
-	writeJSON(w, http.StatusOK, map[string]any{"items": []map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{"items": calendarListItems()})
+}
+
+func calendarListItems() []map[string]any {
+	return []map[string]any{
 		{"id": strings.ToLower(GmailAddress), "summary": strings.ToLower(GmailAddress), "primary": true, "accessRole": "owner", "timeZone": "Europe/Berlin"},
 		{"id": CalendarTeam, "summary": "Team", "accessRole": "writer", "timeZone": "UTC"},
-	}})
+	}
 }
 
 // apply makes a scripted change visible.
