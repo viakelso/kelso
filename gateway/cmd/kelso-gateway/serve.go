@@ -1012,6 +1012,17 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
 		Apps: appReg, ReturnTo: appReg, Files: fetcher, Stages: g.files.Stager,
 		ChangeSets: sets, ChangeSetPolicy: pstore, ChangeSetAgentName: agentName(st),
+		PrincipalNames: func(ctx context.Context, wsp core.WorkspaceID, ids []string) (map[string]string, error) {
+			names := make(map[string]string, len(ids))
+			err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				rows, err := q.NotifyNames(ctx, string(wsp), ids)
+				for _, r := range rows {
+					names[r.ID] = r.Name
+				}
+				return err
+			})
+			return names, err
+		},
 		Notifications: g.notify, // ADR-0054
 		Content:       g.content,
 		Browsers:      g.browsers,

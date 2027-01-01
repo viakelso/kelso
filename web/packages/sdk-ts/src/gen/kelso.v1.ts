@@ -6718,6 +6718,12 @@ export interface components {
                 chain: string[];
                 /** @description The registered app the request came through (its id), if any (ADR-0031). */
                 app?: string;
+                /** @description The name that leaf is registered with, as root_name and app_name are root's and app's. A device or an agent was named by whoever registered it, so a name says who is meant and proves nothing: show the id too. Display-escaped. Only for a person (a web session or one of their devices); absent when there is none. */
+                leaf_name?: string;
+                /** @description See leaf_name. */
+                root_name?: string;
+                /** @description See leaf_name. */
+                app_name?: string;
                 acting_user?: components["schemas"]["ActingUser"];
             };
             session?: string;

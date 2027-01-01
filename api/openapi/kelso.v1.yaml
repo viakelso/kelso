@@ -9929,6 +9929,14 @@ components:
             leaf: { type: string }
             chain: { type: array, items: { type: string } }
             app: { type: string, description: "The registered app the request came through (its id), if any (ADR-0031)." }
+            leaf_name:
+              type: string
+              description: >-
+                The name that leaf is registered with, as root_name and app_name are root's and app's. A device or an agent
+                was named by whoever registered it, so a name says who is meant and proves nothing: show the id too.
+                Display-escaped. Only for a person (a web session or one of their devices); absent when there is none.
+            root_name: { type: string, description: See leaf_name. }
+            app_name: { type: string, description: See leaf_name. }
             acting_user: { $ref: "#/components/schemas/ActingUser" }
         session: { type: string }
         connection: { type: string, description: "The connection the call is on; empty for a change held for the workspace itself (the two-person rule)." }
