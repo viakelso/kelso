@@ -268,6 +268,8 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- Permission confirmations explain categories, reviewer choices and removed action overrides in plain English.
+  Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
