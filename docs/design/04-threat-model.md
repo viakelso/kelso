@@ -781,6 +781,17 @@ and identity. Telegram's probe proves a bot identity, not human ownership, and s
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
 
+Mail's staged form is bound per try, including its resolved destination, and its private candidate cannot change a
+live connection before activation. A reconnect keeps the canonical server/login/TLS pin and other local settings.
+The host admits public destinations once and may add exact trusted private origins; no missing rule is permission.
+Preparation, probing, activation and use recheck that admission, including DNS and cached IMAP sessions. Live
+connections retain the permission they opened under, rechecked before authentication, reuse and IDLE renewal/checks. TLS and
+always-forbidden ranges remain authoritative. Mail probes authenticate for reading and optional sending only;
+no test message is sent. Provider defaults/help are shipped public data, matched locally without disclosing an
+address to a lookup service; they authorize no destination. Refused-password hints do not assert which account
+settings a person has. The normal gateway handler still receives ciphertext only, with the served-page limitation
+above unchanged.
+
 ### Shared app limits in a broker pool
 
 Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
@@ -794,6 +805,7 @@ Socket Mode content delivery is disabled in pools until its routing can keep cus
 available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
 shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
 ([40](40-oauth-app-use.md#the-steps)).
+
 ## Service revocation after workspace deletion
 
 Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can

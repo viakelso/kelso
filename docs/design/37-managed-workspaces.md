@@ -928,8 +928,9 @@ and browser cookies have no place at the broker. The public Connect routes stay 
 A managed pool store with its sealing key also advertises `Hello.sealed_staging_protocol = 1`. It takes the same four
 orders for sealed input, separately from ordinary `put`/`rotate`, which stay refused in a pool. Session binding,
 generation ordering, retirement, ownership, account limits, canonical reconnection and activation/drop transactions
-do not change. Telegram's `bot_token` is the first implemented method. Its `getMe` probe identifies the bot, not the
-human who controls it, and sends no message, webhook or subscription. Other typed methods are not enabled here.
+do not change. Telegram's `bot_token` and mail's `password` are implemented. Telegram's `getMe` probe identifies the bot, not the
+human who controls it, and sends no message, webhook or subscription. Mail authenticates for reading and optional
+sending without sending a test message. Other typed methods are not enabled here.
 
 `CredentialAction.staging_input` is `{try_id, config, number, sealed}`. Begin carries try_id/config without number or
 ciphertext, with reference generation zero. Later prepares keep the session's generation and deadline. Stage repeats
@@ -949,13 +950,14 @@ the unspent older number. Ordinary entry handlers never accept them. Restart los
 unspent attempt: prepare gives it a new number within its original thirty minutes, without a new generation or try cost.
 
 Configuration is fixed per try, not per session, so correcting a server need not start a new session. Telegram has no
-configuration; nonempty configuration is refused here. Configurable-service implementation must admit the address
+configuration; nonempty configuration is refused for that method. A configurable service admits the address
 before secret entry, seal each try for precisely that configuration and keep candidate configuration private until
-activation. Explicit reconnect retains its server/account pin. The host chooses either any manifest-valid public
-address, or a list that may include explicitly trusted private addresses. Existing DNS/all-address/connect-time,
+activation. Explicit reconnect retains its server/account pin. The host chooses any manifest-valid public
+address plus optional trusted origins, or only a list that may include trusted private addresses. Existing DNS/all-address/connect-time,
 forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
 `destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
-the same password, and the form says that separate SMTP credentials are not yet supported. These services follow later.
+the same password, and the form says that separate SMTP credentials are not yet supported. Mail is implemented below;
+Mattermost and self-run GitLab follow later.
 
 Five tries may reach the service within thirty minutes from first begin. A form, binding or seal refusal before
 sending costs none. A durable per-try ciphertext/number digest claims the external boundary before the probe;
@@ -970,7 +972,7 @@ ends `failed`/`tries_exhausted`. Probe waits are bounded to twenty seconds. TLS 
 `certificate_invalid`/`configuration`; no service request means no charged try. A transport failure is
 `server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text.
 Unusable identity answers are `probe_failed`; an unavailable service has class `unavailable`. The added `failure_part`
-is empty for Telegram, reserved for `reading`/`sending` in mail. Success stages the secret with the usual five-minute
+is empty for Telegram and is `reading`/`sending` in mail. Success stages the secret with the usual five-minute
 completion deadline; the old live credential keeps working until activation.
 
 The token records the managed product's consent without an OAuth app, encrypted with its identity and secret;
@@ -984,6 +986,56 @@ an empty method from an older broker means OAuth. A supported sealed row has no 
 `staging_unsupported` means that method is unavailable for this store. The first such row is Telegram `bot_token`,
 only for the immutable enrolment's known product. The gateway also requires the sealed-staging Hello capability.
 OAuth's product/shared app and `no_oauth_app`/`app_needs_servers` reasons retain their meanings.
+
+#### Mail passwords in stages
+
+Mail's sealed `password` method uses one login and password for IMAP and optional SMTP. Reading alone leaves
+`smtp_host` absent. A form must say: “Sending uses the same login and password as reading. A separate SMTP login
+or password is not supported yet.” Each try's config contains only `imap_host`, `imap_port`, `imap_tls`, `smtp_host`,
+`smtp_port`, `smtp_tls` and `login`. The broker resolves and validates a private candidate record/fence; preparation
+and staging do not change the live connection. Activation copies only these form fields to the canonical connection,
+keeping its other settings, owner and ceiling. A changed live starting point or reconnect's server/login/TLS pin is
+refused; a retry uses a new try id to correct the server as well as the password. Reusing an id with different config
+is `binding_mismatch`. The per-try config digest and failure part survive restart; no extra permanent outcome metadata
+is retained. Explicit reconnects retain the existing connection's pin and say `same_account_unverified`, because
+login at a mail server is not a steady account identity.
+
+Preparation checks current host admission and every resolved address before issuing a number. An unavailable DNS
+answer is the existing `endpoint_unreachable` refusal: no entry target and no service try spent. Invalid forms and
+`destination_not_admitted` likewise produce no entry target. Before opening the sealed password the broker checks
+again; it checks admission before dialing, before authentication, in the staging and activation transactions, and
+before cached-session use. A live connection retains the admission decision it opened under, so a later lookup
+cannot renew withdrawn private permission; IDLE uses its existing periodic check too. No network wait holds a state/store write lock. Existing forbidden ranges, verified TLS,
+response limits and time bounds still apply. The private candidate is absent from ordinary state reports and goes
+away when the attempt ends.
+
+The probe signs in and logs out of IMAP, then authenticates and quits SMTP when sending is requested. It sends no
+message, subscription or mailbox mutation. Fixed `server_unreachable`/`unavailable` and
+`certificate_invalid`/`configuration` distinguish network and certificate failures from
+`credentials_rejected`/`rejected`; `name_rejected` or `password_rejected` is used only if the service distinguishes
+which failed. Results carry `failure_part: reading|sending`, never server text. A definite failure before
+credential authentication spends no try; once authentication might have left, an uncertain result counts. A
+successful IMAP sign-in spends the try even if SMTP fails before authentication. Repeated results preserve the part
+and spend nothing more. The existing thirty minutes, five service-reaching tries and five-minute staged completion
+window apply without extension.
+
+Mail offers use `method: sealed`, `authorization: password` and no OAuth app. A known product needs admission for an
+IMAP destination (`public` or a listed `imap` origin); otherwise the offer has `reason: destination_not_admitted`.
+Actual server admission is always checked when supplied. `SignInOffer.mail_providers` is a small public table beside
+the manifest, not an external address lookup or admission list. Each `MailProviderDefaults` has `id`, exact `domains`,
+non-secret server/port/TLS `config`, primary-documentation `source`, optional `password_help_url`/`app_password`,
+`password_unavailable`, and `setup_help_url`/`imap_must_be_enabled`. The browser matches the lower-case domain locally,
+prefills full-address login and editable servers, and shows the destination before sealing. Suggestions never grant
+admission. The table covers Gmail, Fastmail, iCloud, Yahoo, GMX, WEB.DE and Microsoft personal addresses. Microsoft
+personal password sign-in is unavailable: that row has no servers and warns before password entry; manual server
+entry remains possible. GMX and WEB.DE need IMAP enabled first. Sources and help links ship with the broker.
+
+`StagingInputResult.mail_provider` names a row only when the login domain and actual IMAP and optional SMTP settings
+match its defaults. The gateway resolves that id against the broker's reported rows; custom servers have no provider
+association. On `password_rejected` or `credentials_rejected`, a row marked `app_password` may suggest an app password
+and its help link, without claiming this person's account supports it. A network/certificate failure must not be
+presented as an app-password problem. Account metadata remains private until completion. This broker path does not
+open the gateway's public Connect routes or build its form.
 
 #### An account the operator has limited
 
@@ -1396,9 +1448,9 @@ answer, and resolves and checks again on dialing. After lookup and after connect
 private-address permission: a changed decision refuses the result, closing an opened connection before any byte
 is sent. No host-list lock is held across these waits. The staged service must also recheck before activation and
 use, including a reused network connection. Admission cannot widen a manifest's fence or weaken TLS.
-This part supplies the setting and guarded dialer only: no additional typed sign-in method is advertised until
-its candidate configuration, probe and live-use checks are implemented. The next part adds mail, one password
-for IMAP and optional SMTP; reading alone remains possible and no test message is sent.
+Mail uses this setting for staged password sign-in, activation, authentication and live use, including cached
+IMAP sessions. Ordinary credentials and standalone brokers keep their existing local network policy. Mattermost
+and self-run GitLab are not offered yet.
 
 ## Broker pool
 

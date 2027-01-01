@@ -29,7 +29,8 @@ import (
 // client is an IMAP client with the meter of its connection.
 type client struct {
 	*imapclient.Client
-	answer *meter
+	answer    *meter
+	admission func() error
 }
 
 // meter counts the bytes a server sent since the last fresh, less the body section bytes the transport took.

@@ -11,17 +11,20 @@ const InputTries = 5
 
 // InputReceipt contains no secret or account metadata. It lives only with the pending attempt.
 type InputReceipt struct {
-	Try     string `cbor:"try"`
-	Hash    []byte `cbor:"hash,omitempty"`
-	Code    string `cbor:"code,omitempty"`
-	Class   string `cbor:"class,omitempty"`
-	Claimed bool   `cbor:"claimed,omitempty"`
+	Try        string `cbor:"try"`
+	Hash       []byte `cbor:"hash,omitempty"`
+	Code       string `cbor:"code,omitempty"`
+	Class      string `cbor:"class,omitempty"`
+	Claimed    bool   `cbor:"claimed,omitempty"`
+	ConfigHash []byte `cbor:"config_hash,omitempty"`
+	Part       string `cbor:"part,omitempty"`
 }
 
 type stageInput struct {
-	Current   string         `cbor:"current"`
-	Uncharged *InputReceipt  `cbor:"uncharged,omitempty"`
-	Receipts  []InputReceipt `cbor:"receipts,omitempty"`
+	Current    string         `cbor:"current"`
+	Uncharged  *InputReceipt  `cbor:"uncharged,omitempty"`
+	Receipts   []InputReceipt `cbor:"receipts,omitempty"`
+	ConfigHash []byte         `cbor:"config_hash,omitempty"`
 }
 
 func (p *stageInput) triesLeft() uint32 {
@@ -38,6 +41,10 @@ func (p *stageInput) triesLeft() uint32 {
 // PrepareStageInput retains only the current unspent preparation and the five charged probe receipts.
 // Telegram has no configuration; configurable methods must additionally bind their per-try configuration here.
 func (t *Tx) PrepareStageInput(binding StageBinding, generation uint64, id string) (StageOutcome, InputReceipt, uint32, error) {
+	return t.prepareStageInput(binding, generation, id, nil)
+}
+
+func (t *Tx) prepareStageInput(binding StageBinding, generation uint64, id string, preparation *StageInputPreparation) (StageOutcome, InputReceipt, uint32, error) {
 	out, p, err := t.inputPending(binding, generation)
 	if err != nil || out.Status != "begun" {
 		return out, InputReceipt{}, 0, err
@@ -47,6 +54,21 @@ func (t *Tx) PrepareStageInput(binding StageBinding, generation uint64, id strin
 	}
 	if id == "" || len(id) > 128 {
 		return out, InputReceipt{}, 0, ErrInvalid
+	}
+	var configHash []byte
+	if preparation != nil {
+		configHash, err = inputConfigHash(preparation.Config)
+		if err != nil {
+			return out, InputReceipt{}, 0, err
+		}
+	}
+	if p.Input.Current == id && !bytes.Equal(p.Input.ConfigHash, configHash) {
+		return out, InputReceipt{}, 0, ErrStageBindingMismatch
+	}
+	for _, r := range p.Input.Receipts {
+		if r.Try == id && !bytes.Equal(r.ConfigHash, configHash) {
+			return out, InputReceipt{}, 0, ErrStageBindingMismatch
+		}
 	}
 	for i, r := range p.Input.Receipts {
 		if r.Claimed {
@@ -66,7 +88,13 @@ func (t *Tx) PrepareStageInput(binding StageBinding, generation uint64, id strin
 		return out, p.Input.Receipts[i], left, t.putStagePending(p)
 	}
 	p.Input.Current = id
+	p.Input.ConfigHash = slices.Clone(configHash)
 	p.Input.Uncharged = nil
+	if preparation != nil {
+		if err := t.prepareStageCandidate(&p, *preparation); err != nil {
+			return out, InputReceipt{}, 0, err
+		}
+	}
 	return out, InputReceipt{Try: id}, left, t.putStagePending(p)
 }
 
@@ -102,7 +130,7 @@ func (t *Tx) ClaimStageInput(binding StageBinding, generation uint64, id string,
 	if p.Input.Current != id || len(p.Input.Receipts) >= InputTries {
 		return out, InputReceipt{}, false, ErrStageBindingMismatch
 	}
-	r := InputReceipt{Try: id, Hash: slices.Clone(hash), Claimed: true}
+	r := InputReceipt{Try: id, Hash: slices.Clone(hash), ConfigHash: slices.Clone(p.Input.ConfigHash), Claimed: true}
 	p.Input.Receipts = append(p.Input.Receipts, r)
 	p.Input.Current = ""
 	p.Input.Uncharged = nil
@@ -111,6 +139,11 @@ func (t *Tx) ClaimStageInput(binding StageBinding, generation uint64, id string,
 
 // FinishStageInput releases a reservation only when the adapter proved nothing could have been sent.
 func (t *Tx) FinishStageInput(binding StageBinding, generation uint64, id, code, class string, sent bool) (StageOutcome, uint32, error) {
+	return t.FinishStageInputPart(binding, generation, id, code, class, "", sent)
+}
+
+// FinishStageInputPart keeps the broker-defined reading/sending distinction with a retry receipt.
+func (t *Tx) FinishStageInputPart(binding StageBinding, generation uint64, id, code, class, part string, sent bool) (StageOutcome, uint32, error) {
 	out, p, err := t.inputPending(binding, generation)
 	if err != nil || out.Status != "begun" {
 		return out, 0, err
@@ -125,9 +158,11 @@ func (t *Tx) FinishStageInput(binding StageBinding, generation uint64, id, code,
 	if sent {
 		p.Input.Receipts[i].Claimed = false
 		p.Input.Receipts[i].Code, p.Input.Receipts[i].Class = code, class
+		p.Input.Receipts[i].Part = part
 	} else {
 		r := p.Input.Receipts[i]
 		r.Claimed, r.Code, r.Class = false, code, class
+		r.Part = part
 		p.Input.Uncharged = &r
 		p.Input.Receipts = slices.Delete(p.Input.Receipts, i, i+1)
 		p.Input.Current = id
