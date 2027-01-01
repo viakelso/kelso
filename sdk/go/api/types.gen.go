@@ -2885,6 +2885,24 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
+// Defines values for LeavingConnectionReason.
+const (
+	SameAccount LeavingConnectionReason = "same_account"
+	SignedIn    LeavingConnectionReason = "signed_in"
+)
+
+// Valid indicates whether the value is a known member of the LeavingConnectionReason enum.
+func (e LeavingConnectionReason) Valid() bool {
+	switch e {
+	case SameAccount:
+		return true
+	case SignedIn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	Reviewer Level = "reviewer"
@@ -7310,7 +7328,7 @@ type DraftLeft struct {
 	// Channel The conversation it is in.
 	Channel *string `json:"channel,omitempty"`
 
-	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
 	Code       string `json:"code"`
 	Connection string `json:"connection"`
 
@@ -7866,6 +7884,36 @@ type KeptSettings struct {
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
+// LeavingAgent defines model for LeavingAgent.
+type LeavingAgent struct {
+	Id string `json:"id"`
+
+	// LastUsedAt Absent when it was never used.
+	LastUsedAt *Time  `json:"last_used_at,omitempty"`
+	Name       string `json:"name"`
+}
+
+// LeavingApp defines model for LeavingApp.
+type LeavingApp struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LeavingConnection defines model for LeavingConnection.
+type LeavingConnection struct {
+	// AccountLabel Display-escaped.
+	AccountLabel *string `json:"account_label,omitempty"`
+	Connector    string  `json:"connector"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
+
+	// Reason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+	Reason *LeavingConnectionReason `json:"reason,omitempty"`
+}
+
+// LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+type LeavingConnectionReason string
+
 // Level defines model for Level.
 type Level string
 
@@ -8156,7 +8204,7 @@ type ManagedWorkspace struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
+	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8203,7 +8251,7 @@ type ManagedWorkspaceAnswer struct {
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period.
+	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8347,6 +8395,39 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MemberLeaving defines model for MemberLeaving.
+type MemberLeaving struct {
+	// Agents The member's agents that can still work, the last used first.
+	Agents []LeavingAgent `json:"agents"`
+
+	// Apps The apps that the member let in and that still have access.
+	Apps []LeavingApp `json:"apps"`
+
+	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
+	Drafts int `json:"drafts"`
+
+	// Invites The open invites the member made; they stop working.
+	Invites int `json:"invites"`
+
+	// Personal The member's personal connections that are in use.
+	Personal []LeavingConnection `json:"personal"`
+
+	// Requests The requests of the member, their agents and their apps that wait for a decision; a removal cancels them.
+	Requests int `json:"requests"`
+
+	// SharedTheirs Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person.
+	SharedTheirs []LeavingConnection `json:"shared_theirs"`
+
+	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+	SharedUnknown []LeavingConnection `json:"shared_unknown"`
+
+	// Watches The watches of the member, their agents and their apps, the paused ones too; a removal deletes them.
+	Watches int `json:"watches"`
+
+	// WatchesActive Those of the watches that aren't paused; disabling pauses them.
+	WatchesActive int `json:"watches_active"`
+}
 
 // MembershipEnded defines model for MembershipEnded.
 type MembershipEnded struct {
@@ -10507,6 +10588,12 @@ type RevokeBrokerParams struct {
 type ListBrowserHostsParams struct {
 	// IncludeRemoved List withdrawn hosts and those that don't come back too. Off by default.
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
+}
+
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.

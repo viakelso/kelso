@@ -2435,6 +2435,11 @@ type GetBrowserHostResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GiveUpBrowserHostResponse) GetJSON200() *BrowserHostCut {
+	return r.JSON200
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r PauseBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault

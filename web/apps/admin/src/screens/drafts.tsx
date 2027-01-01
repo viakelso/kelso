@@ -24,18 +24,23 @@ export function DraftsWaiting({ d, gone, t }: { d: Drafts | undefined; gone: boo
 export function DraftsEnded({ d, t }: { d: Drafts | undefined; t: ConnPageText["drafts"] }) {
   if (!d) return null;
   const left = d.left ?? [];
-  const trying = left.length > 0 && left.length === d.waiting && left.every((l) => l.retrying);
+  const all = left.length > 0 && left.length === d.waiting;
+  // The service isn't asked while the workspace rests, so nothing failed and nobody has to delete anything there.
+  const rests = (l: (typeof left)[number]) =>
+    !l.retrying ? undefined : l.code === "workspace_deleting" ? t.restingDeleted : l.code === "workspace_suspended" || l.code === "app_stopped" ? t.restingStopped : undefined;
+  const resting = all && left.every(rests);
+  const trying = all && left.every((l) => l.retrying && !rests(l));
   return (
     <>
       {d.deleted ? <Alert data-testid="drafts-deleted">{t.deleted(d.deleted)}</Alert> : null}
       {d.waiting ? (
         <Alert variant="warning" data-testid="drafts-left">
-          <p>{trying ? t.trying(d.waiting) : t.left(d.waiting)}</p>
+          <p>{resting ? t.resting(d.waiting) : trying ? t.trying(d.waiting) : t.left(d.waiting)}</p>
           <ul className="flex list-disc flex-col gap-1 ps-5">
             {left.map((l, i) => (
               <li key={i}>
                 <PlainText text={t.item(l.id ?? t.noId, l.channel, l.posts_at && when(l.posts_at), l.code)} />
-                {l.retrying && !trying ? `; ${t.retrying}` : null}
+                {l.retrying && !trying ? `; ${rests(l) ?? t.retrying}` : null}
               </li>
             ))}
             {d.waiting > left.length ? <li>{t.more(d.waiting - left.length)}</li> : null}

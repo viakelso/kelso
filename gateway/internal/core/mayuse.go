@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
 // MayUse reports whether a workspace may be used now. Background work that uses it (renews a kept item, sends a
@@ -46,6 +48,13 @@ func (u InUse) Now(ctx context.Context, wsp WorkspaceID) (now Begun, may bool, e
 	now, may, err = u(ctx, wsp)
 	return now, may && err == nil, err
 }
+
+// EndCheck is InUse for ending what kelso keeps at a service. It also gives the reason while that has to wait: waits is nil when it
+// may go on.
+type EndCheck func(ctx context.Context, wsp WorkspaceID) (now Begun, waits *kelso.Error, err error)
+
+// AlwaysEnds is EndCheck as long as a workspace can be neither suspended nor stopped.
+func AlwaysEnds(context.Context, WorkspaceID) (Begun, *kelso.Error, error) { return Begun{}, nil, nil }
 
 // AlwaysInUse is InUse as long as a workspace can be neither suspended nor stopped.
 func AlwaysInUse(context.Context, WorkspaceID) (Begun, bool, error) { return Begun{}, true, nil }

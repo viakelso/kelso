@@ -30,15 +30,16 @@ import (
 // Audit events, of kind admin, in the home workspace's log: the workspace's own goes with it.
 const (
 	EventDraftsLeft = "workspace.drafts_left" // workspace, items: drafts that couldn't be ended, so their services act on them
-	EventSealed     = "workspace.sealed"      // workspace, asked_by, log_size, log_root: nothing is written there any more
-	EventRemoved    = "workspace.removed"     // workspace: every row but its audit log's is gone, and its keys
-	EventLogRemoved = "workspace.log_removed" // workspace
+	// workspace, credentials: what store.Identity.NoteOutside found out, ended_at_service and not_ended_at_service: connections by
+	// whether their authorization was ended there, browser_profiles_left: those at hosts that are gone for good, if any
+	EventCredentials = "workspace.credentials_ended"
+	EventSealed      = "workspace.sealed"      // workspace, asked_by, log_size, log_root: nothing is written there any more
+	EventRemoved     = "workspace.removed"     // workspace: every row but its audit log's is gone, and its keys
+	EventLogRemoved  = "workspace.log_removed" // workspace
 )
 
-// Confirmed is what Config.Outside answers when every broker and browser host confirmed.
-const Confirmed = "confirmed"
-
-var errPoolStore = errors.New("this gateway can't have the store and the credentials in it destroyed yet, so the deletion can't go on")
+// byJob is who the workspace's own side names for "nothing is left outside". The record on the identity side says what that means.
+const byJob = "job"
 
 const (
 	// roundTime is how long a round begins with further deletions, and turnTime how long it works on one. Together they are
@@ -52,7 +53,7 @@ const (
 	logAgain = time.Hour
 )
 
-// Config configures a Remover. All but Outside and Log are required.
+// Config configures a Remover. All but Hold and Log are required.
 type Config struct {
 	Home     core.WorkspaceID
 	Store    *store.Store
@@ -60,13 +61,14 @@ type Config struct {
 	Audit    *audit.Log
 	Pins     *audit.FilePins
 	Keys     *keys.Manager
-	// Outside removes what brokers and browser hosts have of the workspace, and is asked until it answers who says that
-	// nothing is left: Confirmed, or the operator who went on without knowing it. "" is not yet. Without it no deletion
-	// gets past its grace period. It must not answer while the workspace has a connection that can be used: closing refuses
-	// no call, so until then a token that is still valid can record one, and the seal would wait for it. It ends with ctx.
-	Outside func(ctx context.Context, wsp core.WorkspaceID) (by string, err error)
+	// EndStore orders the workspace's store in a broker pool removed with every credential in it, and says whether it has ended. It is
+	// asked in every round until then, and only when nothing of the workspace needs a credential any more. It ends with ctx.
+	EndStore func(ctx context.Context, wsp core.WorkspaceID) (ended bool, err error)
 	// Withdraw cancels those of the approvals ids that still wait.
 	Withdraw func(ctx context.Context, wsp core.WorkspaceID, ids []string) error
+	// Hold keeps every deletion from becoming final, and so from stopping, ending or destroying anything that a restore gives back.
+	// What was final before goes on.
+	Hold bool
 	// Wake makes Round run soon. Begin and Restore call it, for what is left to do.
 	Wake func()
 	// Drafts ends what kelso keeps at services with the workspace's stopped connections, and returns how much is still to be
@@ -82,8 +84,9 @@ type Remover struct {
 	failed      map[core.WorkspaceID]*failure
 	turns       int64                      // the turns that ran out so far
 	behind      map[core.WorkspaceID]int64 // whose last turn ran out, with the number of it
-	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a confirmation
+	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a broker pool
 	unsigned    map[core.WorkspaceID]bool  // whose log was said to be impossible to sign
+	held        map[core.WorkspaceID]bool  // who was logged as held (Config.Hold)
 
 	mu   sync.Mutex
 	seen map[string]mark // what the last round knew of, by workspace
@@ -108,14 +111,14 @@ type failure struct {
 // New checks cfg and returns a Remover.
 func New(cfg Config) (*Remover, error) {
 	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil ||
-		cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
-		return nil, errors.New("removal: all of the configuration but Outside and Log is required")
+		cfg.EndStore == nil || cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
+		return nil, errors.New("removal: all of the configuration but Hold and Log is required")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, failed: map[core.WorkspaceID]*failure{}, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{},
-		unsigned: map[core.WorkspaceID]bool{}}, nil
+		unsigned: map[core.WorkspaceID]bool{}, held: map[core.WorkspaceID]bool{}}, nil
 }
 
 // waits is how a deletion that can't go on by itself says when to look again; 0 is with the pauses of something overdue.
@@ -162,7 +165,8 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 		}
 		unconfirmed := errors.As(err, &w) && w.in <= 0
 		if unconfirmed && !r.waiting[wsp] {
-			r.cfg.Log.WarnContext(ctx, "workspace deletion waits for brokers and browser hosts to confirm", "workspace", d.WorkspaceID)
+			r.cfg.Log.WarnContext(ctx, "a workspace's deletion waits until its broker pool says that the workspace's store is removed; if the pool never comes back, revoke it and settle the store (admin broker-pools)",
+				"workspace", d.WorkspaceID)
 		}
 		if delete(r.waiting, wsp); unconfirmed {
 			r.waiting[wsp] = true
@@ -213,6 +217,7 @@ func (r *Remover) sees(list []store.Removal) {
 	}
 	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.unsigned, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
+	maps.DeleteFunc(r.held, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	r.seen = now
 }
 
@@ -276,6 +281,14 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 	}
 	if grace > 0 {
 		return waits{min(grace, logAgain)}
+	}
+	if r.cfg.Hold && d.FinalAt == nil {
+		if !r.held[wsp] {
+			r.held[wsp] = true
+			r.cfg.Log.WarnContext(ctx, "a workspace's grace period is over, but kelso can't finish deletions yet: the workspace stays in deletion, and nothing of it is removed",
+				"workspace", d.WorkspaceID)
+		}
+		return waits{logAgain}
 	}
 	if d.OutsideAt == nil {
 		if err := r.outside(ctx, wsp, d); err != nil {
@@ -351,28 +364,44 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 	if err := r.browsers(ctx, wsp, d); err != nil {
 		return at("its browsers at providers", err)
 	}
-	// Ending the authorizations at the services comes here, and then destroying the credentials (planned). Until then a workspace
-	// with a store in a pool gets no further, whatever Outside says: its record would tell that nothing is left while the pool
-	// still holds the credentials.
-	if had, err := r.cfg.Identity.HadPoolStore(ctx, wsp); err != nil {
+	// Ending the authorizations at the services comes here (planned, 40 Revoking at the service).
+	if has, err := r.cfg.Identity.HasPoolStore(ctx, wsp); err != nil {
 		return at("its store in a broker pool", err)
-	} else if had {
-		return at("its store in a broker pool", errPoolStore)
+	} else if has {
+		if ended, err := r.cfg.EndStore(ctx, wsp); err != nil {
+			return at("its store in a broker pool", err)
+		} else if !ended {
+			return waits{}
+		}
 	}
-	if r.cfg.Outside == nil {
-		return at("brokers and browser hosts", errors.New("nothing here can remove what they have of the workspace"))
+	return at("what is left outside", r.nothingOutside(ctx, wsp, d))
+}
+
+// nothingOutside records that the deletion waits for nothing outside the database any more, and what became of the credentials.
+// What people have on machines of their own holds it up only where somebody can still do something about it: a broker of theirs
+// takes no order to destroy (37 Destroying a credential), so the record says that nobody confirmed it.
+func (r *Remover) nothingOutside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	var left store.RemovalLeftOutsideRow
+	if err := r.closed(ctx, wsp, d, func(q *store.Queries) (err error) {
+		left, err = q.RemovalLeftOutside(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return err
 	}
-	by, err := r.cfg.Outside(ctx, wsp)
-	if err != nil {
-		return at("brokers and browser hosts", err)
+	if left.Profiles > 0 {
+		return fmt.Errorf("%d browser profiles are on hosts of its own, the first is %s, and kelso can't have them deleted there yet", left.Profiles, left.BrowserHost)
 	}
-	if by == "" {
-		return waits{}
+	// This side first: were it to fail after the record, no later round would come here again, and the seal needs it.
+	if err := r.cfg.Store.OutsideRemoved(ctx, wsp, d.Generation, byJob); err != nil {
+		return err
 	}
-	if err := r.cfg.Store.OutsideRemoved(ctx, wsp, d.Generation, by); err != nil {
-		return at("brokers and browser hosts", err)
-	}
-	return at("brokers and browser hosts", r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepOutside}))
+	return r.cfg.Identity.NoteOutside(ctx, wsp, d.Generation, left.Brokers || left.GivenUp > 0, func(credentials string) (store.HomeEntry, error) {
+		fields := map[string]any{"credentials": credentials, "ended_at_service": 0, "not_ended_at_service": left.Connections}
+		if left.GivenUp > 0 {
+			fields["browser_profiles_left"] = left.GivenUp
+		}
+		return r.homeEntry(wsp, EventCredentials, fields)
+	})
 }
 
 // seal ends all writing, first on the identity side, whose entries still go to the workspace's log, and then keeps in the

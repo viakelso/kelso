@@ -142,9 +142,10 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 	}
 	// Without MayEnd nothing is asked of a service: the items wait, and what can't be ended anyway is still given up, so that
 	// the broker needn't wait for it.
-	began, may, err := k.cfg.MayEnd.Now(ctx, wsp)
+	began, resting, err := k.cfg.MayEnd(ctx, wsp)
 	if err != nil {
 		k.cfg.Log.Warn("keeper: whether drafts may be ended", "err", err.Error())
+		resting = core.CheckUnavailable(err)
 	}
 	waits := func(con core.ConnectionID) {
 		if err := k.cfg.Items.EndWaits(ctx, wsp, con, now); err != nil {
@@ -177,8 +178,8 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 				reach = k.cfg.Reachable(ctx, wsp, con)
 			}
 			switch {
-			case reach == Here && !may:
-				halted[it.ConnectionID] = halt{code: codeNotTried}
+			case reach == Here && resting != nil:
+				halted[it.ConnectionID] = halt{code: string(resting.Code)}
 				waits(con)
 			case reach == Here:
 				reached[it.ConnectionID] = true

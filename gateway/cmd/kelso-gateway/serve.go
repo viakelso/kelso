@@ -518,13 +518,26 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.audit = alog
 	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
-		// g.approve and g.keeper are set below, before the first round.
+		// g.hub, g.approve and g.keeper are set below, before the first round.
+		EndStore: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+			if err := g.hub.EndStore(ctx, wsp); err != nil {
+				return false, err
+			}
+			at, err := g.hub.StoreEnded(ctx, wsp)
+			return at != nil, err
+		},
 		Withdraw: func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
 			return g.approve.WithdrawAll(ctx, wsp, ids, "system", "the workspace is being deleted")
 		},
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
+		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
+		// of a whole deletion from the request to the removed rows (#138):
+		//   - the order to a browser host to delete the workspace's profiles;
+		//   - the notice about drafts that nobody could delete;
+		//   - the operator's commands for the pin of the audit log.
+		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
 		return err
@@ -904,7 +917,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
@@ -1820,6 +1833,13 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				}
 				return a.ConnectionStepUpDetails(ctx, p, r)
 			})
+		case "POST /v1/admin/browser-hosts/{host}/give-up":
+			// The personal profiles of other people on the host.
+			a := adm()
+			if a == nil {
+				return nil, kelso.New(problem.Internal, "the admin service isn't running yet")
+			}
+			return a.GiveUpStepUpDetails(ctx, p, req.Params["host"])
 		case "PATCH /v1/admin/apps/{app}":
 			// What an app's change widens, item by item (a scope added, the setting turned on).
 			patch, err := httpapi.AppPatchOf(req.Body)

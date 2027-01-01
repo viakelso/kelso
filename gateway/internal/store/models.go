@@ -686,6 +686,7 @@ type ConnectionActivity struct {
 	RateLimitedUntil    *time.Time
 	CredentialSource    string
 	CredentialExpiresAt *time.Time
+	CredentialSetBy     *string
 }
 
 type ConnectionBudgetShare struct {
@@ -1750,6 +1751,7 @@ type WorkspaceRemoval struct {
 	SettledIn              *int64
 	DraftsIn               *int64
 	ReopenedIn             *int64
+	Credentials            *string
 }
 
 type WriteMark struct {

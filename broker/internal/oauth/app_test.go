@@ -157,3 +157,36 @@ func TestWhoseAnAddedScopeIs(t *testing.T) {
 		t.Errorf("a renewal that names fewer took a consent away, or gave one: %+v", got)
 	}
 }
+
+// twoSecrets is a host that replaces the secret of its app.
+type twoSecrets struct {
+	HostApps
+	servers []string
+}
+
+func (a twoSecrets) Use(context.Context, string, string) ([]store.Credential, error) {
+	var out []store.Credential
+	for _, s := range []string{"present-secret", "former-secret"} {
+		out = append(out, store.Credential{Slot: brokerlocal.SlotApp, Kind: store.KindApp, ClientID: "client-1", Secret: store.NewSecret([]byte(s)), Servers: a.servers})
+	}
+	return out, nil
+}
+
+// The secret that the service refused was sent to it, so a scope that repeats it is withheld as well.
+func TestARefusedSecretIsNoScope(t *testing.T) {
+	m, rec, _ := tokenEndpoint(t, func(url.Values) string { return "" })
+	m.c.Apps = twoSecrets{servers: rec.Servers(brokerlocal.SlotApp, nil)}
+	var tried int
+	is, err := m.withApp(context.Background(), rec, brokerlocal.SlotDefault, "client-1", func(app) (issued, error) {
+		if tried++; tried == 1 {
+			return issued{}, &refusedError{code: "invalid_client"}
+		}
+		return issued{}, nil
+	})
+	if err != nil || tried != 2 {
+		t.Fatalf("%d requests, %v", tried, err)
+	}
+	if got := is.shownScopes(manifest.Manifest{}, true, nil, []string{"present-secret", "read"}); !slices.Equal(got, []string{"read", manifest.OtherScopes}) {
+		t.Errorf("scopes %v", got)
+	}
+}

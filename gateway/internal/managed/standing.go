@@ -188,10 +188,9 @@ func (s *Standings) InUse(ctx context.Context, wsp core.WorkspaceID) (now core.B
 	return now, err == nil && refusal == nil, err
 }
 
-// MayEnd implements core.InUse for ending what kelso keeps at a service, which goes on once the workspace's deletion is final.
-func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (now core.Begun, may bool, err error) {
-	now, refusal, err := s.own(ctx, wsp, core.Standing.CheckEnding)
-	return now, err == nil && refusal == nil, err
+// MayEnd implements core.EndCheck: ending what kelso keeps at a service goes on once the workspace's deletion is final.
+func (s *Standings) MayEnd(ctx context.Context, wsp core.WorkspaceID) (now core.Begun, waits *kelso.Error, err error) {
+	return s.own(ctx, wsp, core.Standing.CheckEnding)
 }
 
 // Ceiling implements core.CeilingOf. A workspace whose two sides disagree has no ceiling to go by, which is an error.

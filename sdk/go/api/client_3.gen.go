@@ -2996,6 +2996,14 @@ func (r GetBrowserHostResponse) GetJSON200() *BrowserHost {
 	return r.JSON200
 }
 
+// Status returns HTTPResponse.Status
+func (r GiveUpBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type PauseBrowserHostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5150,6 +5158,39 @@ func ParseEndSetupModeResponse(rsp *http.Response) (*EndSetupModeResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest SetupMode
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetUserLeavingResponse parses an HTTP response from a GetUserLeavingWithResponse call
+func ParseGetUserLeavingResponse(rsp *http.Response) (*GetUserLeavingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetUserLeavingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MemberLeaving
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

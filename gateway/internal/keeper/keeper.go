@@ -136,7 +136,7 @@ type Config struct {
 	InUse core.InUse
 	// MayEnd says whether items may be ended at their services, and the stops and narrowings that begins under. It holds longer than
 	// InUse: once a workspace's deletion is final, it loses its credentials after it.
-	MayEnd core.InUse
+	MayEnd core.EndCheck
 	// MayKeep says whether items are renewed. It holds longer than InUse: a draft that is no longer moved on posts by itself.
 	MayKeep core.MayUse
 	// Reachable, optional, says whether the broker holding a connection is there to end its items.

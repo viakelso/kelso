@@ -337,6 +337,13 @@ This will be the first public release. **There is no upgrade path from an instal
   `member` only. With the rule off nothing changes.
 - Raising an approval limit while the two-person rule holds waits for a second owner or admin. It failed with an internal
   error before, so it couldn't be raised at all.
+- Before a member is removed or disabled, the Team page and the CLI (`kelso team leaving`, and before the confirmation of
+  `kelso team remove` and `kelso team disable`) name the shared connections that may use that person's account and go on, and the
+  agents, apps, watches, drafts, requests and invites that stop. kelso doesn't switch such a connection off. For a connection
+  signed in before this version it says that it doesn't know who did, until somebody signs in again. In the API:
+  `GET /v1/admin/users/{user}/leaving`.
+- The waiting requests of somebody who is removed or leaves, and of their agents and apps, are cancelled at once. They stayed in
+  the inbox for up to a day before, and one that was approved then failed.
 - Whoever asked for a change that waits for somebody else can take it back on the approval's page. Until now only the CLI
   (`kelso approvals cancel`) and the API could.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
@@ -508,6 +515,8 @@ This will be the first public release. **There is no upgrade path from an instal
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
   suspends, resumes, deletes and restores these workspaces. Such a workspace can't be used yet: it stays `creating`.
+- The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
+  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool.
 
 ### Operating it
 

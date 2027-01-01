@@ -4127,6 +4127,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BrowserHostCut" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/give-up:
+    post:
+      tags: [browser-hosts]
+      operationId: giveUpBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its
+        key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may
+        stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles
+        of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway
+        process, as with a withdrawal.
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Browser host {host} doesn't come back: its key is never let in again, and the data of its profiles may stay on its machine"
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: Given up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostCut" }
+        default: { $ref: "#/components/responses/Problem" }
 
   # -------------------------------------------------------------------------------------------------------------
   # Audit
@@ -5720,6 +5745,32 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Approval" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/users/{user}/leaving:
+    get:
+      tags: [team]
+      operationId: getUserLeaving
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+      description: |
+        For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+        After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+        a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+        watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+        meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+        somebody disables them or the service ends the access. A connection keeps its account, so another account is
+        connected as a connection of its own.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team leaving
+      parameters:
+        - $ref: "#/components/parameters/UserPath"
+      responses:
+        "200":
+          description: What the removal would do.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberLeaving" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/admin/users/{user}/roles/{role}:
     put:
@@ -8378,14 +8429,77 @@ components:
           description: >-
             Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said
             whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a
-            renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a
-            broker's refusal code otherwise.
+            renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore.
+            workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never
+            comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
         retrying:
           type: boolean
           description: >-
             Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft
             posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at
             the service.
+    MemberLeaving:
+      type: object
+      required: [shared_theirs, shared_unknown, agents, apps, personal, watches, watches_active, drafts, requests, invites]
+      properties:
+        shared_theirs:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingConnection" }
+          description: >-
+            Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account
+            isn't listed where the connector tells a bot from a person.
+        shared_unknown:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingConnection" }
+          description: >-
+            Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example
+            because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+        agents:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingAgent" }
+          description: The member's agents that can still work, the last used first.
+        apps:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingApp" }
+          description: The apps that the member let in and that still have access.
+        personal:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingConnection" }
+          description: The member's personal connections that are in use.
+        watches: { type: integer, description: "The watches of the member, their agents and their apps, the paused ones too; a removal deletes them." }
+        watches_active: { type: integer, description: Those of the watches that aren't paused; disabling pauses them. }
+        drafts: { type: integer, description: The drafts kelso keeps at services with their personal connections; a removal deletes them. }
+        requests: { type: integer, description: "The requests of the member, their agents and their apps that wait for a decision; a removal cancels them." }
+        invites: { type: integer, description: The open invites the member made; they stop working. }
+    LeavingConnection:
+      type: object
+      required: [id, label, connector]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        connector: { type: string }
+        account_label: { type: string, description: Display-escaped. }
+        reason:
+          type: string
+          enum: [same_account, signed_in]
+          description: >-
+            In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in -
+            they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+    LeavingAgent:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        last_used_at:
+          $ref: "#/components/schemas/Time"
+          description: Absent when it was never used.
+    LeavingApp:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     MembershipEnded:
       type: object
       properties:
@@ -11819,7 +11933,7 @@ components:
         suspended_by: { type: string, enum: [by_app, by_operator], description: "In suspended. by_operator also when both did." }
         deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
         restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
-        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period." }
+        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
