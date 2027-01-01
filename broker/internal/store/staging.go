@@ -75,6 +75,9 @@ func (t *Tx) stagingAllowed() error {
 
 // StageOutcome returns only the durable decision, including after replacement or destruction.
 func (t *Tx) StageOutcome(session string) (StageOutcome, bool, error) {
+	if err := t.stagingAllowed(); err != nil {
+		return StageOutcome{}, false, err
+	}
 	var out StageOutcome
 	b := t.tx.Bucket(bucketStageOutcomes).Get([]byte(session))
 	if b == nil {
@@ -129,6 +132,9 @@ func (t *Tx) putStageOutcome(out StageOutcome) error {
 }
 
 func (t *Tx) stagePending(session string) (stagePending, bool, error) {
+	if err := t.stagingAllowed(); err != nil {
+		return stagePending{}, false, err
+	}
 	var p stagePending
 	b := t.tx.Bucket(bucketStaging).Get([]byte(session))
 	if b == nil {
@@ -428,6 +434,9 @@ func (t *Tx) ActivateStaged(session string, generation uint64, sc *SealedCredent
 
 // ExpireStages retires attempts without needing a gateway connection.
 func (t *Tx) ExpireStages() error {
+	if err := t.stagingAllowed(); err != nil {
+		return err
+	}
 	var sessions []string
 	if err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error { sessions = append(sessions, string(k)); return nil }); err != nil {
 		return err
@@ -664,6 +673,12 @@ func (t *Tx) supersedeStages(p stagePending, generation uint64, connected bool) 
 // ExpireStaged destroys expired pending credentials and retries outstanding key cleanup.
 // A store without due work takes no write transaction.
 func (s *Store) ExpireStaged(ctx context.Context) error {
+	if !s.managed {
+		return ErrNotManaged
+	}
+	if !s.TakesOrders() {
+		return ErrNoOrders
+	}
 	due, keys := false, false
 	if err := s.View(func(t *Tx) error {
 		keys = t.DestructionPending()

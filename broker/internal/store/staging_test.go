@@ -699,4 +699,13 @@ func TestStandaloneStoreDoesNotTakeStagingOrders(t *testing.T) {
 	if !errors.Is(err, store.ErrNotManaged) {
 		t.Fatalf("standalone staging: %v", err)
 	}
+	if err := s.View(func(tx *store.Tx) error { _, _, err := tx.StageOutcome("cse_standalone"); return err }); !errors.Is(err, store.ErrNotManaged) {
+		t.Fatalf("standalone outcome: %v", err)
+	}
+	if err := s.View(func(tx *store.Tx) error { _, _, err := tx.StageBinding("cse_standalone"); return err }); !errors.Is(err, store.ErrNotManaged) {
+		t.Fatalf("standalone binding: %v", err)
+	}
+	if err := s.ExpireStaged(context.Background()); !errors.Is(err, store.ErrNotManaged) {
+		t.Fatalf("standalone expiry: %v", err)
+	}
 }
