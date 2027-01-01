@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"viakelso.com/kelso/pkg/grant/cose"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
 
@@ -286,7 +288,7 @@ func (w *world) grantFor(con, op string, r httpReq, kind string, eff ...grant.Ef
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_1", Con: con,
 		Act:   grant.Action{K: grant.ActionHTTP, Op: op, Slot: brokerlocal.SlotDefault, RH: rh},
-		Cls:   grant.Class{Kind: kind, Eff: eff},
+		Cls:   grant.Class{Kind: kind, Eff: eff, Crit: slices.ContainsFunc(eff, func(e grant.Effect) bool { return slices.Contains(manifest.CriticalEffects, string(e)) })},
 		Chain: grant.Chain{Root: usrA, Leaf: agent, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}
 	b, err := grant.Sign(w.ctx, w.gk, g)
