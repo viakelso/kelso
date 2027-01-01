@@ -527,6 +527,7 @@ This will be the first public release. **There is no upgrade path from an instal
   the agent's machine within 10 minutes. Limits, end, last use and what the agent has read stay. Its watches pause with the new
   `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
   and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
+- Connect and `kelso agent token` give Claude Code and codex commands with the agent's own login directory.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -638,6 +639,9 @@ This will be the first public release. **There is no upgrade path from an instal
   the connection (`account_mismatch`), though calls go on.
 - CLI help starts with where to get the first login line, before the command list; a first login missing its address
   points there too. `kelso call --help` explains the markers around returned service text.
+- The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
+  source installs each have their own block, and the Compose block includes the local registry. Service setup guides
+  and the test-only development stack are linked from the first-run path.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without

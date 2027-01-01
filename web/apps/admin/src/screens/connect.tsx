@@ -569,6 +569,7 @@ export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" },
         </div>
         <Command command={`kelso agent import ${issued.fileName} --out ${dir}`} label="Import it where the agent runs" />
         <Command command={`KELSO_CONFIG_DIR=${dir} ${run}`} label="Then run the agent with" />
+        {issued.resources !== "api" ? <AgentMCPClients name={issued.name} /> : null}
         <p className="text-sm text-muted-foreground">
           It shows on{" "}
           <Link to={at.to} className="underline underline-offset-2">
@@ -583,5 +584,32 @@ export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" },
         </Button>
       </CardFooter>
     </Card>
+  );
+}
+
+
+function AgentMCPClients({ name }: { name: string }) {
+  const [copied, setCopied] = useState<string>();
+  // Only the slug enters shell syntax; the original name may contain quotes or substitutions.
+  const dir = `"$HOME/.config/kelso-agent-${slug(name)}"`;
+  const commands = [
+    { client: "Claude Code", command: `claude mcp add kelso --env KELSO_CONFIG_DIR=${dir} --transport stdio -- kelso mcp` },
+    { client: "codex", command: `codex mcp add kelso --env KELSO_CONFIG_DIR=${dir} -- kelso mcp` },
+  ];
+  return (
+    <div className="flex flex-col gap-3" data-testid="agent-mcp-clients">
+      <p className="text-sm text-muted-foreground">After import, with kelso on PATH, add it to your client. These commands use the imported agent login.</p>
+      {commands.map(({ client, command }) => (
+        <div key={client} className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium">{client}</span>
+          <div className="flex items-start gap-2">
+            <Code className="block grow p-2" data-command="">{command}</Code>
+            <Button className="shrink-0" size="sm" variant="outline" aria-label={`Copy the ${client} command`} onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(client))}>
+              {copied === client ? "Copied" : "Copy"}
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
