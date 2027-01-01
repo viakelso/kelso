@@ -257,6 +257,16 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- `kelso browser open [profile] --purpose "..." -- command` waits for a browser and passes its address through the
+  command's environment, then closes the session when the command ends or is interrupted. Without a command it prints
+  the address for another tool; redirected files must be private. `kelso browser close` ends such a session.
+  A live wrapper owns an identical local request. Automatic cleanup preserves person control at the gateway; unread
+  output cannot hold cleanup up. Stdout stays direct; masked diagnostics stream with ordinary pipe backpressure, and
+  session cleanup precedes the final drain. A silent inherited pipe can close without changing the command's exit code;
+  read diagnostics that could not be delivered give an explicit notice and failure. POSIX commands with a controlling
+  terminal keep shell job control even with piped input; otherwise cancellation gives their process group ten seconds
+  to finish before forcing it. Windows does not stop descendants; their browser access ends with the session. It also
+  warns that file access rights cannot be verified there.
 - Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
   Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
   when the login has access to only one.
@@ -284,6 +294,8 @@ This will be the first public release. **There is no upgrade path from an instal
   Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
+- `kelso permissions set` labels its preview "If saved", so a refused, pending or dry-run change does not read as
+  the current settings. The saved version and result are still printed after success.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
   keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
   (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
@@ -642,6 +654,8 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- CLI help starts with where to get the first login line, before the command list; a first login missing its address
+  points there too. `kelso call --help` explains the markers around returned service text.
 - The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
   source installs each have their own block, and the Compose block includes the local registry. Service setup guides
   and the test-only development stack are linked from the first-run path.

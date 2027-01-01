@@ -1,0 +1,15 @@
+Open a browser profile, run a command with the browser's address in KELSO_BROWSER_URL, and close the browser when it ends. Waits for a person's approval and for its turn. Without a command, prints its private address; close it with kelso browser close
+
+Usage:
+  kelso browser open [profile] [flags] [-- command [args...]]
+
+Flags:
+  --purpose VALUE             what the browser is for; a person who is asked reads it (required)
+  --start-url VALUE           the page to start with (default: a blank one)
+  --length VALUE              how long you may use it, 1m to 4h (default 30m)
+  --timeout VALUE             how long to wait for it (default 10m); exit 5 when it isn't ready by then
+
+Examples:
+  kelso browser open shop --purpose "check the invoices" -- node invoices.js
+  kelso browser open --purpose "check the invoices" --length 1h -- npx @playwright/mcp
+  kelso browser open shop --purpose "check the invoices" --json

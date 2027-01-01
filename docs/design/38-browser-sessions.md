@@ -197,7 +197,7 @@ alone. So:
 - it is never stored: not with the session, not in a stored result or a cache for repeated requests. Each request reads it
   from the provider;
 - it is in no log, trace, audit entry, error or approval. The CLI hands it to the tool without printing it, unless asked
-  to print it.
+  to print it. `kelso browser open` without a command to run is asking for that: the address is then its result.
 
 **The address passes through the gateway.** The rule that the gateway can't obtain a service credential
 ([02](02-architecture.md#design-rules-that-hold-everywhere)) goes on holding for the provider's key. It doesn't hold
@@ -257,6 +257,35 @@ provider is asked afterwards.
   second session would wait behind the first, which nobody uses.
 - **Without a profile** the only one that the caller can see is meant. If there are several, the refusal names them.
 - **The length** is 30 minutes if none is named, and 4 hours at most. The session says when it ends at the latest.
+
+`kelso browser open [profile] --purpose "..." -- command` waits for approval and the browser, then passes its address
+in `KELSO_BROWSER_URL` and `PLAYWRIGHT_MCP_CDP_ENDPOINT`. It closes the session when the command ends or is interrupted;
+interrupting the wait withdraws the request. A wait that reaches `--timeout` leaves the request for an identical retry,
+and says so. Without a command the address is the requested result, and `kelso browser close` ends its session; direct
+file output on POSIX is refused unless only the file's owner can read it. Windows mode bits cannot establish file
+privacy, so it allows the output and warns that anyone who can read the file can use the browser. The CLI keeps the
+address out of command arguments and masks complete endpoints in child diagnostics across writes. At EOF, only a
+partial scheme or host stays public; a partial path or query is masked too.
+
+One live wrapper owns an identical local request: an operating-system file lock in the login's private state folder,
+keyed by login, profile and purpose, stays held while it waits or runs. A second wrapper refuses before opening anything;
+a session-id lock also covers an omitted profile or another spelling of its name. Process death releases these locks,
+and an ordinary wait timeout releases them while retaining the gateway request for a retry.
+
+On POSIX a command without a controlling terminal has its own process group. Cancellation sends that group SIGTERM,
+then waits for the group to end for up to ten seconds before SIGKILL. With a controlling terminal, even with piped input,
+it stays in the foreground group so Ctrl-C and Ctrl-Z reach both processes. Ending only the wrapper from outside stops
+its direct command, not the command's descendants. A normal command exit leaves deliberate descendants alone. On Windows
+processes that the command started are not stopped; their access to the browser ends with the session. Automatic cleanup
+asks the gateway to close only without person control, checked under the profile lock; a person's manual close remains unconditional.
+
+Stdout is the command's own descriptor, so terminal detection and normal pipe backpressure still work. One goroutine
+copies diagnostics through the endpoint mask while the command runs, with the pipe's normal backpressure and no
+collection or spool file. Browser cleanup precedes the final diagnostic drain. A slow reader can take as long as it
+needs on normal completion; an idle timeout counts only while reading from a silent pipe inherited by a descendant,
+never during a write to the reader. Closing that silent pipe loses no read output and preserves the command's exit code.
+Cancellation bounds the drain too. Only read diagnostics that could not be delivered give an incomplete-output notice
+where it can be written and a nonzero result.
 
 Reading the state of a session, fetching its address, a sign of life and closing it are plain requests of the one that
 opened it. "The one" is its token family and work session, not only its agent: two tokens of one agent can have different
@@ -650,7 +679,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract has streams and has lost `Token`, and `View` goes too; the program `kelso-browserd`, enrolment and the way in for people are still to come, and no command opens a session for an agent yet |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The worker, enrolment and streams are built, including agent CDP through the gateway. The gateway has no live view for a person or profile-creation API yet. An agent opens a session with `kelso browser open`, once a profile exists |
 | The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
