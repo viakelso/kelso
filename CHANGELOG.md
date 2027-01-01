@@ -637,6 +637,9 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
+  source installs each have their own block, and the Compose block includes the local registry. Service setup guides
+  and the test-only development stack are linked from the first-run path.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without
