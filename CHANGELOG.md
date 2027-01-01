@@ -10,7 +10,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
   `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
   cannot be taken back. The gateway names these pending deletions in its startup log before continuing them. There has been no
-  release yet.
+  release yet. The database seal rechecks present and former pool stores; a return before it requires removal again and a
+  new confirmation or settlement, and the final credential outcome follows that decision. Earlier former-store records without
+  an epoch or an operator's settlement need a new confirmation or a fresh settlement after their pool is revoked.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

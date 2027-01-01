@@ -406,7 +406,12 @@ can't, so a pool's store doesn't open with it.
        one, or when a browser host is gone with its profiles; `none` when nobody had any. The home workspace's log has an entry
        with that word and with how many connections had their authorization ended at the service: none yet.
        All this comes only when no connection of the workspace can be used any more: closing the workspace refuses no call.
-    7. **Seal:** waits until every recorded call has ended ([12](12-audit-log.md#before-a-call)). Then the log's last entries
+    7. **Seal:** the identity-side database function locks present and former stores, then their pools' epochs, before the
+       fence and deletion record. Every managed store must have a confirmation at its pool's current epoch or an operator's
+       settlement. A return before this decision takes back the outside result and its credential proof: the job orders removal
+       again and names the wait as before. A settlement made before a reported return no longer counts. A return after the seal
+       is removed again, but the deletion record stays historical. The seal also waits until every recorded call has ended
+       ([12](12-audit-log.md#before-a-call)). Then the log's last entries
        get their numbers and a last checkpoint, and both sides are sealed. The record keeps that checkpoint and the log's
        public keys, and the home workspace's log its size and root hash. So a log that stays, and an export up to that size,
        can be verified when every key of the workspace is gone.

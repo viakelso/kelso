@@ -745,9 +745,11 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 		set  []string
 		want string
 	}{
-		"a store":                        {nil, "destroyed/true/0/0"},
-		"and a former one that went":     {[]string{strings.ReplaceAll(former, "@s", "removed")}, "destroyed/true/0/0"},
-		"and one whose pool was revoked": {[]string{strings.ReplaceAll(former, "@s", "active")}, "not_confirmed/false/0/0"},
+		"a store": {nil, "destroyed/true/0/0"},
+		"and a former one that went": {[]string{strings.ReplaceAll(former, "@s", "removed"),
+			`UPDATE @i.former_pool_stores SET gone_epoch = 1, gone_at = now() WHERE enrolment_id = 'enr_former'`}, "destroyed/true/0/0"},
+		"and one the operator settled": {[]string{strings.ReplaceAll(former, "@s", "active"),
+			`UPDATE @i.former_pool_stores SET settled_at = now() WHERE enrolment_id = 'enr_former'`}, "not_confirmed/false/0/0"},
 		"and a broker of their own":      {[]string{strings.ReplaceAll(broker, "@s", "active")}, "not_confirmed/false/0/0"},
 		"and a broker that never got in": {[]string{strings.ReplaceAll(broker, "@s", "pending")}, "destroyed/true/0/0"},
 		"a store that was never made":    {[]string{`UPDATE @i.pool_stores SET state = 'wanted', enrolment_id = NULL, broker_id = NULL, sealing_pub = NULL WHERE workspace_id = '@w'`}, "none/false/0/0"},

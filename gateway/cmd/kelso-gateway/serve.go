@@ -536,7 +536,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if err := g.hub.EndStore(ctx, wsp); err != nil {
 				return false, err
 			}
-			at, err := g.hub.StoreEnded(ctx, wsp)
+			at, err := g.hub.WorkspaceStoresEnded(ctx, wsp)
 			return at != nil, err
 		},
 		DeleteProfiles: func(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (int, error) {

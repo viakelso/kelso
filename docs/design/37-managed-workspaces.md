@@ -1075,14 +1075,17 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   `backups_until`.
 - **A deleted workspace's store goes as a whole.** That is ordered once nothing begins in the workspace any more, its drafts are done
   with, and no browser run is open. The time that is then given as `credentials_destroyed_at` means one thing: the keys in the
-  pool's present store are gone. The pool has said so at its present connection. After another one it isn't known until the pool has
+  pool's present and former stores are gone. The pool has said so at its present connection. After another one it isn't known until the pool has
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
-  A store that the workspace had before its present one counts as gone by its pool's word alone, and no longer once the pool names it
+  A store that the workspace had before its present one counts as destroyed by its pool's word alone, and no longer once the pool names it
   again, for instance after a backup, until the pool has said anew that it removed it.
   On replacement, a confirmation counts only if it belongs to the pool's current connection.
-  Former stores recorded before confirmation and settlement were distinguished count as unconfirmed until their pool confirms anew.
+  The seal rechecks present and former stores under their row and pool-epoch locks. A reported return before it takes back the
+  outside result and any earlier settlement; removal is ordered again, and the final outcome follows the new confirmation or
+  settlement. After the seal the record stays historical. Earlier former-store records that kept no epoch or settlement need a
+  new confirmation, or the operator settles them again after revoking their pool.
   `credentials_destroyed_at` is given only when everybody who held a credential of the workspace has said that it is gone: its
   pools, and its browser hosts for the sign-ins in their profiles. It stays absent for good when the operator settled a store
   without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.
@@ -1345,8 +1348,10 @@ binding yet, and names every store that is removed.
   proves nothing, because the store may be in a newer copy of the pool's files, so the removal stays open, and the
   gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
   takes the store in (`pool store adopt`).
-- **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
-  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. In the first case
+- **What no pool can confirm, the operator settles,** for a workspace's stores: `kelso-gateway admin broker-pools stores` lists what
+  waits, including earlier stores, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked.
+  A former store without current confirmation can be settled only after its pool is revoked. The command also settles those
+  former stores of the named workspace during its final deletion; it refuses if any of them still needs its pool's word. In the first case
   the pool must have said so at its present connection, and nothing else of the store since. The settlement is in the workspace's audit
   log with the reason. If a pool names the store later, the order to remove it comes again.
 - **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the

@@ -320,7 +320,9 @@ skip the grace period where the operator allows that.
 After the grace period the gateway now finishes the deletion, including orders held by an earlier build. An expired order
 cannot be restored. Before starting the upgraded gateway the operator can inspect these with `admin managed-workspaces list
 --state deleting`; startup logs name them. Confirmed pool credentials and browser profiles, workspace keys and rows go for
-good, and the audit log later. An operator's settlement leaves destruction unconfirmed. Backups and copies people kept can
+good, and the audit log later. The seal rechecks present and former pool stores under row and epoch locks; a known return
+before it requires removal again and invalidates an earlier settlement. After the seal the record is history.
+An operator's settlement leaves destruction unconfirmed. Backups and copies people kept can
 remain, and access at the services is not revoked. No deletion route for an ordinary workspace owner is added.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it

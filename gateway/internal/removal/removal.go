@@ -69,7 +69,8 @@ type Config struct {
 	Pins     *audit.FilePins
 	Keys     *keys.Manager
 	// EndStore orders the workspace's store in a broker pool removed with every credential in it, and says whether it has ended. It is
-	// asked in every round until then, and only when nothing of the workspace needs a credential any more. It ends with ctx.
+	// asked in every round until then, and only when nothing of the workspace needs a credential any more. Former stores must also
+	// have confirmed removal or been settled before it says ended. It ends with ctx.
 	EndStore func(ctx context.Context, wsp core.WorkspaceID) (ended bool, err error)
 	// DeleteProfiles orders a browser host of the workspace to delete everything it has of it, and waits for its answer until ctx
 	// ends, as browsers.Service.DeleteProfiles does. The confirmation is recorded in the database when it returns without an
@@ -486,6 +487,9 @@ func (r *Remover) nothingOutside(ctx context.Context, wsp core.WorkspaceID, d st
 // record how the log can be verified without the workspace's keys.
 func (r *Remover) seal(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	if err := r.cfg.Identity.SealRemoval(ctx, wsp, d.Generation); err != nil {
+		if errors.Is(err, store.ErrOutsideChanged) {
+			return waits{}
+		}
 		return err
 	}
 	if err := r.finishLog(ctx, wsp, d); err != nil {
