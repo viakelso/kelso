@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/cli/internal/fakegw"
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
 
 func TestAgentTokenConflictExplainsHowToInspectAnInterruptedAttempt(t *testing.T) {
@@ -19,6 +20,8 @@ func TestAgentTokenConflictExplainsHowToInspectAnInterruptedAttempt(t *testing.T
 				h := newHarness(t)
 				h.login()
 				h.tty = kind.tty
+				existing := gen.Agent{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "triage", Parent: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa"}
+				h.g.Policy.Agents = []gen.Agent{existing}
 				code, status, exit := "insufficient_scope", http.StatusForbidden, 4
 				if conflict {
 					code, status, exit = "conflict", http.StatusConflict, 1
@@ -49,8 +52,8 @@ func TestAgentTokenConflictExplainsHowToInspectAnInterruptedAttempt(t *testing.T
 				if conflict && (!strings.Contains(hint, "interrupted") || !strings.Contains(hint, "another name")) {
 					t.Error("the hint must leave the person to identify the interrupted attempt or choose another name")
 				}
-				if len(h.g.Policy.Agents) != 0 || len(h.g.Policy.Logins) != 0 || len(h.g.Policy.Removed) != 0 {
-					t.Error("a refused registration must not create, sign in or remove an agent")
+				if len(h.g.Policy.Agents) != 1 || h.g.Policy.Agents[0] != existing || len(h.g.Policy.Logins) != 0 || len(h.g.Policy.Removed) != 0 {
+					t.Error("a refused registration must preserve the existing agent and must not sign in or remove one")
 				}
 			})
 		}
