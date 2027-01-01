@@ -1,6 +1,7 @@
 package brokerlocal
 
 import (
+	"crypto/sha256"
 	"regexp"
 	"slices"
 	"strings"
@@ -97,6 +98,17 @@ func MarshalHostList(l HostList) ([]byte, error) {
 		return 1
 	})
 	return Marshal(out)
+}
+
+// HostListDigest is the SHA-256 of the encoded list, as the change log names it.
+func HostListDigest(l HostList) ([]byte, error) {
+	l.V = Version
+	b, err := MarshalHostList(l)
+	if err != nil {
+		return nil, err
+	}
+	d := sha256.Sum256(b)
+	return d[:], nil
 }
 
 // DecodeHostList decodes a list strictly and validates it.

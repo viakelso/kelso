@@ -26,6 +26,7 @@ CompleteConnectionConfirmation -
 CompleteStepUpHandOff -
 ConfirmChangeSet -
 ConfirmWithPasskey -
+CreateAccessBundle -
 CreateAgent -
 CreateAgentLogin -
 CreateBrokerGroup admin:brokers
@@ -46,6 +47,7 @@ DecideApprovalBatch approvals:decide
 DecideApprovalByClient approvals:decide
 DecideAuthorization -
 DecideDeviceAuthorization -
+DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
 DeleteNotificationSettings -
@@ -64,6 +66,7 @@ ExplainPolicy admin:policy ops:read
 ExtendSetupMode -
 FetchFile -
 FollowWorkspacePolicy admin:connections admin:personal_connections
+GetAccessBundle -
 GetAccessLimits admin:policy
 GetActivePolicy admin:policy
 GetApp admin:apps
@@ -109,6 +112,7 @@ KeepAccess -
 KeepAccessUntilEnded -
 KeepAccessWhileUsed -
 LeaveWorkspace -
+ListAccessBundles -
 ListAgents -
 ListApprovals -
 ListApps admin:apps
@@ -192,6 +196,7 @@ TestNotification -
 TestPolicy admin:policy
 UndoChangeSet -
 UnlinkIdentity -
+UpdateAccessBundle -
 UpdateApp admin:apps
 UpdateBrokerGroup admin:brokers
 UpdateIdentityProvider admin:users

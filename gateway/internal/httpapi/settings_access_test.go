@@ -14,9 +14,21 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
+// limitRule is the two-person rule, on or off.
+type limitRule struct{ holding bool }
+
+func (r *limitRule) Holds(context.Context, *store.Queries, core.WorkspaceID) (bool, error) {
+	return r.holding, nil
+}
+
+func (*limitRule) HoldFor(_ context.Context, p core.Principal, op string, bind map[string]string, _ string, _ []string) (core.Approval, error) {
+	return core.Approval{ID: "apr_limits", Workspace: p.Workspace, Op: op, Bind: bind, Requester: p.Chain, Status: core.ApprovalPending}, nil
+}
+
 // A workspace's limits on accesses: a shorter time goes ahead, a longer one needs step-up, and a change decided against other
 // limits, or one that leaves a limit out, changes nothing.
 func TestAccessLimitsRoutes(t *testing.T) {
+	rule := &limitRule{}
 	var limiter tokens.AccessLimiter
 	tw := newTeamWorld(t, func(c *httpapi.Config) { c.AccessLimits = &limiter })
 	st, err := store.Open(context.Background(), tw.db.AppDSN, store.Options{})
@@ -24,7 +36,7 @@ func TestAccessLimitsRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	limiter = *tokens.NewAccessLimiter(st, &fakes.AuditLog{}, time.Now)
+	limiter = *tokens.NewAccessLimiter(st, &fakes.AuditLog{}, time.Now).Under(rule)
 	const route = "/v1/admin/settings/access-limits"
 	admin := tw.user(tw.owner, core.ScopeAdminPolicy)
 	get := func() (v gen.AccessLimitsView, etag string) {
@@ -84,6 +96,14 @@ func TestAccessLimitsRoutes(t *testing.T) {
 			t.Fatalf("%s changed the limits", name)
 		}
 	}
+	rule.holding = true
+	r = tw.send(admin, http.MethodPut, route, `{"idle_max_s":0,"age_max_s":0}`, "If-Match", now, "Kelso-Step-Up", stepUpHeader())
+	var held gen.Approval
+	r.json(&held)
+	if _, etag := get(); r.code != http.StatusAccepted || held.Op != core.OpSettingsAccess || etag != now {
+		t.Fatalf("under the two-person rule: %d %s, limits %s", r.code, r.body, etag)
+	}
+	rule.holding = false
 	if r := tw.send(admin, http.MethodPut, route, `{"idle_max_s":0,"age_max_s":0}`, "If-Match", now, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK {
 		t.Fatalf("none again: %d %s", r.code, r.body)
 	}

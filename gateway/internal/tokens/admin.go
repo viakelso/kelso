@@ -282,7 +282,7 @@ func validAgentName(s string) bool {
 
 // CreateAgent implements core.TokenAdmin (05 Agent identity, step 2): the minting client registers the agent and the
 // thumbprint of the key it generated for it; the agent is owned by the caller's root user.
-func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt string) (core.AgentRecord, error) {
+func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt string, bundles ...string) (core.AgentRecord, error) {
 	if !validAgentName(name) {
 		return core.AgentRecord{}, kelso.New(problem.InvalidInput, "name")
 	}
@@ -310,6 +310,11 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 			return kelso.Wrap(problem.Internal, err, "")
 		}
 		out = agentView(a)
+		if len(bundles) > 0 {
+			if err := noteBundles(ctx, q, p, a.ID, bundles); err != nil {
+				return err
+			}
+		}
 		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID,
 			"owner": a.OwnerUserID, "by": c.by(), "jkt": jkt})
 	})

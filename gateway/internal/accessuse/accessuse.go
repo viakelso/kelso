@@ -47,7 +47,8 @@ var Routes = kinds(map[Kind][]string{
 		GetConfirmationSettings GetTeamSettings GetAccessLimits PreviewAccessLimits CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
 		LookupInvite AcceptInvite InviteRegisterOptions InviteRegister GetConnectionMembers GetPersonalPolicy
 		ListManagedWorkspaces ListManagedConnectors GetManagedWorkspace GetManagedUser GetManagedOutcome
-		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent`},
+		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent
+		ListAccessBundles GetAccessBundle`},
 
 	Answered: {
 		// They hand out what kelso keeps, or ask a service.
@@ -71,7 +72,8 @@ var Routes = kinds(map[Kind][]string{
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
 		PutTeamSettings PutAccessLimits ConfirmWithPasskey CreateUser UpdateUser RemoveUser GrantUserRole RevokeUserRole CreateInvite
-		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy`},
+		RevokeInvite PutConnectionMembers PutPersonalPolicy FollowWorkspacePolicy CreateAccessBundle UpdateAccessBundle
+		DeleteAccessBundle`},
 
 	Told: {
 		// A call counts when kelso signs its first order to a broker (WhenSigned), and when the result of an earlier one is

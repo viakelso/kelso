@@ -177,6 +177,8 @@ describe("content", () => {
     expect(internalTitle("kelso.content.release@1")).toBe("Release a withheld value");
     expect(internalTitle("kelso.team.member@1")).toBe("Change a member");
     expect(internalTitle("kelso.settings.team@1")).toBe("Change the team settings");
+    expect(internalTitle("kelso.settings.limits@1")).toBe("Raise the workspace's approval limits");
+    expect(internalTitle("kelso.settings.access@1")).toBe("Change how long agents, apps and devices keep their access");
     expect(internalTitle("kelso.policy.activate@1")).toBe("Activate a policy version");
     expect(internalTitle("github.issue.comment@1")).toBeUndefined();
     expect(isRelease({ op: "kelso.content.release@1" })).toBe(true);

@@ -8,13 +8,15 @@
 -- ---------------------------------------------------------------------------------------------------------------
 
 -- name: InsertTokenFamily :one
+-- reach follows from the list, so that no caller can write a word that contradicts it.
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, wsid, dpop_jkt,
-  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted)
+  client_id, depth, not_after, auth_time, refreshable, resource, app_id, idle_lifted, reach)
 VALUES (
   @workspace_id, @id, @principal_id, sqlc.narg(parent_family_id), @root_principal_id, @level, @scopes, @constraints,
   sqlc.narg(wsid), sqlc.narg(dpop_jkt), sqlc.narg(client_id), @depth, @not_after, sqlc.narg(auth_time),
-  @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted)
+  @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted,
+  CASE WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = @workspace_id), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now;
@@ -104,9 +106,11 @@ RETURNING not_after;
 
 -- name: NarrowTokenFamily :execrows
 -- Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints
--- version, so tokens carrying the old cv are recognisable.
+-- version, so tokens carrying the old cv are recognisable. One that gets its first list of connections reaches no later one
+-- from then on.
 UPDATE token_families
-SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1
+SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1,
+    reach = CASE WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE reach END
 WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 
 -- name: RevokeTokenFamilyTree :many
@@ -761,10 +765,10 @@ ORDER BY f.depth, f.last_used_at DESC NULLS LAST, f.created_at DESC, f.id;
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
   dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid,
-  idle_lifted, told_end, held_since, told_idle_s, told_count, awaits_key)
+  idle_lifted, told_end, held_since, told_idle_s, told_count, reach, awaits_key)
 SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
   constraints_version, wsid, dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable,
-  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, true
+  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, reach, true
 FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
 
 -- name: FollowUse :exec

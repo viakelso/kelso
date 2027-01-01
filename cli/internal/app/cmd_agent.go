@@ -31,7 +31,7 @@ import (
 // and tokens; keeping this login's tokens and key away from the agent is up to where it runs: an agent running as the same OS user can
 // read this CLI's config directory too, so run it as another user or in a sandbox when that matters.
 //
-// --connections is required (`all` only when asked for by name).
+// --connections or --bundle is required (`all` only when asked for by name).
 
 // agentScope is what an agent gets unless --scope narrows it: ops, the catalog and waiting on its approvals.
 const agentScope = "ops:read ops:write catalog:read approvals:wait"
@@ -50,12 +50,14 @@ func init() {
 		examples: []string{
 			"kelso agent token my-agent --connections github --out ~/.config/kelso-agent",
 			"KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp",
+			"kelso agent token my-agent --bundle work --bundle private --connections linear --out ./agent",
 			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 48h --out ./agent",
 			"kelso agent token job --connections github --lent --ttl 1h --out ./job",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
-			{Name: "connections", Kind: argv.String, Help: "comma-separated connection labels the agent may use, or `all` for every connection you can use (required)"},
+			{Name: "connections", Kind: argv.String, Help: "comma-separated connections the agent may use, by label or id, or `all` for every connection you can use, later ones too"},
+			{Name: "bundle", Kind: argv.Each, Help: "one access bundle, by its name or id (`kelso bundle list`), whose connections the agent may use, as they are now; repeat it for several, also beside --connections"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
 				"or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set); with --lent at most 168h, default 8h"},
@@ -118,12 +120,16 @@ func splitList(v string) []string {
 // creates none longer than 7 days (the gateway's SessionMax default).
 const maxAgentTTL = 168 * time.Hour
 
-// agentConnections are the connections of --connections, nil for all.
-func agentConnections(inv *invocation) ([]string, error) {
+// agentConnections are the connections of --connections, nil for all. With bundles there may be none beside them.
+func agentConnections(inv *invocation, bundles []string) ([]string, error) {
 	conns := splitList(inv.str("connections"))
 	switch {
+	case len(bundles) > 0 && slices.Contains(conns, "all"):
+		return nil, clierr.Usage("--connections all already holds every bundle; give one or the other")
+	case len(bundles) > 0:
+		return conns, nil
 	case len(conns) == 0:
-		return nil, clierr.New("usage", clierr.ExitUsage, "--connections is missing: it names the connections that the agent may use, or `all`",
+		return nil, clierr.New("usage", clierr.ExitUsage, "--connections is missing: it names the connections that the agent may use, or `all`; --bundle takes them from an access bundle",
 			"for every connection you can use, now and later: "+withAllConnections(inv.env.Args))
 	case len(conns) == 1 && conns[0] == "all":
 		return nil, nil
@@ -177,7 +183,8 @@ func agentConstraints(inv *invocation, conns []string) (json.RawMessage, time.Du
 }
 
 func runAgentToken(ctx context.Context, inv *invocation) error {
-	conns, err := agentConnections(inv)
+	fromBundle := inv.list("bundle")
+	conns, err := agentConnections(inv, fromBundle)
 	if err != nil {
 		return err
 	}
@@ -191,6 +198,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	var cons json.RawMessage
 	var ttl time.Duration
 	if lent {
+		// Checked before anything is asked of the gateway; the bundles' connections are added below.
 		if cons, ttl, err = agentConstraints(inv, conns); err != nil {
 			return err
 		}
@@ -229,7 +237,20 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 		return err
 	}
 
-	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()})
+	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()}
+	if len(fromBundle) > 0 {
+		bundles, sum, err := inv.fromBundles(ctx, s, fromBundle, conns)
+		if err != nil {
+			return err
+		}
+		if conns = sum; lent {
+			if cons, ttl, err = agentConstraints(inv, conns); err != nil {
+				return err
+			}
+		}
+		body.Bundles = &bundles
+	}
+	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, body)
 	if err := check(ar, err, http.StatusCreated); err != nil {
 		return err
 	}
@@ -444,7 +465,7 @@ func (inv *invocation) lendAgent(ctx context.Context, n newAgent, cons json.RawM
 			Constraints: cons, Session: session})
 		if err != nil {
 			return nil, fail(clierr.New("exchange_failed", clierr.ExitOther, "the token exchange for the agent failed: "+output.Clean(err.Error()),
-				"check --connections, --ops, --scope and --ttl against your own login"))
+				"check --connections, --bundle, --ops, --scope and --ttl against your own login"))
 		}
 		toks.Access[res] = t.Access[res]
 		if i == 0 {

@@ -271,6 +271,7 @@ export class World {
   devices = new Map<string, S["DeviceAuthorization"]>();
   /** The user's signed-in devices and agents (Devices page). */
   signedIn: S["SignedInDevice"][] = [];
+  bundles: S["AccessBundle"][] = [];
   /** Agents registered from the web session, with their key thumbprint. */
   agents = new Map<string, S["Agent"]>();
   /** Policy versions (mock/policy.ts): version 2 is active and version 3 widens it. */
@@ -386,8 +387,8 @@ export class World {
     );
     this.devices = new Map([["WDJB-MJHT", { user_code: "WDJB-MJHT", client_id: "kelso-cli", client_address: "203.0.113.7", requested_level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], status: "pending", expires_at: iso(now + 600e3) }]]);
     this.signedIn = [
-      { id: "dev_laptoplaptoplaptoplaptop", kind: "device", name: "laptop", client_id: "kelso-cli", client_name: "kelso CLI", created_at: iso(now - 86400e3 * 3), last_used_at: iso(now - 600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], expires_at: iso(now + 86400e3 * 27), families: 2, access: { ends_at: iso(now + 86400e3 * 30), unless_used: true, soon: false, until_ended: false } },
-      { id: "agt_triagetriagetriagetriage", kind: "agent", name: "triage", parent: "dev_laptoplaptoplaptoplaptop", created_at: iso(now - 86400e3), last_used_at: iso(now - 3600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "catalog:read"], connections: [githubID], connection_labels: { [githubID]: "work-github" }, expires_at: iso(now + 4 * 3600e3), families: 1 },
+      { id: "dev_laptoplaptoplaptoplaptop", kind: "device", name: "laptop", client_id: "kelso-cli", client_name: "kelso CLI", created_at: iso(now - 86400e3 * 3), last_used_at: iso(now - 600e3), last_address: "203.0.113.7", level: "standard", reach: "all", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], expires_at: iso(now + 86400e3 * 27), families: 2, access: { ends_at: iso(now + 86400e3 * 30), unless_used: true, soon: false, until_ended: false } },
+      { id: "agt_triagetriagetriagetriage", kind: "agent", name: "triage", parent: "dev_laptoplaptoplaptoplaptop", created_at: iso(now - 86400e3), last_used_at: iso(now - 3600e3), last_address: "203.0.113.7", level: "standard", scopes: ["ops:read", "catalog:read"], reach: "fixed", connections: [githubID], connection_labels: { [githubID]: "work-github" }, expires_at: iso(now + 4 * 3600e3), families: 1 },
     ];
     this.agents = new Map();
     this.appsWorld.seed(now);
@@ -833,7 +834,7 @@ export function handlers(w: World) {
     () => [...w.connections.values()],
   );
   // What agents may do (mock/permissions.ts): the settings page.
-  accessLimitRoutes(w.permissions, w, route, () => bobID);
+  accessLimitRoutes(w.permissions, w, route, () => bobID, () => w.holdsLimitRaises, (a) => void w.approvals.set(a.id, a));
   permissionRoutes(
     w.permissions,
     w,
@@ -1585,10 +1586,52 @@ export function handlers(w: World) {
     delete x.expires_at;
     return x.access;
   });
+  const bundle = (ref: string | undefined) => {
+    const b = w.bundles.find((x) => x.id === ref);
+    if (!b) throw new MockError(404, "not_found", "access bundle");
+    return b;
+  };
+  const made = (agent: string) => {
+    const from = w.bundles.filter((x) => x.agents.some((a) => a.id === agent)).map((x) => ({ id: x.id, name: x.name }));
+    return from.length ? { bundles: from } : {};
+  };
+  const bundleEntries = (in_: S["AccessBundleItem"][], had: S["AccessBundleEntry"][]) => {
+    if (!in_.length) throw new MockError(400, "invalid_input", "choose at least one connection");
+    return in_.map((it) => {
+      const x = w.connections.get(it.connection);
+      const e = had.find((y) => y.connection === it.connection);
+      if (!x && !e) throw new MockError(400, "invalid_input", "connections: an entry names no connection you can use");
+      return x && x.status !== "removed" ? { connection: x.id, label: x.label, state: "usable" as const } : e!;
+    });
+  };
+  route("GET", "/v1/me/access-bundles", {}, () => ({ items: w.bundles }));
+  route("POST", "/v1/me/access-bundles", { status: 201 }, (c) => {
+    const b = B<S["AccessBundleCreate"]>(c);
+    if (w.bundles.some((x) => x.name === b.name)) throw new MockError(409, "conflict", "you have a bundle with this name");
+    const at = iso(Date.now());
+    const made: S["AccessBundle"] = { id: id("bdl_"), name: b.name, ...(b.description ? { description: b.description } : {}), version: 1, entries: bundleEntries(b.entries, []), agents: [], created_at: at, updated_at: at };
+    w.bundles.push(made);
+    return made;
+  });
+  route("PUT", "/v1/me/access-bundles/{bundle}", {}, (c) => {
+    const was = bundle(c.params.bundle);
+    const b = B<S["AccessBundleUpdate"]>(c);
+    if (b.version !== was.version) throw new MockError(409, "conflict", "the bundle was changed since you read it");
+    const now: S["AccessBundle"] = { ...was, name: b.name, version: was.version + 1, entries: bundleEntries(b.entries, was.entries), updated_at: iso(Date.now()) };
+    if (b.description) now.description = b.description;
+    else delete now.description;
+    w.bundles[w.bundles.indexOf(was)] = now;
+    return now;
+  });
+  route("DELETE", "/v1/me/access-bundles/{bundle}", { status: 204 }, (c) => {
+    w.bundles.splice(w.bundles.indexOf(bundle(c.params.bundle)), 1);
+    return new HttpResponse(null, { status: 204 });
+  });
   route("POST", "/v1/agents", { status: 201 }, (c) => {
-    const b = B<{ name: string; jkt: string }>(c);
+    const b = B<{ name: string; jkt: string; bundles?: string[] }>(c);
     if (!b.name || b.name.length > 64 || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw new MockError(400, "invalid_input", "name or jkt");
     const a: S["Agent"] = { id: id("agt_"), name: b.name, parent: w.user, jkt: b.jkt, created_at: iso(Date.now()) };
+    for (const x of b.bundles ?? []) bundle(x).agents.push({ id: a.id, name: a.name });
     w.agents.set(a.id, a);
     return a;
   });
@@ -1613,7 +1656,7 @@ export function handlers(w: World) {
     const end = ms ? { expires_at: iso(Date.now() + ms) } : {};
     const kept = b.until_ended ?? false;
     const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept, chosen: true } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
-    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
+    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: picked ? "fixed" : "all", ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
     return { agent: a, scopes, ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
@@ -1739,6 +1782,10 @@ export function handlers(w: World) {
       return json({});
     }),
     // More signed-in devices and agents for the Devices page's tests: a CLI without a name, an agent under it.
+    http.post("*/__mock/bundles", async ({ request }) => {
+      w.bundles = ((await request.json()) as { items: S["AccessBundle"][] }).items;
+      return json({});
+    }),
     http.post("*/__mock/signed-in", async ({ request }) => {
       const b = (await request.json()) as { items?: S["SignedInDevice"][]; ended?: S["EndedAccess"][] };
       w.ended.push(...(b.ended ?? []));

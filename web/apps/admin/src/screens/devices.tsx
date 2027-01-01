@@ -15,6 +15,7 @@ import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
+import { Bundles } from "./bundles";
 import { normaliseCode } from "./device";
 import { WithoutAgent } from "./without-agent";
 
@@ -180,6 +181,7 @@ export function Devices() {
           </Button>
         </div>
       </Dialog>
+      <Bundles />
       <ThisBrowser />
     </Page>
   );
@@ -187,7 +189,7 @@ export function Devices() {
 
 /** Reach names the connections a login is limited to. An empty list is a limit too: the login reaches none. */
 function Reach({ d }: { d: Item }) {
-  if (!d.connections) return "all you can use";
+  if (!d.connections) return "all you can use, also ones added later";
   if (!d.connections.length)
     return (
       <>
@@ -239,6 +241,12 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
           <dt className="text-muted-foreground">Connections</dt>
           <dd>
             <Reach d={d} />
+            {d.bundles?.length ? (
+              <span className="text-muted-foreground">
+                {" "}
+                (made from <PlainText escaped={d.bundles.map((b) => b.name).join(", ")} max={200} />, as it was then)
+              </span>
+            ) : null}
           </dd>
           <dt className="text-muted-foreground">Ends</dt>
           <dd>

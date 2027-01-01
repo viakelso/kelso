@@ -119,6 +119,7 @@ type Config struct {
 	// Names writes connections by their names where a person reads them; without it the ids stay.
 	Names        ConnectionNames
 	Apps         core.AppRegistry // registered apps and the user's consents
+	Bundles      core.Bundles     // access bundles: saved selections of connections
 	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
 	Content      ContentReleases  // content release (content.go)
 	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/

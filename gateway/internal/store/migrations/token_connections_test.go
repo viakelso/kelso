@@ -13,12 +13,10 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 )
 
-// TestTokenConnectionsBecomeIDs: a login's names become the ids of the connections that have them. A name no connection has
-// is dropped, and a list with nothing left allows nothing: missing or empty it would allow everything. The update names
-// the logins that lost something and can still be used.
-func TestTokenConnectionsBecomeIDs(t *testing.T) {
-	const file = "0049_token_connections_by_id.sql"
-	before, only := fstest.MapFS{}, fstest.MapFS{}
+// upTo are the migrations before file, and file alone.
+func upTo(t *testing.T, file string) (before, only fstest.MapFS) {
+	t.Helper()
+	before, only = fstest.MapFS{}, fstest.MapFS{}
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +33,15 @@ func TestTokenConnectionsBecomeIDs(t *testing.T) {
 			only[n] = &fstest.MapFile{Data: b}
 		}
 	}
+	return before, only
+}
+
+// TestTokenConnectionsBecomeIDs: a login's names become the ids of the connections that have them. A name no connection has
+// is dropped, and a list with nothing left allows nothing: missing or empty it would allow everything. The update names
+// the logins that lost something and can still be used.
+func TestTokenConnectionsBecomeIDs(t *testing.T) {
+	const file = "0049_token_connections_by_id.sql"
+	before, only := upTo(t, file)
 	db := testkit.NewMigratedDB(t, before)
 	fx := team.New(t, db)
 	wsp, other := fx.Workspace("home"), fx.Workspace("other")
