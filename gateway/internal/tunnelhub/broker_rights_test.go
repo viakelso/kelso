@@ -44,3 +44,42 @@ func TestAGroupThatLetsBrokersInAsksTheMakerOfNow(t *testing.T) {
 		t.Fatalf("the owner's token: %s %v", r.Msg.GetStatus(), err)
 	}
 }
+
+// A demotion that is under way when a broker registers in such a group is waited for and counts: the broker waits for an
+// approval.
+func TestAGroupThatLetsBrokersInWaitsForADemotion(t *testing.T) {
+	w := newWorld(t)
+	adm := w.person("adm", store.RoleAdmin)
+	w.q(func(q *store.Queries) error {
+		_, err := q.BrokerGroupInsert(w.ctx, store.BrokerGroupInsertParams{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixBrokerGroup),
+			Name: "open", Labels: json.RawMessage(`{}`), AutoApprove: true, RequiredAssurance: "none", Now: time.Now()})
+		return err
+	})
+	tok, err := w.hub.NewJoinToken(w.ctx, w.wsp, "open", adm, time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	demote := func(q *store.Queries) error {
+		if _, err := q.TeamLockUser(w.ctx, string(w.wsp), string(adm)); err != nil {
+			return err
+		}
+		r, err := q.GetRoleByName(w.ctx, string(w.wsp), store.RoleAdmin)
+		if err != nil {
+			return err
+		}
+		_, err = q.TeamRevokeRole(w.ctx, string(w.wsp), string(adm), r.ID)
+		return err
+	}
+	b := newBroker(t)
+	var r *connect.Response[brokerv1.RegisterResult]
+	err = w.whileHeld(demote, func() (err error) {
+		r, err = w.client(nil).Register(w.ctx, connect.NewRequest(b.registerRequest(t, tok.Token)))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := r.Msg.GetStatus(); s != brokerv1.RegisterResult_STATUS_PENDING {
+		t.Fatalf("a registration while its maker is demoted: %s", s)
+	}
+}

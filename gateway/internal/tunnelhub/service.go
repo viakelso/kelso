@@ -956,11 +956,22 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	var row store.Broker
 	var group string
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		// The maker's row is held before the token is locked, for a group that lets brokers in (store.HoldMember).
+		maker, err := q.JoinTokenMaker(ctx, string(wsp), tok.ID)
+		if err != nil {
+			return err
+		}
+		if len(maker) != 1 {
+			return denied
+		}
+		if _, err := store.HoldMember(ctx, q, string(wsp), maker[0]); err != nil {
+			return err
+		}
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
 		}
-		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 || toks[0].CreatedBy != maker[0] {
 			return denied
 		}
 		t := toks[0]
