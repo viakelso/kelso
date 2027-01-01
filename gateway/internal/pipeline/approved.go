@@ -310,7 +310,7 @@ type resultEntry struct {
 	read   bool // the call was a read (Look)
 	desc   core.Descriptor
 	origin core.Origin // what the answer came by (put)
-	way    string      // how the service was asked (core.RunResult.Way); "" counts as its API
+	way    string      // how the service was asked (core.RunResult.KeptWay); "" counts as its API
 	// shown are the reads that filled the answer beside the call itself (run.answerReads), and failed says that the service
 	// reported errors in what was left out of it.
 	shown  []core.OpRef

@@ -413,6 +413,10 @@ func internalOnly(err error) error {
 // would see it; and every watch of a workspace that is being deleted (reason stopped): its connections stay active for a
 // restore, and only without a watch the broker is told to end its polls and streams. It returns how many it paused.
 func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	return s.enforce(ctx, wsp, true)
+}
+
+func (s *Watches) enforce(ctx context.Context, wsp core.WorkspaceID, visibility bool) (int, error) {
 	type pauseSet struct {
 		ids    []string
 		reason core.WatchPauseReason
@@ -438,11 +442,6 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
-		lost, err := q.WatchesOfLostVisibility(ctx, string(wsp))
-		if err != nil {
-			return err
-		}
-		mem = append(mem, lost...)
 		fail, err := q.WatchesOnFailingSources(ctx, string(wsp), s.cfg.Clock.Now().Add(-SourceFailingGrace))
 		if err != nil {
 			return err
@@ -488,6 +487,11 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		paused, err := s.pauseAll(ctx, wsp, set.ids, set.reason, set.closed, func(row store.Watch) bool {
 			return !set.before || row.ManagedEpoch < now.Stops
 		})
+		n += paused
+		errs = append(errs, err)
+	}
+	if visibility {
+		paused, err := s.enforceVisibility(ctx, wsp)
 		n += paused
 		errs = append(errs, err)
 	}
@@ -594,7 +598,7 @@ func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duratio
 		return 0, errors.Join(eerr, err)
 	}
 	_, wait, err := s.reevaluate(ctx, wsp, hash, version)
-	_, again := s.Enforce(ctx, wsp)
+	_, again := s.enforce(ctx, wsp, false)
 	return wait, errors.Join(eerr, err, again, s.takeUpNow(ctx, wsp))
 }
 

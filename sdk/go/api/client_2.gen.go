@@ -4765,6 +4765,47 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/auth/upstream/begin (the `BeginUpstream` operationId).
 	BeginUpstreamWithResponse(ctx context.Context, body BeginUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginUpstreamResponse, error)
 
+	// OpenBrowserSessionWithBodyWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
+	//
+	// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+	OpenBrowserSessionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenBrowserSessionResponse, error)
+
+	// OpenBrowserSessionWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
+	//
+	// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+	OpenBrowserSessionWithResponse(ctx context.Context, body OpenBrowserSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenBrowserSessionResponse, error)
+
+	// GetBrowserSessionWithResponse A browser session, for the access that opened it, in its work session.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/browser-sessions/{session} (the `GetBrowserSession` operationId).
+	GetBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*GetBrowserSessionResponse, error)
+
+	// GetBrowserSessionAddressWithResponse Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+	//
+	// For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-sessions/{session}/address (the `GetBrowserSessionAddress` operationId).
+	GetBrowserSessionAddressWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*GetBrowserSessionAddressResponse, error)
+
+	// CloseBrowserSessionWithResponse End a browser session, or take back the request for one. Closing it again changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
+	CloseBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error)
+
 	// GetCatalogWithResponse Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	//
 	// With a Kelso-View header (see the API description), only the ops and connections inside the view (24 The view).
@@ -7147,6 +7188,14 @@ type GetStepUpHandOffResponse struct {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r BeginUpstreamResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CloseBrowserSessionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}

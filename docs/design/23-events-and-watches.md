@@ -95,8 +95,9 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
-  ran out pauses nothing. Each round checks the current connection selection and member list for every distinct root and connection with an active watch,
-  including changes made by another gateway. Losing visibility pauses the watches and releases their sources.
+  ran out pauses nothing. Once per round, bounded pages of watches check the current connection selection and member list for each distinct root and connection,
+  including changes made by another gateway. A failed batch is split within its deadline so that its other decisions still take effect;
+  failures are reported by the round, without pausing a watch merely because a lookup failed. Losing visibility pauses the watches and releases their sources.
   Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
   If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
   and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
@@ -269,6 +270,13 @@ source-record = {
   outcome (`clipped`) brings the record it stored, whose `exp` the gateway takes. The source digest leaves `exp` out
   (it hashes the record with `exp` set to 0), so renewals move no state digest and log no change. A gateway that
   disappears leaves no poller behind for longer than a day.
+  Before **every renewal or proposal**, the gateway successfully checks the source root's current connection visibility. Sources of
+  one root and connection may share an answer only within that pass and for at most `min(EnforceInterval, SourceLifetime / 2)`
+  (15 s with the defaults). A failed or negative lookup sends no lease extension; removals never wait for this check. Thus after the
+  last successful check polling ends at the broker within at most the source lifetime plus this freshness bound (24 h + 15 s by
+  default), even while the rest of the database still works. A lookup failure leaves healthy watches active. After checks recover,
+  renewal and the ordinary lapsed-source proposal path restore their sources automatically, with the same gap and batch-deduplication
+  rules as any source that ran out. Lookup failures reach the source and watch round runners like their other failures.
 - **No grant per poll.** A grant lives at most 60 s ([06](06-broker-protocol-and-grants.md#grant-format)), which
   doesn't fit a standing poll. The source record is the standing authority, bounded by the ceiling, the manifest's
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,
@@ -1426,8 +1434,8 @@ It is not built yet: apps pull, which also works on a private network.
   target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
   now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
   access of the same owner reads. So is one from a service whose [provider's rule](09-connectors.md#a-providers-rule) keeps the
-  reader off what the API gave; then the page names the source and the rule in `held_back`, as long as such events wait. An event
-  stream doesn't say it: there the watch does (`source_reason`), if it is for an agent too. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  reader off what the API gave; then the page that reaches the end of the queue names the source and the rule in `held_back`, as long as such events
+  wait; `kelso events list` and `tail` print it. A page before the end may not name it. An event stream doesn't say it: there the watch does (`source_reason`), if it is for an agent too. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
   the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event

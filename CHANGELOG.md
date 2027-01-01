@@ -57,22 +57,29 @@ This will be the first public release. **There is no upgrade path from an instal
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
 - A connector can name several MCP servers of its service. A tool of one of them is written with the server's name,
-  `mail/search`, in lists, calls, pins and patterns; no connector uses that yet. `GET /v1/connections/{connection}/mcp/tools`
+  `mail/search`, in lists, calls, pins and patterns; Google's does. `GET /v1/connections/{connection}/mcp/tools`
   returns `servers` in place of `server`, with an `error` for each one whose tools are missing, and `complete`.
-- An operation of kelso's own can be carried out by a tool of a service's MCP server; no connector uses that yet. When the
+- An operation of kelso's own can be carried out by a tool of a service's MCP server. When the
   service changes the tool in a way the operation would notice, the call ends as `definition_changed` and says what is
   missing.
-- A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
-  connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account.
+  In the SDKs, `SealApp` and `sealAppCredential` take the slot.
 - A connector can keep a server's own tools closed while a connection holds sign-in codes, links and keys back, where kelso
-  can't recognise those as well in what the tools return; no connector uses that yet. Letting them through
+  can't recognise those as well in what the tools return, as with Gmail's. Letting them through
   (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server
   `closed`.
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
-  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google's Drive server has such a limit.
+  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google has such a limit.
+- Mail, conversations and labels at Google can be read through Google's Gmail MCP server too, with an OAuth app marked for AI
+  agents and a sign-in of its own; no call takes that way yet. Message summaries and `google.message.get` say with
+  `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
+  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment is absent where Google
+  doesn't give it. A conversation of which Google gives fewer messages than it counts isn't `complete`.
+- The cursor of a page that came by a service's API is refused (`cursor_invalid`) in a call that goes by its MCP server, and the
+  other way round: the read begins again.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
   document (`google.drive.file.text.get`). Raw requests to a file, its content, its revisions, its comments and the file list now count as these
   operations; before, they counted as unknown reads. The three operations can also go through Google's Drive MCP server, with an OAuth app marked for AI agents and a
@@ -186,7 +193,8 @@ This will be the first public release. **There is no upgrade path from an instal
   that has stored a source without an agent doesn't start any more with an older release.
 - A service's rule about AI agents also covers what kelso keeps for a while: events that wait in a queue, the answer of an approved
   call, and withheld values. An agent doesn't get what came by the service's API once the rule holds, and hears whose rule it is and what
-  you can do. Events stay queued, and a page of events says so in `held_back`. Content from before the update counts as the API's.
+  you can do. Events stay queued, and a page of events says so in `held_back`;
+  `kelso events list` and `tail` print it, and the Go SDK's consumer tells it to `OnHeldBack`. Content from before the update counts as the API's.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
@@ -230,6 +238,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
+  Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
+  when the login has access to only one.
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
@@ -565,6 +576,8 @@ This will be the first public release. **There is no upgrade path from an instal
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
   scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
+  It now covers backups of the database too: if you set it for the stores alone, state the longest of them.
+  Of a deleted workspace an app reads whether its credentials are confirmed to be destroyed, and when which scheduled items may still go out.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
   that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:

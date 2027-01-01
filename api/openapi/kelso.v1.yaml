@@ -92,6 +92,8 @@ tags:
   - name: content
   - name: policy
   - name: brokers
+  - name: browser-sessions
+    description: Browsers that an agent drives, one session of a browser profile at a time (38 Browser sessions).
   - name: browser-hosts
     description: Machines that run browsers for agents and people (38 The browser host).
   - name: audit
@@ -4120,6 +4122,93 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Broker" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /v1/browser-sessions:
+    post:
+      tags: [browser-sessions]
+      operationId: openBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: [ops:write]
+      summary: Open a browser profile for the agent that asks, or ask a person whether it may.
+      description: >-
+        The answer comes at once. Read the session until its state is ready, and then get its address. The same request
+        of the same access in the same work session finds its session again until that has ended, so a request that was
+        broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+      x-kelso-stability: alpha
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose]
+              properties:
+                profile:
+                  type: string
+                  description: The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them.
+                purpose: { type: string, minLength: 1, maxLength: 500, description: "What the browser is for, as a person who approves it reads it." }
+                start_url: { type: string, maxLength: 2048, description: "http or https, without a user name or password; a blank page without it." }
+                length: { type: string, default: 30m, description: "How long the agent may use it: a Go duration in whole seconds, from 1m to 4h." }
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}:
+    get:
+      tags: [browser-sessions]
+      operationId: getBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: A browser session, for the access that opened it, in its work session.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSession" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}/address:
+    post:
+      tags: [browser-sessions]
+      operationId: getBrowserSessionAddress
+      x-kelso-workspace: home
+      x-kelso-scopes: [ops:write]
+      summary: Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+      description: >-
+        For the access that opened the session, while its agent has control: conflict before the browser is ready and
+        while a person has it. On a machine of the workspace's own each answer has a new address, and the one before
+        opens no new connection any more.
+        The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool
+        that can send headers may take the token out of the address and send it as a bearer token.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The address. It is never stored, logged or repeated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserSessionAddress" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-sessions/{session}/close:
+    post:
+      tags: [browser-sessions]
+      operationId: closeBrowserSession
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: End a browser session, or take back the request for one. Closing it again changes nothing.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: It ends. The profile is free once its browser is known to be gone. }
         default: { $ref: "#/components/responses/Problem" }
 
   /v1/admin/browser-hosts/join-tokens:
@@ -11268,6 +11357,32 @@ components:
         pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
         resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
         used yet.
+    BrowserSession:
+      type: object
+      required: [id, profile, state, length_s]
+      properties:
+        id: { type: string, description: '"brs_" and a random part.' }
+        profile: { type: string, description: The label of its browser profile. }
+        state:
+          type: string
+          enum: [asked, waiting, ready, active, person, ending, ended]
+          description: >-
+            asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its
+            agent can connect. active: its agent has connected. person: a person has control. ending: its browser is
+            being closed.
+        approval: { type: string, description: "The approval it waits for, while it is asked." }
+        waits_for: { type: string, description: "Why it waits longer than for the sessions before it, and who can change that." }
+        end_reason: { type: string }
+        length_s: { type: integer, description: "How long its agent may use it, in seconds. A person's time doesn't count." }
+        ends_by:
+          $ref: "#/components/schemas/Time"
+    BrowserSessionAddress:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: A WebSocket address for the Chrome DevTools Protocol, with what opens it.
     BrowserHost:
       type: object
       required: [id, name, status, scope, created_at]
@@ -11689,8 +11804,8 @@ components:
           type: array
           items: { $ref: "#/components/schemas/EventsHeldBack" }
           description: >-
-            Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The
-            events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+            Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end
+            of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
     EventsHeldBack:
       type: object
       required: [source, code, detail]
@@ -12547,10 +12662,19 @@ components:
         suspended_by: { type: string, enum: [by_app, by_operator], description: "In suspended. by_operator also when both did." }
         deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
         restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
-        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none." }
+        credentials:
+          type: string
+          enum: [destroyed, not_confirmed, none]
+          description: >-
+            In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some
+            said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for
+            example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at
+            the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a
+            backup later.
+        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "With credentials destroyed: when the last of them were gone." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
-        backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
+        backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing." }
     ManagedWorkspaceAnswer:
       allOf:
         - $ref: "#/components/schemas/ManagedWorkspace"
@@ -12558,6 +12682,7 @@ components:
           required: [history]
           properties:
             history: { $ref: "#/components/schemas/HistoryId" }
+            scheduled_left: { $ref: "#/components/schemas/ScheduledLeft", description: "In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out." }
     ManagedWorkspacePage:
       allOf:
         - $ref: "#/components/schemas/PageInfo"
@@ -12836,7 +12961,7 @@ components:
     BackupDays:
       type: integer
       minimum: 0
-      description: How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+      description: How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
     ManagedConnection:
       type: object
       required: [id, user, connector, state, account_id, account_label, limited, created_at]

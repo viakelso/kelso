@@ -1884,6 +1884,40 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const watchVisibilityPage = `-- name: WatchVisibilityPage :many
+SELECT id, root_principal_id, connection_id FROM watches
+WHERE workspace_id = $1 AND status = 'active' AND id > $2
+ORDER BY id LIMIT $3
+`
+
+type WatchVisibilityPageRow struct {
+	ID              string
+	RootPrincipalID string
+	ConnectionID    string
+}
+
+// Keyset pages bound the membership work without a full-workspace materialization. A failed membership batch leaves the cursor
+// usable, so the following watches are still checked.
+func (q *Queries) WatchVisibilityPage(ctx context.Context, workspaceID string, after string, lim int32) ([]WatchVisibilityPageRow, error) {
+	rows, err := q.db.Query(ctx, watchVisibilityPage, workspaceID, after, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WatchVisibilityPageRow{}
+	for rows.Next() {
+		var i WatchVisibilityPageRow
+		if err := rows.Scan(&i.ID, &i.RootPrincipalID, &i.ConnectionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesDeleteForSubscription = `-- name: WatchesDeleteForSubscription :many
 DELETE FROM watches WHERE workspace_id = $1 AND subscription_id = $2
 RETURNING id, source_id, connection_id, kind, chain, client
@@ -2133,22 +2167,14 @@ func (q *Queries) WatchesOfClosedWorkspace(ctx context.Context, workspaceID stri
 	return items, nil
 }
 
-const watchesOfLostStanding = `-- name: WatchesOfLostStanding :many
-SELECT w.id FROM watches w
-WHERE w.workspace_id = $1 AND w.status = 'active'
-  AND (NOT EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = w.workspace_id AND u.id = w.root_principal_id
-                   AND u.status = 'active')
-         AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.workspace_id = w.workspace_id AND a.id = w.root_principal_id
-                   AND a.owner_user_id IS NULL AND a.status = 'active')
-       OR EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
-                  AND f.revoked_at IS NULL AND NOT ('events:watch' = ANY (f.scopes))))
-ORDER BY w.id LIMIT 5000
+const watchesOfHiddenConnection = `-- name: WatchesOfHiddenConnection :many
+SELECT id FROM watches WHERE workspace_id = $1 AND status = 'active'
+  AND root_principal_id = $2 AND connection_id = $3
+ORDER BY id
 `
 
-// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
-// family no longer carries the events:watch scope (narrowed).
-func (q *Queries) WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, watchesOfLostStanding, workspaceID)
+func (q *Queries) WatchesOfHiddenConnection(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfHiddenConnection, workspaceID, root, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -2167,36 +2193,22 @@ func (q *Queries) WatchesOfLostStanding(ctx context.Context, workspaceID string)
 	return items, nil
 }
 
-const watchesOfLostVisibility = `-- name: WatchesOfLostVisibility :many
-WITH pairs AS MATERIALIZED (
-  SELECT DISTINCT workspace_id, root_principal_id, connection_id FROM watches
-  WHERE workspace_id = $1 AND status = 'active'
-), lost AS MATERIALIZED (
-  SELECT p.workspace_id, p.root_principal_id, p.connection_id FROM pairs p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
-  WHERE NOT (
-    (p.root_principal_id LIKE 'usr\_%' AND
-      (c.scope = 'personal' AND c.owner_user_id = p.root_principal_id OR c.scope = 'shared'))
-    OR (p.root_principal_id LIKE 'agt\_%' AND c.scope = 'shared'
-        AND kelso_agent_has(p.workspace_id, p.root_principal_id, p.connection_id))
-  ) OR c.scope = 'shared' AND EXISTS (
-    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
-  ) AND NOT EXISTS (
-    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
-      AND (m.principal_id = p.root_principal_id OR p.root_principal_id LIKE 'usr\_%' AND m.role_id IN (
-        SELECT b.role_id FROM role_bindings b WHERE b.workspace_id = p.workspace_id AND b.user_id = p.root_principal_id
-          AND b.scope = 'workspace'))
-  )
-)
-SELECT w.id FROM watches w JOIN lost p ON p.workspace_id = w.workspace_id AND p.root_principal_id = w.root_principal_id
-  AND p.connection_id = w.connection_id
+const watchesOfLostStanding = `-- name: WatchesOfLostStanding :many
+SELECT w.id FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active'
+  AND (NOT EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = w.workspace_id AND u.id = w.root_principal_id
+                   AND u.status = 'active')
+         AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.workspace_id = w.workspace_id AND a.id = w.root_principal_id
+                   AND a.owner_user_id IS NULL AND a.status = 'active')
+       OR EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
+                  AND f.revoked_at IS NULL AND NOT ('events:watch' = ANY (f.scopes))))
 ORDER BY w.id LIMIT 5000
 `
 
-// Check each distinct root and connection once, even when many watches share them. Selection and member lists can change on
-// another gateway without changing the saved principal or policy version.
-func (q *Queries) WatchesOfLostVisibility(ctx context.Context, workspaceID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, watchesOfLostVisibility, workspaceID)
+// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
+// family no longer carries the events:watch scope (narrowed).
+func (q *Queries) WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfLostStanding, workspaceID)
 	if err != nil {
 		return nil, err
 	}

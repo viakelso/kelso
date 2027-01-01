@@ -1069,7 +1069,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   changes the key. The broker's change log has one entry, with the number, for what went. Each order has its
   receipt.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
-  the API passes it on as `backup_days` (`kelso-gateway serve --backup-days`, `KELSO_BACKUP_DAYS`). It covers backups of the stores and of their keys, whichever last longer. It
+  the API passes it on as `backup_days` (`kelso-gateway serve --backup-days`, `KELSO_BACKUP_DAYS`). It covers backups of the stores, of their keys and of the gateway's database, whichever last longest. It
   stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
@@ -1080,8 +1080,11 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
-  `credentials_destroyed_at` is given only when every credential of the workspace is gone by a pool's word. A store that the operator
-  settled without its pool, one whose pool was revoked, or a broker that people run themselves leaves it absent for good.
+  `credentials_destroyed_at` is given only when everybody who held a credential of the workspace has said that it is gone: its
+  pools, and its browser hosts for the sign-ins in their profiles. It stays absent for good when the operator settled a store
+  without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.
+  The app isn't left to guess: `credentials` says `destroyed`, `not_confirmed` or `none`. With `not_confirmed` the product
+  should have the person end the access at the service.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
@@ -1688,11 +1691,17 @@ allow is refused with that state's code:
   period count for the hourly limit: a repeat that changes nothing, or asks for the proof, is never refused because of it.
   Whether the app, its key and `grace=none` still stand is asked again in the transaction that records a deletion or a restore.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
-  the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
+  the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data
+  (`backups_until`). That is counted from the removal of the rows, or from the end of the audit log if that is later: the log
+  stays for 7 days after the deletion began, also without a grace period.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
   `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
   is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
   kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
+- **What services still do by themselves.** A scheduled draft that couldn't be deleted goes out at its time, when nobody can look into
+  the workspace any more. So the same record says how many there are, and of the first 100 the connection and the time
+  (`scheduled_left`), for the product to tell its user. It says nothing of what they are. The record is kept for good, and these
+  ids and times with it.
 - **What the product keeps** is kelso's id, with every deletion it ordered, and it deletes and repeats a deletion by that id
   only. The answer is the proof, and a newer workspace with the same `external_id` isn't touched. A deletion that searches
   by `external_id` each time would delete the workspace of a customer who has come back. After a

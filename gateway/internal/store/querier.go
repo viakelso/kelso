@@ -285,6 +285,8 @@ type Querier interface {
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
 	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
+	// Every profile that is in use, whoever may see it.
+	BrowserProfileLabels(ctx context.Context, workspaceID string) ([]BrowserProfileLabelsRow, error)
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
@@ -344,6 +346,10 @@ type Querier interface {
 	BrowserSessionGet(ctx context.Context, workspaceID string, iD string) ([]BrowserSession, error)
 	BrowserSessionInsert(ctx context.Context, arg BrowserSessionInsertParams) error
 	BrowserSessionQueue(ctx context.Context, now time.Time, approvalID *string, workspaceID string, iD string) (int64, error)
+	// The session that was opened by the same request before, if it hasn't ended.
+	BrowserSessionSame(ctx context.Context, arg BrowserSessionSameParams) ([]string, error)
+	// Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+	BrowserSessionSameAsked(ctx context.Context, arg BrowserSessionSameAskedParams) ([]*string, error)
 	BrowserSessionSet(ctx context.Context, arg BrowserSessionSetParams) error
 	// The hash of a new token for the session's agent, in place of the one before.
 	BrowserSessionToken(ctx context.Context, token []byte, number int64, workspaceID string, iD string) error
@@ -639,6 +645,8 @@ type Querier interface {
 	// broker before the one the gateway knows: the store may have been restored since. run and revision are the outcome's place.
 	ConnectionStopConfirmed(ctx context.Context, arg ConnectionStopConfirmedParams) (int64, error)
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
+	// The live membership decision for bounded root/connection pairs, shared by watch enforcement and source lease extensions.
+	ConnectionVisibility(ctx context.Context, workspaceID string, pairs json.RawMessage) ([]ConnectionVisibilityRow, error)
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
@@ -1536,6 +1544,9 @@ type Querier interface {
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
 	// What these connections left at their services: for each the first @most, the first to act first, and how many there are.
 	ScheduledLeft(ctx context.Context, workspaceID string, connectionIds []string, most int64) ([]ScheduledLeftRow, error)
+	// What the workspace's connections left at their services that goes out after @since, or nobody knows when: the first @most, the
+	// first to act first, and how many there are.
+	ScheduledLeftAfter(ctx context.Context, workspaceID string, since time.Time, most int32) ([]ScheduledLeftAfterRow, error)
 	// The user has seen that the accesses of this holder ended.
 	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)
@@ -1972,6 +1983,9 @@ type Querier interface {
 	// it was evaluated under. One from before a reset, which may have come since the caller looked, only @by_its_person, for whom it
 	// isn't one any more. @anew says that it gets something else from now on, so WatchesTakeUp sets its time again.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error)
+	// Keyset pages bound the membership work without a full-workspace materialization. A failed membership batch leaves the cursor
+	// usable, so the following watches are still checked.
+	WatchVisibilityPage(ctx context.Context, workspaceID string, after string, lim int32) ([]WatchVisibilityPageRow, error)
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
@@ -1989,12 +2003,10 @@ type Querier interface {
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// All active watches of a workspace that is being deleted.
 	WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error)
+	WatchesOfHiddenConnection(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
 	// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
-	// Check each distinct root and connection once, even when many watches share them. Selection and member lists can change on
-	// another gateway without changing the saved principal or policy version.
-	WatchesOfLostVisibility(ctx context.Context, workspaceID string) ([]string, error)
 	WatchesOfOwner(ctx context.Context, workspaceID string, principal json.RawMessage) ([]string, error)
 	// Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
 	// its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access

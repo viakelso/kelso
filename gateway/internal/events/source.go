@@ -510,6 +510,7 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	defer ts.mu.Unlock()
 	began, may, merr := s.cfg.InUse.Now(ctx, wsp)
 	silent := map[core.BrokerID]bool{}
+	checks := &sourceVisibility{}
 	var settled, failed []string // what this Sync has tried itself: it tries nothing twice
 	for first := len(ts.tried) == 0; ; {
 		var rows []store.Source
@@ -518,21 +519,21 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 				Tried: slices.Concat(ts.tried, settled), Lim: s.batch})
 			return err
 		}); err != nil {
-			return len(settled), errors.Join(merr, err)
+			return len(settled), errors.Join(merr, err, errors.Join(checks.errs...))
 		}
 		if len(rows) == 0 {
 			if first {
 				ts.tried = nil
-				return len(settled), merr
+				return len(settled), errors.Join(merr, errors.Join(checks.errs...))
 			}
 			first, ts.tried = true, slices.Clone(failed) // now those that the Sync before had tried
 			continue
 		}
 		for _, r := range rows {
 			if ctx.Err() != nil {
-				return len(settled), merr // they stay marked
+				return len(settled), errors.Join(merr, errors.Join(checks.errs...)) // they stay marked
 			}
-			if s.syncRow(ctx, t, wsp, r, silent) {
+			if s.syncRow(ctx, t, wsp, r, silent, checks) {
 				settled = append(settled, r.ID) // not in ts.tried: marked anew, as a removal, it waits for no other
 				continue
 			}
@@ -542,8 +543,8 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 }
 
 // syncRow syncs one source and logs why it can't.
-func (s *Sources) syncRow(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool) bool {
-	ok, err := s.syncOne(ctx, t, wsp, r, silent)
+func (s *Sources) syncRow(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool, checks *sourceVisibility) bool {
+	ok, err := s.syncOne(ctx, t, wsp, r, silent, checks)
 	if err != nil {
 		s.cfg.Log.WarnContext(ctx, "source sync", "source", r.ID, "err", err.Error())
 	}
@@ -592,7 +593,7 @@ func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk 
 
 // syncOne tells the source's broker about it. silent are the brokers that let a proposal run out of time in this Sync: they aren't
 // waited for again.
-func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool) (bool, error) {
+func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool, checks *sourceVisibility) (bool, error) {
 	now := s.cfg.Clock.Now()
 	remove := r.Sync == "remove"
 	exp := now.Add(SourceLifetime)
@@ -619,6 +620,11 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 	obj, err := brokerlocal.Marshal(record(r, exp, remove))
 	if err != nil {
 		return false, err
+	}
+	if !remove {
+		if visible, err := checks.check(ctx, s, wsp, r); err != nil || !visible {
+			return false, err
+		}
 	}
 	pctx, cancel := context.WithTimeout(ctx, s.timeout)
 	out, err := t.Propose(pctx, wsp, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange), Object: obj,
@@ -730,7 +736,11 @@ func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, epoch int64, 
 	}
 	now := s.cfg.Clock.Now()
 	var errs []error
+	checks := &sourceVisibility{}
 	for _, r := range rows {
+		if visible, err := checks.check(ctx, s, wsp, r); err != nil || !visible {
+			continue
+		}
 		if !r.Exp.After(now) {
 			errs = append(errs, s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 				return q.SourceSetState(ctx, store.SourceSetStateParams{Status: string(core.SourcePending), Reason: "lapsed",
@@ -751,7 +761,7 @@ func (s *Sources) renew(ctx context.Context, wsp core.WorkspaceID, epoch int64, 
 			return q.SourceRenewed(ctx, exp, now, string(wsp), r.ID)
 		}))
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, checks.errs...)...)
 }
 
 // BrokerUp implements core.SourceManager: when a broker that speaks the watch protocol connects, sources on the

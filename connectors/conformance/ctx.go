@@ -92,7 +92,9 @@ type Ctx struct {
 
 	// Tools makes an op with both ways take its tool, as a provider's rule does for some callers (ByTool).
 	Tools bool
-	calls []string // the tools called, by address
+	// Unfiltered is a connection that lets sensitive text through (kit.HoldsBack).
+	Unfiltered bool
+	calls      []string // the tools called, by address
 
 	respond responder
 

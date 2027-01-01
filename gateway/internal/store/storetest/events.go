@@ -9,6 +9,7 @@ package storetest
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,4 +182,30 @@ func (d *DB) Deliveries(wsp ids.WorkspaceID, event string) int {
 	d.t.Helper()
 	return d.count(wsp, `SELECT coalesce((SELECT deliveries FROM event_queue WHERE workspace_id = $1 AND event_id = $2 FOR UPDATE), -1)`,
 		string(wsp), event)
+}
+
+// RefuseConnectionVisibility makes the live selection lookup fail for one agent, while other database work keeps running.
+func RefuseConnectionVisibility(t testing.TB, db *testkit.DB, root string) (restore func()) {
+	t.Helper()
+	var original string
+	if err := db.Admin.QueryRow(t.Context(), `SELECT pg_get_functiondef('kelso_agent_has(text,text,text)'::regprocedure)`).Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	run := func(sql string) {
+		t.Helper()
+		if _, err := db.Admin.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copy := strings.Replace(original, "kelso_agent_has(", "test_agent_has(", 1)
+	if copy == original {
+		t.Fatal("the selection function wasn't found")
+	}
+	run(copy)
+	run(fmt.Sprintf(`CREATE OR REPLACE FUNCTION kelso_agent_has(wsp text, agent text, con text) RETURNS boolean
+	  LANGUAGE plpgsql STABLE AS $$ BEGIN
+	    IF agent = '%s' THEN RAISE EXCEPTION 'visibility unavailable'; END IF;
+	    RETURN test_agent_has(wsp, agent, con);
+	  END $$`, strings.ReplaceAll(root, "'", "''")))
+	return func() { run(original) }
 }
