@@ -809,6 +809,13 @@ those still check the current host state themselves.
 
 ### Staged pool sign-in orders
 
+A Slack read-only staged sign-in can retain accumulated wider service scopes only with a read-only connection
+ceiling; broker execution still refuses writes, while account metadata names actual granted rights. Missing scope
+metadata remains unknown, and what the person chose still bounds the use, also after the ceiling is raised; raw
+requests and operations that declare no scopes are then refused. Bot ownership is checked by team and bot user,
+without disclosing the other owner.
+Ending one pool store never revokes a shared Slack installation; service-side access may remain.
+
 A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash
 binds the session, original connection/owner/authorization/scopes, generation and callback inputs; unknown orders and
 fields are refused. The host chooses the OAuth app and may withdraw it before activation. Ordinary OAuth completion
