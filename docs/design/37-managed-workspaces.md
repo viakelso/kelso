@@ -951,7 +951,9 @@ documented refresh-answer recovery promise here, so a lost answer is uncertain a
 requires a new sign-in. Service-side ending remains manual under the rules linked above.
 
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
-`account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
+`account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `refresh_required`, `oauth_failed` and
+`probe_failed`. `refresh_required`: the manifest asks the service for lasting access (`access_type: offline`) and the
+answer has no refresh token, so nothing is kept. Bad syntax or
 unknown signed orders are `grant_invalid`; malformed staging bodies are `request_mismatch` or `binding_mismatch`.
 Missing staging support is `staging_unsupported`. Transport, unavailable key
 backend and uncommitted transaction failures are retryable and promise no durable success. Each repeat needs a new
@@ -1882,6 +1884,22 @@ spent token. Slack API authentication refusals retain their connector classifica
 Products get the chosen token's operations within the ceiling and polling watches, with no customer Events
 socket provisioned. Bulk history remains closed through a shared cloud app; the host's existing switch for a
 product's own app is unchanged. No public gateway Connect route is opened by this broker work.
+
+Google offers its three authorizations: calendar with sending, mail with files, and all of them together. The account is
+Google's `sub`, never the mail address: the same address with another `sub` is another account, and a reconnection to it
+is refused. A person can untick single rights at Google. The account then shows the rights that were really granted and
+works for those; Google refuses the rest, and kelso doesn't ask again by itself. If Google gives no refresh token, the
+access would end within the hour, so the sign-in ends with `refresh_required`, and a connection that is being signed in again
+keeps its credential. kelso drops the short token without revoking it, since revoking could end the other one too, and
+Google still lists the app. The person has to sign in again. When Google refuses a renewal for good (the access was revoked, or the
+app is in testing, where it lasts seven days), the connection asks for a new sign-in and isn't reported as an outage.
+Ending an account destroys kelso's copy only. Revoking at Google could end everything the person allowed the app, in other
+stores too, so kelso doesn't do it and names [Google's page](https://myaccount.google.com/connections) instead: until the
+person removes the app there, Google still lists it.
+
+Google's MCP servers: the account's operations use Google's API, and its sign-in is never sent to the MCP servers by itself.
+They don't work for an account connected this way: a pool has no app or sign-in of their own for them, and a connect
+session doesn't state that the one app is marked for AI agents (`one_app`).
 
 Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
 snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state

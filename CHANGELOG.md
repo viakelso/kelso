@@ -60,6 +60,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   A read-only connection can retain accumulated Slack rights while the broker still refuses writes; ending one
   store leaves other stores using the same installation intact. Customer Connect routes are unchanged.
 
+- A staged sign-in at Google that brings no refresh token is refused with `refresh_required`. Before, the account was
+  accepted and stopped working after an hour. A connection that is being signed in again keeps its credential. Ordinary
+  sign-ins are unchanged.
+
 - Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
   optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
   app-password help and a warning that personal Microsoft mail does not support password sign-in. The gateway's
