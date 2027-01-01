@@ -692,3 +692,15 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
+
+
+### Staged pool sign-in orders
+
+A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash
+binds the session, original connection/owner/authorization/scopes, generation and callback inputs; unknown orders and
+fields are refused. The host chooses the OAuth app and may withdraw it before activation. Ordinary OAuth completion
+cannot consume a staged authorization. An exchange-start marker is committed before the one-use code leaves the
+broker: losing its in-memory state requires a new attempt, never an uncertain second exchange. Private identity
+metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
+the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
+generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.

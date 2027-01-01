@@ -1,0 +1,379 @@
+package state
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/leakscan"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// BeginStaging fixes the binding and generation before the provider sees an authorization request.
+func (s *State) BeginStaging(binding store.StageBinding) (out store.StageOutcome, created bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.st.TakesOrders() || s.st.ManagingApp() == "" {
+		return out, false, store.ErrNoOrders
+	}
+	err = s.st.Update(func(tx *store.Tx) error {
+		_, exists, err := tx.StageOutcome(binding.Session)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			rec, ok, err := tx.Record(binding.Connection)
+			if err != nil {
+				return err
+			}
+			if !ok || rec.Scope != brokerlocal.ScopePersonal || rec.Owner != binding.Owner || rec.Status != brokerlocal.StatusActive {
+				return store.ErrInvalid
+			}
+		}
+		created = !exists
+		out, err = tx.BeginStage(binding, s.now().Add(10*time.Minute).UnixMilli())
+		return err
+	})
+	return
+}
+
+func (s *State) StagingDetails(binding store.StageBinding, generation uint64) (details store.StagingDetails, err error) {
+	err = s.st.View(func(tx *store.Tx) error {
+		var err error
+		details, err = tx.StagingDetails(binding, generation)
+		return err
+	})
+	return
+}
+
+func (s *State) ClaimStageExchange(binding store.StageBinding, generation uint64) (out store.StageOutcome, claimed bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.st.Update(func(tx *store.Tx) error {
+		var err error
+		out, claimed, err = tx.ClaimStageExchange(binding, generation)
+		return err
+	})
+	return
+}
+
+func (s *State) EndStaging(ctx context.Context, binding store.StageBinding, generation uint64, code string) (out store.StageOutcome, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.st.Update(func(tx *store.Tx) error {
+		if _, err := tx.StagingDetails(binding, generation); err != nil {
+			return err
+		}
+		var err error
+		out, err = tx.EndStage(binding.Session, generation, code)
+		return err
+	})
+	if err == nil {
+		s.destroyRetired(ctx)
+	}
+	return
+}
+
+func (s *State) DropStaging(ctx context.Context, binding store.StageBinding, generation uint64) (out store.StageOutcome, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.st.Update(func(tx *store.Tx) error { var err error; out, err = tx.DropStage(binding, generation); return err })
+	if err == nil {
+		s.destroyRetired(ctx)
+	}
+	return
+}
+
+// StageCredential probes once, then commits only unusable ciphertext. The old live credential is not changed.
+func (s *State) StageCredential(ctx context.Context, binding store.StageBinding, generation uint64, c Commit, injected []string) (store.StageOutcome, error) {
+	details, err := s.StagingDetails(binding, generation)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if details.Outcome.Status != "begun" {
+		return details.Outcome, nil
+	}
+	rec, ok, err := s.Record(binding.Connection)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if !ok {
+		return s.EndStaging(ctx, binding, generation, "access_ended")
+	}
+	if c.Kind != store.KindOAuth2 || c.Connection != binding.Connection || c.Slot != binding.Slot || !slices.Equal(c.Destination, s.Destination(rec)) {
+		return store.StageOutcome{}, destinationChanged()
+	}
+	mf, ok := s.ms.Get(rec.Connector, rec.Major)
+	if !ok || mf.Manifest.Account == nil {
+		return store.StageOutcome{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
+	}
+	cred := store.Credential{Connection: rec.ID, Slot: binding.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret), Scopes: slices.Clone(c.Scopes), Servers: rec.Servers(binding.Slot, s.files(rec)), Generation: generation, ExpiresAt: c.ExpiresAt, ClientID: c.ClientID, Variant: c.Variant, App: c.App}
+	defer cred.Secret.Clear()
+	acct, err := s.prober.Probe(ctx, ProbeRequest{Record: rec, Manifest: mf.Manifest, Slot: binding.Slot, Credential: cred})
+	if err != nil {
+		return store.StageOutcome{}, probeRefusal(err)
+	}
+	if !grant.AccountIDOK(acct.ID) || stageAccountLeaks(acct, injected) {
+		return store.StageOutcome{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
+	}
+	instance, err := s.accountInstance(rec)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if _, err := s.accountNames(ctx, rec.Connector, instance, acct.ID); err != nil {
+		return store.StageOutcome{}, err
+	}
+	var said *bool
+	if len(mf.Manifest.Account.StableID) > 0 || mf.Manifest.Account.Steady == manifest.SteadySignIn {
+		yes := true
+		said = &yes
+	}
+	requested := rec.Ceiling
+	cred.Identity = &store.CredentialIdentity{RequestedCeiling: &requested, ID: acct.ID, Label: stageLabel(acct.Label), Host: store.FenceInstance(rec.Fence), Steady: mf.Manifest.Account.IsSteady(acct.Kind, said), Earlier: acct.Earlier, ActsAs: acct.ActsAs, ActsAsFixed: acct.ActsAsFixed}
+	if c.Consent != nil && c.App != nil {
+		one := *c.Consent
+		one.App, one.Account, one.At = *c.App, acct.ID, s.now().UnixMilli()
+		cred.Consents = []store.Consent{one}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.SignInConsumer(SourceTunnel, "")
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if !current.Known() || current != c.Consumer {
+		return store.StageOutcome{}, otherConsumer("")
+	}
+	var out store.StageOutcome
+	for range 8 {
+		sealed, sealErr := s.st.Seal(ctx, cred, 1)
+		if sealErr != nil {
+			return out, sealErr
+		}
+		err = s.st.Update(func(tx *store.Tx) error {
+			now, ok, err := tx.Record(rec.ID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				out, err = tx.EndStage(binding.Session, generation, "access_ended")
+				return err
+			}
+			if !SameDestination(rec, now) {
+				return destinationChanged()
+			}
+			out, err = tx.PutStaged(binding, generation, sealed, s.now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: rec.Connector, Instance: instance, ID: acct.ID}, s.StagingPolicy)
+			return err
+		})
+		if !errors.Is(err, store.ErrKeyReplaced) {
+			break
+		}
+	}
+
+	if err == nil {
+		s.destroyRetired(ctx)
+	}
+	return out, err
+}
+
+// ActivateStaging uses the same account/consent policy as ordinary sign-in, inside the atomic activation.
+func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding, generation uint64, checkApp func(brokerlocal.ConnectionRecord, store.Credential) error) (store.StageOutcome, error) {
+	if err := s.st.ExpireStaged(ctx); err != nil {
+		return store.StageOutcome{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	details, err := s.StagingDetails(binding, generation)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if details.Outcome.Status != "staged" {
+		return details.Outcome, nil
+	}
+	c, err := s.st.StagedCredential(ctx, binding.Session, generation)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	defer c.Secret.Clear()
+	consumer, err := s.SignInConsumer(SourceTunnel, "")
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if !consumer.Known() || len(c.Consents) != 1 || c.Consents[0].Consumer != consumer {
+		return store.StageOutcome{}, otherConsumer("")
+	}
+	var ids []string
+	if err := s.st.View(func(tx *store.Tx) error {
+		ids = tx.AccountHoldersAt(details.Account.Connector, details.Account.Instance, details.Account.ID)
+		return nil
+	}); err != nil {
+		return store.StageOutcome{}, err
+	}
+	ids = append(ids, binding.Connection)
+	held := map[string]heldConsents{}
+	for _, id := range ids {
+		h, err := s.heldConsents(ctx, id, binding.Slot)
+		if err != nil {
+			return store.StageOutcome{}, err
+		}
+		held[id] = h
+	}
+	policy := func(tx *store.Tx, rec brokerlocal.ConnectionRecord, activate bool) (brokerlocal.ConnectionRecord, error) {
+		next, err := s.StagingPolicy(tx, rec, activate)
+		if err != nil {
+			return rec, err
+		}
+		if err := s.admit(tx, held[rec.ID], rec.ID, binding.Slot, consumer); err != nil {
+			return rec, err
+		}
+		if checkApp != nil {
+			if err := checkApp(rec, c); err != nil {
+				return rec, err
+			}
+		}
+		mf, ok := s.ms.Get(rec.Connector, rec.Major)
+		if !ok {
+			return rec, refuse(brokerlocal.CodeManifestUnknown, "")
+		}
+		if err := CheckServers(mf.Manifest, rec, c.Meta()); err != nil {
+			return rec, err
+		}
+		if !activate {
+			return next, nil
+		}
+		before, _, err := tx.Record(rec.ID)
+		if err != nil {
+			return rec, err
+		}
+		if !slices.Contains(tx.AccountHoldersAt(details.Account.Connector, details.Account.Instance, details.Account.ID), rec.ID) {
+			if err := tx.IndexAccountAt(details.Account.Connector, details.Account.Instance, details.Account.ID, rec.ID); err != nil {
+				return rec, err
+			}
+		}
+		if c.Identity != nil {
+			next.AccountActsAs = c.Identity.ActsAs
+			if err := s.knowAccount(tx, next, c.Identity.Earlier, !c.Identity.ActsAsFixed); err != nil {
+				return rec, err
+			}
+		}
+		if err := s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, Kind: brokerlocal.KindCredential, ID: rec.ID, PrevDigest: recordDigest(before), NewDigest: recordDigest(next), Outcome: brokerlocal.OutcomeApplied}); err != nil {
+			return rec, err
+		}
+		return next, nil
+	}
+	out, err := s.st.ActivateStage(ctx, binding, generation, policy)
+	if err == nil {
+		s.maintain()
+	}
+	return out, err
+}
+
+// StagingResult returns private gateway metadata only while its credential is still present.
+func (s *State) StagingResult(ctx context.Context, binding store.StageBinding, generation uint64, op string) (*brokerv1.StagingResult, error) {
+	if err := s.st.ExpireStaged(ctx); err != nil {
+		return nil, err
+	}
+	details, err := s.StagingDetails(binding, generation)
+	if err != nil {
+		return nil, err
+	}
+	out := details.Outcome
+	if op == grant.OpStagingStage {
+		if err := s.st.View(func(tx *store.Tx) error { var err error; out, err = tx.RepeatStage(binding, generation); return err }); err != nil {
+			return nil, err
+		}
+	}
+	result := &brokerv1.StagingResult{Session: out.Session, Generation: out.Generation, Status: out.Status, Code: out.Code, Connection: out.Connection, Reconnected: out.Reconnected, AccessEnded: out.AccessEnded, DeadlineMs: details.Deadline}
+	if op == grant.OpStagingDrop && out.Status == "activated" {
+		result.Status = "already_activated"
+	}
+	if base, class, ok := strings.Cut(result.Code, ":"); ok {
+		result.Code, result.FailureClass = base, class
+	}
+	var c store.Credential
+	if details.Outcome.Status == "staged" {
+		c, err = s.st.StagedCredential(ctx, binding.Session, generation)
+	} else if details.Outcome.Status == "activated" && !out.AccessEnded {
+		c, err = s.st.Credential(ctx, out.Connection, binding.Slot)
+	} else {
+		if result.Status == "staged" {
+			result.AccessEnded = true
+		}
+		return result, nil
+	}
+	if err != nil {
+		if errors.Is(err, store.ErrRetired) || errors.Is(err, store.ErrNotFound) {
+			result.AccessEnded = true
+			return result, nil
+		}
+		return nil, err
+	}
+	defer c.Secret.Clear()
+	identity := c.Identity
+	if identity == nil {
+		rec, ok, err := s.Record(out.Connection)
+		if err != nil || !ok {
+			return result, err
+		}
+		identity = &store.CredentialIdentity{ID: rec.Account, Label: rec.Account, Host: store.FenceInstance(rec.Fence)}
+	}
+	result.Account = &brokerv1.StagingAccount{Id: identity.ID, Host: identity.Host, Label: identity.Label, Steady: identity.Steady, Scopes: slices.Clone(c.Scopes), NoScopes: brokerlocal.NoScopes(c.Scopes)}
+	if err := s.st.View(func(tx *store.Tx) error {
+		rec, exists, err := tx.Record(out.Connection)
+		if err != nil || !exists {
+			return err
+		}
+		proposed := rec.Ceiling
+		if identity.RequestedCeiling != nil {
+			proposed = *identity.RequestedCeiling
+		}
+		rec.Account = identity.ID
+		effective, err := s.effective(tx, rec)
+		if err != nil {
+			return err
+		}
+		within, _ := brokerlocal.CeilingNarrowing(withoutOwner(effective, effective.Ceiling), withoutOwner(rec, proposed))
+		result.Limited = !within || effective.Status != brokerlocal.StatusActive
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func stageLabel(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, value)
+	runes := []rune(value)
+	if len(runes) > 512 {
+		runes = runes[:512]
+	}
+	return string(runes)
+}
+
+func stageAccountLeaks(account Account, secrets []string) bool {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		for _, form := range leakscan.Forms([]byte(secret)) {
+			for _, field := range []string{account.ID, account.Label, account.Earlier, account.ActsAs, account.Context} {
+				if strings.Contains(field, string(form)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
