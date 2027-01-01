@@ -459,7 +459,7 @@ func (r *Records) Former(ctx context.Context, wsp core.WorkspaceID, enrolment st
 
 // FormerGone notes that nothing is left of a former store. epoch is that of the connection at which its pool said it.
 func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
-	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment, epoch) })
+	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, epoch, enrolment) })
 }
 
 // FormerBack notes that a former store is there, although its pool called it gone before. epoch is as for FormerGone.
@@ -480,6 +480,15 @@ func (r *Records) changeFormer(ctx context.Context, wsp core.WorkspaceID, enrolm
 		}
 		return change(q)
 	})
+}
+
+// FormerInPool lists the earlier stores that this pool may still have to remove.
+func (r *Records) FormerInPool(ctx context.Context, pool core.BrokerID) (out []Former, err error) {
+	err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) (err error) {
+		out, err = q.FormerPoolStoresInPool(ctx, string(pool))
+		return err
+	})
+	return out, err
 }
 
 // Offer is what a pool offers as a workspace's store.
@@ -566,7 +575,7 @@ func (r *Records) Remove(ctx context.Context, wsp core.WorkspaceID, now time.Tim
 	return st, internalUnless(err)
 }
 
-// Ended returns when the keys of the workspace's store went, nil while that isn't known.
+// Ended returns when the keys of the workspace's present store went, nil while that isn't known.
 func (r *Records) Ended(ctx context.Context, wsp core.WorkspaceID) (at *time.Time, err error) {
 	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		rows, err := q.PoolStoreGet(ctx, string(wsp))
@@ -578,6 +587,49 @@ func (r *Records) Ended(ctx context.Context, wsp core.WorkspaceID) (at *time.Tim
 		}
 		at, err = ended(ctx, q, rows[0])
 		return err
+	})
+	return at, internalUnless(err)
+}
+
+// EndedAll waits for present and former stores: a deletion needs every confirmation or explicit settlement.
+func (r *Records) EndedAll(ctx context.Context, wsp core.WorkspaceID) (at *time.Time, err error) {
+	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		rows, err := q.PoolStoreGet(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrUnknown
+		}
+		at, err = ended(ctx, q, rows[0])
+		if err != nil || at == nil {
+			return err
+		}
+		former, err := q.FormerPoolStores(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		for _, f := range former {
+			if f.AppID == "" {
+				continue
+			}
+			pools, err := q.PoolGet(ctx, f.PoolID)
+			if err != nil {
+				return err
+			}
+			since := f.SettledAt
+			if f.State == StoreRemoved && f.GoneEpoch != nil && len(pools) == 1 && *f.GoneEpoch == pools[0].Epoch {
+				since = f.GoneAt
+			}
+			if since == nil {
+				at = nil
+				return nil
+			}
+			if since.After(*at) {
+				at = since
+			}
+		}
+		return nil
 	})
 	return at, internalUnless(err)
 }
@@ -653,6 +705,21 @@ func (r *Records) Waiting(ctx context.Context) (out []Waiting, err error) {
 			st.MissingAt = nil
 		}
 	}
+	if err == nil {
+		err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+			former, err := q.FormerPoolStoresWaiting(ctx)
+			if err != nil {
+				return err
+			}
+			for _, f := range former {
+				x := f.FormerPoolStore
+				out = append(out, Waiting{PoolStore: Store{WorkspaceID: x.WorkspaceID, PoolID: x.PoolID, AppID: x.AppID,
+					State: StoreRemoving, EnrolmentID: &x.EnrolmentID, BrokerID: &x.BrokerID, CreatedAt: x.ReplacedAt, ChangedAt: x.ReplacedAt},
+					PoolStatus: f.PoolStatus, PoolEpoch: f.PoolEpoch})
+			}
+			return nil
+		})
+	}
 	return out, internalUnless(err)
 }
 
@@ -663,25 +730,59 @@ func (r *Records) Settle(ctx context.Context, wsp core.WorkspaceID, now time.Tim
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || rows[0].State != StoreRemoving {
-			return kelso.New(problem.NotFound, "the workspace has no store that is being removed")
-		}
-		st := rows[0]
-		pools, err := q.PoolGet(ctx, st.PoolID)
+		former, err := q.FormerPoolStoresLock(ctx, string(wsp))
 		if err != nil {
 			return err
 		}
-		reason := "pool_does_not_have_it"
-		if len(pools) == 1 && pools[0].Status == Revoked {
-			reason = "pool_revoked"
-		} else if len(pools) != 1 || !missing(st, pools[0].Epoch) {
-			return kelso.New(problem.InvalidInput, "its pool hasn't said, since it connected last, that it doesn't have the store; the pool has to remove it")
+		settled := false
+		if len(rows) == 1 && rows[0].State == StoreRemoving {
+			st := rows[0]
+			pools, err := q.PoolReadLock(ctx, st.PoolID)
+			if err != nil {
+				return err
+			}
+			reason := "pool_does_not_have_it"
+			if len(pools) == 1 && pools[0].Status == Revoked {
+				reason = "pool_revoked"
+			} else if len(pools) != 1 || !missing(st, pools[0].Epoch) {
+				return kelso.New(problem.InvalidInput, "its pool hasn't said, since it connected last, that it doesn't have the store; the pool has to remove it")
+			}
+			if err := q.PoolStoreSettle(ctx, now, string(wsp)); err != nil {
+				return err
+			}
+			if err := audited(ctx, q, wsp, core.AuditAdmin, EventSettled, now, map[string]any{"broker": *st.BrokerID, "pool": st.PoolID,
+				"reason": reason, "via": "host"}); err != nil {
+				return err
+			}
+			settled = true
 		}
-		if err := q.PoolStoreSettle(ctx, now, string(wsp)); err != nil {
-			return err
+		for _, f := range former {
+			if f.AppID == "" || f.SettledAt != nil {
+				continue
+			}
+			pools, err := q.PoolReadLock(ctx, f.PoolID)
+			if err != nil {
+				return err
+			}
+			if len(pools) == 1 && f.State == StoreRemoved && f.GoneAt != nil && f.GoneEpoch != nil && *f.GoneEpoch == pools[0].Epoch {
+				continue
+			}
+			if len(pools) != 1 || pools[0].Status != Revoked {
+				return kelso.New(problem.InvalidInput, "a former store's pool has to remove it, or be revoked before its store can be settled")
+			}
+			if err := q.FormerPoolStoreSettle(ctx, now, f.EnrolmentID); err != nil {
+				return err
+			}
+			if err := audited(ctx, q, wsp, core.AuditAdmin, EventSettled, now, map[string]any{"broker": f.BrokerID, "pool": f.PoolID,
+				"enrolment": f.EnrolmentID, "reason": "pool_revoked", "via": "host"}); err != nil {
+				return err
+			}
+			settled = true
 		}
-		return audited(ctx, q, wsp, core.AuditAdmin, EventSettled, now, map[string]any{"broker": *st.BrokerID, "pool": st.PoolID,
-			"reason": reason, "via": "host"})
+		if !settled {
+			return kelso.New(problem.NotFound, "the workspace has no store that is being removed")
+		}
+		return nil
 	}))
 }
 

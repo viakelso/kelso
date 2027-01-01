@@ -213,13 +213,20 @@ func printManagedWorkspaces(stdout io.Writer, list []managed.Workspace) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tAPP\tEXTERNAL ID\tSTATE\tBROKER POOL\tCREATED")
+	fmt.Fprintln(tw, "ID\tAPP\tEXTERNAL ID\tSTATE\tCAN BE RESTORED\tBROKER POOL\tCREATED")
 	for _, w := range list {
 		pool := "-"
 		if w.Store != nil {
 			pool = string(w.Store.Pool)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", w.ID, w.App, safeText(w.ExternalID), managedState(w), pool, w.Created.UTC().Format(time.RFC3339))
+		restore := "-"
+		if w.State == "deleting" {
+			restore = "no more"
+			if w.RestorableUntil != nil {
+				restore = "until " + w.RestorableUntil.UTC().Format(time.RFC3339)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", w.ID, w.App, safeText(w.ExternalID), managedState(w), restore, pool, w.Created.UTC().Format(time.RFC3339))
 	}
 	return tw.Flush()
 }

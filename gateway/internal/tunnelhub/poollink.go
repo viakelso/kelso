@@ -283,6 +283,14 @@ func (l *poolLink) look() error {
 	for _, st := range open {
 		l.ask(st)
 	}
+	former, err := l.h.cfg.Pools.FormerInPool(ctx, l.p.brk)
+	if err != nil {
+		return err
+	}
+	for _, f := range former {
+		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: &brokerv1.StoreRef{
+			Workspace: f.WorkspaceID, EnrolmentId: f.EnrolmentID, BrokerId: f.BrokerID}}}})
+	}
 	return nil
 }
 

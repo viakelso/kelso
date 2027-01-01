@@ -27,6 +27,8 @@ type PoolGateway struct {
 	URL     string
 	RootCAs *x509.CertPool
 	Token   string // a join token whose registration is approved at once
+	// Approve lets in the pool with this id, where the gateway isn't one that does that at once. Optional.
+	Approve func(t testing.TB, id string)
 	App     string // the only managing app the host allows
 	// Ordinary: the host also allows ordinary workspaces.
 	Ordinary bool
