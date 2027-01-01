@@ -155,9 +155,9 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 	if err := check(r, err, http.StatusOK); err != nil {
 		e := clierr.From(err)
 		if e.Code == string(problem.NotFound) && e.Detail == "browser profile" {
-			e.Hint = "this command needs an existing accessible browser profile; profile creation is not available in this version. Ask your user for access to an existing profile"
+			e.Hint = "ask your user for an accessible browser profile, or have them make one with kelso browser profiles create NAME; kelso browser setup installs a worker when they need one"
 		} else if e.Code == string(problem.Conflict) && e.Detail == "the browser profile is off" {
-			e.Hint = "this existing browser profile is disabled; this version has no profile-management command. Ask its manager to check the gateway"
+			e.Hint = "this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME"
 		}
 		return e
 	}

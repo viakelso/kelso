@@ -1,8 +1,8 @@
 # 38. Browser sessions
 
 > **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md), [#279](https://github.com/viakelso/kelso/issues/279)).
-> The gateway's part of [opening](#opening), the queue and the rules for ending exist. Nothing uses them yet, and no
-> provider is connected. **The first provider is kelso's own worker** ([annex](38-browser-host.md)); a cloud provider follows.
+> The gateway, its agent socket and CLI wrapper, and profile management exist for **kelso's own worker**
+> ([annex](38-browser-host.md)). Person sign-in and the live viewer are the next step; a cloud provider follows.
 > What has to change in the code is in [What exists](#what-exists).
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser runs at a
@@ -43,8 +43,69 @@ to advance beyond the value read before this start. That report advances only wh
 not on a pause or withdrawal. Failure shows the worker's last messages and names the recovery command. With
 `--enrol-again`, an owned active worker receives a fresh certificate after confirmation and passkey step-up, keeping
 its key, memory and profile volumes. This also repairs a certificate refused after replacement of the worker CA.
-A worker already known to be paused is refused at once with advice to resume it. Profile creation on the worker is not
-available through kelso yet, so setup ends by saying that step remains.
+A worker already known to be paused is refused at once with advice to resume it. Setup currently ends after worker enrolment. Make a profile separately with `kelso browser profiles create NAME`
+or on the Browser profiles page; integrating that step and person sign-in into setup comes later.
+
+## Managing profiles now
+
+The Browser profiles page and `kelso browser profiles` have the same lifecycle: create, list, show, rename, pause,
+resume, change sites, delete and review an uncertain end. Creation needs a name and a worker. If only one eligible
+worker exists, it is selected automatically. A personal worker is available only to its owner; a shared worker is
+available to workspace members. Shared profiles need a shared worker and an owner or admin. A profile stays on that
+worker; moving its saved sign-ins is not a setting.
+
+The default is a personal profile and **all public sites**. No second choice of agent access is made: the person's
+existing connection permissions apply, including Full access without approval. Creating an empty profile starts no
+browser. An agent can use it for public browsing immediately. Person sign-in through its live view follows separately.
+The page names the recorded worker owner, or the approver of a shared worker. That record identifies who enrolled or
+approved it, not who physically operates the machine today.
+
+A profile's owner manages it; owners and admins manage shared profiles. Agents can open sessions but cannot use these
+management operations. Listing metadata and eligible workers asks nobody for approval and needs no passkey touch.
+Personal profiles stay hidden from other members after removal too, including other admins. The ordinary list and
+detail never become an exceptional-release view. `GET /v1/browser-profiles/{profile}/uncertain` and
+`kelso browser profiles uncertain PROFILE` return only the run, since when, why, and any earlier release. An admin may
+use that separate review for an orphaned or removed provider run under the existing uncertain-end rules; no personal
+name, sites, owner or worker settings come with it. Manual release returns the same minimal review. The page uses that
+review when its normal profile view is unavailable.
+
+Like ordinary connection creation ([CreateConnection](../../gateway/internal/httpapi/admin.go)), creating even an empty
+profile needs a passkey touch: it creates a connection and its policy entry. Delete and manual release also need a touch.
+The one passkey review contains the destructive warning or the release risk; the page and CLI ask for no separate yes
+before it. Renaming, pausing and removing allowed sites need no touch. Resuming and newly allowed sites do: they restore
+or extend what agents can reach. The profile's manager can change these settings. Manual release holds the acting member
+and re-reads current status and roles before locking the profile, while keeping the exception for a removed profile or
+one whose owner has left.
+Sites take effect **on the next session**; pause ends current, waiting and approval-pending sessions immediately. A
+running session keeps its original site and file limits through changes of control. Approval withdrawal happens after
+the profile transaction, respecting the approval-before-profile lock order. If withdrawal fails after the profile was
+committed, repeating pause or deletion retries it, including after worker data-deletion confirmation.
+
+All public sites excludes private addresses. An explicitly named host may also resolve privately when the worker
+operator allows private addresses. Therefore changing from all public sites to a newly named host still needs a touch.
+Named sites accept a host or address, optional port, or a subdomain pattern such as `*.example.com`; without a port they
+allow 80 and 443. Ports are 1–65535, the network protocol's range. The existing limit of 100 patterns bounds gateway and
+worker rule processing; the profile manager chooses the patterns, while changing that implementation bound requires a
+code change. No extra browser permission ceiling or session limit is introduced by this management flow.
+
+Delete removes access and ends pending and running sessions at once. For an own worker it sends a numbered wanted
+state that stops the old browser, then deletes only that profile's cookies and site storage without starting another
+browser. The worker keeps the numbered deletion marker so an older running state cannot resurrect it. Only an explicit
+successful data-deleted answer for the current number records confirmation; a stopped browser alone proves no deletion.
+Until then the page and CLI say **unconfirmed**, offer retry, and retain the record. An unavailable or withdrawn worker
+cannot confirm deletion through the gateway; its operator can remove the data on the machine. Copies, snapshots and
+backups may remain even after confirmation. A provider profile loses gateway access but its data stays at the provider;
+remove it there. As for other connections ([ConnectionEnd](../../gateway/internal/store/queries/connections.sql) and
+[labelTaken](../../gateway/internal/admin/connections.go)), labels remain reserved: policy entries and agent configurations
+name them, so a different profile must not inherit that access. Audit and deletion records remain.
+Confirmed deletions disappear from the list automatically. A manager can put a removed, unconfirmed profile away from
+the list without a touch; its dismissal time stays separate from its data-deletion confirmation, and the record stays
+available by id. A later worker confirmation can still record destruction without putting it back in the list.
+
+An uncertain provider run can be released only after the person reviews the warning about two browsers overwriting or
+mixing saved state and explicitly accepts that risk in the single passkey review. A CLI script additionally supplies `--accept-risk`. The selected run is bound into the touched request. With an own
+worker there is no replacement worker: reconnect it, request deletion, or use the existing permanent worker-withdrawal
+procedure. Its profile is not offered a misleading manual release.
 
 ## Providers and what they can do
 
@@ -679,7 +740,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The worker, enrolment and streams are built, including agent CDP through the gateway. The gateway has no live view for a person or profile-creation API yet. An agent opens a session with `kelso browser open`, once a profile exists |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The worker, enrolment and streams are built, including agent CDP through the gateway. Profile creation and lifecycle management have an API, a page and CLI commands. An agent opens a session with `kelso browser open`. The person's live view is the next step |
 | The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:

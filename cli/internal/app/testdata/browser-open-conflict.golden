@@ -1,1 +1,1 @@
-{"error":{"code":"conflict","message":"conflict","hint":"this existing browser profile is disabled; this version has no profile-management command. Ask its manager to check the gateway","status":409,"detail":"the browser profile is off","exit":1}}
+{"error":{"code":"conflict","message":"conflict","hint":"this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME","status":409,"detail":"the browser profile is off","exit":1}}
