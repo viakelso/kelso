@@ -1813,6 +1813,7 @@ type agentLogins interface {
 	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
+	AgentLimitsStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, version string, want core.LimitsOfAgent) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1874,6 +1875,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
+		case "PUT /v1/agents/{agent}/limits":
+			want, version, err := httpapi.AgentLimitsRequestOf(req.Body, ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLimitsStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), version, want)
 		case "POST /v1/agents/{agent}/reset":
 			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
 		case "PUT /v1/me/access-bundles/{bundle}":

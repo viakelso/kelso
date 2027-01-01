@@ -127,6 +127,15 @@ SET constraints = @constraints, scopes = @scopes, constraints_version = constrai
     reach = CASE WHEN reach <> 'bundles' AND jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE reach END
 WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 
+-- name: SetFamilyLimits :execrows
+-- Replaces a living family's own constraints and scopes. Unlike NarrowTokenFamily it may also widen them, so the caller has checked
+-- that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
+-- bundles, and the constraints have its own list and what was taken from it.
+UPDATE token_families
+SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1,
+    reach = CASE WHEN @follows::boolean THEN reach WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END
+WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
+
 -- name: RevokeTokenFamilyTree :many
 -- Revokes a family and every descendant that isn't revoked yet (05 Act chains, rule 3) and returns their ids.
 -- Whatever locks or changes several families takes them by depth and then id, so parents before children: two that meet would else

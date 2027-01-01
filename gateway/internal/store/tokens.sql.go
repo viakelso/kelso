@@ -2938,6 +2938,38 @@ func (q *Queries) SetDeviceWithoutAgent(ctx context.Context, stated bool, worksp
 	return result.RowsAffected(), nil
 }
 
+const setFamilyLimits = `-- name: SetFamilyLimits :execrows
+UPDATE token_families
+SET constraints = $1, scopes = $2, constraints_version = constraints_version + 1,
+    reach = CASE WHEN $3::boolean THEN reach WHEN jsonb_typeof($1::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END
+WHERE workspace_id = $4 AND id = $5 AND revoked_at IS NULL
+`
+
+type SetFamilyLimitsParams struct {
+	Constraints json.RawMessage
+	Scopes      []string
+	Follows     bool
+	WorkspaceID string
+	ID          string
+}
+
+// Replaces a living family's own constraints and scopes. Unlike NarrowTokenFamily it may also widen them, so the caller has checked
+// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
+// bundles, and the constraints have its own list and what was taken from it.
+func (q *Queries) SetFamilyLimits(ctx context.Context, arg SetFamilyLimitsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setFamilyLimits,
+		arg.Constraints,
+		arg.Scopes,
+		arg.Follows,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setOwnAccessLimits = `-- name: SetOwnAccessLimits :exec
 UPDATE workspaces SET access_own_idle_max_s = $1, access_own_age_max_s = $2
 WHERE workspace_id = $3

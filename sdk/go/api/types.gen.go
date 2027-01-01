@@ -4946,6 +4946,39 @@ type AgentKeyCode struct {
 	ExpiresAt Time   `json:"expires_at"`
 }
 
+// AgentLimits defines model for AgentLimits.
+type AgentLimits struct {
+	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// ReadOnly The agent may change nothing, on any connection.
+	ReadOnly bool `json:"read_only"`
+}
+
+// AgentLimitsView defines model for AgentLimitsView.
+type AgentLimitsView struct {
+	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// Differ The agent has several logins and they don't have the same limits. The other fields then are what they may do together, and a change gives all of them the same. Except when one of them follows access bundles: each then keeps what the new list leaves of its own, and its own right to change things unless `read_only` changes.
+	Differ bool `json:"differ"`
+
+	// Following One of its logins follows access bundles, also when none of them is left. `connections` can only be reduced then; absent, when another login reaches every connection, it can be replaced by a list.
+	Following bool `json:"following"`
+
+	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+
+	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// ReadOnly The agent may change nothing, on any connection.
+	ReadOnly bool `json:"read_only"`
+}
+
 // AgentLogin defines model for AgentLogin.
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
@@ -4962,7 +4995,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -8054,7 +8087,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -9735,7 +9768,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
@@ -10062,7 +10095,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -11136,6 +11169,14 @@ type BindAgentKeyParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
 }
 
+// PutAgentLimitsParams defines parameters for PutAgentLimits.
+type PutAgentLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -11792,6 +11833,9 @@ type CreateAgentJSONRequestBody CreateAgentJSONBody
 
 // BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
 type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
+
+// PutAgentLimitsJSONRequestBody defines body for PutAgentLimits for application/json ContentType.
+type PutAgentLimitsJSONRequestBody = AgentLimits
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody

@@ -336,7 +336,7 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 			"checkPolicy draftPolicyRule policyCoverage getActivePolicy getPolicyVersion activatePolicyVersion getPermissions putPermissions " +
 			"previewPermissions listChangeSets proposeChangeSet getChangeSet confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet getSetupMode " +
 			"openSetupMode extendSetupMode endSetupMode getWorkspaceSettings updateWorkspaceSettings getConfirmationSettings putConfirmationSettings " +
-			"getAccessLimits putAccessLimits previewAccessLimits getTeamSettings putTeamSettings explainPolicy testPolicy"},
+			"getAccessLimits putAccessLimits previewAccessLimits getAgentLimits putAgentLimits getTeamSettings putTeamSettings explainPolicy testPolicy"},
 		{"brokers and browser hosts", "createBrowserHostToken approveBrowserHost getBrowserHost listBrowserHosts pauseBrowserHost resumeBrowserHost withdrawBrowserHost giveUpBrowserHost listBrokerGroups createBrokerGroup updateBrokerGroup createJoinToken listBrokers getBroker approveBroker revokeBroker renameBroker " +
 			"moveBroker narrowBrokerSettings getRecoveryKey setRecoveryKey"},
 		{"apps, people, accesses and sign-in", "listApps registerApp getApp updateApp disableApp listIdentityProviders createIdentityProvider " +

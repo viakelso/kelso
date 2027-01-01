@@ -835,6 +835,8 @@ type Querier interface {
 	FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error)
 	// A reset is no use of the access: its last one stays what it was (a new family counts as used when it is made).
 	FollowUse(ctx context.Context, workspaceID string, iD string, was string) error
+	// For an agent whose connections were chosen anew: they are no longer those of the bundles.
+	ForgetAgentBundles(ctx context.Context, workspaceID string, agentID string) error
 	// The lowest file protocol among the instances seen since @since, how many there are, and whether @instance is one.
 	GatewayInstanceFileProtocol(ctx context.Context, instance string, workspaceID string, since time.Time) (GatewayInstanceFileProtocolRow, error)
 	// Forgets instances not seen since @before (a stopped instance stops counting once its row is gone or stale).
@@ -1498,6 +1500,10 @@ type Querier interface {
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
+	// Replaces a living family's own constraints and scopes. Unlike NarrowTokenFamily it may also widen them, so the caller has checked
+	// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
+	// bundles, and the constraints have its own list and what was taken from it.
+	SetFamilyLimits(ctx context.Context, arg SetFamilyLimitsParams) (int64, error)
 	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.

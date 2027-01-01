@@ -1690,6 +1690,17 @@ func NewDeleteAgentRequest(server string, agent string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewPutAgentLimitsRequest calls the generic PutAgentLimits builder with application/json body
+func NewPutAgentLimitsRequest(server string, agent string, params *PutAgentLimitsParams, body PutAgentLimitsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutAgentLimitsRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
 // NewCreateAgentLoginRequestWithBody constructs an http.Request for the CreateAgentLogin method, with any body, and a specified content type
 func NewCreateAgentLoginRequestWithBody(server string, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -3034,6 +3045,17 @@ type DeleteAgentResponse struct {
 	HTTPResponse *http.Response
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+type PutAgentLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *PutAgentLimitsResponse200Headers
 }
 
 // Status returns HTTPResponse.Status

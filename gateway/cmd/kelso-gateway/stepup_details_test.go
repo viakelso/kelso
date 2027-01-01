@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -118,6 +119,10 @@ func (agentLoginsFunc) BundleStepUpDetails(context.Context, core.Principal, stri
 	return nil, nil
 }
 
+func (f agentLoginsFunc) AgentLimitsStepUpDetails(_ context.Context, _ core.Principal, a core.AgentID, version string, want core.LimitsOfAgent) ([]string, error) {
+	return []string{fmt.Sprintf("%s at %s: %v %v %v", a, version, want.Connections, want.May, want.ReadOnly)}, nil
+}
+
 // The confirmation of an agent's login says what the token service says of the same request that the route carries out.
 func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 	var agent core.AgentID
@@ -142,5 +147,18 @@ func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 		Route: "/v1/agents/{agent}/reset", Params: map[string]string{"agent": "agt_x"}})
 	if err != nil || !slices.Equal(lines, []string{"a new key for agt_x"}) {
 		t.Errorf("for a new key: %q, %v", lines, err)
+	}
+	// The state that the change was made from comes along: what it loosens depends on it.
+	version := `"v1"`
+	limits := func(version *string, body string) ([]string, error) {
+		return details(context.Background(), core.Principal{Workspace: "wsp_test", ID: "usr_test"}, core.StepUpRequest{Method: "PUT",
+			Route: "/v1/agents/{agent}/limits", Params: map[string]string{"agent": "agt_x"}, Body: []byte(body), ExpectedVersion: version})
+	}
+	lines, err = limits(&version, `{"connections":["mail"],"may":{"mail":["read"]},"read_only":true}`)
+	if err != nil || !slices.Equal(lines, []string{"agt_x at v1: [mail] map[mail:[read]] true"}) {
+		t.Errorf("for other limits: %q, %v", lines, err)
+	}
+	if lines, err = limits(nil, `{"read_only":false}`); err == nil {
+		t.Errorf("for other limits without the state they are made from: %q", lines)
 	}
 }

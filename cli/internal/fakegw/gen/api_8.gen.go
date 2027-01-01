@@ -2131,6 +2131,32 @@ func (siw *ServerInterfaceWrapper) GrantUserRole(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetAgentLimits operation middleware
+func (siw *ServerInterfaceWrapper) GetAgentLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAgentLimits(w, r, agent)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLatestCheckpoint operation middleware
 func (siw *ServerInterfaceWrapper) GetLatestCheckpoint(w http.ResponseWriter, r *http.Request) {
 
@@ -2691,6 +2717,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/login", wrapper.CreateAgentLogin)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents/{agent}/limits", wrapper.GetAgentLimits)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/agents/{agent}/limits", wrapper.PutAgentLimits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/reset", wrapper.ResetAgentKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/key", wrapper.BindAgentKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}", wrapper.DeleteAgent)
@@ -3278,6 +3306,12 @@ type CreateAgentdefaultApplicationProblemPlusJSONResponse struct {
 
 type DeleteAgentRequestObject struct {
 	Agent string `json:"agent"`
+}
+
+type PutAgentLimitsRequestObject struct {
+	Agent  string `json:"agent"`
+	Params PutAgentLimitsParams
+	Body   *PutAgentLimitsJSONRequestBody
 }
 
 type CreateAgentLoginResponseObject interface {
@@ -3954,6 +3988,32 @@ func (sh *strictHandler) GrantUserRole(w http.ResponseWriter, r *http.Request, u
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GrantUserRoleResponseObject); ok {
 		if err := validResponse.VisitGrantUserRoleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAgentLimits operation middleware
+func (sh *strictHandler) GetAgentLimits(w http.ResponseWriter, r *http.Request, agent string) {
+	var request GetAgentLimitsRequestObject
+
+	request.Agent = agent
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAgentLimits(ctx, request.(GetAgentLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAgentLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAgentLimitsResponseObject); ok {
+		if err := validResponse.VisitGetAgentLimitsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

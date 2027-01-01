@@ -981,6 +981,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What one of the user's agents may do with its own login.
+         * @description A user's web session, or the top level of one of their devices (kelso login --admin). Conflict when the agent has no
+         *     living login of its own: what an app or another agent lent it can't be changed here.
+         */
+        get: operations["getAgentLimits"];
+        /**
+         * Replace what one of the user's agents may do; anything more than now needs step-up.
+         * @description For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+         *     a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+         *     the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+         *     request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+         *     change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+         *     agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+         *     what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+         *     access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+         *     be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+         *     Anything else is a conflict.
+         */
+        put: operations["putAgentLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/reset": {
         parameters: {
             query?: never;
@@ -5088,6 +5122,22 @@ export interface components {
         ConnectionRights: {
             [key: string]: components["schemas"]["ActionCategory"][];
         };
+        AgentLimits: {
+            /** @description The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too. */
+            connections?: string[];
+            /** @description What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. */
+            may?: components["schemas"]["ConnectionRights"];
+            /** @description The agent may change nothing, on any connection. */
+            read_only: boolean;
+        };
+        AgentLimitsView: components["schemas"]["AgentLimits"] & {
+            /** @description One of its logins follows access bundles, also when none of them is left. `connections` can only be reduced then; absent, when another login reaches every connection, it can be replaced by a list. */
+            following: boolean;
+            /** @description The access bundles its logins follow; absent when none is left. `connections` has what is in them now. */
+            follows?: components["schemas"]["NamedRef"][];
+            /** @description The agent has several logins and they don't have the same limits. The other fields then are what they may do together, and a change gives all of them the same. Except when one of them follows access bundles: each then keeps what the new list leaves of its own, and its own right to change things unless `read_only` changes. */
+            differ: boolean;
+        };
         AgentLogin: {
             agent: components["schemas"]["Agent"];
             scopes: string[];
@@ -5236,7 +5286,7 @@ export interface components {
             version: number;
         };
         /**
-         * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+         * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
          * @enum {string}
          */
         LoginReach: "fixed" | "all" | "bundles";
@@ -10114,6 +10164,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAgentLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limits. The ETag names exactly this state, for the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentLimitsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putAgentLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: components["parameters"]["IfMatch"];
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentLimits"];
+            };
+        };
+        responses: {
+            /** @description The limits that hold now. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentLimitsView"];
                 };
             };
             default: components["responses"]["Problem"];

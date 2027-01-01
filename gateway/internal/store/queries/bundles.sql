@@ -51,6 +51,10 @@ INSERT INTO agent_bundles (workspace_id, agent_id, bundle_id)
 SELECT b.workspace_id, @agent_id, b.id FROM access_bundles b
 WHERE b.workspace_id = @workspace_id AND b.owner_user_id = @owner AND b.id = ANY(@bundles::text[]);
 
+-- name: ForgetAgentBundles :exec
+-- For an agent whose connections were chosen anew: they are no longer those of the bundles.
+DELETE FROM agent_bundles WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
 -- name: ListAgentBundles :many
 -- The notes of the owner's active agents, with the names of both.
 SELECT n.agent_id, a.name AS agent_name, n.bundle_id, b.name AS bundle_name

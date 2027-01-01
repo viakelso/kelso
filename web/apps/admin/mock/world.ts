@@ -24,7 +24,7 @@ import slackSetup from "../../../../api/manifests/slack/setup.json" with { type:
 import { MockAuditLog } from "./audit";
 import { accessLimitRoutes, loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
-import { boardApp, AppsWorld, appRoutes } from "./apps";
+import { boardApp, AppsWorld, appRoutes, stepUpCheck } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
 import { bobID, endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
@@ -1669,6 +1669,35 @@ export function handlers(w: World) {
     d.awaits_key = true;
     for (const x of w.appsWorld.watches.values()) if (x.owner === d.id) Object.assign(x, { status: "paused", paused_reason: "reset" });
     return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
+  });
+  const limited = (c: Ctx) => {
+    const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent" && x.access);
+    if (!d) throw new MockError(409, "conflict", "the agent has no login of its own");
+    const view: S["AgentLimitsView"] = { ...(d.connections ? { connections: d.connections } : {}), ...(d.may ? { may: d.may } : {}), read_only: !d.scopes.includes("ops:write"), differ: false, following: false };
+    const etag = JSON.stringify(b64url.encode(new TextEncoder().encode(JSON.stringify(view))));
+    return { d, view, answer: () => new Response(JSON.stringify(view), { headers: { "Content-Type": "application/json", ETag: etag } }), etag };
+  };
+  route("GET", "/v1/agents/{agent}/limits", {}, (c) => limited(c).answer());
+  route("PUT", "/v1/agents/{agent}/limits", {}, async (c) => {
+    const { d, view, etag } = limited(c);
+    const b = B<S["AgentLimits"]>(c);
+    if (c.req.headers.get("If-Match") !== etag) throw new MockError(409, "conflict", "the agent's limits changed in the meantime; look at them again");
+    const every = ["read", "write", "outward", "high_risk"];
+    const allowed = (l: S["AgentLimits"], x: string): readonly string[] => (l.connections && !l.connections.includes(x) ? [] : (l.may?.[x] ?? every));
+    const more = (view.read_only && !b.read_only) || (view.connections && !b.connections) || b.connections?.some((x) => allowed(b, x).some((k) => !allowed(view, x).includes(k)));
+    if (more && !(await stepUpCheck(w, c, "PUT", "/v1/agents/{agent}/limits"))) throw new MockError(401, "step_up_required");
+    d.scopes = [...d.scopes.filter((x) => x !== "ops:write"), ...(b.read_only ? [] : ["ops:write"])];
+    d.reach = b.connections ? "fixed" : "all";
+    if (JSON.stringify([view.connections, view.may]) !== JSON.stringify([b.connections, b.may])) delete d.bundles; // no longer what was in them
+    delete d.connections;
+    delete d.may;
+    delete d.connection_labels;
+    if (b.connections) {
+      d.connections = b.connections;
+      d.connection_labels = Object.fromEntries(b.connections.flatMap((x) => (w.connections.get(x) ? [[x, w.connections.get(x)!.label]] : [])));
+      if (b.may) d.may = b.may;
+    }
+    return limited(c).answer();
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");

@@ -3187,6 +3187,22 @@ func (r BindAgentKeyResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetAgentLimitsResponse200Headers the declared response headers of an HTTP 200 response for GetAgentLimits
+type GetAgentLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type GetAgentLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetAgentLimitsResponse200Headers
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateAgentLoginResponse) ContentType() string {
 	if r.HTTPResponse != nil {
