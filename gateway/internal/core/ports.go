@@ -823,7 +823,7 @@ type Approval struct {
 	Escapes []string `json:"escapes,omitempty"`
 	// Categories are the call's action categories (30 Categories), as the policy saw them when it was held.
 	Categories []string `json:"categories,omitempty"`
-	// DecidedAs names the ops the call's op covers whose rules (Rules) asked, empty when only its own did.
+	// DecidedAs names the ops the call's op covers, or that a raw request counts as, whose rules (Rules) asked, empty when only its own did.
 	DecidedAs []string `json:"decided_as,omitempty"`
 	// Group is where the inbox shows it (30 Approving in bulk).
 	Group ApprovalGroup `json:"group"`
