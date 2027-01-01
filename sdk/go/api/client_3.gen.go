@@ -358,7 +358,7 @@ func (c *ClientWithResponses) GetConnectionConfirmationHandOffWithResponse(ctx c
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *ClientWithResponses) AdoptConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
+func (c *ClientWithResponses) AdoptConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
 	rsp, err := c.AdoptConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -371,7 +371,7 @@ func (c *ClientWithResponses) AdoptConnectionWithBodyWithResponse(ctx context.Co
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *ClientWithResponses) AdoptConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
+func (c *ClientWithResponses) AdoptConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
 	rsp, err := c.AdoptConnection(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -384,7 +384,7 @@ func (c *ClientWithResponses) AdoptConnectionWithResponse(ctx context.Context, c
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *ClientWithResponses) NarrowConnectionCeilingWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
+func (c *ClientWithResponses) NarrowConnectionCeilingWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
 	rsp, err := c.NarrowConnectionCeilingWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -397,7 +397,7 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithBodyWithResponse(ctx co
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
+func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
 	rsp, err := c.NarrowConnectionCeiling(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -426,7 +426,7 @@ func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Co
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
+func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
 	rsp, err := c.CheckConnectionWithBody(ctx, connection, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -455,7 +455,7 @@ func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Co
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
+func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
 	rsp, err := c.CheckConnection(ctx, connection, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -483,7 +483,7 @@ func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, c
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
+func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
 	rsp, err := c.PutConnectionCredentialWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -511,7 +511,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx co
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *ClientWithResponses) PutConnectionCredentialWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
+func (c *ClientWithResponses) PutConnectionCredentialWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
 	rsp, err := c.PutConnectionCredential(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -526,7 +526,7 @@ func (c *ClientWithResponses) PutConnectionCredentialWithResponse(ctx context.Co
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
-func (c *ClientWithResponses) DisableConnectionWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*DisableConnectionResponse, error) {
+func (c *ClientWithResponses) DisableConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*DisableConnectionResponse, error) {
 	rsp, err := c.DisableConnection(ctx, connection, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -559,7 +559,7 @@ func (c *ClientWithResponses) GetConnectionHealthWithResponse(ctx context.Contex
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *ClientWithResponses) ListHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
+func (c *ClientWithResponses) ListHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
 	rsp, err := c.ListHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -579,7 +579,7 @@ func (c *ClientWithResponses) ListHeldMailWithBodyWithResponse(ctx context.Conte
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *ClientWithResponses) ListHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
+func (c *ClientWithResponses) ListHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
 	rsp, err := c.ListHeldMail(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -592,7 +592,7 @@ func (c *ClientWithResponses) ListHeldMailWithResponse(ctx context.Context, conn
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
+func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
 	rsp, err := c.DropHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -605,7 +605,7 @@ func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Conte
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *ClientWithResponses) DropHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
+func (c *ClientWithResponses) DropHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
 	rsp, err := c.DropHeldMail(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -621,7 +621,7 @@ func (c *ClientWithResponses) DropHeldMailWithResponse(ctx context.Context, conn
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *ClientWithResponses) OpenHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
+func (c *ClientWithResponses) OpenHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
 	rsp, err := c.OpenHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -637,7 +637,7 @@ func (c *ClientWithResponses) OpenHeldMailWithBodyWithResponse(ctx context.Conte
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *ClientWithResponses) OpenHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
+func (c *ClientWithResponses) OpenHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
 	rsp, err := c.OpenHeldMail(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -650,7 +650,7 @@ func (c *ClientWithResponses) OpenHeldMailWithResponse(ctx context.Context, conn
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *ClientWithResponses) ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
+func (c *ClientWithResponses) ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
 	rsp, err := c.ReleaseHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -663,7 +663,7 @@ func (c *ClientWithResponses) ReleaseHeldMailWithBodyWithResponse(ctx context.Co
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *ClientWithResponses) ReleaseHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
+func (c *ClientWithResponses) ReleaseHeldMailWithResponse(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
 	rsp, err := c.ReleaseHeldMail(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -689,7 +689,7 @@ func (c *ClientWithResponses) GetConnectionMembersWithResponse(ctx context.Conte
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *ClientWithResponses) PutConnectionMembersWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
+func (c *ClientWithResponses) PutConnectionMembersWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
 	rsp, err := c.PutConnectionMembersWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -702,7 +702,7 @@ func (c *ClientWithResponses) PutConnectionMembersWithBodyWithResponse(ctx conte
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *ClientWithResponses) PutConnectionMembersWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
+func (c *ClientWithResponses) PutConnectionMembersWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
 	rsp, err := c.PutConnectionMembers(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -715,7 +715,7 @@ func (c *ClientWithResponses) PutConnectionMembersWithResponse(ctx context.Conte
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *ClientWithResponses) BeginConnectionOAuthWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
+func (c *ClientWithResponses) BeginConnectionOAuthWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
 	rsp, err := c.BeginConnectionOAuthWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -728,7 +728,7 @@ func (c *ClientWithResponses) BeginConnectionOAuthWithBodyWithResponse(ctx conte
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *ClientWithResponses) BeginConnectionOAuthWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
+func (c *ClientWithResponses) BeginConnectionOAuthWithResponse(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
 	rsp, err := c.BeginConnectionOAuth(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -788,7 +788,7 @@ func (c *ClientWithResponses) GetConnectionRefreshWithResponse(ctx context.Conte
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *ClientWithResponses) RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
+func (c *ClientWithResponses) RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
 	rsp, err := c.RefreshConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -812,7 +812,7 @@ func (c *ClientWithResponses) RefreshConnectionWithBodyWithResponse(ctx context.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *ClientWithResponses) RefreshConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
+func (c *ClientWithResponses) RefreshConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
 	rsp, err := c.RefreshConnection(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -831,7 +831,7 @@ func (c *ClientWithResponses) RefreshConnectionWithResponse(ctx context.Context,
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
-func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error) {
+func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error) {
 	rsp, err := c.PrepareConnectionRefreshConfirmation(ctx, connection, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -846,7 +846,7 @@ func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(c
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
-func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error) {
+func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error) {
 	rsp, err := c.RemoveConnection(ctx, connection, params, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -859,7 +859,7 @@ func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, 
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
+func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
 	rsp, err := c.RenameConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -872,7 +872,7 @@ func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.C
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *ClientWithResponses) RenameConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
+func (c *ClientWithResponses) RenameConnectionWithResponse(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
 	rsp, err := c.RenameConnection(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -3151,7 +3151,7 @@ func (c *ClientWithResponses) GetPersonalPolicyWithResponse(ctx context.Context,
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *ClientWithResponses) PutPersonalPolicyWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
+func (c *ClientWithResponses) PutPersonalPolicyWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
 	rsp, err := c.PutPersonalPolicyWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -3164,7 +3164,7 @@ func (c *ClientWithResponses) PutPersonalPolicyWithBodyWithResponse(ctx context.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *ClientWithResponses) PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
+func (c *ClientWithResponses) PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
 	rsp, err := c.PutPersonalPolicy(ctx, connection, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -3182,7 +3182,7 @@ func (c *ClientWithResponses) PutPersonalPolicyWithResponse(ctx context.Context,
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
-func (c *ClientWithResponses) FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error) {
+func (c *ClientWithResponses) FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionIdPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error) {
 	rsp, err := c.FollowWorkspacePolicy(ctx, connection, params, reqEditors...)
 	if err != nil {
 		return nil, err

@@ -210,7 +210,7 @@ func TestChangeSetUndoStopsBeforeAChangedPolicy(t *testing.T) {
 		t.Run(when, func(t *testing.T) {
 			c, adm := newRenameWorld(t)
 			v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"}),
-				item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "new", "broker_group": "grp_x"}))
+				item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "new", "broker_group": testGroup}))
 			if r := c.confirm(c.web(), v.Id, v.Digest, true); r.code != http.StatusOK {
 				t.Fatalf("confirm: %d %s", r.code, r.body)
 			}

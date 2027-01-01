@@ -299,6 +299,35 @@ func proposable(r *http.Request) bool {
 	return false
 }
 
+// changesByID refuses a change that names a connection or a broker group otherwise than by its id, as the gateway does: a
+// command that passes on what was typed fails here.
+func changesByID(f gen.StrictHandlerFunc, _ string) gen.StrictHandlerFunc {
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+		conn, group := r.PathValue("connection"), r.PathValue("group")
+		for _, tier := range []string{"ops/{op}", "http", "graphql", "mcp"} {
+			if strings.HasSuffix(r.Pattern, "/v1/connections/{connection}/"+tier) {
+				conn = ""
+			}
+		}
+		switch b := req.(type) {
+		case gen.CreateConnectionRequestObject:
+			group = b.Body.BrokerGroup
+		case gen.PrepareConnectionConfirmationRequestObject:
+			group = b.Body.BrokerGroup
+		case gen.MoveBrokerRequestObject:
+			group = b.Body.Group
+		}
+		if r.Method != http.MethodGet && (conn != "" && !strings.HasPrefix(conn, "con_") || group != "" && !strings.HasPrefix(group, "bgr_")) {
+			raw, _ := json.Marshal(Prob("invalid_input", 400, "a change takes ids"))
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write(raw)
+			return nil, nil
+		}
+		return f(ctx, w, r, req)
+	}
+}
+
 // Start runs the fake over TLS on loopback.
 func Start(t testing.TB) *Gateway {
 	g := &Gateway{
@@ -317,8 +346,9 @@ func Start(t testing.TB) *Gateway {
 		WaitResult:      map[string]gen.ApprovalWait{},
 		HandoffDecision: map[string]gen.ApprovalDecisionsVerdict{},
 		id:              newIdentity(),
+		Groups:          []gen.BrokerGroup{{Id: "bgr_default", Name: "default", RequiredAssurance: gen.BrokerGroupRequiredAssuranceNone}},
 	}
-	strict := gen.NewStrictHandler(g, nil)
+	strict := gen.NewStrictHandler(g, []gen.StrictMiddlewareFunc{changesByID})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/auth/step-up/{challenge}", g.stepUpHandoff)
 	mux.Handle("/", gen.Handler(strict))
@@ -1184,7 +1214,7 @@ func (g *Gateway) MoveBroker(_ context.Context, req gen.MoveBrokerRequestObject)
 	defer g.mu.Unlock()
 	to := ""
 	for _, x := range g.Groups {
-		if x.Id == req.Body.Group || x.Name == req.Body.Group {
+		if x.Id == req.Body.Group {
 			to = x.Id
 		}
 	}
@@ -1319,7 +1349,7 @@ func (g *Gateway) UpdateBrokerGroup(_ context.Context, req gen.UpdateBrokerGroup
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for i, x := range g.Groups {
-		if x.Id != req.Group && x.Name != req.Group {
+		if x.Id != req.Group {
 			continue
 		}
 		if req.Body.Name != nil {

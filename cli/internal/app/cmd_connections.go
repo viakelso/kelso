@@ -91,7 +91,7 @@ func init() {
 			"kelso connections create --group home --connector atlassian --config host=acme.atlassian.net --label work-jira",
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
-			{Name: "group", Kind: argv.String, Required: true, Help: "broker group id"},
+			{Name: "group", Kind: argv.String, Required: true, Help: "broker group, by its name or id"},
 			{Name: "connector", Kind: argv.String, Required: true, Help: "connector id, e.g. github or jira"},
 			{Name: "major", Kind: argv.Int, Help: "connector major (default: the newest the gateway knows)"},
 			{Name: "label", Kind: argv.String, Required: true, Help: "label agents use (a-z, 0-9, -)"},
@@ -214,7 +214,6 @@ func runAdopt(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	conn := inv.str("connection")
 	body := api.ConnectionAdopt{
 		Label: inv.str("label"),
 		Scope: api.ConnectionAdoptScope(inv.str("scope")),
@@ -229,6 +228,10 @@ func runAdopt(ctx context.Context, inv *invocation) error {
 	}
 	if body.Scope == api.ConnectionAdoptScopePersonal && body.Owner == nil {
 		return clierr.Usage("--owner is required for a personal connection")
+	}
+	conn, err := inv.connectionID(ctx, s, inv.str("connection"))
+	if err != nil {
+		return err
 	}
 	// The adoption names the broker record it adopts, the one the gateway shows now: the step-up shows that
 	// record's fence, and a record the broker host replaces before the adoption applies is refused.
@@ -314,13 +317,26 @@ func runCreate(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	var list *api.ConnectorList
-	if body.Config != nil || body.Scope == nil {
+	byName := !strings.HasPrefix(body.BrokerGroup, "bgr_")
+	if body.Config != nil || body.Scope == nil || byName {
 		r, err := s.api().ListConnectorsWithResponse(ctx)
 		if err := check(r, err, http.StatusOK); err == nil {
 			list = r.JSON200
-		} else if body.Scope == nil {
+		} else if body.Scope == nil || byName {
 			return err
 		}
+	}
+	if byName { // a change names the group by its id; a member who may not list the groups learns them here
+		id := ""
+		for _, g := range list.BrokerGroups {
+			if g.Name == body.BrokerGroup {
+				id = g.Id
+			}
+		}
+		if id == "" {
+			return clierr.Usage("no broker group is named " + output.Clean(body.BrokerGroup) + "; `kelso brokers groups` shows their names and ids")
+		}
+		body.BrokerGroup = id
 	}
 	// The default is named in the request: were it left to the gateway, somebody joining before the create would turn a
 	// personal connection into a shared one. An owner without a scope is the gateway's to refuse.
@@ -338,7 +354,7 @@ func runCreate(ctx context.Context, inv *invocation) error {
 	if selfHosted(list, body) {
 		return inv.createConfirmed(ctx, s, body)
 	}
-	summary := fmt.Sprintf("Create connection %q (%s) in group %s", body.Label, body.Connector, body.BrokerGroup)
+	summary := fmt.Sprintf("Create connection %q (%s) in group %s", body.Label, body.Connector, inv.str("group"))
 	if body.Config != nil {
 		keys := slices.Sorted(maps.Keys(*body.Config))
 		for _, k := range keys {
@@ -378,7 +394,11 @@ func runCheck(ctx context.Context, inv *invocation) error {
 	if sl := inv.str("slot"); sl != "" {
 		body.Slot = &sl
 	}
-	r, err := s.admin().CheckConnectionWithResponse(ctx, inv.str("connection"), body)
+	conn, err := inv.connectionID(ctx, s, inv.str("connection"))
+	if err != nil {
+		return err
+	}
+	r, err := s.admin().CheckConnectionWithResponse(ctx, conn, body)
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
@@ -410,10 +430,13 @@ func runRename(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	conn := inv.str("connection")
+	conn, err := inv.connectionID(ctx, s, inv.str("connection"))
+	if err != nil {
+		return err
+	}
 	body := api.ConnectionRename{Label: inv.str("label")}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/connections/{connection}/rename",
-		map[string]string{"connection": conn}, body, fmt.Sprintf("Rename connection %s to %q", conn, body.Label))
+		map[string]string{"connection": conn}, body, fmt.Sprintf("Rename connection %s to %q", inv.str("connection"), body.Label))
 	if err != nil {
 		return err
 	}

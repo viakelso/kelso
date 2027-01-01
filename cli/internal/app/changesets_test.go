@@ -21,6 +21,7 @@ import (
 func TestProposeRecordsChanges(t *testing.T) {
 	h := newHarness(t)
 	h.login() // a device login: no top level, as an agent's
+	h.g.Groups = append(h.g.Groups, gen.BrokerGroup{Id: "bgr_lab", Name: "lab", RequiredAssurance: gen.BrokerGroupRequiredAssuranceNone})
 	draft := filepath.Join(h.dir, draftName)
 
 	r := h.run("--propose", "permissions", "set", "--write", "deny")
@@ -50,7 +51,7 @@ func TestProposeRecordsChanges(t *testing.T) {
 	h.tty = true
 	r = h.run("brokers", "join-token", "lab", "--propose")
 	h.tty = false
-	if r.code != 0 || !strings.Contains(r.err, "Recorded as item 3 of the proposal: POST /v1/admin/broker-groups/") {
+	if r.code != 0 || !strings.Contains(r.err, "Recorded as item 3 of the proposal: POST /v1/admin/broker-groups/bgr_lab/") {
 		t.Fatalf("record (text): %d %s %s", r.code, r.out, r.err)
 	}
 	if fi, err := os.Stat(draft); err != nil || fi.Mode().Perm() != 0o600 {
@@ -121,7 +122,7 @@ func TestChangeSetDecisions(t *testing.T) {
 	r = h.run("admin", "change-sets", "show", id)
 	h.tty = false
 	if r.code != 0 || !strings.Contains(r.out, "Gateway's summary: 2 change(s)") || !strings.Contains(r.out, `words: "Two changes"`) ||
-		!strings.Contains(r.out, "2. POST /v1/admin/broker-groups/default/join-tokens") {
+		!strings.Contains(r.out, "2. POST /v1/admin/broker-groups/bgr_default/join-tokens") {
 		t.Fatalf("show: %d %s %s", r.code, r.out, r.err)
 	}
 	if r := h.run("admin", "change-sets", "show", "chs_bad"); r.code != 2 {
@@ -199,7 +200,7 @@ func TestChangeSetConfirmFailureExits(t *testing.T) {
 	e := r.errJSON(t)
 	msg, _ := e["message"].(string)
 	if r.code != 1 || e["code"] != "change_set_failed" || e["exit"] != float64(1) || e["detail"] != "conflict" ||
-		!strings.Contains(msg, "failed at item 2 (POST /v1/admin/broker-groups/default/join-tokens)") ||
+		!strings.Contains(msg, "failed at item 2 (POST /v1/admin/broker-groups/bgr_default/join-tokens)") ||
 		!strings.Contains(msg, "the policy changed beside the set") {
 		t.Fatalf("confirm --json: %d %s %s", r.code, r.out, r.err)
 	}
@@ -212,7 +213,7 @@ func TestChangeSetConfirmFailureExits(t *testing.T) {
 	r = h.run("admin", "change-sets", "confirm", id)
 	h.tty = false
 	if r.code != 1 || !strings.Contains(r.out, id+"  failed") || !strings.Contains(r.out, "failed: conflict the policy changed beside the set") ||
-		!strings.Contains(r.err, "failed at item 2 (POST /v1/admin/broker-groups/default/join-tokens): the policy changed beside the set") ||
+		!strings.Contains(r.err, "failed at item 2 (POST /v1/admin/broker-groups/bgr_default/join-tokens): the policy changed beside the set") ||
 		!strings.Contains(r.err, "(conflict)") || !strings.Contains(r.err, "kelso admin change-sets show "+id) {
 		t.Fatalf("confirm (text): %d %s %s", r.code, r.out, r.err)
 	}
@@ -527,7 +528,8 @@ func TestProposeKeepsFreeFormKeys(t *testing.T) {
 		"cadence":{"min_s":30,"max_s":300},"events":{"issue.created":{"class":"activity","cap_s":300}}}]}`), &kinds); err != nil {
 		t.Fatal(err)
 	}
-	ev.SetWatchKinds("gitlab-main", kinds.Items)
+	h.g.Connections = []gen.Connection{{Id: conID, Label: "gitlab-main", Connector: "gitlab", Status: gen.ConnectionStatusActive}}
+	ev.SetWatchKinds(conID, kinds.Items)
 	draft := filepath.Join(h.dir, draftName)
 	r := h.run("--propose", "watches", "create", "gitlab-main", "gitlab.issue.changed", "--subscription", sub,
 		"--args", `{"url":"https://gitlab.example.org/g/p","token":"label-name","code":"c"}`)
@@ -543,7 +545,7 @@ func TestProposeKeepsFreeFormKeys(t *testing.T) {
 		t.Fatalf("draft: %+v %v", d, err)
 	}
 	raw, _ := json.Marshal(d.Items)
-	for _, v := range []string{"https://gitlab.example.org/g/p", "label-name", "https://hooks.example.org/allowed"} {
+	for _, v := range []string{`"connection":"` + conID + `"`, "https://gitlab.example.org/g/p", "label-name", "https://hooks.example.org/allowed"} {
 		if !strings.Contains(string(raw), v) {
 			t.Fatalf("the draft lost %s: %s", v, raw)
 		}
@@ -566,7 +568,8 @@ func TestProposeRefusesAWriteOnlyPathOfItsRoute(t *testing.T) {
 		"cadence":{"min_s":30,"max_s":300},"events":{"issue.created":{"class":"activity","cap_s":300}}}]}`), &kinds); err != nil {
 		t.Fatal(err)
 	}
-	ev.SetWatchKinds("gitlab-main", kinds.Items)
+	h.g.Connections = []gen.Connection{{Id: conID, Label: "gitlab-main", Connector: "gitlab", Status: gen.ConnectionStatusActive}}
+	ev.SetWatchKinds(conID, kinds.Items)
 	draft := filepath.Join(h.dir, draftName)
 	secret := canary.New("watch-secret")
 	r := h.run("--propose", "watches", "create", "gitlab-main", "gitlab.issue.changed", "--subscription", sub,
