@@ -95,7 +95,7 @@ func (s *Session) readLive() (_ *message, err error) {
 			data, e = h.events.next()
 		}
 		if e != nil {
-			if e == io.EOF {
+			if errors.Is(e, io.EOF) {
 				e = &Error{Sent: true, Reason: "live response ended without the tool result"}
 			}
 			return nil, e
