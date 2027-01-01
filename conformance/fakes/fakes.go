@@ -105,10 +105,13 @@ type Recorded struct {
 
 // Fault makes the next request to a host fail instead of being served.
 type Fault struct {
-	Status int           // HTTP status to answer with; 0 with Drop closes the connection
-	Body   string        // response body
-	Delay  time.Duration // wait before answering (bounded by the request context)
-	Drop   bool          // hijack and close the connection without a response
+	// Started and Release stop at a known request boundary without a timed sleep.
+	Started chan<- struct{} `json:"-"`
+	Release <-chan struct{} `json:"-"`
+	Status  int             // HTTP status to answer with; 0 with Drop closes the connection
+	Body    string          // response body
+	Delay   time.Duration   // wait before answering (bounded by the request context)
+	Drop    bool            // hijack and close the connection without a response
 	// LoseAnswer lets the service handle the request and then closes the connection, so the caller can't tell whether
 	// it was handled (a token endpoint that spent the refresh token and whose new pair never arrived).
 	LoseAnswer bool
@@ -308,7 +311,7 @@ func (e *Env) route(hosts map[string]http.Handler) http.Handler {
 			if h, ok := hosts[host]; ok {
 				h.ServeHTTP(httptest.NewRecorder(), r)
 			}
-			serveFault(w, r, Fault{Delay: fault.Delay, Drop: true})
+			serveFault(w, r, Fault{Delay: fault.Delay, Drop: true, Started: fault.Started, Release: fault.Release})
 			return
 		}
 		if fault != nil {
@@ -325,6 +328,20 @@ func (e *Env) route(hosts map[string]http.Handler) http.Handler {
 }
 
 func serveFault(w http.ResponseWriter, r *http.Request, f Fault) {
+	if f.Started != nil {
+		select {
+		case f.Started <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if f.Release != nil {
+		select {
+		case <-f.Release:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if f.Delay > 0 {
 		select {
 		case <-time.After(f.Delay):

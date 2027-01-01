@@ -9,6 +9,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 )
 
 var ErrBindingMismatch = errors.New("staging: binding_mismatch")
@@ -38,15 +39,30 @@ func Fields(a *brokerv1.CredentialAction) (grant.StagingAction, error) {
 	if a.GetOp() != grant.OpStagingStage && (a.GetOauthState() != "" || a.GetOauthCode() != "" || a.GetOauthIss() != "") {
 		return grant.StagingAction{}, ErrInvalid
 	}
-	if a.GetOp() == grant.OpStagingStage && (a.GetOauthState() == "" || len(a.GetOauthState()) > 512 || a.GetOauthCode() == "" || len(a.GetOauthCode()) > 4096 || len(a.GetOauthIss()) > 2048) {
+	if a.GetStagingInput() == nil && a.GetOp() == grant.OpStagingStage && (a.GetOauthState() == "" || len(a.GetOauthState()) > 512 || a.GetOauthCode() == "" || len(a.GetOauthCode()) > 4096 || len(a.GetOauthIss()) > 2048) {
 		return grant.StagingAction{}, ErrInvalid
+	}
+	var input *grant.StagingInput
+	if in := a.GetStagingInput(); in != nil {
+		if len(in.ProtoReflect().GetUnknown()) != 0 || a.GetOp() != grant.OpStagingBegin && a.GetOp() != grant.OpStagingStage || a.GetOauthState() != "" || a.GetOauthCode() != "" || a.GetOauthIss() != "" || len(in.TryId) == 0 || len(in.TryId) > 128 || strings.ContainsFunc(in.TryId, func(r rune) bool { return r < 32 || r > 126 }) || len(in.Config) > 32 {
+			return grant.StagingAction{}, ErrInvalid
+		}
+		for key, value := range in.Config {
+			if key == "" || len(key) > 128 || len(value) > 2048 || strings.ContainsRune(key+value, 0) {
+				return grant.StagingAction{}, ErrInvalid
+			}
+		}
+		if a.GetOp() == grant.OpStagingBegin && (len(in.Number) != 0 || len(in.Sealed) != 0) || a.GetOp() == grant.OpStagingStage && (len(in.Number) != hpke.NumberSize || len(in.Sealed) < hpke.Overhead || len(in.Sealed) > hpke.MaxPlaintext+hpke.Overhead) {
+			return grant.StagingAction{}, ErrInvalid
+		}
+		input = &grant.StagingInput{Try: in.TryId, Config: in.Config, Number: in.Number, Sealed: in.Sealed}
 	}
 	for _, scope := range a.GetScopes() {
 		if scope == "" || len(scope) > 256 || strings.ContainsRune(scope, 0) {
 			return grant.StagingAction{}, ErrInvalid
 		}
 	}
-	return grant.StagingAction{Op: a.GetOp(), Session: ref.GetSession(), Generation: ref.GetGeneration(), Connection: ref.GetConnection(), Slot: ref.GetSlot(), Owner: begin.GetOwner(), Reconnect: begin.GetReconnect(), Authorization: begin.GetAuthorization(), Scopes: a.GetScopes(), Issuer: a.GetOauthIss(), State: a.GetOauthState(), Code: a.GetOauthCode()}, nil
+	return grant.StagingAction{Op: a.GetOp(), Session: ref.GetSession(), Generation: ref.GetGeneration(), Connection: ref.GetConnection(), Slot: ref.GetSlot(), Owner: begin.GetOwner(), Reconnect: begin.GetReconnect(), Authorization: begin.GetAuthorization(), Scopes: a.GetScopes(), Issuer: a.GetOauthIss(), State: a.GetOauthState(), Code: a.GetOauthCode(), Input: input}, nil
 }
 
 // Hash is used by both the gateway signer and the broker verifier.
@@ -75,7 +91,7 @@ func Match(g grant.Grant, a *brokerv1.CredentialAction) (grant.StagingAction, er
 	if g.Act.K != grant.ActionCredential || g.Act.Op != fields.Op || g.Con != fields.Connection || g.Act.Slot != fields.Slot || g.Act.Gen != fields.Generation || g.Chain.Root != fields.Owner || !grant.EqualHash(hash, g.Act.StagingHash) {
 		return fields, ErrBindingMismatch
 	}
-	if fields.Op == grant.OpStagingStage {
+	if fields.Op == grant.OpStagingStage && fields.Input == nil {
 		sh := sha256.Sum256([]byte(fields.State))
 		if !grant.EqualHash(sh[:], g.Act.SH) {
 			return fields, ErrBindingMismatch

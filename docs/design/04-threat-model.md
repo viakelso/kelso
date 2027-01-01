@@ -739,3 +739,13 @@ broker: losing its in-memory state requires a new attempt, never an uncertain se
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
 generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+
+Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
+closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
+identity probe, a durable claim reserves one of five service-reaching tries in the original thirty-minute session.
+An uncertain send is not replayed; a proven pre-send failure costs no try. Restart destroys unspent numbers but lets
+the same durable session prepare another. TLS/transport/refusal codes contain no service text; account metadata
+remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
+and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
+sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
+guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
