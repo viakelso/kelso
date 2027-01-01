@@ -294,6 +294,7 @@ var coverTable = map[string][]coverRow{
 		{"channel.get", "", ""},
 		{"link.resolve", "channel.get", ""},
 		{"message.list", "", ""},
+		{"channel.activity.list", "message.list thread.get", ""},
 		{"message.post", "", ownWords},
 		{"user.list", "", namesOnly},
 		{"user.get", "", ""},

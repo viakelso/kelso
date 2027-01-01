@@ -143,7 +143,7 @@ func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, manag
 	if err != nil {
 		t.Fatal(err)
 	}
-	so := store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace, BrokerGroup: group, Managed: managed}
+	so := store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace, BrokerGroup: group, Managed: managed, Now: now}
 	var apps oauth.HostApps
 	if host != nil {
 		apps = host(kr)
@@ -172,7 +172,7 @@ func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, manag
 	brk := grant.BrokerID(idPub)
 	idSigner := cose.Ed25519Signer{Kid: brk, Priv: idPriv}
 	s, err := state.New(ctx, state.Config{Store: st, Manifests: ms, Workspace: workspace, BrokerID: brk,
-		Prober: out, Signer: idSigner, Limits: storetest.Limits(t, st, kr)})
+		Now: now, Prober: out, Signer: idSigner, Limits: storetest.Limits(t, st, kr)})
 	if err != nil {
 		t.Fatal(err)
 	}

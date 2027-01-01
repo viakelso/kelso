@@ -480,6 +480,26 @@ func (w *Workspaces) settle(ctx context.Context, id core.WorkspaceID) error {
 	return core.CheckUnavailable(errors.New("managed: the policy changes too often to be carried out"))
 }
 
+// StoreEnrolled makes an unfinished creation due again after both store records commit, and reports whether it needs activation.
+// A previous activation check may have postponed it while the workspace-side broker record was still being written.
+func (w *Workspaces) StoreEnrolled(ctx context.Context, id core.WorkspaceID) (due bool, err error) {
+	err = w.r.cfg.Identity.WithIdentityFor(ctx, id, func(q *identitydb.Queries) error {
+		row, err := q.GetUnsettledWorkspace(ctx, string(id))
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.State != "creating" {
+			return nil
+		}
+		due = true
+		return q.FinishCreatingNow(ctx, w.r.now(), string(id))
+	})
+	return due, err
+}
+
 // finish settles a workspace, and makes one that is being created active once it has its store and its background jobs run.
 func (w *Workspaces) finish(ctx context.Context, id core.WorkspaceID) error {
 	if err := w.settle(ctx, id); err != nil || w.stores == nil {

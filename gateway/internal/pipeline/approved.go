@@ -157,9 +157,17 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	}
 	var dh [32]byte
 	copy(dh[:], r.dhFor(def, cl.Input))
+	var readUntil time.Time
+	if def.LongRead && a.Bind["until"] != "" {
+		var err error
+		readUntil, err = time.Parse(time.RFC3339, a.Bind["until"])
+		if err != nil || readUntil.IsZero() {
+			return fail(problem.Internal, kelso.New(problem.Internal, "the approved history end is invalid"))
+		}
+	}
 	r.dh = dh
 	resp, err = r.execute(ctx, core.RunRequest{Call: a.Call, Descriptor: cl.Descriptor, Decision: cl.Decision,
-		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID, Read: r.read})
+		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID, Read: r.read, ReadUntil: readUntil})
 	finishRun(finish, err)
 	return resp, err
 }

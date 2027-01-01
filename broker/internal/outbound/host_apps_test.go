@@ -28,8 +28,13 @@ type hostWorld struct {
 
 func newHostWorld(t *testing.T) *hostWorld {
 	t.Helper()
+	return newHostWorldClock(t, nil)
+}
+
+func newHostWorldClock(t *testing.T, now func() time.Time) *hostWorld {
+	t.Helper()
 	w := &hostWorld{}
-	w.world = newWorldHost(t, manifests(t), nil, true, func(kw keywrap.KeyWrapper) oauth.HostApps {
+	w.world = newWorldHost(t, manifests(t), now, true, func(kw keywrap.KeyWrapper) oauth.HostApps {
 		reg, err := pool.OpenRegister(filepath.Join(t.TempDir(), "pool.db"), "brk_pool", true)
 		if err != nil {
 			t.Fatal(err)
