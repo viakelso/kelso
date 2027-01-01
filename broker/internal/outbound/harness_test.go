@@ -139,6 +139,10 @@ func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, manag
 }
 
 func newWorldHostSealing(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, host func(keywrap.KeyWrapper) oauth.HostApps, sealing hpke.Opener, opts ...option) *world {
+	return newWorldHostSealingConfig(t, ms, now, managed, host, sealing, nil, opts...)
+}
+
+func newWorldHostSealingConfig(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, host func(keywrap.KeyWrapper) oauth.HostApps, sealing hpke.Opener, setup func(*state.Config) verify.Mail, opts ...option) *world {
 	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
@@ -180,8 +184,13 @@ func newWorldHostSealing(t *testing.T, ms *state.Manifests, now func() time.Time
 	brk := grant.BrokerID(idPub)
 	idSigner := cose.Ed25519Signer{Kid: brk, Priv: idPriv}
 	limits := storetest.Limits(t, st, kr)
-	s, err := state.New(ctx, state.Config{Store: st, Manifests: ms, Workspace: workspace, BrokerID: brk,
-		Now: now, Prober: out, Sealing: sealing, Signer: idSigner, Limits: limits})
+	stateConfig := state.Config{Store: st, Manifests: ms, Workspace: workspace, BrokerID: brk,
+		Now: now, Prober: out, Sealing: sealing, Signer: idSigner, Limits: limits}
+	var mail verify.Mail
+	if setup != nil {
+		mail = setup(&stateConfig)
+	}
+	s, err := state.New(ctx, stateConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +212,7 @@ func newWorldHostSealing(t *testing.T, ms *state.Manifests, now func() time.Time
 	}
 	ex, err := verify.New(verify.Config{BrokerID: brk, Workspace: workspace, Boot: time.Now().Add(-time.Minute),
 		Keys: verify.StaticKeys(ks), State: s, Limiter: ceiling.NewLimiter(time.Now, 32), Outbound: out,
-		Scanner: leakscan.Scanner{}, Credentials: om, Receipts: rl})
+		Scanner: leakscan.Scanner{}, Credentials: om, Receipts: rl, Mail: mail})
 	if err != nil {
 		t.Fatal(err)
 	}

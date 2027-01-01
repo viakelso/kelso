@@ -21,7 +21,9 @@ untrusted content for the pipeline ([10](10-content-pipeline.md)).
 
 - **Few general settings with plain defaults.** A mail connection has the settings below
   ([Settings](#settings)); each has a default that works for most servers.
-- **No hard-coded caps and no per-vendor special cases** beyond what a protocol requires. Limits come from the
+- **No hard-coded caps and no per-vendor transport special cases** beyond what a protocol requires.
+  A small sourced table beside the manifest supplies editable form defaults and password/setup help, without
+  external address lookup; it does not change transport rules or admit servers. Limits come from the
   server where the protocol advertises them (SMTP `SIZE`, RFC 1870; IMAP `APPENDLIMIT`, RFC 7889) and from the
   existing workspace and broker settings ([25](25-files.md), [06 Ceiling](06-broker-protocol-and-grants.md#ceiling)).
   Folder roles come from IMAP `SPECIAL-USE` (RFC 6154), not from known folder names. Provider hosts are settings,
@@ -1025,7 +1027,7 @@ Where the build differs from the text above, or adds to it:
 | Question | Decision |
 |---|---|
 | IMAP and SMTP code in the broker | **Proven libraries**: `emersion/go-imap` v2 and `go-smtp`, with `pkg/mailwire` as the verb gate over them ([ADR-0060](../adr/0060-mail-transport-in-the-broker.md)) |
-| Hosts from the admin | **The owner confirms every mail host**; no vendor list; DNS SRV records (RFC 6186) prefill the form |
+| Hosts from the admin | **The owner confirms every mail host**; sourced local provider defaults are editable hints, never permission; no external address lookup |
 | A raw IMAP tier | **None**: the verbs cover what the ops do |
 | Intake mail that fails the forwarder check | **Held for the owner** by default (`unverified: hold`), with `mark` and `drop` as the setting's other values |
 | Copy sent mail to Sent | **A setting, on by default** (`save_sent`) |

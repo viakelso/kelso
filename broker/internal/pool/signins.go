@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	embedded "viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
@@ -41,6 +42,26 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			return nil, ErrInvalid
 		}
 		for _, v := range m.Auth.Variants {
+			if m.ID == "mail" && v.ID == "password" && v.Kind == manifest.AuthPassword {
+				row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "sealed", Reason: "staging_unsupported"}
+				if known && state.StagedInputAuthorization(m, v.ID) {
+					row.Reason = "destination_not_admitted"
+					for _, rule := range list.SignInServers {
+						if rule.Service == "mail" && (rule.Mode == brokerlocal.SignInPublic || slices.ContainsFunc(rule.Servers, func(origin string) bool { return strings.HasPrefix(origin, "imap://") })) {
+							row.Reason = ""
+						}
+					}
+				}
+				hints, err := embedded.MailProviders()
+				if err != nil {
+					return nil, err
+				}
+				for _, hint := range hints {
+					row.MailProviders = append(row.MailProviders, &brokerv1.MailProviderDefaults{Id: hint.ID, Domains: hint.Domains, Config: hint.Config, Source: hint.Source, PasswordHelpUrl: hint.PasswordHelpURL, AppPassword: hint.AppPassword, PasswordUnavailable: hint.PasswordUnavailable, SetupHelpUrl: hint.SetupHelpURL, ImapMustBeEnabled: hint.IMAPMustBeEnabled})
+				}
+				out.Offers = append(out.Offers, row)
+				continue
+			}
 			if m.ID == "telegram" && v.ID == "bot_token" && v.Kind == manifest.AuthPath {
 				row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "sealed", Reason: "staging_unsupported"}
 				if known && state.StagedInputAuthorization(m, v.ID) {

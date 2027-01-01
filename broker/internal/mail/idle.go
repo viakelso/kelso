@@ -347,7 +347,16 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 	}
 	renew := idleRenewOf(m, rec)
 	first := true
+	checkAdmission := func() error {
+		if stagedPassword(cred) {
+			return checkConnectionAdmission(cl.admission)
+		}
+		return nil
+	}
 	for {
+		if err := checkAdmission(); err != nil {
+			return err
+		}
 		cl.answer.fresh()
 		cmd, err := cl.Idle()
 		if err != nil {
@@ -377,6 +386,10 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 				// end the session now and reconnect with the new pool, rather than hold a session beside it.
 				stale = true
 			case <-check.C:
+				if err := checkAdmission(); err != nil {
+					stale = true
+					break wait
+				}
 				// A changed credential, server or setting (or a disabled connection) that no verb has read yet ends
 				// the session within a minute, not at the next renewal; reading it here replaces the pool.
 				q, _, _, _, _, qc, err := t.idlePool(ctx, c, f)
@@ -402,6 +415,9 @@ func (t *Transport) idleOnce(ctx context.Context, c IdleConfig, f IdleFolder, ch
 				changed()
 			}
 			return cerr
+		}
+		if err := checkAdmission(); err != nil {
+			return err
 		}
 		switch {
 		case fired:

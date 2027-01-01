@@ -18,6 +18,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
 
+- Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
+  optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
+  app-password help and a warning that personal Microsoft mail does not support password sign-in. The gateway's
+  customer-account Connect routes remain unavailable on a real gateway.
+
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
 

@@ -249,8 +249,8 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(offers.Offers) != 1 {
-			t.Fatalf("unimplemented methods offered: %s", offers)
+		if len(offers.Offers) != 2 {
+			t.Fatalf("implemented methods missing: %s", offers)
 		}
 		row := offers.Offers[0]
 		if row.Connector != "telegram" || row.Authorization != "bot_token" || row.Method != "sealed" || row.App != "" || (row.Reason == "") != (product == app1) {
@@ -259,6 +259,50 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		if product == app2 && row.Reason != "staging_unsupported" {
 			t.Fatalf("unlisted product: %s", row)
 		}
+		mail := offers.Offers[1]
+		want := "destination_not_admitted"
+		if product == app2 {
+			want = "staging_unsupported"
+		}
+		if mail.Connector != "mail" || mail.Authorization != "password" || mail.Method != "sealed" || mail.Reason != want || mail.App != "" {
+			t.Fatalf("mail product/admission binding: %s", mail)
+		}
+	}
+	for _, policy := range []struct {
+		rules []brokerlocal.SignInServers
+		want  string
+	}{
+		{nil, "destination_not_admitted"},
+		{[]brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}}, ""},
+		{[]brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInList, Servers: []string{"submission://mail.example.test:587"}}}, "destination_not_admitted"},
+		{[]brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInList, Servers: []string{"imap://mail.example.test:993"}}}, ""},
+	} {
+		current, err := s.r.HostListNumber()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.r.SetSignInServers(policy.rules, current); err != nil {
+			t.Fatal(err)
+		}
+		offers, err := s.Of(app1).SignIns(manifests[1:2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := offers.Offers[0]
+		if row.Connector != "mail" || row.Authorization != "password" || row.Method != "sealed" || row.Reason != policy.want || len(row.MailProviders) != 7 {
+			t.Fatalf("mail offer: %s", row)
+		}
+	}
+	mailWithoutProbe := manifests[1]
+	account := *mailWithoutProbe.Account
+	account.Probe.Mail = false
+	mailWithoutProbe.Account = &account
+	unavailable, err := s.Of(app1).SignIns([]manifest.Manifest{mailWithoutProbe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unavailable.Offers[0].Reason != "staging_unsupported" {
+		t.Fatal("a mail method without its identity probe was promised")
 	}
 	manifests[0].Config = []manifest.ConfigField{{Name: "host"}}
 	offers, err := s.Of(app1).SignIns(manifests[:1])

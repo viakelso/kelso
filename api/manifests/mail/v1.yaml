@@ -8,8 +8,8 @@
 # UID EXPUNGE of the named UIDs only, and a server without UIDPLUS gets none (unsupported).
 #
 # Servers. The fence holds imap://{imap_host}:{imap_port} and, when the connection has smtp_host, submission://
-# {smtp_host}:{smtp_port}. Hosts, ports, the TLS modes and the pin are connection config the owner confirms (no
-# vendor list: a mail host is the owner's choice). TLS always: implicit TLS by default (993, 465), STARTTLS
+# {smtp_host}:{smtp_port}. Hosts, ports, the TLS modes and the pin are connection config the owner confirms.
+# providers.json supplies editable form hints, never an admission list; a mail host is the owner's choice. TLS always: implicit TLS by default (993, 465), STARTTLS
 # as a required upgrade when the TLS setting says starttls; tls_pin (sha256/<base64 SPKI hash>) replaces the system
 # roots for a server with its own certificate (Proton Mail Bridge on the broker's machine, a home server).
 #

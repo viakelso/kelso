@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -231,7 +233,26 @@ func (a *app) wire(ctx context.Context) error {
 		return err
 	}
 	// The mail transport (ADR-0060): IMAP and SMTP through the same SSRF guard, credentials from the store.
-	mt, err := mail.New(mail.Config{Dialer: d, RootCAs: a.opts.outboundRoots, Credentials: a.st.Credential, Store: a.st, Log: a.log,
+	var admission func(string) mail.ServerAdmission
+	var checkInputServers func(context.Context, brokerlocal.ConnectionRecord) error
+	if a.in != nil {
+		admission = func(origin string) mail.ServerAdmission {
+			return poolInputServer{pool.SignInServer{Register: a.in.host.reg, Service: "mail", Origin: origin, Dialer: d}}
+		}
+		checkInputServers = func(ctx context.Context, rec brokerlocal.ConnectionRecord) error {
+			for _, entry := range rec.Fence[brokerlocal.SlotDefault] {
+				if entry.Port == nil {
+					return &state.ChangeError{Code: "input_invalid"}
+				}
+				origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
+				if err := admission(origin).Check(ctx); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	mt, err := mail.New(mail.Config{Dialer: d, Admission: admission, RootCAs: a.opts.outboundRoots, Credentials: a.st.Credential, Store: a.st, Log: a.log,
 		MaxNesting: a.opts.mailNesting, MaxReply: a.opts.mailReply,
 		MaxAnswer: func() int64 { return min(cmp.Or(a.opts.mailAnswer, mail.DefaultMaxAnswer), a.exec.MaxResponse()) }})
 	if err != nil {
@@ -261,7 +282,7 @@ func (a *app) wire(ctx context.Context) error {
 			signIns = func() (*brokerv1.SignInOffers, error) { return offered.SignIns(manifests) }
 		}
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
