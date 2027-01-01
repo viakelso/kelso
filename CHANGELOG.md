@@ -70,6 +70,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Browser images pin dated Debian package sources and export package, source and license inventories. The JPEG view
   keeps only its required GStreamer plugins; local builds no longer choose package versions from the current day.
+  Chromium's password, address and card saving prompts are disabled; website cookies and storage are retained.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

@@ -200,7 +200,8 @@ request. Never weaken, skip or delete a check to get a pass.
   `KELSO_TEST_PG` names one already running. Record the command and result in the pull request; it is opt-in because it builds images and
   downloads their pinned dependencies. `browser/testkit` is a test-only dependency of the gateway so that this flow
   exercises the actual worker core and transport rather than another implementation of them. Image changes also run
-  `make browser-worker` for the worker container and shutdown path. Export and review the
+  `make browser-worker` for the worker container and shutdown path, and `make browser-container` for isolation, JPEG,
+  input revocation and Chromium saving policies. Export and review the
   [package/source/license inventory](browser/image/README.md#inventory) before image publication; metadata tests and
   cross-compilation alone do not prove native arm64 browser startup.
 - **Time** comes from a `testkit.Clock` in tests, never `time.Now()` in code under test (take a `core.Clock`).

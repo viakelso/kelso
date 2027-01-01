@@ -1,6 +1,7 @@
 package containers
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,5 +170,38 @@ func TestImageJPEGPlugins(t *testing.T) {
 				t.Fatalf("accepted missing JPEG plugin: %s, %v", b, err)
 			}
 		})
+	}
+}
+
+// Saving prompts must be disabled by a machine policy, without overriding website cookies or storage.
+func TestImageSavingPromptsPolicy(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "image", "browser-policies.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct {
+		PasswordManagerEnabled *bool
+		AutofillSettings       []struct {
+			URLPattern   string   `json:"url_pattern"`
+			BlockedTypes []string `json:"blocked_types"`
+		}
+	}
+	if err := json.Unmarshal(b, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if policy.PasswordManagerEnabled == nil || *policy.PasswordManagerEnabled {
+		t.Fatal("password saving is enabled")
+	}
+	if len(policy.AutofillSettings) != 1 || policy.AutofillSettings[0].URLPattern != "*" || strings.Join(policy.AutofillSettings[0].BlockedTypes, ",") != "contact_info,payments" {
+		t.Fatal("address or card saving is not disabled for every site")
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		t.Fatal(err)
+	}
+	for name := range all {
+		if strings.Contains(name, "Cookie") || strings.Contains(name, "BrowsingData") || strings.Contains(name, "Storage") {
+			t.Fatalf("site data policy added: %s", name)
+		}
 	}
 }

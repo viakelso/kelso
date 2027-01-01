@@ -746,6 +746,10 @@ installed packages, exact source versions, complete copyright records and Go not
 plugins it uses. Browser images have traceable inputs, not a byte-identical rebuild promise; published revisions will
 have signed output digests. Gateway and broker reproducibility is unchanged.
 
+The image's machine policy disables new password saving and address/card autofill and saving prompts. It protects the
+person signing in from browser dialogs covering the picture; the worker operator can change the image policy, not a
+page or agent inside the session. Previously saved passwords, cookies and site storage are retained.
+
 Images are not published yet; setup still builds from a checkout. Independent Chromium refreshes and reporting the
 installed and newer compatible Chromium versions are planned separately. Unknown stays unknown, and an older choice
 asks first; an age or metadata deadline does not stop a running browser. A periodic native real-browser test is planned

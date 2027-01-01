@@ -85,6 +85,8 @@ COPY --from=neko /jpeg/lib/ /usr/local/lib/kelso-gstreamer/
 COPY --from=neko /jpeg/inventory/ /usr/share/kelso-image/copied-plugins/
 COPY --from=neko /inventory/ /usr/share/kelso-image/go/
 ENV GST_PLUGIN_PATH_1_0=/usr/local/lib/kelso-gstreamer
+COPY browser/image/browser-policies.json /etc/chromium/policies/managed/kelso.json
+COPY browser/image/browser-policies.json /usr/share/kelso-image/browser-policies.json
 COPY --from=programs --chmod=0555 /out/kelso-browser-init /out/kelso-browser-egress /out/kelso-browser-files /usr/local/bin/
 COPY --chmod=0555 browser/image/start-browser /usr/local/bin/
 

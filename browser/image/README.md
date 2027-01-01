@@ -38,6 +38,7 @@ The output has `browser/` and `worker/` directories, each with:
   normalized SPDX expressions.
 - `go/`: the existing release collector's package-level notices, module versions/checksums and Go version. The worker
   and browser programs have separate dependency inventories; Neko has its own notices and license.
+- The browser also includes its managed Chromium policy.
 - In the browser, `copied-plugins/` records the source packages and complete copyrights of the four copied JPEG
   plugins, plus their file hashes. It lists these as copied components, not installed full plugin bundles.
 
@@ -53,3 +54,14 @@ The JPEG view does not forward audio; its unused PulseAudio server is removed. C
 requirements. Whether a codec can be removed from Chromium depends on that binary's actual linkage, independently of
 what the JPEG view needs. Run the isolated real sign-in/save/agent-reuse case after changing this set; metadata and
 cross-compilation checks alone do not prove native arm64 browser startup.
+
+## Browser prompts
+
+The image's managed Chromium policy disables new password saving and blocks address/card autofill and saving prompts
+on every site. This keeps browser dialogs from covering the person's sign-in picture. Previously saved passwords,
+website cookies and site storage are retained. The worker operator can change the image's policy; a page or agent
+cannot change this machine policy inside a session. The isolated `TestBrowserSavingPrompts` submits a refused sign-in,
+checks cookies and local storage, and reads only these policies from Chromium's own policy page.
+
+The settings follow Chromium's [password policy](https://chromeenterprise.google/policies/#PasswordManagerEnabled)
+and [autofill policy](https://chromeenterprise.google/policies/#AutofillSettings).

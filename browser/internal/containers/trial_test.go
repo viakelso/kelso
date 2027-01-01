@@ -123,6 +123,7 @@ const (
 
 // site is the one host the browser may reach.
 type site struct {
+	mux   *http.ServeMux
 	mu    sync.Mutex
 	typed []string
 	beat  time.Time // the last request of the page
@@ -135,6 +136,7 @@ type site struct {
 func newSite(t *testing.T, socket string) *site {
 	s := &site{}
 	mux := http.NewServeMux()
+	s.mux = mux
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, `<!doctype html><title>site</title><textarea autofocus style="width:90vw;height:80vh"></textarea><script>
