@@ -258,6 +258,7 @@ test("with Compose a fresh enrolment and sign-in give working host commands with
     await go(page, "/connect");
     await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
     await go(page, "/brokers");
+    await page.getByRole("link", { name: /^brk_/ }).first().click();
     await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
     await expect(page.getByText(/Run it in kelso's install folder/).first()).toBeVisible();
   }
@@ -285,11 +286,13 @@ for (const signingIn of [false, true]) {
     }
     await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     await go(page, "/brokers");
+    await page.getByRole("link", { name: /^brk_/ }).first().click();
     await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeVisible();
     await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
     unavailable = false;
     await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeHidden({ timeout: 15_000 });
     await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
   });
 }
 
