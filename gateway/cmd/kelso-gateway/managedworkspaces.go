@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -246,6 +247,12 @@ func printManagedWorkspace(stdout io.Writer, w managed.Workspace, users string) 
 			until = "until " + w.RestorableUntil.UTC().Format(time.RFC3339)
 		}
 		lines = append(lines, [2]string{"can be restored", until})
+	}
+	if w.Credentials != "" {
+		lines = append(lines, [2]string{"credentials", strings.ReplaceAll(w.Credentials, "_", " ")})
+	}
+	if w.Scheduled.Count > 0 {
+		lines = append(lines, [2]string{"scheduled items left", strconv.Itoa(w.Scheduled.Count) + "; the home workspace's log names them"})
 	}
 	if w.RowsRemoved != nil {
 		lines = append(lines, [2]string{"rows removed", w.RowsRemoved.UTC().Format(time.RFC3339)})

@@ -30,7 +30,8 @@ const (
 var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 	works: `getMe listTokenFamilies revokeTokenFamily listAgents createAgent deleteAgent createSession getSession closeSession getCatalog
 		listConnectors listConnections getConnection callOp callHTTP callGraphQL listMCPTools callMCPTool callOpAny getIdempotencyKey
-		requestContentRelease listApprovals getApproval waitApproval cancelApproval getSetupMode explainPolicy fetchFile createStage`,
+		requestContentRelease listApprovals getApproval waitApproval cancelApproval getSetupMode explainPolicy fetchFile createStage
+		openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession`,
 	personal: `stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
 		listSignedInDevices revokeSignedInDevice stateDeviceWithoutAgent withdrawDeviceWithoutAgent listAccessBundles createAccessBundle
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed
@@ -58,7 +59,8 @@ var noConnection, noGroup = ids.New(ids.PrefixConnection), ids.New(ids.PrefixBro
 
 // workspaceAgentBodies are for operations that look at the body before they look at the caller.
 var workspaceAgentBodies = map[string]string{
-	"callHTTP": `{"method":"GET","path":"/x"}`,
+	"openBrowserSession": `{"purpose":"order paper"}`,
+	"callHTTP":           `{"method":"GET","path":"/x"}`,
 	"decideAuthorization": `{"client_id":"kelso-cli","redirect_uri":"http://127.0.0.1/cb","response_type":"code","code_challenge":"` +
 		strings.Repeat("A", 43) + `","code_challenge_method":"S256","resource":"` + gwOrigin + `/v1","verdict":"allow"}`,
 	"signOut":                        `{"everywhere":true}`,

@@ -14,6 +14,7 @@ import (
 
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
@@ -573,7 +574,7 @@ func TestOrdinaryStoreStaysAsItIs(t *testing.T) {
 	}
 	opens(t, s, con1, "own")
 	_ = s.View(func(tx *store.Tx) error {
-		if raw := tx.RawCredential(con1, "default"); bytes.Contains(raw, []byte("gen")) {
+		if credentialRowHasGeneration(t, tx.RawCredential(con1, "default")) {
 			t.Error("an ordinary row has the new field")
 		}
 		return nil
@@ -595,6 +596,41 @@ func TestOrdinaryStoreStaysAsItIs(t *testing.T) {
 	if _, err := store.Open(ctx, store.Options{Path: filepath.Join(mdir, "state.db"), KeyWrapper: keyring(t, mdir),
 		Workspace: workspace, BrokerGroup: group}); err == nil {
 		t.Fatal("a pool's store opened as an ordinary one")
+	}
+}
+
+func credentialRowHasGeneration(t *testing.T, raw []byte) bool {
+	t.Helper()
+	var row map[string]any
+	if err := dcbor.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	_, ok := row["gen"]
+	return ok
+}
+
+func TestCredentialGenerationIsAMapKey(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  map[string]any
+		want bool
+	}{
+		{"absent", map[string]any{"ct": []byte{0}, "wdek": []byte{0}}, false},
+		{"ciphertext", map[string]any{"ct": []byte("gen")}, false},
+		{"wrapped key", map[string]any{"wdek": []byte("gen")}, false},
+		{"key reference", map[string]any{"kref": `{"key_id":"key_genaaaaaaaaaaaaaaaaaaaaaaa"}`}, false},
+		{"zero generation", map[string]any{"gen": uint64(0)}, true},
+		{"generation", map[string]any{"gen": uint64(1)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := dcbor.Marshal(tc.row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := credentialRowHasGeneration(t, raw); got != tc.want {
+				t.Errorf("generation field present: %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

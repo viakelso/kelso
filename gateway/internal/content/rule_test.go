@@ -104,3 +104,31 @@ func TestAReleaseFollowsAProvidersRule(t *testing.T) {
 		}
 	}
 }
+
+// Without the connector's manifest nobody can say whether a rule keeps the caller off, so nothing is released, also not what was approved
+// already. The person hears why, and the value stays.
+func TestNothingIsReleasedWithoutTheConnector(t *testing.T) {
+	w := newWorld(t)
+	vals := w.filtered("the launch plans")
+	w.tx(func(q *store.Queries) error {
+		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
+			Connection: w.con.Ref.ID, Way: manifest.WayTool}, core.CameBy(w.con.Ref.ID, ""), vals)
+	})
+	id := core.WithheldID(vals[0].ID)
+	a, err := w.svc.Request(w.ctx, w.agent, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.approve(a.ID)
+	w.gone = true
+	_, late := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID)
+	_, anew := w.svc.Request(w.ctx, w.agent, id)
+	for when, err := range map[string]error{"approved before": late, "asked for now": anew} {
+		if code(err) != problem.Conflict || !strings.Contains(err.Error(), "no connector github@1 any more") {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	if !w.stored(id) {
+		t.Error("the value is gone")
+	}
+}

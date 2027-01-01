@@ -92,6 +92,12 @@ func (r *recorder) all() []notify.Notification {
 	return slices.Clone(r.got)
 }
 
+func (r *recorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = nil
+}
+
 type env struct {
 	next  time.Time // of the last dispatch
 	t     *testing.T
@@ -712,6 +718,32 @@ func TestKeepFailing(t *testing.T) {
 		!strings.Contains(got[1].Text(), "no longer keeps") {
 		t.Fatalf("released %+v", got)
 	}
+	// The connection may not be used for it any more: deleted, or still to be deleted, with the time it posts.
+	gone := core.KeepNotice{Connection: "con_slackwork", Op: "slack.draft.renew", Item: "Q0KELSO0002", Since: e.clock.Now(),
+		Withdrawn: true, Ended: true}
+	stuck := core.KeepNotice{Connection: "con_slackwork", Op: "slack.draft.renew", Since: e.clock.Now(), Withdrawn: true,
+		Code: "upstream_error", Attempts: 2, ActsAt: time.Date(2027, 1, 2, 15, 4, 5, 0, time.UTC)}
+	for _, c := range []struct {
+		n    core.KeepNotice
+		kind notify.Kind
+		want []string
+	}{{gone, notify.KindKeepEnded, []string{"Q0KELSO0002", "con_slackwork", "deleted it", "Nothing was posted"}},
+		{stuck, notify.KindKeepFailing, []string{"a draft whose id kelso never learned", "2 times", "upstream_error", "2027-01-02T15:04:05Z", "Delete it there"}}} {
+		e.rec.reset()
+		if err := e.svc.Keep(e.ctx, e.wsp, e.owner, c.n); err != nil {
+			t.Fatal(err)
+		}
+		got := e.rec.all()
+		if len(got) != 1 || got[0].Kind != c.kind {
+			t.Fatalf("%s: %+v", c.kind, got)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(got[0].Text(), want) {
+				t.Errorf("text %q lacks %q", got[0].Text(), want)
+			}
+		}
+	}
+	e.rec.reset()
 	// Left at the service when a connection ended: each named with the time it posts, and a long list cut with its count.
 	at := time.Date(2027, 1, 2, 15, 4, 5, 0, time.UTC)
 	left := core.KeepNotice{Connection: "con_slackwork", Left: []core.KeptLeft{
@@ -723,10 +755,10 @@ func TestKeepFailing(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = e.rec.all()
-	if len(got) != 3 || got[2].Kind != notify.KindKeepLeft {
+	if len(got) != 1 || got[0].Kind != notify.KindKeepLeft {
 		t.Fatalf("left %+v", got)
 	}
-	text = got[2].Text()
+	text = got[0].Text()
 	for _, want := range []string{"con_slackwork", "could not delete 12 of its drafts", "delete it there",
 		"• Q0KELSO0003 in C0KELSO0001, posts at 2027-01-02T15:04:05Z (credential_refused)",
 		"• a draft whose id kelso never learned, posts at a time kelso doesn't know (unsure)", "• and 2 more"} {

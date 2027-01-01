@@ -92,7 +92,9 @@ type Ctx struct {
 
 	// Tools makes an op with both ways take its tool, as a provider's rule does for some callers (ByTool).
 	Tools bool
-	calls []string // the tools called, by address
+	// Unfiltered is a connection that lets sensitive text through (kit.HoldsBack).
+	Unfiltered bool
+	calls      []string // the tools called, by address
 
 	respond responder
 
@@ -315,7 +317,16 @@ func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 		c.Violations = append(c.Violations, p.Method+" "+target)
 		return nil, errors.New("conformance: request outside the fence or its route")
 	}
-	hreq, err := http.NewRequestWithContext(c, p.Method, target, bytes.NewReader(p.Body))
+	var wanted manifest.Wanted
+	sent := p.Body
+	if f := p.Route.Find; f != nil { // as the broker: the body is for it, and it cuts the answer down
+		if wanted, err = f.Wants(p.Body); err != nil {
+			return nil, err
+		}
+		sent = nil
+		p.Header.Del("Content-Type")
+	}
+	hreq, err := http.NewRequestWithContext(c, p.Method, target, bytes.NewReader(sent))
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +338,7 @@ func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 	if len(ex.Header) == 0 {
 		ex.Header = nil
 	}
-	ex.Body = bodyForRecord(p.Header.Get("Content-Type"), p.Body)
+	ex.Body = bodyForRecord(p.Header.Get("Content-Type"), sent)
 	if up != nil {
 		ex.Body, ex.Header = up.record(ex.Header)
 	}
@@ -370,6 +381,9 @@ func (c *Ctx) doRaw(req *kit.Request, up *uploadStep) (*kit.Response, error) {
 	if int64(len(body)) > limit {
 		return nil, fmt.Errorf("%w: %w", &kit.Error{Class: kit.ErrTransient, Status: hresp.StatusCode,
 			Message: "response larger than the connector's limit"}, kit.ErrResponseTooLarge)
+	}
+	if p.Route.Find != nil {
+		body = p.Route.Find.Answer(body, wanted)
 	}
 	header := c.keepHeaders(hresp.Header)
 	if !c.NoLeakScan {

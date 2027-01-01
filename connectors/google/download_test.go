@@ -280,7 +280,7 @@ func FuzzAttachmentsOf(f *testing.F) {
 		}
 		atts, _ := attachmentsOf("m1", &p)
 		for _, a := range atts {
-			if !partIDPattern.MatchString(a.PartID) || a.Size < 0 || strings.ContainsAny(a.Name, "\r\n") {
+			if !partIDPattern.MatchString(a.PartID) || a.Size == nil || *a.Size < 0 || strings.ContainsAny(a.Name, "\r\n") {
 				t.Fatalf("attachment %+v", a)
 			}
 			if (a.Download != nil) != (a.AttachmentID != "") || a.AttachmentID != "" && !validAttachmentID(a.AttachmentID) {

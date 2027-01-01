@@ -59,6 +59,11 @@ LEFT JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browse
 LEFT JOIN connections v ON v.workspace_id = c.workspace_id AND v.id = c.browser_provider_id
 WHERE c.workspace_id = @workspace_id AND (c.id = @ref OR c.label = @ref) AND c.connector = 'browser';
 
+-- name: BrowserProfileLabels :many
+-- Every profile that is in use, whoever may see it.
+SELECT id, label FROM connections
+WHERE workspace_id = @workspace_id AND connector = 'browser' AND status = 'active' ORDER BY label;
+
 -- name: BrowserConnectionHost :many
 -- The browser host of any connection, null for one of a broker.
 SELECT browser_host_id FROM connections WHERE workspace_id = @workspace_id AND id = @id;
@@ -187,6 +192,20 @@ VALUES (@workspace_id, @id, @connection_id, @family_id, @work_session_id, @purpo
 
 -- name: BrowserSessionGet :many
 SELECT * FROM browser_sessions WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: BrowserSessionSame :many
+-- The session that was opened by the same request before, if it hasn't ended.
+SELECT id FROM browser_sessions
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family_id = @family_id AND work_session_id = @work_session_id
+  AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state NOT IN ('asked', 'ending', 'ended')
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: BrowserSessionSameAsked :many
+-- Lock these approvals before the profile, then recheck whether their sessions opened meanwhile.
+SELECT approval_id FROM browser_sessions
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND family_id = @family_id AND work_session_id = @work_session_id
+  AND purpose = @purpose AND start_url = @start_url AND length_s = @length_s AND state = 'asked' AND approval_id IS NOT NULL
+ORDER BY approval_id;
 
 -- name: BrowserSessionsQueued :many
 -- The queue, without the session that has the profile.

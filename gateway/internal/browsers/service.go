@@ -34,8 +34,10 @@ const (
 	Lease     = 2 * time.Minute  // how long a browser may go on after a renewal
 	MaxWait   = time.Hour        // in the queue
 	MaxUnused = 10 * time.Minute // until the agent connects, and without anybody using the browser
-	MaxLength = 4 * time.Hour    // from the session's turn, people's time included
-	MaxQueue  = 20               // sessions that wait for one profile
+	// DefaultLength is for a request that names none.
+	DefaultLength = 30 * time.Minute
+	MaxLength     = 4 * time.Hour // from the session's turn, people's time included
+	MaxQueue      = 20            // sessions that wait for one profile
 	// MaxQueueEach is how many of them can be one person's, all their agents together.
 	MaxQueueEach = 5
 	// askedFor is how long a session that waits for a person is kept: longer than any approval can still run.
@@ -99,6 +101,7 @@ type Config struct {
 	}
 	Approvals interface {
 		Hold(ctx context.Context, h core.HoldRequest) (core.Approval, error)
+		View(ctx context.Context, p core.Principal, id core.ApprovalID) (core.ApprovalView, error)
 		Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by, reason string) (core.Approval, error)
 	}
 	Taints interface {

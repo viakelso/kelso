@@ -69,6 +69,7 @@ type world struct {
 	con       catalog.Connection
 	tokens    *fakes.TokenService
 	manifest  manifest.Manifest // of the connection's connector
+	gone      bool              // the connector is no part of this kelso any more
 
 	ownerKey *webauthntest.Key
 	owner    core.Principal // the owner in the web UI: the approver
@@ -210,7 +211,7 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) manifestOf(connector string, major int) (*manifest.Manifest, bool) {
-	return &w.manifest, connector == "github" && major == 1
+	return &w.manifest, connector == "github" && major == 1 && !w.gone
 }
 
 // service returns a content service over the world, with alter's changes to its configuration.

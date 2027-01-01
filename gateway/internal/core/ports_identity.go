@@ -311,8 +311,8 @@ type ScheduledLeft struct {
 
 // ScheduledItem is one of them: its connection and time, and nothing of what it is.
 type ScheduledItem struct {
-	Connection ConnectionID
-	ActsAt     *time.Time // nil: not known
+	Connection ConnectionID `json:"connection"`
+	ActsAt     *time.Time   `json:"acts_at,omitempty"` // nil: not known
 }
 
 // MaxScheduledLeft bounds the items that are named.

@@ -128,6 +128,28 @@ const (
 	BrokerStatusRevoked BrokerStatus = "revoked"
 )
 
+// Valid indicates whether the value is a known member of the BrowserSessionState enum.
+func (e BrowserSessionState) Valid() bool {
+	switch e {
+	case BrowserSessionStateActive:
+		return true
+	case BrowserSessionStateAsked:
+		return true
+	case BrowserSessionStateEnded:
+		return true
+	case BrowserSessionStateEnding:
+		return true
+	case BrowserSessionStatePerson:
+		return true
+	case BrowserSessionStateReady:
+		return true
+	case BrowserSessionStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the CallAccountKind enum.
 func (e CallAccountKind) Valid() bool {
 	switch e {
@@ -2486,6 +2508,84 @@ func (siw *ServerInterfaceWrapper) GetInclusionProof(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetBrowserSession operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session" -------------
+	var session string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", r.PathValue("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserSession(w, r, session)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBrowserSessionAddress operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session" -------------
+	var session string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", r.PathValue("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserSessionAddress(w, r, session)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CloseBrowserSession operation middleware
+func (siw *ServerInterfaceWrapper) CloseBrowserSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session" -------------
+	var session string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", r.PathValue("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseBrowserSession(w, r, session)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListConnectors operation middleware
 func (siw *ServerInterfaceWrapper) ListConnectors(w http.ResponseWriter, r *http.Request) {
 
@@ -3925,6 +4025,18 @@ func (response BeginUpstream200JSONResponse) VisitBeginUpstreamResponse(w http.R
 	return err
 }
 
+type OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type GetBrowserSession200JSONResponse BrowserSession
+
+type GetBrowserSessionAddressdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 func (response GetCatalogdefaultApplicationProblemPlusJSONResponse) VisitGetCatalogResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -5077,6 +5189,18 @@ type StrictServerInterface interface {
 	// BeginUpstream Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
 	// (POST /v1/auth/upstream/begin)
 	BeginUpstream(ctx context.Context, request BeginUpstreamRequestObject) (BeginUpstreamResponseObject, error)
+	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
+	// (POST /v1/browser-sessions)
+	OpenBrowserSession(ctx context.Context, request OpenBrowserSessionRequestObject) (OpenBrowserSessionResponseObject, error)
+	// GetBrowserSession A browser session, for the access that opened it, in its work session.
+	// (GET /v1/browser-sessions/{session})
+	GetBrowserSession(ctx context.Context, request GetBrowserSessionRequestObject) (GetBrowserSessionResponseObject, error)
+	// GetBrowserSessionAddress Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+	// (POST /v1/browser-sessions/{session}/address)
+	GetBrowserSessionAddress(ctx context.Context, request GetBrowserSessionAddressRequestObject) (GetBrowserSessionAddressResponseObject, error)
+	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
+	// (POST /v1/browser-sessions/{session}/close)
+	CloseBrowserSession(ctx context.Context, request CloseBrowserSessionRequestObject) (CloseBrowserSessionResponseObject, error)
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	// (GET /v1/catalog)
 	GetCatalog(ctx context.Context, request GetCatalogRequestObject) (GetCatalogResponseObject, error)
@@ -5965,6 +6089,84 @@ func (sh *strictHandler) GetInclusionProof(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInclusionProofResponseObject); ok {
 		if err := validResponse.VisitGetInclusionProofResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserSession operation middleware
+func (sh *strictHandler) GetBrowserSession(w http.ResponseWriter, r *http.Request, session string) {
+	var request GetBrowserSessionRequestObject
+
+	request.Session = session
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserSession(ctx, request.(GetBrowserSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserSessionResponseObject); ok {
+		if err := validResponse.VisitGetBrowserSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserSessionAddress operation middleware
+func (sh *strictHandler) GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request, session string) {
+	var request GetBrowserSessionAddressRequestObject
+
+	request.Session = session
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserSessionAddress(ctx, request.(GetBrowserSessionAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserSessionAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserSessionAddressResponseObject); ok {
+		if err := validResponse.VisitGetBrowserSessionAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CloseBrowserSession operation middleware
+func (sh *strictHandler) CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string) {
+	var request CloseBrowserSessionRequestObject
+
+	request.Session = session
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CloseBrowserSession(ctx, request.(CloseBrowserSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CloseBrowserSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CloseBrowserSessionResponseObject); ok {
+		if err := validResponse.VisitCloseBrowserSessionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
