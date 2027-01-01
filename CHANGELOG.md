@@ -484,7 +484,8 @@ This will be the first public release. **There is no upgrade path from an instal
   suspending, deleting and restoring its workspaces and setting their policy. The other operations answer 501
   `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
-  stop and keys at every request of a workspace it runs. Such a workspace can't be used yet: it stays `creating`.
+  stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
+  suspends, resumes, deletes and restores these workspaces. Such a workspace can't be used yet: it stays `creating`.
 
 ### Operating it
 

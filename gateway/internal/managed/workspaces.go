@@ -44,6 +44,7 @@ var externalID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._~:|-]{0,127}$`)
 // Workspace is a managed workspace as its app sees it (37 Lifecycle).
 type Workspace struct {
 	ID              core.WorkspaceID
+	App             core.AppID
 	ExternalID      string // the app's own name for it, "" once it is deleted
 	State           string
 	SuspendedBy     string // by_app or by_operator, also when both did
@@ -270,7 +271,7 @@ func policyOf(r identitydb.ManagedWorkspace) Loosest {
 }
 
 func workspaceOf(r identitydb.ManagedWorkspace, now time.Time) Workspace {
-	w := Workspace{ID: core.WorkspaceID(r.WorkspaceID), State: r.State, Created: r.CreatedAt,
+	w := Workspace{ID: core.WorkspaceID(r.WorkspaceID), App: core.AppID(r.AppID), State: r.State, Created: r.CreatedAt,
 		Policy: policyOf(r), Delayed: r.State == "creating" && now.Sub(r.CreatedAt) > creationDelayed}
 	if r.ExternalID != nil {
 		w.ExternalID = *r.ExternalID

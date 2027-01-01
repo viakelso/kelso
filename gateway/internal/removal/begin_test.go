@@ -379,6 +379,50 @@ func TestARestoreWaitsForWhatTheDeletionEnds(t *testing.T) {
 	w.works(a, 0)
 }
 
+// The same order given twice at one moment is one order, and the log tells of one.
+func TestSameOrderAtOnce(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	both := func(order func() error) {
+		t.Helper()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				// Whoever comes late to a restore is told so.
+				if err := order(); err != nil && kelso.CodeOf(err) != problem.Conflict {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	begin := func(noGrace bool) func() error {
+		return func() error {
+			return w.remover().Begin(t.Context(), removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: noGrace})
+		}
+	}
+	both(begin(false))
+	both(func() error { return w.remover().Restore(t.Context(), a, "app_one", "k1") })
+	both(begin(false))
+	both(begin(true))
+	if got, want := w.events(a), strings.Join([]string{removal.EventBegun, removal.EventRestored, removal.EventBegun, removal.EventBegun}, " "); got != want {
+		t.Errorf("told the home workspace's log %q, want %q", got, want)
+	}
+
+	// Both read how the workspace stood before either was recorded, so both carry the same number.
+	b := w.workspace("bob")
+	told := store.HomeEntry{Home: w.home, Entry: []byte(`{"event":"told","fields":{"workspace":"` + string(b) + `"}}`)}
+	for range 2 {
+		w.must(w.idn.BeginRemoval(t.Context(), b, 1, removal.Grace, 0, "app_one", byAppOne, told))
+	}
+	for range 2 {
+		w.must(w.idn.UndoRemoval(t.Context(), b, 2, byAppOne, told))
+	}
+	if got := w.events(b); got != "told told" {
+		t.Errorf("a deletion and a restore, each twice, are in the log as %q", got)
+	}
+}
+
 // A key that is being retired while an app orders a deletion is gone for it: the order waits for the change, and sees it.
 func TestOrderWaitsForAKeyBeingRetired(t *testing.T) {
 	w := newWorld(t)

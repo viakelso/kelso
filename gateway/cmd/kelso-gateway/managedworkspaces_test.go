@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,12 +16,15 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	contract "viakelso.com/kelso/conformance/managed"
+	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/removal"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
@@ -354,4 +360,67 @@ func TestOrderWithARightThatIsGone(t *testing.T) {
 	try("restore, the app stopped", problem.AppStopped, "", "m1", stop, restore)
 	must(p.reg.Start(ctx, app))
 	try("restore, the key retired", problem.Unauthenticated, "", "m1", retire("m1"), restore)
+}
+
+// The operator's commands, with the real deletion behind them. They reach no workspace of a person, and what can't be taken
+// back needs a second word.
+func TestManagedWorkspaceCommands(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	cli(t, "init", "--origin", "https://gw.test", "--owner-handle", "alice")
+	app := regexp.MustCompile(`app_[a-z0-9]+`).FindString(cli(t, "admin", "managing-apps", "add", "--name", "Board", "--automation", "interactive",
+		"--mint-taint-floor", "none", "--users-per-hour", "none", "--destructions-per-hour", "none"))
+	st, err := store.Open(t.Context(), db.AppDSN, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	fix := team.New(t, db)
+	home, _ := fix.Scalar(`SELECT workspace_id FROM workspaces`).(string)
+	wsp := string(storetest.NewWorkspace(t, db, st, "run", nil).ID)
+	list := func(args ...string) string {
+		t.Helper()
+		return cli(t, append([]string{"admin", "managed-workspaces", "list"}, args...)...)
+	}
+	do := func(want, cmd string, args ...string) {
+		t.Helper()
+		if out := cli(t, append([]string{"admin", "managed-workspaces", cmd, "--workspace", wsp}, args...)...); !regexp.MustCompile(want).MatchString(out) {
+			t.Fatalf("%s: no %q in\n%s", cmd, want, out)
+		}
+	}
+	refused := func(want string, args ...string) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		if err := run(t.Context(), append([]string{"admin", "managed-workspaces"}, args...), &out, &errb); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%v: %v, want %q", args, err, want)
+		}
+	}
+	if out := list(); !strings.Contains(out, "No workspaces") {
+		t.Fatalf("a person's workspace is listed:\n%s", out)
+	}
+	for _, id := range []string{home, wsp} {
+		refused("no app runs", "delete", "--workspace", id)
+	}
+	storetest.Manage(t, db, wsp, app)
+	if out := list("--app", app, "--state", "active"); !strings.Contains(out, wsp) || !strings.Contains(out, "customer-"+wsp) {
+		t.Fatalf("list:\n%s", out)
+	}
+	do(`state +suspended by the operator`, "suspend")
+	do(`state +active\n`, "resume")
+	do(`state +deleting by the operator\n(.*\n)*can be restored +until 20`, "delete")
+	do(`state +active\n`, "restore")
+	refused("add --yes", "delete", "--workspace", wsp, "--without-grace")
+	do(`state +active\n`, "show")
+	do(`can be restored +no more`, "delete", "--without-grace", "--yes")
+	refused("", "restore", "--workspace", wsp)
+	refused("wsp_…", "suspend", "--workspace", "Board")
+	refused("--state must be", "list", "--state", "gone")
+
+	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
+		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2`, home, event); n != want {
+			t.Errorf("%s: %d entries in the home workspace's log, want %d", event, n, want)
+		}
+	}
 }
