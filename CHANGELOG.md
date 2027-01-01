@@ -56,6 +56,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
 
+- Pool brokers offer Slack OAuth with shared app/workspace rate limits, staged activation and rotating tokens.
+  A read-only connection can retain accumulated Slack rights while the broker still refuses writes; ending one
+  store leaves other stores using the same installation intact. Customer Connect routes are unchanged.
+
 - Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
   optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
   app-password help and a warning that personal Microsoft mail does not support password sign-in. The gateway's

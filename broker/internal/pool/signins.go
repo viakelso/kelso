@@ -92,9 +92,6 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			needsServers := fenceErr == nil && app.ClientID != "" && state.CheckServers(manifest.Manifest{}, brokerlocal.ConnectionRecord{Fence: fence}, app.meta()) != nil
 			row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "oauth2", Reason: "no_oauth_app"}
 			usable := known && fenceErr == nil && app.ClientID != "" && manifest.TokenURLListed(m, v.OAuth.TokenURL) && manifest.OAuthInFence(v.OAuth, fence)
-			if m.RateShare != nil && m.RateShare.By == manifest.RateShareApp {
-				usable = false
-			}
 			if usable && needsServers {
 				row.Reason = "app_needs_servers"
 			} else if usable {

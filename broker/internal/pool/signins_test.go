@@ -109,6 +109,42 @@ func TestSignInOffersAreUnknownWhenTheRegistryCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestSlackOffersUseTheSharedAppTeamLimiter(t *testing.T) {
+	s, _, _ := newApps(t)
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := ms.Get("slack", 1)
+	if !ok {
+		t.Fatal("Slack manifest missing")
+	}
+	_, err = s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SetSecret(context.Background(), "slack", "slack-app", "", []string{"https://slack.com"}, []byte(canary.ClientSecret("slack-offer")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Allow("slack", "slack-app", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	offers, err := s.Of(app1).SignIns([]manifest.Manifest{m.Manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offers.Offers) != 4 {
+		t.Fatal("Slack OAuth authorizations missing")
+	}
+	for _, row := range offers.Offers {
+		if row.Reason != "" || row.App != "shared" {
+			t.Fatalf("Slack offer unavailable: %s", row)
+		}
+	}
+	canary.AssertAbsent(t, "Slack offers", []byte(offers.String()))
+}
+
 func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {
 	s, _, _ := newApps(t)
 	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {

@@ -1851,7 +1851,29 @@ is unavailable with `app_needs_servers`: the host re-enters it for the present s
 metadata-only destination check over the complete resolved OAuth fence, not only the selected authorization's endpoint.
 There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
 be allowed for the immutable enrolment's managing app, which the host's list must name as a product, and entered for
-the listed token server. Connectors whose per-app limits a pool cannot keep apart are not offered.
+the listed token server. Slack is offered with the pool's shared app/workspace limiter; independent stores do
+not acquire independent service budgets.
+
+Slack offers bot, read-only person, full person and person without search authorizations. Only the selected
+token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
+for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
+workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
+else in this workspace; you can connect as yourself instead." Separate stores can retain the same installation;
+ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
+The service may still list the app. A pool does not infer exclusive ownership from an installation.
+
+Slack can add previously granted user rights to a read-only sign-in. A staged `oauth_user_read` selection with
+a durable read-only connection ceiling may accept these, retaining actual granted `account.scopes`; the broker
+still refuses writes. The session page compares the selected authorization with the actual scopes and says:
+"Slack gave more than you chose; kelso uses only reading." With a writable ceiling the existing extra-scope
+refusal remains. Ordinary sign-in behavior is unchanged. Rotation-enabled apps use the general serialized
+refresh and durable rotated-pair commit; refresh is used whenever Slack returns one, including nested user
+tokens. A definitive renewal refusal keeps the existing sign-in-again classification rather than retrying the
+spent token. Slack API authentication refusals retain their connector classification and plain reason.
+
+Products get the chosen token's operations within the ceiling and polling watches, with no customer Events
+socket provisioned. Bulk history remains closed through a shared cloud app; the host's existing switch for a
+product's own app is unchanged. No public gateway Connect route is opened by this broker work.
 
 Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
 snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
