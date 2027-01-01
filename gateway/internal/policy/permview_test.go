@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/manifest"
@@ -284,8 +285,9 @@ func TestPermissionsBeforeTheFirstConnection(t *testing.T) {
 			if _, err := s.PutPermissions(ctx, e.ta, owner, body, nil, view.ETag, true, "en"); code(err) != problem.Conflict {
 				t.Fatalf("a second first version: %v", err)
 			}
-			for _, con := range []core.ConnectionRef{{ID: conID("shared"), Label: "shared", Scope: "shared"},
-				{ID: conID("own"), Label: "own", Scope: "personal", Owner: core.UserID(owner)}} {
+			person := team.New(t, e.db).Scalar(`SELECT id FROM users WHERE workspace_id = $1 LIMIT 1`, string(e.ta)).(string)
+			for _, con := range []core.ConnectionRef{pendingPolicyConnection(t, e, "shared", ""),
+				pendingPolicyConnection(t, e, "own", core.UserID(person))} {
 				if _, err := s.EnsureConnection(ctx, e.ta, con, "", nil, owner); err != nil {
 					t.Fatal(err)
 				}

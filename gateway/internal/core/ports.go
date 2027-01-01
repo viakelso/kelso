@@ -445,7 +445,9 @@ type PolicyStore interface {
 	RoleRules(ctx context.Context, wsp WorkspaceID, source string, cons []ConnectionRef) ([]RoleRule, error)
 	// HandoverWarnings names restrictive rules that can cease holding after this person offers this agent to the workspace.
 	HandoverWarnings(ctx context.Context, wsp WorkspaceID, person, agent string, cons []ConnectionRef) ([]string, error)
-	// EnsureConnection gives a new connection its entry ("no connection without a policy"), and, when shortcut names
+	// EnsureConnection requires a connection that hasn't ended (removed or ending), checked under the policy
+	// and connection locks in its write transaction (conflict otherwise). It gives the connection its entry
+	// ("no connection without a policy"), and, when shortcut names
 	// one, its permission settings set to that shortcut (30 Shortcuts; none: the workspace's), as a new active
 	// version. Called by connection creation, which carries its own step-up, so it needs none here. locks are the
 	// connector's default locks (its manifest's defaults), written into masking.locks for the new label as ordinary

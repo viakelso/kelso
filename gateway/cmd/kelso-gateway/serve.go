@@ -913,7 +913,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	screenReads, g.calls = pl, pl
-	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl,
+	if g.keeper, err = keeper.New(keeper.Config{Items: keeper.Store{Tx: st.WithWorkspace}, Renewer: pl, ReconcilePolicies: pstore.ReconcileAbandoned,
 		Lineage: g.tokens, Notifier: g.notify, Clock: clock, Log: log, InUse: inUse, MayEnd: g.live.MayEnd, MayKeep: g.live.MayKeep,
 		Reachable: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) keeper.Reach {
 			if _, err := hub.Pick(ctx, wsp, con); err == nil {

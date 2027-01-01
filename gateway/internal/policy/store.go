@@ -529,13 +529,17 @@ func (s *Store) insert(ctx context.Context, wsp core.WorkspaceID, author core.Pr
 // gateBase, when it returns a document, is what the activation gate judges the new one against in place of the active
 // one (a new connection: the document with it under the workspace's permission settings, which the gate doesn't count
 // as a widening); the stored widening flag and the audit still compare with the active version. probe ends a change
-// the gate would hold with errGateHolds, storing and holding nothing.
+// the gate would hold with errGateHolds, storing and holding nothing. judged is for a clean-up: the stored flag and the
+// audit, too, judge what the new document widens against gateBase, so that it isn't reported as a loosening.
 type insertOpts struct {
+	// prepare runs under the policy lock, before build; any connection locks come after that lock.
+	prepare      func(q *store.Queries, prev *Document) error
 	within       func(q *store.Queries, v core.PolicyVersion) error
 	ifMatch      string
 	fromDefaults bool
 	ensured      string
 	gateBase     func() *Document
+	judged       bool
 	probe        bool
 }
 
@@ -586,6 +590,11 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 				return err
 			}
 		}
+		if o.prepare != nil {
+			if err := o.prepare(q, prev); err != nil {
+				return err
+			}
+		}
 		doc, p, source, skip, err := build(prev)
 		if err != nil {
 			return err
@@ -595,6 +604,12 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 				return err
 			}
 			return o.within(q, v)
+		}
+		judged := prev
+		if o.judged && o.gateBase != nil {
+			if b := o.gateBase(); b != nil {
+				judged = b
+			}
 		}
 		h := p.Hash()
 		existing, err := q.PolicyVersionByHash(ctx, string(wsp), h[:])
@@ -615,7 +630,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 			}
 			row, err = q.PolicyInsertVersion(ctx, store.PolicyInsertVersionParams{
 				WorkspaceID: string(wsp), ID: ids.New(ids.PrefixPolicyVersion), Version: next, Hash: h[:],
-				Document: canon, Source: source, AuthorID: string(author), Widening: len(wideningReasons(prev, doc, ix)) > 0,
+				Document: canon, Source: source, AuthorID: string(author), Widening: len(wideningReasons(judged, doc, ix)) > 0,
 				CreatedAt: now, Format: formatCurrent,
 			})
 			if err != nil {
@@ -658,7 +673,7 @@ func (s *Store) insertWith(ctx context.Context, wsp core.WorkspaceID, author cor
 		}
 		var keeps []string
 		if activate && (ap == nil || ap.ID != row.ID) {
-			if keeps, err = s.setActive(ctx, q, wsp, row, ap, prev, doc, ix, author, now, o.ensured); err != nil {
+			if keeps, err = s.setActive(ctx, q, wsp, row, ap, prev, judged, doc, ix, author, now, o.ensured); err != nil {
 				return err
 			}
 			ap, written = &row, true
@@ -738,8 +753,10 @@ func (s *Store) endChange(wsp core.WorkspaceID) {
 	s.mu.Unlock()
 }
 
+// setActive activates next, stored as row, over prev. judged is what the audit says next widens against: prev, but for a
+// clean-up (insertOpts.judged).
 func (s *Store) setActive(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.PolicyVersion,
-	prevRow *store.PolicyVersion, prev, next *Document, ix OpIndex, by core.PrincipalID, now time.Time, ensured string) (keeps []string, err error) {
+	prevRow *store.PolicyVersion, prev, judged, next *Document, ix OpIndex, by core.PrincipalID, now time.Time, ensured string) (keeps []string, err error) {
 	// Setup mode never activates a trust change, a tier-2 classification or the protection against steering
 	// turned off (30 Never in setup): every activation, a permission change's included, passes here.
 	if via, ok := core.AdminViaFrom(ctx); ok && via.SetupMode != "" {
@@ -768,7 +785,7 @@ func (s *Store) setActive(ctx context.Context, q *store.Queries, wsp core.Worksp
 	if keeps, err = s.keepForOthers(ctx, q, wsp, next, others, by, now); err != nil {
 		return nil, err
 	}
-	reasons := wideningReasons(prev, next, ix)
+	reasons := wideningReasons(judged, next, ix)
 	fields := map[string]any{
 		"version": row.Version, "hash": hex.EncodeToString(row.Hash), "widening": len(reasons) > 0,
 		"widening_reasons": reasons,
@@ -911,7 +928,7 @@ func (s *Store) Activate(ctx context.Context, wsp core.WorkspaceID, version int,
 		if held, err = s.gated(ctx, q, wsp, by, change, ap); err != nil || held != nil {
 			return err
 		}
-		keeps, err := s.setActive(ctx, q, wsp, row, ap, prev, next.Document(), ix, by, now, "")
+		keeps, err := s.setActive(ctx, q, wsp, row, ap, prev, prev, next.Document(), ix, by, now, "")
 		if err != nil {
 			return err
 		}
@@ -947,7 +964,34 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 		}
 	}
 	var base *Document
-	o := insertOpts{gateBase: func() *Document { return base }, probe: s.gate != nil && shortcut != "" && con.Scope != scopePersonal}
+	o := insertOpts{prepare: func(q *store.Queries, _ *Document) error {
+		rows, err := q.ConnectionGet(ctx, string(wsp), string(con.ID))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		var owners []string
+		if con.Owner != "" {
+			owners = append(owners, string(con.Owner))
+		}
+		if len(rows) == 1 && rows[0].OwnerUserID != nil {
+			owners = append(owners, *rows[0].OwnerUserID)
+		}
+		if _, err = q.UserHoldAll(ctx, string(wsp), owners); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		rows, err = q.ConnectionGetForUpdate(ctx, string(wsp), string(con.ID))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(rows) != 1 || rows[0].Status == "removed" || rows[0].EndStop != nil {
+			// Disabled isn't ended: whoever enables it later finds it with its entry.
+			return kelso.New(problem.Conflict, "the connection has ended")
+		}
+		if rows[0].OwnerUserID != nil && !slices.Contains(owners, *rows[0].OwnerUserID) {
+			return kelso.New(problem.Conflict, "connection owner changed")
+		}
+		return nil
+	}, gateBase: func() *Document { return base }, probe: s.gate != nil && shortcut != "" && con.Scope != scopePersonal}
 	if con.Scope == scopePersonal {
 		o.ensured = key
 	}
@@ -961,7 +1005,7 @@ func (s *Store) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, con 
 	if v, err = s.ensureConnection(ctx, wsp, con, "", locks, by, ix, o, &base); err != nil || base == nil {
 		return v, err // base is nil when the entry was there already (written meanwhile): it keeps its settings
 	}
-	_, err = s.insertWith(ctx, wsp, by, true, "policy.created", insertOpts{}, func(prev *Document) (*Document, *Policy, string, bool, error) {
+	_, err = s.insertWith(ctx, wsp, by, true, "policy.created", insertOpts{prepare: o.prepare}, func(prev *Document) (*Document, *Policy, string, bool, error) {
 		if prev == nil {
 			return nil, nil, "", true, nil
 		}

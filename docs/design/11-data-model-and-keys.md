@@ -159,6 +159,11 @@ CREATE POLICY workspace_isolation ON connections
   ([06](06-broker-protocol-and-grants.md#change-proposals)). The answer is the record alone: `account_label`,
   `account_kind`, `account_context`, `account_admin`, `app_client_id` and `preset_hint` stay unset, and 06 says what
   brings each back.
+  Policy version writes take the workspace's policy advisory lock before owner and connection rows. Connection
+  initialization rechecks the row in that transaction. Cleanup of never-published abandoned proposals holds owners,
+  then connections by id, and reads their abandonment mark again before changing the latest policy. Connect outcome
+  transactions take connection rows before their session and never start a policy write while holding them: policy
+  initialization is a separate transaction before publication. Owner permission saves use the policy lock first too.
   A workspace's mark (Deletion and crypto-shredding) is changed in a transaction of its own that has locked no row before,
   and locks none after it but the mark's.
 - **What checks it:** builds with the race detector or the `kelso_e2e` tag panic when a goroutine opens a transaction

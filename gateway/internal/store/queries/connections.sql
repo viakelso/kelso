@@ -166,7 +166,7 @@ SELECT EXISTS (SELECT 1 FROM connection_members
   WHERE workspace_id = @workspace_id AND connection_id = @connection_id
     AND (role_id IS NOT NULL OR principal_id IS DISTINCT FROM @owner::text))::bool;
 
--- name: ConnectionAdopt :exec
+-- name: ConnectionAdopt :execrows
 -- An applied_locally connection becomes active under the label, scope and owner the admin chose.
 UPDATE connections SET status = 'active', label = @label, scope = @scope, owner_user_id = sqlc.narg(owner_user_id),
                        adopted_by = @adopted_by::text, adopted_at = @now::timestamptz, updated_at = @now
@@ -371,3 +371,21 @@ RETURNING connections.id;
 -- name: ConnectionsAtBroker :one
 -- Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
 SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'pending' AND NOT (status = 'removed' AND label = id);
+
+-- name: ConnectionAbandonedPolicies :many
+-- Only never-published proposals carry this marker. Policy reconciliation holds the policy lock first;
+-- then holds their owners and locks the rows by id before reading them again.
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[])
+  AND status = 'removed' AND label = id AND account_id IS NULL
+ORDER BY id;
+
+-- name: ConnectionAbandonedPolicyExists :one
+-- Whether the active policy still has an entry of such a proposal: a plain read, without any lock. From the document's
+-- entries to their rows: the rows of proposals given up long ago stay, and every round asks.
+SELECT EXISTS (
+  SELECT 1 FROM policy_active a
+  JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
+  CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(v.document->'connections') = 'object' THEN v.document->'connections' END) AS k(id)
+  JOIN connections c ON c.workspace_id = a.workspace_id AND c.id = k.id
+  WHERE a.workspace_id = @workspace_id AND c.status = 'removed' AND c.label = c.id AND c.account_id IS NULL)::boolean;
