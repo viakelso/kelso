@@ -73,11 +73,13 @@ This will be the first public release. **There is no upgrade path from an instal
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
   used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google has such a limit.
-- Mail, conversations and labels at Google can be read through Google's Gmail MCP server too, with an OAuth app marked for AI
+- Mail, conversations, labels and calendars at Google can be read through Google's MCP servers too, with an OAuth app marked for AI
   agents and a sign-in of its own; no call takes that way yet. Message summaries and `google.message.get` say with
   `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
-  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment is absent where Google
-  doesn't give it. A conversation of which Google gives fewer messages than it counts isn't `complete`.
+  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment and `access` of a calendar are absent
+  where Google doesn't give them. A list of events made that way holds the occurrences of a series and states the time it covers
+  (`range`). A conversation of which Google gives fewer messages than it counts isn't `complete`. The tool paths stop when a
+  definition removes or changes the type of a field the operation uses.
 - The cursor of a page that came by a service's API is refused (`cursor_invalid`) in a call that goes by its MCP server, and the
   other way round: the read begins again.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
@@ -612,12 +614,18 @@ This will be the first public release. **There is no upgrade path from an instal
   asking for a passkey, and the new ones then give it to the logins that follow.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
+- An approval says by name who asks: the device or agent, the person and the app, with their ids beneath. `kelso approvals
+  list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
+  Agents and apps don't get the names.
 - A connection waiting to be adopted needs attention on Home and Health. It does not complete the first run's
   connection, credential or permission-choice steps; Home links to its review before agents can use it.
 - The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
+- The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
+  CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
+  Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
 - At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
   `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
   ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is

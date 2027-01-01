@@ -5251,6 +5251,14 @@ export interface components {
              *     right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
              */
             passkey_needed?: boolean;
+            install?: components["schemas"]["GatewayInstall"];
+        };
+        /** @description How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it. */
+        GatewayInstall: {
+            /** @description kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name. */
+            compose: boolean;
+            /** @description No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one. */
+            private_ca: boolean;
         };
         Passkey: {
             id: string;
@@ -6718,6 +6726,12 @@ export interface components {
                 chain: string[];
                 /** @description The registered app the request came through (its id), if any (ADR-0031). */
                 app?: string;
+                /** @description The name that leaf is registered with, as root_name and app_name are root's and app's. A device or an agent was named by whoever registered it, so a name says who is meant and proves nothing: show the id too. Display-escaped. Only for a person (a web session or one of their devices); absent when there is none. */
+                leaf_name?: string;
+                /** @description See leaf_name. */
+                root_name?: string;
+                /** @description See leaf_name. */
+                app_name?: string;
                 acting_user?: components["schemas"]["ActingUser"];
             };
             session?: string;
