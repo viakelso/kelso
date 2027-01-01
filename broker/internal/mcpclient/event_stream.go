@@ -2,8 +2,8 @@ package mcpclient
 
 import (
 	"bufio"
+	"bytes"
 	"io"
-	"strings"
 	"sync/atomic"
 )
 
@@ -12,12 +12,13 @@ const maxEventStreamBytes int64 = 1 << 30
 // eventStream reads one event at a time: a question must reach the person while the original tool response is
 // still open. Comments and buffered bytes count too; pausing never starts a fresh response allowance.
 type eventStream struct {
-	body    io.ReadCloser
-	scan    *bufio.Scanner
-	read    atomic.Int64
-	limit   atomic.Int64
-	ended   bool
-	started bool
+	body     io.ReadCloser
+	in       *bufio.Reader
+	read     atomic.Int64
+	limit    atomic.Int64
+	maxEvent int // 0: only limit bounds an event; set while a person decides, when many streams wait at once
+	started  bool
+	skipLF   bool
 }
 
 func newEventStream(body io.ReadCloser, limit int64) (*eventStream, error) {
@@ -26,9 +27,7 @@ func newEventStream(body io.ReadCloser, limit int64) (*eventStream, error) {
 	}
 	stream := &eventStream{body: body}
 	stream.limit.Store(limit)
-	stream.scan = bufio.NewScanner(stream)
-	stream.scan.Split(eventLines())
-	stream.scan.Buffer(make([]byte, 4096), int(limit+1))
+	stream.in = bufio.NewReader(stream)
 	return stream, nil
 }
 
@@ -45,76 +44,59 @@ func (s *eventStream) Read(p []byte) (int, error) {
 		p = p[:left+1]
 	}
 	n, err := s.body.Read(p)
-	read := s.read.Add(int64(n))
-	if read > s.limit.Load() {
+	if s.read.Add(int64(n)) > s.limit.Load() {
 		return 0, streamLimit()
 	}
 	return n, err
 }
 
+// next returns the data of the next event that has any. The last one may end with the stream.
 func (s *eventStream) next() ([]byte, error) {
-	if s.ended {
-		return nil, io.EOF
-	}
-	var data []string
-	for s.scan.Scan() {
-		line := s.scan.Text()
-		if !s.started {
-			s.started = true
-			line = strings.TrimPrefix(line, "\ufeff")
-		}
-		if line == "" {
-			if joined := strings.Join(data, "\n"); joined != "" {
-				return []byte(joined), nil
+	var line, data []byte
+	fields := 0
+	for {
+		b, err := s.in.ReadByte()
+		if err == nil && s.skipLF {
+			s.skipLF = false
+			if b == '\n' {
+				continue
 			}
-			data = nil
+		}
+		if err == nil && b != '\n' && b != '\r' {
+			if s.maxEvent > 0 && len(line)+len(data) >= s.maxEvent {
+				return nil, streamLimit()
+			}
+			line = append(line, b)
 			continue
 		}
-		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			data = append(data, strings.TrimPrefix(value, " "))
-		} else if line == "data" {
-			data = append(data, "")
+		if err != nil && err != io.EOF {
+			return nil, err
 		}
+		// A CR ends its line at once: waiting for an LF would hold a CR-only question until its answer.
+		s.skipLF = b == '\r'
+		if !s.started {
+			s.started = true
+			line = bytes.TrimPrefix(line, []byte("\ufeff"))
+		}
+		if value, ok := bytes.CutPrefix(line, []byte("data:")); ok || string(line) == "data" {
+			if fields++; fields > 1 {
+				data = append(data, '\n')
+			}
+			if ok {
+				data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
+			}
+		}
+		if len(line) == 0 || err != nil {
+			if len(data) > 0 {
+				return data, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			data, fields = nil, 0
+		}
+		line = line[:0]
 	}
-	s.ended = true
-	if err := s.scan.Err(); err != nil {
-		return nil, err
-	}
-	if joined := strings.Join(data, "\n"); joined != "" {
-		return []byte(joined), nil
-	}
-	return nil, io.EOF
 }
 
 func (s *eventStream) Close() error { return s.body.Close() }
-
-// A CR ends its line immediately: waiting for another byte would hold a CR-only question until its answer.
-func eventLines() bufio.SplitFunc {
-	skipLF := false
-	return func(data []byte, atEOF bool) (int, []byte, error) {
-		prefix := 0
-		if skipLF {
-			if len(data) == 0 && !atEOF {
-				return 0, nil, nil
-			}
-			skipLF = false
-			if len(data) > 0 && data[0] == '\n' {
-				prefix = 1
-				data = data[1:]
-			}
-		}
-		for i, b := range data {
-			switch b {
-			case '\n':
-				return prefix + i + 1, data[:i], nil
-			case '\r':
-				skipLF = true
-				return prefix + i + 1, data[:i], nil
-			}
-		}
-		if atEOF && len(data) > 0 {
-			return prefix + len(data), data, nil
-		}
-		return prefix, nil, nil
-	}
-}

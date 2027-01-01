@@ -62,7 +62,7 @@ func (w *world) mcpExecReply(con, op, srv, tool, kind string, tdh []byte, args s
 		w.t.Fatal(err)
 	}
 	return w.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "mcp", Grant: b, Action: &brokerv1.ExecRequest_Mcp{
-		Mcp: &brokerv1.McpCall{Server: srv, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args), Reply: reply}}}, nil)
+		Mcp: &brokerv1.McpCall{Server: srv, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args), Reply: reply, CanAsk: true}}}, nil)
 }
 
 func (w *world) mcpConnection(connector string, config map[string]string) string {

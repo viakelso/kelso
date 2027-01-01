@@ -7,46 +7,35 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"sync/atomic"
-	"unicode/utf8"
 
 	"viakelso.com/kelso/pkg/grant"
 )
 
+var (
+	// ErrServiceCancelled is the cause of a live question's end when the service itself withdrew it.
+	ErrServiceCancelled = errors.New("the service cancelled its question")
+	// errAnswered: the tool's own result arrived. It may overtake the acknowledgement of our answer, so it does not
+	// stop an answer that is being sent.
+	errAnswered = errors.New("the tool call is finished")
+)
+
 type liveCall struct {
-	events     *eventStream
-	request    int
-	serverID   json.RawMessage
-	digest     []byte
-	accounted  int64
-	watch      chan liveEvent
-	watchDone  chan struct{}
-	ended      atomic.Bool
-	endLimit   atomic.Bool
-	cancelled  atomic.Bool
-	endContext context.Context
-	end        context.CancelFunc
-	notice     context.Context
-	endNotice  context.CancelFunc
+	events    *eventStream
+	request   int
+	serverID  json.RawMessage
+	digest    []byte
+	accounted int64
+	watch     chan liveEvent
+	over      context.Context // done when the question can no longer be answered; its cause says why
+	end       context.CancelCauseFunc
 }
 
 // HeldLive reports whether a server request is awaiting a person's answer on the original response stream.
 func (s *Session) HeldLive() bool { return s != nil && s.held != nil && s.held.serverID != nil }
 
-// LiveEnding observes the original response independently of the response POST's acknowledgement.
-// A completed tool response may arrive before that acknowledgement, and must not cancel the accepted POST.
-type LiveEnding struct {
-	Done      <-chan struct{}
-	cancelled *atomic.Bool
-}
-
-func (e LiveEnding) Cancelled() bool { return e.cancelled != nil && e.cancelled.Load() }
-func (s *Session) LiveEnding() LiveEnding {
-	if s.held == nil {
-		return LiveEnding{}
-	}
-	return LiveEnding{Done: s.held.notice.Done(), cancelled: &s.held.cancelled}
-}
+// LiveEnding is done once the service no longer waits for the held answer; its cause is ErrServiceCancelled when the
+// service withdrew the question.
+func (s *Session) LiveEnding() context.Context { return s.held.over }
 
 // Protocol returns the negotiated version, which binds a held question to its original protocol.
 func (s *Session) Protocol() string { return s.version }
@@ -57,7 +46,7 @@ func (s *Session) Rebind(t Transport, budget int64) error {
 	if !s.HeldLive() || budget <= 0 {
 		return streamLimit()
 	}
-	if s.held.ended.Load() {
+	if s.held.over.Err() != nil {
 		return s.held.endFailure()
 	}
 	s.chargeLive()
@@ -80,9 +69,8 @@ func (s *Session) startLive(resp *Response, id int) (*message, error) {
 		_ = resp.BodyStream.Close()
 		return nil, err
 	}
-	endContext, end := context.WithCancel(context.Background())
-	notice, endNotice := context.WithCancel(context.Background())
-	s.held = &liveCall{events: events, request: id, endContext: endContext, end: end, notice: notice, endNotice: endNotice}
+	over, end := context.WithCancelCause(context.Background())
+	s.held = &liveCall{events: events, request: id, over: over, end: end}
 	return s.readLive()
 }
 
@@ -93,9 +81,7 @@ func (s *Session) readLive() (_ *message, err error) {
 	defer func() {
 		s.chargeLiveCall(h)
 		if err != nil {
-			h.finish()
-			_ = h.events.Close()
-			s.held = nil
+			s.dropLive()
 		}
 	}()
 	for {
@@ -103,7 +89,7 @@ func (s *Session) readLive() (_ *message, err error) {
 		var e error
 		if h.watch != nil {
 			next := <-h.watch
-			h.watch = nil
+			h.watch, h.events.maxEvent = nil, 0
 			data, e = next.data, next.err
 		} else {
 			data, e = h.events.next()
@@ -114,27 +100,21 @@ func (s *Session) readLive() (_ *message, err error) {
 			}
 			return nil, e
 		}
-		if !utf8.Valid(data) {
-			return nil, &Error{Sent: true, Confirmation: true, Reason: "live message is not UTF-8"}
-		}
+		// What is neither the answer nor a question is skipped, as in a buffered answer: a server's ping or notification
+		// must not turn a call that works into an unknown outcome.
 		var m message
-		if json.Unmarshal(data, &m) != nil || m.JSONRPC != "2.0" {
-			return nil, &Error{Sent: true, Reason: "live response is not a JSON-RPC message"}
-		}
-		if isAnswer(&m, h.request) {
-			h.finish()
-			_ = h.events.Close()
-			s.held = nil
-			return &m, nil
-		}
-		if m.ID == nil {
+		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
-		if m.Method != "elicitation/create" || m.Result != nil || m.Error != nil || !requestID(m.ID) {
-			return nil, &Error{Sent: true, Confirmation: true, Reason: "live server request is not supported"}
+		if isAnswer(&m, h.request) {
+			s.dropLive()
+			return &m, nil
 		}
-		if _, e := grant.JSONHash(data); e != nil {
-			return nil, &Error{Sent: true, Confirmation: true, Reason: "live message JSON is invalid"}
+		if !isQuestion(&m) {
+			continue
+		}
+		if !requestID(m.ID) {
+			return nil, confirmationError("live question id is invalid")
 		}
 		raw, e := json.Marshal(map[string]any{"resultType": resultInputRequired, "inputRequests": map[string]json.RawMessage{"elicitation": data}})
 		if e != nil {
@@ -147,7 +127,7 @@ func (s *Session) readLive() (_ *message, err error) {
 		h.digest = bytes.Clone(round.Digest)
 		round.ClearState()
 		h.serverID = bytes.Clone(m.ID)
-		h.watchQuestion()
+		h.watchQuestion(s.confirmation.Bytes)
 		return &message{Result: raw, asked: true}, nil
 	}
 }
@@ -177,9 +157,6 @@ func (s *Session) continueLive(ctx context.Context, previous *ConfirmationRound,
 	if h.serverID == nil || previous.RequestID != h.request || !bytes.Equal(previous.Digest, h.digest) {
 		return ConfirmationResult{}, &Error{Reason: "live answer does not match the held question"}
 	}
-	if h.ended.Load() {
-		return ConfirmationResult{}, h.endFailure()
-	}
 	s.chargeLive()
 	if s.used >= s.Budget {
 		return ConfirmationResult{}, streamLimit()
@@ -198,10 +175,14 @@ func (s *Session) continueLive(ctx context.Context, previous *ConfirmationRound,
 		return ConfirmationResult{}, &Error{Reason: "live answer"}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(h.endContext, cancel)
+	stop := context.AfterFunc(h.over, func() {
+		if !errors.Is(context.Cause(h.over), errAnswered) {
+			cancel()
+		}
+	})
 	defer cancel()
 	defer stop()
-	if h.endContext.Err() != nil {
+	if h.over.Err() != nil {
 		return ConfirmationResult{}, h.endFailure()
 	}
 	// Clear before sending: even an ambiguous response must not make this answer dispatchable a second time.
@@ -210,7 +191,7 @@ func (s *Session) continueLive(ctx context.Context, previous *ConfirmationRound,
 	resp, err := s.t(ctx, Request{Body: body, Header: s.header(), Call: true, Write: write})
 	clear(body)
 	if err != nil {
-		if h.ended.Load() {
+		if h.over.Err() != nil {
 			return ConfirmationResult{}, h.endFailure()
 		}
 		return ConfirmationResult{}, err
@@ -238,8 +219,21 @@ type liveEvent struct {
 	err  error
 }
 
-func liveEnded() error {
+func (h *liveCall) endFailure() error {
+	var limit *Error
+	if errors.As(context.Cause(h.over), &limit) && limit.ResponseLimit {
+		return &Error{Sent: true, LiveEnded: true, ResponseLimit: true, Reason: limit.Reason}
+	}
 	return &Error{Sent: true, LiveEnded: true, Reason: "original live service question ended"}
+}
+
+// dropLive lets go of the original response; nothing can be answered on it afterwards.
+func (s *Session) dropLive() {
+	if s.held != nil {
+		s.held.end(nil)
+		_ = s.held.events.Close()
+		s.held = nil
+	}
 }
 
 // LiveCloser closes only the original response body and can interrupt its reader during shutdown or expiry.
@@ -263,25 +257,22 @@ func (s *Session) chargeLiveCall(h *liveCall) {
 	h.accounted = read
 }
 
-// Watch one next message while the person decides. Service cancellation and a disconnected stream must be known
-// before an answer is sent. One buffered event bounds memory without consuming another question out of order.
-func (h *liveCall) watchQuestion() {
-	h.watch = make(chan liveEvent, 1)
-	h.watchDone = make(chan struct{})
-	next, done := h.watch, h.watchDone
+// watchQuestion reads on while the person decides, so that a cancellation or a lost stream is known before an answer is
+// sent. It keeps one event, the next question or the tool's result; maxEvent bounds the memory each waiting stream holds.
+func (h *liveCall) watchQuestion(maxEvent int) {
+	next := make(chan liveEvent, 1)
+	h.watch, h.events.maxEvent = next, maxEvent
 	id := bytes.Clone(h.serverID)
+	ended := func(cause error) {
+		_ = h.events.Close()
+		h.end(cause)
+		next <- liveEvent{err: h.endFailure()}
+	}
 	go func() {
-		defer close(done)
 		for {
 			data, err := h.events.next()
 			if err != nil {
-				if refusal, ok := errors.AsType[*Error](err); ok && refusal.ResponseLimit {
-					h.endLimit.Store(true)
-				}
-				_ = h.events.Close()
-				h.ended.Store(true)
-				h.finish()
-				next <- liveEvent{err: h.endFailure()}
+				ended(err)
 				return
 			}
 			var m struct {
@@ -290,23 +281,18 @@ func (h *liveCall) watchQuestion() {
 					RequestID json.RawMessage `json:"requestId"`
 				} `json:"params"`
 			}
-			if json.Unmarshal(data, &m) == nil && m.JSONRPC == "2.0" {
-				if m.ID == nil && m.Method == "notifications/cancelled" && sameRequestID(m.Params.RequestID, id) {
-					h.cancelled.Store(true)
-					_ = h.events.Close()
-					h.ended.Store(true)
-					h.finish()
-					next <- liveEvent{err: liveEnded()}
-					return
-				}
-				if m.ID == nil {
-					continue
-				}
-				if isAnswer(&m.message, h.request) {
-					h.endNotice()
-					_ = h.events.Close()
-					h.ended.Store(true)
-				}
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			switch {
+			case m.JSONRPC == "2.0" && m.ID == nil && m.Method == "notifications/cancelled" && sameRequestID(m.Params.RequestID, id):
+				ended(ErrServiceCancelled)
+				return
+			case isAnswer(&m.message, h.request):
+				_ = h.events.Close()
+				h.end(errAnswered)
+			case !isQuestion(&m.message):
+				continue
 			}
 			next <- liveEvent{data: data}
 			return
@@ -314,11 +300,8 @@ func (h *liveCall) watchQuestion() {
 	}()
 }
 
-func (h *liveCall) endFailure() error {
-	if h.endLimit.Load() {
-		return &Error{Sent: true, LiveEnded: true, ResponseLimit: true, Reason: "mcp_response_max_bytes exceeded"}
-	}
-	return liveEnded()
+func isQuestion(m *message) bool {
+	return m.JSONRPC == "2.0" && m.ID != nil && m.Method == "elicitation/create"
 }
 
 func sameRequestID(a, b json.RawMessage) bool {
@@ -329,5 +312,3 @@ func sameRequestID(a, b json.RawMessage) bool {
 	second, err := grant.JSONHash(b)
 	return err == nil && bytes.Equal(first, second)
 }
-
-func (h *liveCall) finish() { h.endNotice(); h.end() }

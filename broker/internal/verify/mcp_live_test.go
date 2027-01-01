@@ -220,7 +220,11 @@ func TestALiveServiceQuestionKeepsTheOriginalCall(t *testing.T) {
 				}
 				pending.Continuation = id
 				reply = selected(pending, false)
-				sum, err := grant.JSONHash(reply)
+				raw, err := reply.Encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sum, err := grant.JSONHash(raw)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -302,5 +306,154 @@ func TestOnlyLiveQuestionsOfAnEarlierBrokerRunEndAtRestart(t *testing.T) {
 			t.Error("restart did not start private retention")
 		}
 		row.Clear()
+	}
+}
+
+// A service may ask only when somebody can answer: the gateway must be able to hold this very call.
+func TestElicitationIsAdvertisedOnlyForACallAPersonCanAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		gateway, call, ask bool
+	}{{"gateway without answers", false, true, false}, {"call that can't be held", true, false, false}, {"answerable call", true, true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newMCPWorld(t, nil)
+			if tc.gateway {
+				w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+			}
+			next := w.out.answer
+			offered, streamed := []bool{}, false
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				var req struct {
+					Method string `json:"method"`
+					Params struct {
+						Capabilities map[string]json.RawMessage `json:"capabilities"`
+					} `json:"params"`
+				}
+				_ = json.Unmarshal(c.Body, &req)
+				if req.Method == "initialize" {
+					_, asked := req.Params.Capabilities["elicitation"]
+					offered = append(offered, asked)
+				}
+				streamed = streamed || c.ProtocolStream
+				return next(c, secret)
+			}
+			con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+			pin := w.toolHash(tool)
+			offered, streamed = nil, false
+			w.cannotAsk = !tc.call
+			expectStatus(t, w.exec(con, tool, manifest.KindWrite, pin, args), brokerv1.ExecResult_OK, "")
+			if len(offered) != 1 || offered[0] != tc.ask || streamed != tc.ask {
+				t.Fatal("elicitation offered", offered, "response kept open", streamed)
+			}
+			offered = nil
+			w.cannotAsk = false
+			expectStatus(t, w.exec(con, manifest.ToolsList, manifest.KindRead, make([]byte, 32), `{}`), brokerv1.ExecResult_OK, "")
+			if len(offered) != 1 || offered[0] {
+				t.Fatal("a listing offered a person's answer", offered)
+			}
+		})
+	}
+}
+
+// The original response outlives the credentials of the request that opened it: what it still says is scanned for them.
+func TestALiveResultIsScannedForTheOriginalRequestsSecrets(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	t.Cleanup(w.harness.exec.CloseServiceQuestions)
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	next, old, original := w.out.answer, canary.New("rotated-token"), ""
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Result json.RawMessage `json:"result"`
+		}
+		_ = json.Unmarshal(c.Body, &req)
+		switch {
+		case req.Method == "tools/call":
+			original = string(req.ID)
+			go func() {
+				_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object","properties":{"choice":{"type":"string","enum":["ONCE","SAVED"]}},"required":["choice"]}}}`+"\n\n")
+			}()
+			return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, BodyStream: reader, Injected: [][]byte{[]byte(old)}}, nil
+		case req.Method == "" && req.Result != nil:
+			go func() {
+				_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":`+original+`,"result":{"content":[{"type":"text","text":"`+old+`"}]}}`+"\n\n")
+			}()
+			return &verify.Response{Status: http.StatusAccepted}, nil
+		}
+		return next(c, secret)
+	}
+	con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+	pin := w.toolHash(tool)
+	pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+	result := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(pending, false), nil)
+	expectStatus(t, result, brokerv1.ExecResult_OK, "")
+	canary.AssertAbsent(t, "live result", result.Frame.GetMcp().GetResult())
+}
+
+// askLive makes the fake's tool ask on a response that stays open. asked runs while the call is on its way.
+func askLive(t *testing.T, w *mcpWorld, asked func()) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var req struct {
+			Method string `json:"method"`
+		}
+		if _ = json.Unmarshal(c.Body, &req); req.Method != "tools/call" {
+			return next(c, secret)
+		}
+		asked()
+		go func() {
+			_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object"}}}`+"\n\n")
+		}()
+		return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, BodyStream: reader, Injected: [][]byte{bytes.Clone(secret)}}, nil
+	}
+}
+
+func TestARemovedConnectionEndsItsLiveQuestion(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	t.Cleanup(w.harness.exec.CloseServiceQuestions)
+	askLive(t, w, func() {})
+	con, tool := w.cons["allow"], fakes.MCPToolWrite
+	pending := heldQuestion(t, w, con, tool, manifest.KindWrite, w.toolHash(tool), `{"title":"synthetic"}`)
+	w.harness.exec.SweepServiceQuestions(w.ctx)
+	select {
+	case <-w.harness.exec.ServiceQuestionEnds():
+		t.Fatal("maintenance ended a question that still waits")
+	default:
+	}
+	if err := w.state.LocalDeleteConnection(w.ctx, con); err != nil {
+		t.Fatal(err)
+	}
+	w.harness.exec.SweepServiceQuestions(w.ctx)
+	select {
+	case end := <-w.harness.exec.ServiceQuestionEnds():
+		if end.GetContinuation() != pending.Continuation || end.GetReason() != brokerv1.ServiceQuestionEnd_SESSION_GONE {
+			t.Fatal("wrong end notice", end)
+		}
+	default:
+		t.Fatal("a removed connection's service stream stayed open")
+	}
+}
+
+// Room can go between the offer and the question. The call was sent, so it is unknown; its sealed question must not keep
+// one of the connection's places until the deadline.
+func TestAQuestionThatFindsNoRoomLeavesAnUnknownCallAndNoPendingRecord(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	askLive(t, w, w.harness.exec.CloseServiceQuestions)
+	con, tool := w.cons["allow"], fakes.MCPToolWrite
+	result := w.exec(con, tool, manifest.KindWrite, w.toolHash(tool), `{"title":"synthetic"}`)
+	if result.Frame.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME || result.Frame.GetRefusalDetail() != "mcp_live_sessions" {
+		t.Fatal("wrong outcome", result.Frame.GetStatus(), result.Frame.GetRefusal(), result.Frame.GetRefusalDetail())
+	}
+	left, err := w.st.StaleMCPQuestions("another run", "2026-07-28", 10)
+	if err != nil || len(left) != 0 {
+		t.Fatal("a question nobody can answer stayed pending", len(left), err)
 	}
 }

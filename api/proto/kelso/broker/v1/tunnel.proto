@@ -332,10 +332,11 @@ message Health {
   uint32 inflight = 2;
   // Alerts the broker raises locally and reports (e.g. "keyset_rotation_early", "store_unavailable").
   repeated string alerts = 3;
-  // Best effort, one ended live question. The tunnel's Hello.run supplies its run; never service text.
+  // One live question the service no longer waits for. Best effort, sent once; its run is the tunnel's Hello.run.
   ServiceQuestionEnd service_question_end = 4;
 }
 
+// Never the service's text.
 message ServiceQuestionEnd {
   string continuation = 1;
   enum Reason {
@@ -441,6 +442,9 @@ message McpCall {
   string egress = 5; // "read" | "write"
   // Exact mcpwire.Reply JSON, bound by grant act.reply; empty on an ordinary call.
   bytes reply = 6;
+  // The gateway can hold this call for a person. Without it a live session doesn't advertise elicitation: nobody
+  // would answer, and the question would keep the service's stream open.
+  bool can_ask = 7;
 }
 
 message StreamControl {

@@ -167,8 +167,8 @@ func TestALiveQuestionRejectsUnsupportedAndAmbiguousMessages(t *testing.T) {
 	for _, request := range []string{
 		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"mode":"url","message":"Open it","url":"https://example.org/"}}`,
 		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Enter it","requestedSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}`,
-		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","method":"other","params":{}}`,
-		`{"jsonrpc":"2.0","id":null,"method":"elicitation/create","params":{}}`,
+		`{"jsonrpc":"2.0","id":"q","method":"other","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
+		`{"jsonrpc":"2.0","id":null,"method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
 	} {
 		session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4096}
 		_, err := session.startLive(&Response{BodyStream: io.NopCloser(strings.NewReader("data: " + request + "\n\n"))}, 7)
@@ -210,7 +210,7 @@ func TestAKnownServiceCancellationOrLostStreamSendsNoLateAnswer(t *testing.T) {
 				go func() { _, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n") }()
 			}
 			select {
-			case <-session.held.watchDone:
+			case <-session.LiveEnding().Done():
 			case <-time.After(time.Second):
 				t.Fatal("service ending was not observed while the person waited")
 			}
@@ -320,5 +320,122 @@ func TestStatelessAnsweringDoesNotOpenALegacyResponseStream(t *testing.T) {
 				t.Fatal("stateless result changed", err)
 			}
 		})
+	}
+}
+
+const liveQuestion = `{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`
+
+// heldLive is a session whose tool asked liveQuestion; say adds an event to the still open response.
+func heldLive(t *testing.T, budget int64, before ...string) (*Session, *ConfirmationRound, func(string)) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	lines := make(chan string, 8)
+	t.Cleanup(func() { close(lines) })
+	go func() {
+		for line := range lines {
+			_, _ = io.WriteString(writer, "data: "+line+"\n\n")
+		}
+	}()
+	for _, line := range append(before, liveQuestion) {
+		lines <- line
+	}
+	session := &Session{live: true, confirmation: &confirmationBounds, Budget: budget}
+	raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := ReadConfirmation(raw.Result, confirmationBounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending.RequestID = 7
+	return session, pending, func(line string) { lines <- line }
+}
+
+// A server may ping, notify or ask for roots while its tool waits. Before questions were supported none of that changed
+// a call's result.
+func TestOtherServerMessagesDoNotEndALiveCall(t *testing.T) {
+	noise := []string{`{"jsonrpc":"2.0","id":1,"method":"ping"}`, `{"jsonrpc":"2.0","id":2,"method":"roots/list"}`, `{"jsonrpc":"2.0","method":"notifications/progress"}`, `not JSON`}
+	session, pending, say := heldLive(t, 4096, noise...)
+	for _, line := range noise {
+		say(line)
+	}
+	session.t = func(context.Context, Request) (*Response, error) {
+		for _, line := range append(noise, `{"jsonrpc":"2.0","id":7,"result":{"content":[]}}`) {
+			say(line)
+		}
+		return &Response{Status: http.StatusAccepted}, nil
+	}
+	got, err := session.ContinueTool(context.Background(), "read", nil, false, pending, map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}})
+	if err != nil || string(got.Result) != `{"result":{"content":[]}}` {
+		t.Fatal("another server message changed the result", err)
+	}
+}
+
+func TestACancellationAfterOtherMessagesIsStillNoticed(t *testing.T) {
+	session, _, say := heldLive(t, 4096)
+	say(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"another"}}`)
+	say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q"}}`)
+	select {
+	case <-session.LiveEnding().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a ping stopped the watch over the question")
+	}
+	if !errors.Is(context.Cause(session.LiveEnding()), ErrServiceCancelled) {
+		t.Fatal("the service's own cancellation was not named", context.Cause(session.LiveEnding()))
+	}
+}
+
+// A second question asked before the first is answered waits its turn; it is neither lost nor answered with the first.
+func TestASecondQuestionWaitsForTheFirstAnswer(t *testing.T) {
+	session, pending, say := heldLive(t, 4096)
+	say(strings.Replace(liveQuestion, `"q"`, `"second"`, 1))
+	var answered []string
+	session.t = func(_ context.Context, r Request) (*Response, error) {
+		var m struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(r.Body, &m)
+		if answered = append(answered, m.ID); m.ID == "second" {
+			say(`{"jsonrpc":"2.0","id":7,"result":{}}`)
+		}
+		return &Response{Status: http.StatusAccepted}, nil
+	}
+	accept := map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}}
+	got, err := session.ContinueTool(context.Background(), "read", nil, false, pending, accept)
+	if err != nil || got.Question == nil || len(answered) != 1 {
+		t.Fatal("the second question was lost or answered by itself", err, answered)
+	}
+	got, err = session.ContinueTool(context.Background(), "read", nil, false, got.Question, accept)
+	if err != nil || got.Question != nil || strings.Join(answered, " ") != "q second" {
+		t.Fatal("the questions were not answered in order", err, answered)
+	}
+}
+
+// Many streams wait at once, so what one of them may buffer meanwhile is bounded far below a response's allowance.
+func TestAWaitingStreamCannotBufferALargeMessage(t *testing.T) {
+	session, _, say := heldLive(t, 4<<20)
+	say(`{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"` + strings.Repeat("x", confirmationBounds.Bytes) + `"}}`)
+	select {
+	case <-session.LiveEnding().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a waiting stream buffered an unbounded message")
+	}
+	var refusal *Error
+	if err := session.Rebind(nil, 4096); !errors.As(err, &refusal) || !refusal.LiveEnded || !refusal.ResponseLimit {
+		t.Fatal("the named limit was lost", err)
+	}
+}
+
+func TestHeartbeatsDoNotFillAWaitingStreamsMessageBound(t *testing.T) {
+	stream, err := newEventStream(io.NopCloser(strings.NewReader(strings.Repeat(": ping\n", 100)+"data: {}\n\n")), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.maxEvent = 32
+	if got, err := stream.next(); err != nil || string(got) != "{}" {
+		t.Fatal("comments counted as one large message", err)
 	}
 }

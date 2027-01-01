@@ -8,7 +8,6 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
-	"viakelso.com/kelso/broker/internal/mcpclient"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -16,7 +15,7 @@ func TestAHeldServiceStreamOutlivesOnlyItsCompletedTunnelRequest(t *testing.T) {
 	e := &Executor{c: Config{Now: time.Now}}
 	defer e.CloseServiceQuestions()
 	parent, cancel := context.WithCancel(context.Background())
-	entry := &liveSession{connection: "connection", life: newLiveLifetime(parent)}
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(parent), ending: context.Background()}
 	if err := e.holdLive("first", entry, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -45,13 +44,13 @@ func TestLiveServiceSocketsHaveABoundPerStoreAndShutdownClosesThem(t *testing.T)
 	defer e.CloseServiceQuestions()
 	var entries []*liveSession
 	for i := 0; i < 256; i++ {
-		entry := &liveSession{connection: fmt.Sprint(i), life: newLiveLifetime(context.Background())}
+		entry := &liveSession{connection: fmt.Sprint(i), life: newLiveLifetime(context.Background()), ending: context.Background()}
 		if err := e.holdLive(fmt.Sprint(i), entry, time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		entries = append(entries, entry)
 	}
-	extra := &liveSession{connection: "extra", life: newLiveLifetime(context.Background())}
+	extra := &liveSession{connection: "extra", life: newLiveLifetime(context.Background()), ending: context.Background()}
 	defer extra.life.end()
 	err := e.holdLive("extra", extra, time.Now().Add(time.Hour))
 	var refusal *OutboundError
@@ -69,7 +68,7 @@ func TestLiveServiceSocketsHaveABoundPerStoreAndShutdownClosesThem(t *testing.T)
 func TestAServiceStreamDeadlineClosesTheOriginalRequest(t *testing.T) {
 	e := &Executor{c: Config{Now: time.Now}}
 	defer e.CloseServiceQuestions()
-	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background())}
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: context.Background()}
 	if err := e.holdLive("question", entry, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -86,14 +85,15 @@ func TestAServiceStreamDeadlineClosesTheOriginalRequest(t *testing.T) {
 func TestAClosedServiceStreamDoesNotOccupyAWaitingSlot(t *testing.T) {
 	e := &Executor{c: Config{Now: time.Now}}
 	defer e.CloseServiceQuestions()
-	ended := make(chan struct{})
-	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: mcpclient.LiveEnding{Done: ended}}
+	ended, end := context.WithCancel(context.Background())
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: ended}
 	if err := e.holdLive("question", entry, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	close(ended)
-	e.SweepServiceQuestions(context.Background())
-	if entry.life.ctx.Err() == nil {
+	end()
+	select {
+	case <-entry.life.ctx.Done():
+	case <-time.After(5 * time.Second):
 		t.Fatal("ended response occupied a waiting slot")
 	}
 	if _, err := e.takeLive(context.Background(), "question", "connection"); !errors.Is(err, errLiveSessionLost) {
@@ -105,15 +105,40 @@ func TestALiveEndNoticeNeverWaitsForAFullReportChannel(t *testing.T) {
 	e := &Executor{c: Config{Now: time.Now}, questionEnds: make(chan *brokerv1.ServiceQuestionEnd, 1)}
 	defer e.CloseServiceQuestions()
 	e.questionEnds <- &brokerv1.ServiceQuestionEnd{}
-	ended := make(chan struct{})
-	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: mcpclient.LiveEnding{Done: ended}}
+	ended, end := context.WithCancel(context.Background())
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: ended}
 	if err := e.holdLive("question", entry, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	close(ended)
+	end()
 	select {
 	case <-entry.life.ctx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("a full report channel kept a service stream alive")
+	}
+}
+
+func TestOneConnectionCannotTakeEveryWaitingPlace(t *testing.T) {
+	e := &Executor{c: Config{Now: time.Now}}
+	defer e.CloseServiceQuestions()
+	hold := func(id, connection string) error {
+		entry := &liveSession{connection: connection, life: newLiveLifetime(context.Background()), ending: context.Background()}
+		t.Cleanup(entry.life.end)
+		return e.holdLive(id, entry, time.Now().Add(time.Hour))
+	}
+	for i := range 16 {
+		if err := hold(fmt.Sprint(i), "busy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.liveRoom("busy") || !e.liveRoom("other") {
+		t.Fatal("elicitation would be advertised without room, or refused with room")
+	}
+	var refusal *OutboundError
+	if err := hold("one more", "busy"); !errors.As(err, &refusal) || refusal.Detail != "mcp_live_sessions" {
+		t.Fatal("one connection held more than its share", err)
+	}
+	if err := hold("another connection's", "other"); err != nil {
+		t.Fatal("a busy connection starved another", err)
 	}
 }

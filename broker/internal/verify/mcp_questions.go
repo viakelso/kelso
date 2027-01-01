@@ -27,10 +27,9 @@ const (
 var questionBounds = mcpclient.ConfirmationLimits{Bytes: mcpwire.MaxQuestionBytes, Questions: mcpwire.MaxQuestions, Choices: mcpwire.MaxChoices}
 
 type remoteQuestion struct {
-	record  *store.MCPContinuation
-	round   *mcpclient.ConfirmationRound
-	reply   mcpwire.Reply
-	secrets [][]byte
+	record *store.MCPContinuation
+	round  *mcpclient.ConfirmationRound
+	reply  mcpwire.Reply
 }
 
 func (q *remoteQuestion) clear() {
@@ -41,15 +40,11 @@ func (q *remoteQuestion) clear() {
 		q.record.Clear()
 	}
 	q.round.ClearState()
-	for _, secret := range q.secrets {
-		clear(secret)
-	}
 }
 
 type storedMCPQuestion struct {
 	RequestID int             `json:"request_id"`
 	Question  json.RawMessage `json:"question"`
-	Secrets   [][]byte        `json:"secrets,omitempty"`
 }
 type storedMCPResult struct {
 	Status      brokerv1.ExecResult_Status `json:"status"`
@@ -171,7 +166,6 @@ func (e *Executor) prepareQuestion(ctx context.Context, c *brokerv1.McpCall, ck 
 	if json.Unmarshal(material, &held) != nil {
 		return nil, nil, questionRefusal(grant.RefusalServiceQuestionClosed)
 	}
-	q.secrets = held.Secrets
 	q.round, err = mcpclient.ReadConfirmation(held.Question, questionBounds)
 	if err != nil || !bytes.Equal(q.round.Digest, b.Question[:]) {
 		return nil, nil, questionRefusal(grant.RefusalServiceQuestionClosed)
@@ -229,7 +223,7 @@ func questionView(round *mcpclient.ConfirmationRound, id string, deadline time.T
 
 // holdQuestion seals opaque state before exporting the service's words. It refuses a question containing a held
 // credential, rather than redacting words that a person would then sign without seeing their original meaning.
-func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.ConfirmationRound, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, definition []byte, clean func([]byte) bool, number uint32, lineage [32]byte, generation uint64, started time.Time, protocol string, secrets [][]byte) ([]byte, error) {
+func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.ConfirmationRound, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, definition []byte, clean func([]byte) bool, number uint32, lineage [32]byte, generation uint64, started time.Time, protocol string) ([]byte, error) {
 	defer round.ClearState()
 	if number > 8 {
 		return nil, &OutboundError{Code: grant.RefusalServiceQuestionLimit, Detail: "mcp_question_max_rounds"}
@@ -254,7 +248,7 @@ func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.Confirmati
 	}
 	material := round.MaterialForStorage()
 	defer clear(material)
-	sealed, err := json.Marshal(storedMCPQuestion{RequestID: round.RequestID, Question: material, Secrets: secrets})
+	sealed, err := json.Marshal(storedMCPQuestion{RequestID: round.RequestID, Question: material})
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +275,7 @@ func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.Confirmati
 	return view.Encode()
 }
 
-func (e *Executor) callWithQuestion(ctx context.Context, sess *mcpclient.Session, tools []json.RawMessage, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, clean func([]byte) bool, q *remoteQuestion, identity func() ([32]byte, uint64), secrets func() [][]byte) ([]byte, error) {
+func (e *Executor) callWithQuestion(ctx context.Context, sess *mcpclient.Session, tools []json.RawMessage, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, clean func([]byte) bool, q *remoteQuestion, identity func() ([32]byte, uint64)) ([]byte, error) {
 	var definition []byte
 	for _, tool := range tools {
 		_, name, err := manifest.ToolDefinition(tool)
@@ -317,7 +311,7 @@ func (e *Executor) callWithQuestion(ctx context.Context, sess *mcpclient.Session
 			number = q.record.Binding.Round + 1
 		}
 		lineage, generation := identity()
-		return e.holdQuestion(ctx, result.Question, c, ck, srv, slot, definition, clean, number, lineage, generation, started, sess.Protocol(), secrets())
+		return e.holdQuestion(ctx, result.Question, c, ck, srv, slot, definition, clean, number, lineage, generation, started, sess.Protocol())
 	}
 	return result.Result, nil
 }

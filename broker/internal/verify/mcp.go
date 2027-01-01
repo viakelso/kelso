@@ -215,12 +215,11 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	defer func() {
 		if live.life != nil && !live.retained {
 			live.life.end()
+			live.clearSecrets()
 		}
 	}()
-	if q != nil {
-		for _, secret := range q.secrets {
-			injected = append(injected, bytes.Clone(secret))
-		}
+	for _, secret := range live.secrets {
+		injected = append(injected, bytes.Clone(secret))
 	}
 	var usedLineage [32]byte
 	var usedGeneration uint64
@@ -316,7 +315,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if err == nil {
 		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration }, func() [][]byte { return injected }, live)
 	}
-	if err == nil && int64(len(out)) > maxb {
+	if err == nil && live.session != nil && !live.retained && int64(len(out)) > maxb { // the stream kept the first request's bound
 		err = &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
 	}
 	if !manifest.PinChecked(ck.m.Manifest, slot) {
@@ -440,7 +439,7 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		}
 	} else {
 		for attempt := 0; attempt < 2; attempt++ {
-			sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), srv.URL, attempt > 0)
+			sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), srv.URL, c.GetCanAsk() && c.GetTool() != manifest.ToolsList, attempt > 0)
 			if err == nil {
 				tools, err = sess.ListTools(ctx)
 			}
@@ -481,7 +480,7 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		return nil, errDefinitionChanged
 	}
 	if sess.CanConfirm() {
-		out, err := e.callWithQuestion(ctx, sess, tools, c, ck, srv, slot(), clean, q, identity, secrets)
+		out, err := e.callWithQuestion(ctx, sess, tools, c, ck, srv, slot(), clean, q, identity)
 		if err == nil && sess.HeldLive() {
 			pending, readErr := mcpwire.ReadPending(out)
 			if readErr != nil {
@@ -492,7 +491,12 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 				live.stream = sess.LiveCloser()
 				live.ending = sess.LiveEnding()
 			}
+			live.clearSecrets()
+			for _, secret := range secrets() {
+				live.secrets = append(live.secrets, bytes.Clone(secret))
+			}
 			if err = e.holdLive(pending.Continuation, live, time.UnixMilli(pending.Deadline)); err != nil {
+				e.endLiveRecord(ctx, ck.g.Con, pending.Continuation, e.questionKeep())
 				return nil, err
 			}
 		}
@@ -523,7 +527,7 @@ func pinned(tools []json.RawMessage, tool string, tdh []byte) bool {
 
 // openRemoteMCP learns once per connection endpoint. A cached stateless server needs no handshake on later calls;
 // legacy servers still initialize each action's session, as their protocol requires.
-func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, fresh bool) (*mcpclient.Session, error) {
+func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, canAsk, fresh bool) (*mcpclient.Session, error) {
 	st := e.c.State.Store()
 	known := ""
 	if !fresh {
@@ -532,7 +536,8 @@ func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con
 	opts := mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()}
 	if e.serviceQuestions.Load() {
 		opts.Confirmations = &questionBounds
-		opts.LiveConfirmations = true
+		// Only a call whose gateway can hold it, and for which there is room, gets a person's answer.
+		opts.LiveConfirmations = canAsk && e.liveRoom(con)
 	}
 	sess, info, err := mcpclient.Open(ctx, t, opts)
 	if err != nil {

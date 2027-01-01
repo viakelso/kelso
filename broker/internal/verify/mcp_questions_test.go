@@ -30,7 +30,7 @@ func (w *mcpWorld) answerQuestion(con, tool, kind string, pin []byte, args strin
 	g := w.baseGrant(con, "x", issueGet())
 	g.Act = grant.Action{K: grant.ActionMCP, Srv: fakes.ServiceGitHub, Tool: tool, Egress: kind, TDH: pin, AH: ah, Reply: rh}
 	g.Cls = grant.Class{Kind: kind, Eff: []grant.Effect{}}
-	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: kind, ToolDefinitionHash: pin, Arguments: []byte(args), Reply: raw}
+	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: kind, ToolDefinitionHash: pin, Arguments: []byte(args), Reply: raw, CanAsk: true}
 	if edit != nil {
 		edit(&g, c)
 	}

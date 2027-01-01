@@ -2015,7 +2015,7 @@ type Health struct {
 	Inflight   uint32                 `protobuf:"varint,2,opt,name=inflight,proto3" json:"inflight,omitempty"`
 	// Alerts the broker raises locally and reports (e.g. "keyset_rotation_early", "store_unavailable").
 	Alerts []string `protobuf:"bytes,3,rep,name=alerts,proto3" json:"alerts,omitempty"`
-	// Best effort, one ended live question. The tunnel's Hello.run supplies its run; never service text.
+	// One live question the service no longer waits for. Best effort, sent once; its run is the tunnel's Hello.run.
 	ServiceQuestionEnd *ServiceQuestionEnd `protobuf:"bytes,4,opt,name=service_question_end,json=serviceQuestionEnd,proto3" json:"service_question_end,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -2079,6 +2079,7 @@ func (x *Health) GetServiceQuestionEnd() *ServiceQuestionEnd {
 	return nil
 }
 
+// Never the service's text.
 type ServiceQuestionEnd struct {
 	state         protoimpl.MessageState    `protogen:"open.v1"`
 	Continuation  string                    `protobuf:"bytes,1,opt,name=continuation,proto3" json:"continuation,omitempty"`
@@ -2888,7 +2889,10 @@ type McpCall struct {
 	ToolDefinitionHash []byte                 `protobuf:"bytes,4,opt,name=tool_definition_hash,json=toolDefinitionHash,proto3" json:"tool_definition_hash,omitempty"` // equals the grant's tdh
 	Egress             string                 `protobuf:"bytes,5,opt,name=egress,proto3" json:"egress,omitempty"`                                                     // "read" | "write"
 	// Exact mcpwire.Reply JSON, bound by grant act.reply; empty on an ordinary call.
-	Reply         []byte `protobuf:"bytes,6,opt,name=reply,proto3" json:"reply,omitempty"`
+	Reply []byte `protobuf:"bytes,6,opt,name=reply,proto3" json:"reply,omitempty"`
+	// The gateway can hold this call for a person. Without it a live session doesn't advertise elicitation: nobody
+	// would answer, and the question would keep the service's stream open.
+	CanAsk        bool `protobuf:"varint,7,opt,name=can_ask,json=canAsk,proto3" json:"can_ask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2963,6 +2967,13 @@ func (x *McpCall) GetReply() []byte {
 		return x.Reply
 	}
 	return nil
+}
+
+func (x *McpCall) GetCanAsk() bool {
+	if x != nil {
+		return x.CanAsk
+	}
+	return false
 }
 
 type StreamControl struct {
@@ -6644,14 +6655,15 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x1b\n" +
 	"\tsmtp_code\x18\x03 \x01(\rR\bsmtpCode\x12\x1b\n" +
-	"\tbody_size\x18\x04 \x01(\x04R\bbodySize\"\xb3\x01\n" +
+	"\tbody_size\x18\x04 \x01(\x04R\bbodySize\"\xcc\x01\n" +
 	"\aMcpCall\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x12\n" +
 	"\x04tool\x18\x02 \x01(\tR\x04tool\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\fR\targuments\x120\n" +
 	"\x14tool_definition_hash\x18\x04 \x01(\fR\x12toolDefinitionHash\x12\x16\n" +
 	"\x06egress\x18\x05 \x01(\tR\x06egress\x12\x14\n" +
-	"\x05reply\x18\x06 \x01(\fR\x05reply\"3\n" +
+	"\x05reply\x18\x06 \x01(\fR\x05reply\x12\x17\n" +
+	"\acan_ask\x18\a \x01(\bR\x06canAsk\"3\n" +
 	"\rStreamControl\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xc7\x03\n" +

@@ -235,11 +235,7 @@ func (s *Session) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	if s.held != nil {
-		s.held.finish()
-		_ = s.held.events.Close()
-		s.held = nil
-	}
+	s.dropLive()
 	if s.id == "" {
 		return nil
 	}

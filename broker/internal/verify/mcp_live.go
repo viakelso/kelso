@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -14,7 +15,11 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 )
 
-const mcpLiveSessions = 256
+// Waiting live questions hold a connection to the service each. One connection's questions must not take every place.
+const (
+	mcpLiveSessions              = 256
+	mcpLiveSessionsPerConnection = 16
+)
 
 var errLiveSessionLost = errors.New("original MCP session is no longer available")
 
@@ -44,17 +49,53 @@ type liveSession struct {
 	session      *mcpclient.Session
 	life         *liveLifetime
 	connection   string
-	timer        *time.Timer
 	retained     bool
 	stream       io.Closer
-	ending       mcpclient.LiveEnding
+	secrets      [][]byte        // what earlier requests carried: the rest of the original response is scanned for it
+	ending       context.Context // done once the service no longer waits
 	stopWatching context.CancelFunc
 }
+
+// release ends the original request. The caller has already taken the entry out of the waiting ones.
+func (l *liveSession) release() {
+	l.stopWatching()
+	l.life.end()
+	if l.stream != nil {
+		_ = l.stream.Close()
+	}
+	l.clearSecrets()
+}
+
+func (l *liveSession) clearSecrets() {
+	for _, secret := range l.secrets {
+		clear(secret)
+	}
+	l.secrets = nil
+}
+
 type liveSessions struct {
 	mu       sync.Mutex
 	entries  map[string]*liveSession
 	closed   bool
 	watching sync.WaitGroup
+}
+
+// full reports whether one more question of connection con would exceed a bound. The caller holds mu.
+func (l *liveSessions) full(con string) bool {
+	n := 0
+	for _, entry := range l.entries {
+		if entry.connection == con {
+			n++
+		}
+	}
+	return l.closed || len(l.entries) >= mcpLiveSessions || n >= mcpLiveSessionsPerConnection
+}
+
+// liveRoom is asked before elicitation is advertised: a service that can't be given an answer should not ask.
+func (e *Executor) liveRoom(con string) bool {
+	e.live.mu.Lock()
+	defer e.live.mu.Unlock()
+	return !e.live.full(con)
 }
 
 // ServiceQuestionEnds is a bounded, best-effort report channel. A dropped notice is never retried as a response.
@@ -63,7 +104,7 @@ func (e *Executor) ServiceQuestionEnds() <-chan *brokerv1.ServiceQuestionEnd { r
 func (e *Executor) holdLive(id string, entry *liveSession, deadline time.Time) error {
 	e.live.mu.Lock()
 	defer e.live.mu.Unlock()
-	if e.live.closed || len(e.live.entries) >= mcpLiveSessions {
+	if e.live.full(entry.connection) {
 		return &OutboundError{Code: grant.RefusalServiceQuestionLimit, Detail: "mcp_live_sessions"}
 	}
 	if !entry.life.detach() {
@@ -72,55 +113,45 @@ func (e *Executor) holdLive(id string, entry *liveSession, deadline time.Time) e
 	if e.live.entries == nil {
 		e.live.entries = map[string]*liveSession{}
 	}
-	expired := make(chan struct{})
 	watching, stop := context.WithCancel(entry.life.ctx)
-	entry.stopWatching = stop
-	entry.timer = time.AfterFunc(max(deadline.Sub(e.c.Now()), 0), func() { close(expired) })
-	entry.retained = true
+	entry.stopWatching, entry.retained = stop, true
 	e.live.entries[id] = entry
-	e.live.watching.Add(1)
-	go func() {
-		defer e.live.watching.Done()
+	ending, wait := entry.ending, max(deadline.Sub(e.c.Now()), 0)
+	e.live.watching.Go(func() {
+		expired := time.NewTimer(wait)
+		defer expired.Stop()
+		reason := brokerv1.ServiceQuestionEnd_SESSION_GONE
 		select {
 		case <-watching.Done():
 			return
-		case <-expired:
-			e.endLive(id, entry, brokerv1.ServiceQuestionEnd_SESSION_GONE)
-		case <-entry.ending.Done:
-			reason := brokerv1.ServiceQuestionEnd_STREAM_LOST
-			if entry.ending.Cancelled() {
+		case <-expired.C:
+		case <-ending.Done():
+			reason = brokerv1.ServiceQuestionEnd_STREAM_LOST
+			if errors.Is(context.Cause(ending), mcpclient.ErrServiceCancelled) {
 				reason = brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED
 			}
-			e.endLive(id, entry, reason)
 		}
-	}()
+		e.endLive(id, entry, reason)
+	})
 	return nil
 }
 
+// dropLive takes the entry id out of the waiting ones, if it is still expected.
 func (e *Executor) dropLive(id string, expected *liveSession) bool {
 	e.live.mu.Lock()
-	entry := e.live.entries[id]
-	if entry != nil && (expected == nil || entry == expected) {
-		delete(e.live.entries, id)
-	} else {
-		entry = nil
-	}
-	e.live.mu.Unlock()
-	if entry == nil {
+	defer e.live.mu.Unlock()
+	if e.live.entries[id] != expected {
 		return false
 	}
-	entry.timer.Stop()
-	entry.stopWatching()
-	entry.life.end()
-	if entry.stream != nil {
-		_ = entry.stream.Close()
-	}
+	delete(e.live.entries, id)
 	return true
 }
+
 func (e *Executor) endLive(id string, entry *liveSession, reason brokerv1.ServiceQuestionEnd_Reason) {
 	if !e.dropLive(id, entry) {
 		return
 	}
+	entry.release()
 	select {
 	case e.questionEnds <- &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: reason}:
 	default:
@@ -142,7 +173,7 @@ func (e *Executor) endLiveRecord(ctx context.Context, connection, id string, ret
 		return
 	}
 	raw, _ := json.Marshal(storedMCPResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, Detail: "service_question_no_response"})
-	if err := e.c.State.Store().EndMCPContinuation(ctx, row, raw, mcpContinuationMaxBytes, retention); err != nil {
+	if err := e.c.State.Store().EndMCPContinuation(ctx, row, raw, mcpContinuationMaxBytes, retention); err != nil && !errors.Is(err, store.ErrMCPExpired) { // at its deadline retention runs already
 		e.c.Log.Warn("MCP ended question retention could not be updated")
 	}
 }
@@ -159,10 +190,9 @@ func (e *Executor) takeLive(ctx context.Context, id, connection string) (*liveSe
 	if entry == nil {
 		return nil, errLiveSessionLost
 	}
-	entry.timer.Stop()
 	entry.stopWatching()
 	if entry.life.ctx.Err() != nil {
-		entry.life.end()
+		entry.release()
 		return nil, errLiveSessionLost
 	}
 	entry.retained = false
@@ -178,48 +208,28 @@ func (e *Executor) CloseServiceQuestions() {
 	e.live.entries = nil
 	e.live.mu.Unlock()
 	for _, entry := range entries {
-		entry.timer.Stop()
-		entry.stopWatching()
-		entry.life.end()
-		if entry.stream != nil {
-			_ = entry.stream.Close()
-		}
+		entry.release()
 	}
 	e.live.watching.Wait()
 }
 
-// SweepServiceQuestions also ends sealed session-bound questions that cannot survive a broker restart.
+// SweepServiceQuestions ends what no watcher sees: the questions of a removed connection, and sealed session-bound
+// questions of an earlier run, which cannot survive a broker restart.
 func (e *Executor) SweepServiceQuestions(ctx context.Context) {
-	e.live.mu.Lock()
-	entries := make(map[string]*liveSession, len(e.live.entries))
-	for id, entry := range e.live.entries {
-		entries[id] = entry
+	if e.c.State == nil {
+		return
 	}
+	e.live.mu.Lock()
+	entries := maps.Clone(e.live.entries)
 	e.live.mu.Unlock()
 	for id, entry := range entries {
-		select {
-		case <-entry.ending.Done:
-			reason := brokerv1.ServiceQuestionEnd_STREAM_LOST
-			if entry.ending.Cancelled() {
-				reason = brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED
-			}
-			e.endLive(id, entry, reason)
-			continue
-		default:
-		}
-		if e.c.State == nil {
-			continue
-		}
 		row, err := e.c.State.Store().MCPContinuation(ctx, entry.connection, id)
-		if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			e.endLive(id, entry, brokerv1.ServiceQuestionEnd_SESSION_GONE)
 		}
 		if row != nil {
 			row.Clear()
 		}
-	}
-	if e.c.State == nil {
-		return
 	}
 	old, err := e.c.State.Store().StaleMCPQuestions(e.c.State.Run(), mcpclient.StatelessVersion, mcpLiveSessions)
 	if err != nil {
