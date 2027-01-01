@@ -707,10 +707,14 @@ var unseedable = map[string]string{}
 
 // seedValues are for columns whose CHECKs depend on each other; nil leaves the column empty. A connection has a broker
 // group, a browser host or a browser provider, and the connector "browser" goes with the last two.
-// An offer is for every shared connection or names some.
+// An offer is for every shared connection or names some. A browser session belongs to an agent or a person,
+// and a person session records one login source.
 var seedValues = map[string]map[string]any{
-	"connections":  {"browser_host_id": nil, "browser_provider_id": nil, "connector": "github"},
-	"agent_offers": {"every_shared": true},
+	"connections":             {"browser_host_id": nil, "browser_provider_id": nil, "connector": "github"},
+	"agent_offers":            {"every_shared": true},
+	"browser_sessions":        {"family_id": nil, "work_session_id": nil},
+	"browser_person_sessions": {"web_session": nil},
+	"browser_viewers":         {"secret_hash": bytes.Repeat([]byte{1}, 32)},
 }
 
 // seedFixups fill the tables whose triggers need more than the generic seeder gives.
