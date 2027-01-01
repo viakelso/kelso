@@ -279,6 +279,14 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		Narrowings: st.Narrowings, LinkHash: connectHash(link)}
 	p := connectPrivate{ReturnURL: in.ReturnURL, State: in.State}
 	err = w.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		// Hold the user until insertion commits, so a removal includes the new session.
+		statuses, e := q.UserHoldForReading(ctx, string(wsp), r.UserID)
+		if e != nil {
+			return e
+		}
+		if len(statuses) != 1 || statuses[0] != "active" {
+			return kelso.New(problem.UserUnknown, "")
+		}
 		if e := s.seal(ctx, q, &r, p); e != nil {
 			return e
 		}

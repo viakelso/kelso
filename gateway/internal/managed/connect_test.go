@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/team"
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
@@ -849,5 +850,27 @@ func TestConnectDropWinsDelayedActivation(t *testing.T) {
 	}
 	if got := w.get(s.ID); got.State != "cancelled" || got.Reason != "by_app" || got.Connection != nil {
 		t.Fatal("delayed activation revived cancellation")
+	}
+}
+
+// A person removed after the first lookup cannot get a new session from the stale user snapshot.
+func TestConnectCreateRechecksRemovedUser(t *testing.T) {
+	w := newConnectWorld(t)
+	svc, err := team.New(team.Config{Store: w.st, Audit: &fakes.AuditLog{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &people{People: svc}
+	p.looked = func() {
+		p.looked = nil
+		if _, err := w.ws.RemoveUser(t.Context(), w.by, w.workspace.ID, "u1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.ws.UsePeople(p)
+	_, err = w.engine.Create(t.Context(), w.by, w.workspace.ID, managed.ConnectCreate{User: "u1", Connector: "github", ReturnURL: "https://product.test/connected", State: strings.Repeat("a", 24)})
+	want(t, err, problem.UserUnknown)
+	if n := w.fix.Scalar(`SELECT count(*) FROM connect_sessions WHERE workspace_id=$1`, string(w.workspace.ID)).(int64); n != 0 {
+		t.Fatal("session inserted for the removed person")
 	}
 }
