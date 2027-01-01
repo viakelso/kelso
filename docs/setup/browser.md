@@ -39,13 +39,13 @@ logged at the gateway or worker; the browser's saved profile remains on the work
 
 ## Recover an existing worker
 
-Website names visible paused or withdrawn workers instead of treating them as a first installation. Resume a paused
-worker there with its ordinary passkey review. A withdrawn worker's setup command carries its name so the normal
-re-enrolment checks apply. Another person's personal worker is not shown in this flow.
+Website names visible paused workers; somebody allowed to manage one can resume it with its ordinary passkey review.
+Others are directed to its operator or a workspace owner or administrator. Withdrawn workers appear only when no usable
+worker remains, in one recovery block. For a single withdrawn worker, setup carries its name; with several it asks for
+the name as usual. Another person's personal worker is not shown in this flow.
 
-Beside a selected worker, the page shows whether the gateway has ever accepted a connection. A recorded connection
-number is not a live connectivity check. If sign-in waits, check Docker and network access on that worker's machine.
-The page does not invent an online state from that number.
+A selected worker that has never connected says so. Beside sign-in, a short hint points to Docker and network access on
+that worker's machine if sign-in waits. A historical connection number is not presented as a live connectivity check.
 
 ## Update or remove
 

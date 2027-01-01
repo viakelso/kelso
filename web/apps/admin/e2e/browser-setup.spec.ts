@@ -1,4 +1,4 @@
-import { axe, confirmStepUp, expect, go, test } from "./fixtures";
+import { origin, axe, confirmStepUp, expect, go, test } from "./fixtures";
 
 test("Website is one opt-in line; without a worker it carries the gateway into setup", async ({ signedIn: page }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
@@ -46,7 +46,7 @@ for (const status of ["paused", "removed"] as const) {
       { id: "brh_otherotherotherotherother", name: "private-other-worker", scope: "personal", owner: "usr_otherotherotherotherothero", status, last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
     ] } });
     await go(page, "/connections/website");
-    await expect(page.getByText(status === "paused" ? /home: Paused/ : /home: Withdrawn/)).toBeVisible();
+    await expect(page.getByText(status === "paused" ? /home: Paused/ : /Withdrawn workers: home/)).toBeVisible();
     await expect(page.getByText("private-other-worker", { exact: false })).toHaveCount(0);
     await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
     if (status === "paused") {
@@ -72,6 +72,33 @@ test("Website warns when the selected worker has never connected and does not in
   await expect(page.getByText(/home: No worker connection has been accepted yet/)).toBeVisible();
   await expect(page.getByText(/Check Docker and the network on that machine/)).toBeVisible();
   await page.request.post("/__mock/browser-profiles", { data: { hosts: [{ id, name: "home", scope: "personal", owner: "usr_dddddddddddddddddddddddddd", status: "active", last_connection: 4, created_at: "2027-01-01T00:00:00Z" }] } });
+  await page.reload();
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(page.getByText(/gateway recorded connection/)).toHaveCount(0);
+  await expect(page.getByText(/No worker connection has been accepted yet/)).toHaveCount(0);
+});
+
+test("withdrawn workers are one recovery only when no usable worker remains", async ({ signedIn: page }) => {
+  const hosts = ["old-one", "old-two"].map((name, i) => ({ id: `brh_old${i}`, name, scope: "shared", status: "removed", last_connection: 2, created_at: "2027-01-01T00:00:00Z" }));
+  await page.request.post("/__mock/browser-profiles", { data: { hosts } });
   await go(page, "/connections/website");
-  await expect(page.getByText(/gateway recorded connection 4; it does not report whether that connection is still open/)).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Withdrawn workers/)).toHaveCount(0);
+  await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
+  await page.reload();
+  await expect(page.getByText(/Withdrawn workers: old-one, old-two/)).toBeVisible();
+  await expect(page.locator("[data-command]")).toHaveCount(1);
+  await expect(page.locator("[data-command]")).not.toContainText("--name");
+  await expect(page.getByText(/A browser worker needs a Linux machine/)).toHaveCount(0);
+});
+
+test("a member sees whom to ask for a shared worker instead of an unusable Resume button", async ({ signedIn: page, mockLog }) => {
+  await page.request.post("/__mock/browser-profiles", { data: { workers: [], hosts: [{ id: "brh_team", name: "team", scope: "shared", status: "paused", last_connection: 1, created_at: "2027-01-01T00:00:00Z" }] } });
+  await page.goto("about:blank");
+  await page.request.post(`${origin()}/__mock/team`, { data: { viewer: "member" }, headers: { "Kelso-Client": "web-admin" } });
+  await page.goto(`${origin()}/connections/website`);
+  await expect(page.getByText(/team: Paused/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Resume/ })).toHaveCount(0);
+  await expect(page.getByText(/Ask the worker's operator or a workspace owner or administrator/)).toBeVisible();
+  expect((await mockLog()).log.filter((r) => r.path.endsWith("/resume"))).toHaveLength(0);
 });

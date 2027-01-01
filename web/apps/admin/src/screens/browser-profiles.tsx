@@ -57,7 +57,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           </li>
         ))}
       </ul>
-      {website ? <WorkerRecovery workers={knownWorkers} chosen={chosen?.id} reload={() => { hostInfo.reload(); profiles.reload(); }} /> : null}
+      {website ? <WorkerRecovery workers={knownWorkers} usable={(profiles.data?.workers.length ?? 0) > 0} chosen={chosen?.id} reload={() => { hostInfo.reload(); profiles.reload(); }} /> : null}
       {website && (!profiles.data || hostInfo.loading) ? null : website && workers.length === 0 ? (knownWorkers.length ? null : <BrowserSetup />) : <Card>
         <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -89,19 +89,27 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
   );
 }
 
-function WorkerRecovery({ workers, chosen, reload }: { workers: Schemas["BrowserHost"][]; chosen: string | undefined; reload: () => void }) {
-  const { api } = useSession();
+function WorkerRecovery({ workers, usable, chosen, reload }: { workers: Schemas["BrowserHost"][]; usable: boolean; chosen: string | undefined; reload: () => void }) {
+  const { api, me } = useSession();
   const stepUp = useStepUp();
   const resume = useAction(async (worker: Schemas["BrowserHost"]) => {
     await api.resumeBrowserHost(worker.id, stepUp({ title: "Resume browser worker", lines: [{ label: "Worker", value: worker.name }] }));
     reload();
   });
+  const withdrawn = usable ? [] : workers.filter((w) => w.status === "removed" || w.status === "gone");
   return <div className="flex flex-col gap-3">
     <ErrorAlert error={resume.error} />
-    {workers.filter((w) => w.status !== "active" || w.id === chosen).map((w) => <div key={w.id} className="flex flex-col gap-2">
-      <p><PlainText text={w.name} />: {w.status === "active" ? w.last_connection === 0 ? "No worker connection has been accepted yet. Check Docker and the network on that machine." : `The gateway recorded connection ${w.last_connection}; it does not report whether that connection is still open. If sign-in waits, check Docker and the network on that machine.` : w.status === "paused" ? "Paused. Resume it before setting it up or signing in." : w.status === "removed" || w.status === "gone" ? "Withdrawn. Set it up again on its machine to enrol it anew." : "Waiting for enrolment. Finish setup on its machine."}</p>
-      {w.status === "paused" ? <Button disabled={resume.busy} onClick={() => void resume.run(w)}>Resume <PlainText text={w.name} /></Button> : w.status !== "active" ? <BrowserSetup workerName={w.name} /> : null}
-    </div>)}
+    {workers.filter((w) => w.status === "paused" || w.status === "pending" || w.id === chosen && w.status === "active" && w.last_connection === 0).map((w) => {
+      const mayResume = mayRead(me?.scopes, "brokers") || w.scope === "personal" && w.owner === me?.principal && mayRead(me?.scopes, "health");
+      return <div key={w.id} className="flex flex-col gap-2">
+        <p><PlainText text={w.name} />: {w.status === "active" ? "No worker connection has been accepted yet. Check Docker and the network on that machine." : w.status === "paused" ? "Paused." : "Waiting for enrolment. Finish setup on its machine."}</p>
+        {w.status === "paused" ? mayResume ? <Button disabled={resume.busy} onClick={() => void resume.run(w)}>Resume <PlainText text={w.name} /></Button> : <p>Ask the worker's operator or a workspace owner or administrator to resume it.</p> : w.status === "pending" ? <BrowserSetup workerName={w.name} /> : null}
+      </div>;
+    })}
+    {withdrawn.length ? <div className="flex flex-col gap-2">
+      <p>Withdrawn workers: {withdrawn.map((w, i) => <span key={w.id}>{i ? ", " : ""}<PlainText text={w.name} /></span>)}. Set up a worker again on its machine.</p>
+      <BrowserSetup compact workerName={withdrawn.length === 1 ? withdrawn[0]!.name : undefined} />
+    </div> : null}
   </div>;
 }
 
@@ -315,6 +323,7 @@ function SignInProfile({ v }: { v: Profile }) {
     <CardContent className="flex flex-col gap-3">
       <ErrorAlert error={session.error ?? start.error ?? view.error ?? finish.error} />
       {v.operator ? <p>The recorded worker operator is <PlainText text={v.operator} />. Whoever runs that machine can read or use its saved sign-ins.</p> : null}
+      <p>If sign-in waits, check Docker and the network on that machine.</p>
       <p>Agents cannot use this profile while you sign in. Pictures and keystrokes are passed directly and are never saved in kelso.</p>
       {state && (running || state.state === "ending") ? <>
         <p role="status">{state.state === "ending" ? "Closing the browser and waiting for the worker to save your sign-ins." : `This sign-in session ends ${when(state.ends_at)}. Closing the live view does not end it.`}</p>
