@@ -232,7 +232,7 @@ func runBundleEdit(ctx context.Context, inv *invocation) error {
 		d := inv.str("description")
 		body.Description = &d
 	}
-	r, err := s.api().UpdateAccessBundleWithResponse(ctx, b.Id, body)
+	r, err := s.api().UpdateAccessBundleWithResponse(ctx, b.Id, nil, body)
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}

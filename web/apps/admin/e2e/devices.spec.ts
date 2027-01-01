@@ -477,7 +477,7 @@ test("a bundle is saved on Devices, and an agent's login gets its connections as
 test("what a bundle holds but nobody can use now is named and not given", async ({ signedIn: page }) => {
   const at = new Date().toISOString();
   const gone = { connection: "con_gonegonegonegonegonegonego", state: "removed" };
-  const base = { version: 1, agents: [], created_at: at, updated_at: at };
+  const base = { version: 1, agents: [], followers: [], created_at: at, updated_at: at };
   const r = await page.request.post(`${origin()}/__mock/bundles`, {
     data: { items: [{ ...base, id: "bdl_oldoldoldoldoldoldoldoldol", name: "old", entries: [gone] }] },
   });

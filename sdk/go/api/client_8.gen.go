@@ -681,11 +681,15 @@ func (c *Client) LookupInvite(ctx context.Context, body LookupInviteJSONRequestB
 // Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 // agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 //
+// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+// (step_up_required without one). Taking out needs none.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateAccessBundleRequestWithBody(c.Server, bundle, contentType, body)
+func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequestWithBody(c.Server, bundle, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -701,11 +705,15 @@ func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePa
 // Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 // agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 //
+// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+// (step_up_required without one). Taking out needs none.
+//
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *Client) UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateAccessBundleRequest(c.Server, bundle, body)
+func (c *Client) UpdateAccessBundle(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequest(c.Server, bundle, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2178,18 +2186,18 @@ func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspace
 }
 
 // NewUpdateAccessBundleRequest calls the generic UpdateAccessBundle builder with application/json body
-func NewUpdateAccessBundleRequest(server string, bundle BundlePath, body UpdateAccessBundleJSONRequestBody) (*http.Request, error) {
+func NewUpdateAccessBundleRequest(server string, bundle BundlePath, params *UpdateAccessBundleParams, body UpdateAccessBundleJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewUpdateAccessBundleRequestWithBody(server, bundle, "application/json", bodyReader)
+	return NewUpdateAccessBundleRequestWithBody(server, bundle, params, "application/json", bodyReader)
 }
 
 // NewUpdateAccessBundleRequestWithBody constructs an http.Request for the UpdateAccessBundle method, with any body, and a specified content type
-func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, contentType string, body io.Reader) (*http.Request, error) {
+func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, params *UpdateAccessBundleParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2220,6 +2228,21 @@ func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, cont
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }

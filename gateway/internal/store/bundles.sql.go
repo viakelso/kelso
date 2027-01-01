@@ -7,7 +7,22 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 )
+
+const carryBundles = `-- name: CarryBundles :exec
+INSERT INTO token_family_bundles (workspace_id, family_id, bundle_id)
+SELECT fb.workspace_id, $1::text, fb.bundle_id FROM token_family_bundles fb
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id
+WHERE fb.workspace_id = $2 AND fb.family_id = $3::text
+FOR KEY SHARE OF b
+`
+
+// The family @id follows what @was does. A bundle that is being deleted is waited for, and then gone from here too.
+func (q *Queries) CarryBundles(ctx context.Context, iD string, workspaceID string, was string) error {
+	_, err := q.db.Exec(ctx, carryBundles, iD, workspaceID, was)
+	return err
+}
 
 const deleteAccessBundle = `-- name: DeleteAccessBundle :execrows
 DELETE FROM access_bundles WHERE workspace_id = $1 AND owner_user_id = $2 AND id = $3
@@ -19,6 +34,19 @@ func (q *Queries) DeleteAccessBundle(ctx context.Context, workspaceID string, ow
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const followBundles = `-- name: FollowBundles :exec
+INSERT INTO token_family_bundles (workspace_id, family_id, bundle_id)
+SELECT f.workspace_id, f.id, b.id FROM token_families f
+JOIN access_bundles b ON b.workspace_id = f.workspace_id AND b.owner_user_id = f.root_principal_id
+WHERE f.workspace_id = $1 AND f.id = $2 AND f.reach = 'bundles' AND b.id = ANY($3::text[])
+`
+
+// Lets a login follow bundles of its own person; ids that aren't theirs, or are gone, add no row.
+func (q *Queries) FollowBundles(ctx context.Context, workspaceID string, familyID string, bundles []string) error {
+	_, err := q.db.Exec(ctx, followBundles, workspaceID, familyID, bundles)
+	return err
 }
 
 const getAccessBundle = `-- name: GetAccessBundle :one
@@ -179,6 +207,101 @@ func (q *Queries) ListAgentBundles(ctx context.Context, workspaceID string, owne
 			&i.AgentName,
 			&i.BundleID,
 			&i.BundleName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFollowedBundles = `-- name: ListFollowedBundles :many
+SELECT fb.family_id, b.id AS bundle_id, b.name,
+       ARRAY(SELECT e.connection_id FROM access_bundle_entries e
+             WHERE e.workspace_id = b.workspace_id AND e.bundle_id = b.id ORDER BY 1)::text[] AS connections
+FROM token_family_bundles fb
+JOIN token_families f ON f.workspace_id = fb.workspace_id AND f.id = fb.family_id
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id AND b.owner_user_id = f.root_principal_id
+WHERE fb.workspace_id = $1 AND fb.family_id = ANY($2::text[])
+ORDER BY fb.family_id, b.name, b.id
+`
+
+type ListFollowedBundlesRow struct {
+	FamilyID    string
+	BundleID    string
+	Name        string
+	Connections []string
+}
+
+// The bundles that these logins follow, with the connections in each.
+func (q *Queries) ListFollowedBundles(ctx context.Context, workspaceID string, families []string) ([]ListFollowedBundlesRow, error) {
+	rows, err := q.db.Query(ctx, listFollowedBundles, workspaceID, families)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFollowedBundlesRow{}
+	for rows.Next() {
+		var i ListFollowedBundlesRow
+		if err := rows.Scan(
+			&i.FamilyID,
+			&i.BundleID,
+			&i.Name,
+			&i.Connections,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFollowers = `-- name: ListFollowers :many
+SELECT fb.bundle_id, f.id AS family_id, f.parent_family_id, f.principal_id, f.constraints, coalesce(a.name, d.name, '')::text AS name
+FROM token_family_bundles fb
+JOIN access_bundles b ON b.workspace_id = fb.workspace_id AND b.id = fb.bundle_id
+JOIN token_families f ON f.workspace_id = fb.workspace_id AND f.id = fb.family_id AND f.root_principal_id = b.owner_user_id
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
+LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
+WHERE fb.workspace_id = $1 AND b.owner_user_id = $2 AND f.reach = 'bundles' AND f.revoked_at IS NULL
+  AND kelso_family_end(f, w, true) > clock_timestamp()
+ORDER BY fb.bundle_id, coalesce(a.name, d.name, ''), f.principal_id, f.id
+`
+
+type ListFollowersRow struct {
+	BundleID       string
+	FamilyID       string
+	ParentFamilyID *string
+	PrincipalID    string
+	Constraints    json.RawMessage
+	Name           string
+}
+
+// The living logins that follow a bundle of the owner, with whose they are and what else they reach. The word counts, as it does
+// for what they reach: a row that a login left behind when it stopped following names nobody.
+func (q *Queries) ListFollowers(ctx context.Context, workspaceID string, owner string) ([]ListFollowersRow, error) {
+	rows, err := q.db.Query(ctx, listFollowers, workspaceID, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFollowersRow{}
+	for rows.Next() {
+		var i ListFollowersRow
+		if err := rows.Scan(
+			&i.BundleID,
+			&i.FamilyID,
+			&i.ParentFamilyID,
+			&i.PrincipalID,
+			&i.Constraints,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

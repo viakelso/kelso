@@ -2753,7 +2753,7 @@ type ClientInterface interface {
 
 	// DeleteAccessBundle Delete an access bundle.
 	//
-	// The agents authorized from it keep what they have.
+	// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
 	//
 	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
 	DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2768,20 +2768,28 @@ type ClientInterface interface {
 	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 	//
+	// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+	// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+	// (step_up_required without one). Taking out needs none.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-	UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAccessBundle Replace an access bundle.
 	//
 	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
 	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
 	//
+	// Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+	// also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+	// (step_up_required without one). Taking out needs none.
+	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-	UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateAccessBundle(ctx context.Context, bundle BundlePath, params *UpdateAccessBundleParams, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	//

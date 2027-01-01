@@ -375,6 +375,8 @@ type Querier interface {
 	CallStartTake(ctx context.Context, workspaceID string, iD string, executor string) ([]CallStart, error)
 	// Takes a call that this gateway itself has given up. No row: its end is recorded after all.
 	CallStartTakeOwn(ctx context.Context, workspaceID string, iD string) ([]CallStart, error)
+	// The family @id follows what @was does. A bundle that is being deleted is waited for, and then gone from here too.
+	CarryBundles(ctx context.Context, iD string, workspaceID string, was string) error
 	// Proposals past their expiry become expired.
 	ChangeSetExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error)
@@ -810,6 +812,8 @@ type Querier interface {
 	FileHandleMarkTainted(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Deletes handles past their expiry (the sweeper; a used or expired handle answers file_handle_gone until then).
 	FileHandleSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
+	// Lets a login follow bundles of its own person; ids that aren't theirs, or are gone, add no row.
+	FollowBundles(ctx context.Context, workspaceID string, familyID string, bundles []string) error
 	// The family @id goes on for @was, as it is, and waits for a key. It keeps the key of the one before until then: without one it would
 	// be a family of bearer tokens.
 	FollowFamily(ctx context.Context, iD string, parent *string, workspaceID string, was string) (int64, error)
@@ -857,7 +861,8 @@ type Querier interface {
 	// A family and its ancestors, leaf first (hop 0), each with the status of its principal and of the chain root. The
 	// walk stops after 16 hops, so a corrupted parent cycle can't loop; callers fail closed when the chain doesn't end
 	// at a root family. history and manager are this side's part of the live check (37), the same in every row. use_due
-	// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it.
+	// tells whether a use would be recorded now (RecordAccessUse), so that most requests need no further statement for it. followed
+	// are the connections in the bundles the family follows, of the same moment.
 	GetTokenFamilyChain(ctx context.Context, workspaceID string, iD string) ([]GetTokenFamilyChainRow, error)
 	GetUser(ctx context.Context, workspaceID string, iD string) (User, error)
 	GetUserByHandle(ctx context.Context, workspaceID string, handle string) (User, error)
@@ -929,7 +934,8 @@ type Querier interface {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Token families
 	// ---------------------------------------------------------------------------------------------------------------
-	// reach follows from the list, so that no caller can write a word that contradicts it.
+	// reach follows from the list, so that no caller can write a word that contradicts it; follows makes it 'bundles', which the
+	// database takes only with a list, an empty one too.
 	InsertTokenFamily(ctx context.Context, arg InsertTokenFamilyParams) (InsertTokenFamilyRow, error)
 	// ---------------------------------------------------------------------------------------------------------------
 	// Work sessions
@@ -1067,6 +1073,11 @@ type Querier interface {
 	// chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
 	// another, and none whose agent or app they removed since.
 	ListEndedUnseen(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListEndedUnseenRow, error)
+	// The bundles that these logins follow, with the connections in each.
+	ListFollowedBundles(ctx context.Context, workspaceID string, families []string) ([]ListFollowedBundlesRow, error)
+	// The living logins that follow a bundle of the owner, with whose they are and what else they reach. The word counts, as it does
+	// for what they reach: a row that a login left behind when it stopped following names nobody.
+	ListFollowers(ctx context.Context, workspaceID string, owner string) ([]ListFollowersRow, error)
 	// By them the identity side finds the workspace's passkey ceremonies when it is deleted.
 	ListInviteAndEnrolCodeIDs(ctx context.Context, workspaceID string) ([]string, error)
 	ListKeyMaterial(ctx context.Context, workspaceID string) ([]WorkspaceKeyMaterial, error)

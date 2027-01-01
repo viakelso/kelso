@@ -1489,6 +1489,12 @@ type TokenFamily struct {
 	AwaitsKey          bool
 }
 
+type TokenFamilyBundle struct {
+	WorkspaceID string
+	FamilyID    string
+	BundleID    string
+}
+
 type UnreachableAccount struct {
 	AccountID string
 	Since     time.Time

@@ -1799,6 +1799,7 @@ func floorRoutes(ps *policy.Store) confirm.FloorRoutes {
 type agentLogins interface {
 	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
+	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1862,6 +1863,13 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
 		case "POST /v1/agents/{agent}/reset":
 			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
+		case "PUT /v1/me/access-bundles/{bundle}":
+			// What is added to a bundle that logins follow, and whom it reaches.
+			w, err := httpapi.BundleUpdateOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.BundleStepUpDetails(ctx, p, req.Params["bundle"], w)
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

@@ -21,7 +21,7 @@ func TestTokensListAndRevoke(t *testing.T) {
 	parent := "fam_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for i, id := range []string{parent, "fam_bbbbbbbbbbbbbbbbbbbbbbbbbb", "fam_cccccccccccccccccccccccccc"} {
 		until := at.Add(time.Hour)
-		f := gen.TokenFamily{Id: id, Principal: "dev_x", Level: gen.Standard, Scopes: []string{"ops:read"}, CreatedAt: at, ExpiresAt: &until}
+		f := gen.TokenFamily{Id: id, Principal: "dev_x", Level: gen.Standard, Reach: gen.All, Scopes: []string{"ops:read"}, CreatedAt: at, ExpiresAt: &until}
 		if i > 0 {
 			f.Parent = &parent
 		}

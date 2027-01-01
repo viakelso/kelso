@@ -3,6 +3,7 @@ package tokens
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -265,15 +266,9 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "")
 		}
-		if cons.Connections, cons.May, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections, cons.May); err != nil {
-			return constraintsErr(err)
-		}
-		child, err := narrow(l.eff, cons)
+		child, follows, err := childOf(ctx, q, l, cons)
 		if err != nil {
-			return oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
-		}
-		if child.empty() {
-			return oauthErr("invalid_request", "kelso_constraints: nothing left")
+			return err
 		}
 		notAfter := l.notAfter
 		if cons.TTL > 0 {
@@ -296,7 +291,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		}
 		m, err = s.createFamily(ctx, q, fresh, familySpec{
 			wsp: wsp, id: famID, principal: core.PrincipalID(agent.ID), parent: l, root: l.root, level: core.LevelStandard,
-			scopes: scopes, cons: child, wsid: wsid, jkt: actor.jkt, clientID: deref(leaf.ClientID), aud: aud,
+			scopes: scopes, cons: child, follows: follows, wsid: wsid, jkt: actor.jkt, clientID: deref(leaf.ClientID), aud: aud,
 			notAfter: notAfter, refreshable: true, grant: "token-exchange",
 		})
 		return err
@@ -422,15 +417,9 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "the subject holds no scope this resource serves")
 		}
-		if cons.Connections, cons.May, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections, cons.May); err != nil {
-			return constraintsErr(err)
-		}
-		child, err := narrow(l.eff, cons)
+		child, follows, err := childOf(ctx, q, l, cons)
 		if err != nil {
-			return oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
-		}
-		if child.empty() {
-			return oauthErr("invalid_request", "kelso_constraints: nothing left")
+			return err
 		}
 		if cons.Connections == nil && l.app() != "" {
 			// An app's connections follow its user's consent (27 Changing a consent), which is written to the app's own
@@ -455,7 +444,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		}
 		m, err = s.createFamily(ctx, q, fresh, familySpec{
 			wsp: wsp, id: famID, principal: core.PrincipalID(leaf.PrincipalID), parent: l, root: l.root,
-			level: core.LevelStandard, scopes: scopes, cons: child, wsid: wsid, jkt: subj.Cnf.JKT,
+			level: core.LevelStandard, scopes: scopes, cons: child, follows: follows, wsid: wsid, jkt: subj.Cnf.JKT,
 			clientID: deref(leaf.ClientID), aud: aud, notAfter: notAfter, refreshable: true, grant: "token-exchange",
 		})
 		return err
@@ -464,6 +453,51 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		return core.TokenResult{}, faultOAuth(st, err, subj.Cnf != nil)
 	}
 	return s.finish(ctx, m, TokenTypeAccess)
+}
+
+// childOf is what a login made from l may reach, as its own row says it, and the bundles it follows (nil: none). Whatever it
+// says, the limits of l hold for it too at each use.
+func childOf(ctx context.Context, q *store.Queries, l *lineage, req ConstraintRequest) (constraintSet, []string, error) {
+	var err error
+	if req.Connections, req.May, err = connectionIDs(ctx, q, l.wsp, l.root, l.eff.Connections, req.Connections, req.May); err != nil {
+		return constraintSet{}, nil, constraintsErr(err)
+	}
+	child, err := narrow(l.eff, req)
+	if err != nil {
+		return constraintSet{}, nil, oauthErr("invalid_request", "kelso_constraints: "+fieldOf(err))
+	}
+	leaf := l.leaf()
+	follows := req.Follow != nil || req.Connections == nil && leaf.Reach == core.ReachBundles
+	if child.nothing(follows) {
+		return constraintSet{}, nil, oauthErr("invalid_request", "kelso_constraints: nothing left")
+	}
+	switch {
+	case req.Follow != nil:
+		if l.leafKind() != ids.KindDevice || l.app() != "" {
+			return constraintSet{}, nil, oauthErr("invalid_request", "kelso_constraints: only your own login can make one that follows your access bundles")
+		}
+		p := core.Principal{Workspace: l.wsp, Constraints: l.eff.toCore(l.now, nil)}
+		bundles, _, err := follow(ctx, q, p, string(l.root), req)
+		if ke := (*kelso.Error)(nil); errors.As(err, &ke) && ke.Code != problem.Internal {
+			return constraintSet{}, nil, oauthErr("invalid_request", "kelso_constraints: "+ke.Detail)
+		} else if err != nil {
+			return constraintSet{}, nil, asOAuth(err)
+		}
+		child.Connections = append([]string{}, req.Connections...)
+		return child, bundles, nil
+	case follows:
+		// It follows what the one above follows: a copy of the connections of now would miss the later ones.
+		if err := lockOwner(ctx, q, l.wsp, string(l.root)); err != nil {
+			return constraintSet{}, nil, asOAuth(err)
+		}
+		var own constraintSet
+		if err := json.Unmarshal(leaf.Constraints, &own); err != nil {
+			return constraintSet{}, nil, oauthInternal(err)
+		}
+		child.Connections, child.May, child.Except = own.Connections, own.May, own.Except
+		return child, append([]string{}, leaf.Follows...), nil
+	}
+	return child, nil, nil
 }
 
 // constraintsErr is the answer to a kelso_constraints that can't be read, or whose connections can't be used.

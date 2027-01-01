@@ -347,10 +347,12 @@ export class Api {
   /** listAccessBundles lists the caller's saved selections of connections. */
   listAccessBundles = () => this.data<Schemas["AccessBundleList"]>("listAccessBundles");
   createAccessBundle = (body: Schemas["AccessBundleCreate"], idempotencyKey: string) => this.data<Schemas["AccessBundle"]>("createAccessBundle", { body: j(body), idempotencyKey });
-  /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). */
-  updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"]) => this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body) });
+  /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). Adding to one that
+   * logins follow takes a step-up (step_up_required without one). */
+  updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"], stepUp?: StepUpSigner) =>
+    this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body), ...(stepUp ? { stepUp } : {}) });
   deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
-  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
+  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; follow?: Schemas["FollowBundle"][]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
   resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });

@@ -617,12 +617,16 @@ export interface paths {
          * Replace an access bundle.
          * @description Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
          *     agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+         *
+         *     Logins that follow the bundle (`followers`) reach what is in it from their next request on. So adding a connection,
+         *     also one that was taken out before, needs a passkey step-up while somebody follows it, and names them all
+         *     (step_up_required without one). Taking out needs none.
          */
         put: operations["updateAccessBundle"];
         post?: never;
         /**
          * Delete an access bundle.
-         * @description The agents authorized from it keep what they have.
+         * @description The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
          */
         delete: operations["deleteAccessBundle"];
         options?: never;
@@ -5046,6 +5050,9 @@ export interface components {
             id: string;
             principal: string;
             parent?: string;
+            reach: components["schemas"]["LoginReach"];
+            /** @description The access bundles it follows. The connections among its constraints have what is in them now. */
+            follows?: components["schemas"]["NamedRef"][];
             level: components["schemas"]["Level"];
             scopes: string[];
             /** @description The family's own limits; `may` in them is a ConnectionRights. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit. */
@@ -5082,9 +5089,12 @@ export interface components {
         AgentLogin: {
             agent: components["schemas"]["Agent"];
             scopes: string[];
-            /** @description Connection ids. Absent - every connection the user can use. */
+            /** @description The ids of the connections it reaches now. Absent - every connection the user can use. */
             connections?: string[];
             may?: components["schemas"]["ConnectionRights"];
+            reach: components["schemas"]["LoginReach"];
+            /** @description The access bundles it follows. */
+            follows?: components["schemas"]["NamedRef"][];
             /** @description The work session the families share. */
             session?: string;
             /** @description The chosen end; absent when none was. */
@@ -5199,11 +5209,35 @@ export interface components {
              */
             version: number;
             entries: components["schemas"]["AccessBundleEntry"][];
+            /** @description Who has a living login that follows it, and so reaches what is in it from the next request on. */
+            followers: components["schemas"]["BundleFollower"][];
             /** @description The active agents that were authorized from it. A note by the page or the command line that made them, so it can be incomplete. They keep what they have when the bundle changes. */
             agents: components["schemas"]["NamedRef"][];
             created_at: components["schemas"]["Time"];
             updated_at: components["schemas"]["Time"];
         };
+        BundleFollower: {
+            /** @description The agent (agt_) or device (dev_). */
+            id: string;
+            /** @description Its name. Display-escaped. */
+            name: string;
+            /** @description Without the bundle, its logins that follow it reach nothing. */
+            only_this: boolean;
+        };
+        FollowBundle: {
+            /** @description One of the caller's own access bundles (bdl_…). */
+            bundle: string;
+            /**
+             * Format: int32
+             * @description The version the user was shown. If the bundle has changed since, conflict.
+             */
+            version: number;
+        };
+        /**
+         * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+         * @enum {string}
+         */
+        LoginReach: "fixed" | "all" | "bundles";
         AccessBundleEntry: {
             /** @description The connection's id. */
             connection: string;
@@ -5269,11 +5303,9 @@ export interface components {
             may?: components["schemas"]["ConnectionRights"];
             /** @description True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are about the others. Absent otherwise. */
             limits_unreadable?: boolean;
-            /**
-             * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
-             * @enum {string}
-             */
-            reach: "fixed" | "all";
+            reach: components["schemas"]["LoginReach"];
+            /** @description The access bundles its logins follow. `connections` has what is in them now. */
+            follows?: components["schemas"]["NamedRef"][];
             /** @description Agents: the access bundles it was authorized from, as far as the page or the command line said so. */
             bundles?: components["schemas"]["NamedRef"][];
             expires_at?: components["schemas"]["Time"];
@@ -9478,7 +9510,10 @@ export interface operations {
     updateAccessBundle: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
             path: {
                 /** @description The id of an access bundle of the caller. */
                 bundle: components["parameters"]["BundlePath"];
@@ -10034,8 +10069,10 @@ export interface operations {
                     connections?: string[];
                     /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
                     ops?: string[];
-                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. */
+                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it. */
                     may?: components["schemas"]["ConnectionRights"];
+                    /** @description Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this. */
+                    follow?: components["schemas"]["FollowBundle"][];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
                     /** @description Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -52,9 +53,16 @@ func (s *Server) ListTokenFamilies(ctx context.Context, req gen.ListTokenFamilie
 		if err != nil {
 			return nil, err
 		}
-		g.Constraints = &c
+		if f.Reach != core.ReachAll || f.LimitsUnreadable { // an empty list for "none", as a missing one says "no limit"
+			c["connections"] = append([]string{}, slices.DeleteFunc(slices.Clone(f.Constraints.Connections), func(id string) bool { return id == core.NoConnection })...)
+		}
+		g.Constraints, g.Reach = &c, gen.LoginReach(f.Reach)
 		if f.LimitsUnreadable {
 			g.LimitsUnreadable = &f.LimitsUnreadable
+		}
+		if len(f.Follows) > 0 {
+			n := namedRefs(f.Follows)
+			g.Follows = &n
 		}
 		out.Items = append(out.Items, g)
 	}

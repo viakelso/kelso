@@ -4709,7 +4709,7 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 
 // DeleteAccessBundleWithResponse Delete an access bundle.
 //
-// The agents authorized from it keep what they have.
+// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
 //
 // Returns a wrapper object for the known response body format(s).
 //

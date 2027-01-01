@@ -114,6 +114,10 @@ func (f agentLoginsFunc) AgentResetStepUpDetails(_ context.Context, _ core.Princ
 	return []string{"a new key for " + string(a)}, nil
 }
 
+func (agentLoginsFunc) BundleStepUpDetails(context.Context, core.Principal, string, core.BundleWrite) ([]string, error) {
+	return nil, nil
+}
+
 // The confirmation of an agent's login says what the token service says of the same request that the route carries out.
 func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 	var agent core.AgentID

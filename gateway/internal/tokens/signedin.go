@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,14 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		}
 		refused := unreadable(fams)
 		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
+		all := make([]store.TokenFamily, len(fams))
+		for i, f := range fams {
+			all[i] = f.TokenFamily
+		}
+		bundles, err := followed(ctx, q, p.Workspace, all)
+		if err != nil {
+			return err
+		}
 		for _, f := range fams {
 			id := f.TokenFamily.PrincipalID
 			byPrincipal[id] = append(byPrincipal[id], f)
@@ -120,7 +129,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			} else if !store.IsNotFound(err) {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			summarise(&v, live, ends, stopped, refused)
+			summarise(&v, live, ends, stopped, bundles, refused)
 			out = append(out, v)
 		}
 		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
@@ -138,7 +147,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
 				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
-			summarise(&v, live, ends, stopped, refused)
+			summarise(&v, live, ends, stopped, bundles, refused)
 			out = append(out, v)
 		}
 		notes, err := q.ListAgentBundles(ctx, string(p.Workspace), user)
@@ -163,7 +172,7 @@ func unreadable(fams []store.ListLiveTokenFamiliesByRootRow) map[string]bool {
 	parent, out := map[string]string{}, map[string]bool{}
 	for _, r := range fams {
 		parent[r.TokenFamily.ID] = deref(r.TokenFamily.ParentFamilyID)
-		if familyView(r.TokenFamily, r.EndsAt).LimitsUnreadable {
+		if familyView(r.TokenFamily, r.EndsAt, nil).LimitsUnreadable {
 			out[r.TokenFamily.ID] = true
 		}
 	}
@@ -235,7 +244,8 @@ func appNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agents
 // the union of their connection lists (nil when one family is unrestricted) and of what they may do there, and the latest
 // expiry (nil when one family has none), which is never after the end of the principal's own access. A family of refused
 // (unreadable) reaches nothing.
-func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string, refused map[string]bool) {
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string,
+	bundles map[string][]store.ListFollowedBundlesRow, refused map[string]bool) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
 	may, open := map[string][]string{}, map[string]bool{} // open: a family has no limit of what it may do there
@@ -248,13 +258,21 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
 		}
-		if f.Reach == core.ReachAll && !refused[f.ID] { // one login that reaches later connections is enough
-			v.Reach = core.ReachAll
+		view := familyView(f, row.EndsAt, bundles[f.ID])
+		if !refused[f.ID] {
+			if f.Reach == core.ReachAll || f.Reach == core.ReachBundles && v.Reach == core.ReachFixed { // the widest of them
+				v.Reach = f.Reach
+			}
+			for _, b := range view.Follows {
+				if !slices.Contains(v.Follows, b) {
+					v.Follows = append(v.Follows, b)
+				}
+			}
 		}
 		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
 			v.Level = core.Level(f.Level)
 		}
-		cs := familyView(f, row.EndsAt).Constraints
+		cs := view.Constraints
 		if refused[f.ID] {
 			v.LimitsUnreadable = true
 			cs = core.Constraints{Connections: []string{emptyMark}}
@@ -591,6 +609,7 @@ type agentLogin struct {
 	scopes      []string
 	cons        constraintSet
 	connections []store.ListUsableConnectionsRow // those of cons, in label order; nil: every one the user can use
+	bundles     []core.Bundle                    // that it follows, its own connections beside them
 	resources   map[string]bool
 }
 
@@ -684,7 +703,20 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 	if l.cons, err = narrow(parent, ask); err != nil {
 		return l, kelso.New(problem.InvalidInput, fieldOf(err)+": more than your own login has")
 	}
-	if l.cons.Connections != nil {
+	if req.Follow != nil {
+		if checkFollow(req.Follow) != nil {
+			return l, kelso.New(problem.InvalidInput, "follow")
+		}
+		if parent.Connections != nil { // it doesn't end with that login, so nothing would keep it within these later on
+			return l, kelso.New(problem.InvalidInput, "follow: your own login is limited to some connections, so only a login lent from it can follow a bundle")
+		}
+		ask.Follow = req.Follow
+		if _, l.bundles, err = follow(ctx, q, p, string(c.root), ask); err != nil {
+			return l, err
+		}
+		l.cons.Connections = append([]string{}, ask.Connections...)
+	}
+	if len(l.cons.Connections) > 0 {
 		if l.connections, err = q.ListUsableConnections(ctx, string(p.Workspace), false, l.cons.Connections, string(c.root)); err != nil {
 			return l, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -698,7 +730,7 @@ var errAgentNameTaken = kelso.New(problem.Conflict, "you have an agent with this
 // the machine that asks: which agent, on which machine, what it may do, for which connections and until when. The page of the web admin
 // has said it.
 func (s *Service) AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error) {
-	if !isDevice(p) {
+	if !isDevice(p) && req.Follow == nil {
 		return nil, nil
 	}
 	var out []string
@@ -717,6 +749,9 @@ func (s *Service) AgentLoginStepUpDetails(ctx context.Context, p core.Principal,
 // lines are what a person confirms of l. They say what l really gives, also where the request leaves it out: the rest comes from the
 // sign-in that asks, and a change of it before the confirmation is used changes the lines.
 func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principal, req core.AgentLoginRequest) ([]string, error) {
+	if !isDevice(p) { // the page has said the rest
+		return l.bundleLines(), nil
+	}
 	d, err := q.GetDevice(ctx, string(p.Workspace), string(p.ID))
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
@@ -744,17 +779,15 @@ func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principa
 		out = append(out, "Only over MCP, not over the API")
 	}
 	switch {
+	case l.bundles != nil:
+		out = append(out, l.bundleLines()...)
 	case l.cons.Connections == nil:
 		out = append(out, "Connections: all that you can use, also those you add later")
 	case len(l.connections) == 0: // the CLI's own login is limited to some that are gone
 		out = append(out, "Connections: none that you can use now")
 	}
 	for _, c := range l.connections {
-		line := "Connection: " + c.Label + " (" + c.Connector + ", " + c.ID + ")"
-		if may, limited := l.cons.May[c.ID]; limited {
-			line += ", " + mayLine(may)
-		}
-		out = append(out, line)
+		out = append(out, "Connection: "+c.Label+" ("+c.Connector+", "+c.ID+")"+l.limitOn(c.ID))
 	}
 	switch {
 	case req.TTL != 0:
@@ -765,6 +798,15 @@ func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principa
 		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso or your workspace has set)")
 	}
 	return out, nil
+}
+
+// limitOn is what l says of a connection where it may not do everything, "" for the others.
+func (l agentLogin) limitOn(id string) string {
+	may, limited := l.cons.May[id]
+	if !limited {
+		return ""
+	}
+	return ", " + mayLine(may)
 }
 
 // mayLine says in words what a login may do on a connection that has a limit of its own.
@@ -779,6 +821,29 @@ func mayLine(may []string) string {
 		return "where it may do nothing"
 	}
 	return "where it may only " + strings.Join(out, ", ")
+}
+
+// bundleLines say which bundles l follows, and what is in them now.
+func (l agentLogin) bundleLines() []string {
+	var out []string
+	for _, b := range l.bundles {
+		out = append(out, "Follows the access bundle "+strconv.QuoteToGraphic(b.Name)+" ("+b.ID+"): what is in it now, and what you add to it later")
+		for _, e := range b.Entries {
+			if e.State == core.EntryUsable {
+				out = append(out, "In it now: "+e.Label+" ("+string(e.Connection)+")"+l.limitOn(string(e.Connection)))
+			}
+		}
+	}
+	return out
+}
+
+// follows are the ids of the bundles that l follows, nil for none.
+func (l agentLogin) follows() []string {
+	var out []string
+	for _, b := range l.bundles {
+		out = append(out, b.ID)
+	}
+	return out
 }
 
 // rightsLine says in words what scopes allow, and names them unless they are what an agent gets by default.
@@ -808,14 +873,12 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		if err != nil {
 			return err
 		}
-		if isDevice(p) {
-			lines, err := l.lines(ctx, q, p, req)
-			if err != nil {
-				return err
-			}
-			if err := core.ShownMatches(ctx, lines); err != nil {
-				return err
-			}
+		lines, err := l.lines(ctx, q, p, req)
+		if err != nil {
+			return err
+		}
+		if err := core.ShownMatches(ctx, lines); err != nil {
+			return err
 		}
 		a, err := q.LockAgent(ctx, string(p.Workspace), l.agent.ID) // its key may have changed since l was read
 		if err != nil {
@@ -858,7 +921,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			grant = "cli-agent-login"
 		}
 		var parent *lineage
-		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: l.cons.Connections, May: l.cons.May, ExpiresAt: notAfter,
+		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, ExpiresAt: notAfter,
 			RefreshTokens: map[string]string{}}
 		for _, res := range []string{"api", "mcp"} {
 			if !resources[res] {
@@ -883,7 +946,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			}
 			m, err := s.createFamily(ctx, q, fresh, familySpec{
 				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
-				level: core.LevelStandard, scopes: famScopes, cons: l.cons, wsid: wsid, jkt: a.Jkt, aud: aud,
+				level: core.LevelStandard, scopes: famScopes, cons: l.cons, follows: l.follows(), wsid: wsid, jkt: a.Jkt, aud: aud,
 				notAfter: notAfter, refreshable: true, grant: grant, kept: req.UntilEnded && parent == nil,
 			})
 			if err != nil {
@@ -897,11 +960,18 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID, st); err != nil {
 					return err
 				}
+				out.Connections, out.May, out.Reach = parent.reaches(), parent.eff.May, parent.leaf().Reach
+				for _, b := range l.bundles {
+					out.Follows = append(out.Follows, core.Named{ID: b.ID, Name: b.Name})
+				}
 			}
 		}
-		fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections}
+		fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections, "reach": out.Reach}
 		if len(l.cons.May) > 0 {
 			fields["may"] = l.cons.May
+		}
+		if l.bundles != nil {
+			fields["follows"] = l.follows()
 		}
 		if l.cons.Ops != nil {
 			fields["ops"] = l.cons.Ops

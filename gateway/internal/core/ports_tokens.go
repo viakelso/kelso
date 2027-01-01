@@ -349,6 +349,8 @@ type TokenFamily struct {
 	Constraints Constraints `json:"constraints"`
 	// LimitsUnreadable: this gateway can't read the limits stored for it and refuses it. Constraints then allow nothing.
 	LimitsUnreadable bool       `json:"limits_unreadable,omitempty"`
+	Reach            string     `json:"reach"`
+	Follows          []Named    `json:"-"`
 	Session          SessionID  `json:"session,omitempty"`
 	ClientID         string     `json:"client_id,omitempty"`
 	DPoP             bool       `json:"dpop"`
@@ -501,6 +503,8 @@ const (
 const (
 	ReachFixed = "fixed" // the connections in its list, no later one
 	ReachAll   = "all"   // every connection its person can use, later ones too
+	// ReachBundles is a login that follows access bundles: what is in them now, and the connections of its own list.
+	ReachBundles = "bundles"
 )
 
 // SignedInDevice is a device or an agent with what its live families allow.
@@ -520,7 +524,8 @@ type SignedInDevice struct {
 	Connections      []string            // ids; nil: not limited, empty: it reaches none
 	May              map[string][]string // as Constraints.May, its families together
 	ConnectionLabels map[string]string   // the present labels of Connections, by id, of those the user can use
-	Reach            string              // ReachFixed or ReachAll
+	Reach            string              // ReachFixed, ReachAll or ReachBundles, the widest of its logins
+	Follows          []Named             // the access bundles its logins follow
 	Bundles          []Named             // agents: the access bundles they were authorized from
 	ExpiresAt        *time.Time
 	Families         int
@@ -538,7 +543,8 @@ type SignedInDevice struct {
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string            // ids or labels; nil: every connection the user can use
+	Connections []string // ids or labels; nil: every connection the user can use, or with Follow none beside the bundles'
+	Follow      []FollowBundle
 	May         map[string][]string // as Constraints.May, by a name or id in Connections
 	TTL         time.Duration       // 0: no chosen end
 	UntilEnded  bool                // as KeepUntilEnded
@@ -552,8 +558,10 @@ type AgentLoginRequest struct {
 type AgentLogin struct {
 	Agent         AgentRecord
 	Scopes        []string
-	Connections   []string
+	Connections   []string // what it reaches now, nil for every connection the user can use
 	May           map[string][]string
+	Reach         string
+	Follows       []Named
 	Session       SessionID
 	ExpiresAt     *time.Time // the chosen end, nil for none
 	UntilEnded    bool       // asked for, or the person keeps another login of this agent already
