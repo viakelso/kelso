@@ -324,3 +324,18 @@ func TestAChangeCountsAnAppOfSeveralMembers(t *testing.T) {
 	e.usedBefore(mine.Family, 20*day, 1)
 	look(1)
 }
+
+// Once the host allows less than a limit of the workspace, that limit is no obstacle to changing the other one.
+func TestALimitBeyondTheHostsLeavesTheOtherFree(t *testing.T) {
+	e := setup(t)
+	was := tokens.WorkspaceLimits{IdleMax: 60 * dayS}
+	e.own(was)
+	host := tokens.AccessLimits{IdleDefault: 10 * dayS, IdleMax: 20 * dayS}
+	e.ask(host)
+	e.apply(host)
+	want := tokens.WorkspaceLimits{IdleMax: 60 * dayS, AgeMax: 90 * dayS}
+	e.own(want)
+	if _, err := e.limiter().SetOwnLimits(e.ctx, e.web(e.owner), want, tokens.WorkspaceLimits{IdleMax: 50 * dayS, AgeMax: 90 * dayS}, true); code(err) != problem.InvalidInput {
+		t.Errorf("another one beyond the host's: %v", err)
+	}
+}

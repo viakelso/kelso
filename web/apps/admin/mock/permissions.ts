@@ -64,7 +64,10 @@ export class PermWorld {
   settings: Settings = { read: "allow", write: "allow", outward: "ask", high_risk: "ask" };
   version = 4;
   puts: { settings: Settings; stepUp: boolean }[] = [];
+  /** The workspace's own limits on accesses: the time without use and in all, in seconds. */
+  limits: Required<S["AccessLimits"]> = { idle_max_s: 0, age_max_s: 0 };
   seed(): void {
+    this.limits = { idle_max_s: 0, age_max_s: 0 };
     this.settings = {
       read: "allow",
       write: "allow",
@@ -334,7 +337,7 @@ export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, c
     if (ifm !== pw.etag()) throw new MockError(409, "conflict", "the settings changed since you read them");
     const next = written(c.body, cons());
     const reasons = loosens(pw.settings, next, cons());
-    const stepped = await stepUpCheck(sw, c);
+    const stepped = await stepUpCheck(sw, c, "/v1/admin/permissions");
     if (reasons.length && !stepped) throw new MockError(401, "step_up_required", reasons.join("; "));
     pw.puts.push({ settings: next, stepUp: stepped });
     const keeps = keepsOf(pw.settings, next, cons());
@@ -343,6 +346,43 @@ export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, c
     pw.version++;
     const v = { ...viewOf(pw, cons(), rules()), changed: true, widening: reasons.length > 0, ...(reasons.length ? { widening_reasons: reasons } : {}), ...(keeps.length ? { keeps_settings: keeps } : {}) };
     return new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json", ETag: pw.etag() } });
+  });
+}
+
+/** accessLimitRoutes registers the workspace's limits on accesses. A new limit shorter than 10 days without use reaches the owner's
+ * quarterly agent and two of another member's. */
+export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, other: () => string) {
+  const etag = () => `"${pw.limits.idle_max_s}-${pw.limits.age_max_s}"`;
+  const answer = () =>
+    new Response(JSON.stringify({ workspace: pw.limits, operator: { idle_default_s: 30 * 86400, idle_max_s: 0, age_max_s: 365 * 86400 } } satisfies S["AccessLimitsView"]), {
+      status: 200,
+      headers: { "Content-Type": "application/json", ETag: etag() },
+    });
+  const wanted = (body: unknown): Required<S["AccessLimits"]> => {
+    const { idle_max_s, age_max_s } = body as S["AccessLimits"];
+    if (idle_max_s === undefined || age_max_s === undefined) throw new MockError(400, "invalid_input", "idle_max_s and age_max_s are required; 0 is no limit");
+    for (const s of [idle_max_s, age_max_s]) if (s && s < 86400) throw new MockError(400, "invalid_input", "at least a day and at most 50 years");
+    if (age_max_s > 365 * 86400) throw new MockError(400, "invalid_input", "age_max_s: longer than whoever runs this kelso allows, which is 365d");
+    return { idle_max_s, age_max_s };
+  };
+  const longer = (a: number, b: number) => a !== b && (a === 0 || (b !== 0 && a > b));
+  const loosens = (l: Required<S["AccessLimits"]>) => longer(l.idle_max_s, pw.limits.idle_max_s) || longer(l.age_max_s, pw.limits.age_max_s);
+  route("GET", "/v1/admin/settings/access-limits", {}, answer);
+  route("POST", "/v1/admin/settings/access-limits/preview", {}, (c) => {
+    const l = wanted(c.body);
+    const reaches = l.idle_max_s > 0 && l.idle_max_s < 10 * 86400 && longer(pw.limits.idle_max_s, l.idle_max_s);
+    const access: S["AccessEnd"] = { ends_at: new Date(Date.now() + 7 * 86400e3).toISOString(), unless_used: true, soon: true, until_ended: false, limited_by: "workspace", idle_limit_s: l.idle_max_s };
+    return { loosens: loosens(l), own: reaches ? [{ holder: "agt_quarterlyquarterlyquarterl", name: "quarterly", access }] : [], others: reaches ? [{ user: other(), count: 2 }] : [] } satisfies S["AccessLimitsPreview"];
+  });
+  route("PUT", "/v1/admin/settings/access-limits", {}, async (c) => {
+    const l = wanted(c.body);
+    const ifm = c.req.headers.get("If-Match");
+    if (!ifm) throw new MockError(400, "invalid_input", "If-Match is required: the ETag of GET");
+    if (ifm !== etag()) throw new MockError(409, "conflict", "these limits changed; reload them");
+    const stepped = await stepUpCheck(sw, c, "/v1/admin/settings/access-limits");
+    if (loosens(l) && !stepped) throw new MockError(401, "step_up_required", "a longer time for accesses, or none, needs step-up");
+    pw.limits = l;
+    return answer();
   });
 }
 
@@ -359,14 +399,14 @@ export function permissionDetails(pw: PermWorld, cons: PermConnection[], body: u
 }
 
 /** stepUpCheck verifies a step-up bound to this PUT: its query parameters (the locale) are in the hash, as the gateway's. */
-async function stepUpCheck(sw: StepUpWorld, c: Ctx): Promise<boolean> {
+async function stepUpCheck(sw: StepUpWorld, c: Ctx, route: string): Promise<boolean> {
   const h = c.req.headers.get(stepup.stepUpHeader);
   if (!h) return false;
   const a = JSON.parse(new TextDecoder().decode(b64url.decode(h))) as stepup.StepUpAssertion;
   const ch = sw.take(a.challenge_id, "stepup");
   const params: Record<string, string> = {};
   c.url.searchParams.forEach((v, k) => (params[k] = v));
-  const target: stepup.StepUpTarget = { workspace: mockWorkspace, method: "PUT", route: "/v1/admin/permissions", params, body: (c.body ?? null) as never, expected_version: c.req.headers.get("If-Match") };
+  const target: stepup.StepUpTarget = { workspace: mockWorkspace, method: "PUT", route, params, body: (c.body ?? null) as never, expected_version: c.req.headers.get("If-Match") };
   if ((await stepup.requestHash(target)) !== ch.requestHash) throw new MockError(401, "step_up_required", "request hash mismatch");
   await sw.assertion(a.credential_id, a.client_data_json, a.authenticator_data, a.signature, ch.challenge);
   return true;

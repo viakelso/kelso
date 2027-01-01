@@ -859,10 +859,10 @@ of the workspace beside them: a limit that each person can lift protects nothing
 - **What they protect against.** The time without use ends what nobody works with any more, also an access that its
   person chose to keep until they end it. The time in all ends every access, so it is the one that also stops whoever
   stole a login and uses it.
-- **Who sets and lifts them.** An admin with `admin:policy`, in the API (`/v1/admin/settings/access-limits`). A
-  shorter time needs no confirmation with a passkey; a longer one, or none, does. A person can't lift a limit for one
-  of their accesses. A time longer than whoever runs kelso allows is refused, and if they become stricter later, the
-  shortest holds.
+- **Who sets and lifts them.** An admin with `admin:policy`, on the web admin's permissions page or in the API
+  (`/v1/admin/settings/access-limits`). A shorter time needs no confirmation with a passkey; a longer one, or none,
+  does. A person can't lift a limit for one of their accesses. A time longer than whoever runs kelso allows is
+  refused, and if they become stricter later, the shortest holds; the other time can still be changed.
 - **A shorter time ends nothing without a word.** An access that it would end within 7 days goes on for those 7 days,
   or until the end it had if that is sooner, so no access gets longer by it, not even by several changes. Its person
   gets the notice at once, however short the limit is and however little time it had left, and again when before the
@@ -871,6 +871,7 @@ of the workspace beside them: a limit that each person can lift protects nothing
   by no use; the person has to give the access again.
 - **Before it is saved,** a preview says whom it reaches in those 7 days: the admin's own accesses by name, those of
   other members as a number for each member. Which agents others have is for them to see.
+  The page also says that a short time without use ends the access of agents that rest over a weekend.
 - **A longer time brings nothing back:** what has ended under the old one is marked first, in the same transaction.
 - **Whose limit it is** stands with each access (`limited_by`): the person's own choice, whoever runs kelso, or the
   workspace. Of an access that has ended only the reason is stored, not whose limit it was.
@@ -880,8 +881,8 @@ of the workspace beside them: a limit that each person can lift protects nothing
   other ends. The notice reaches a person only on the page, in the CLI or through a channel that they set up. A login
   that was only lent ends with the one it was lent from.
 
-*Not yet:* a card for them on the web admin's permissions page, and a second person for a longer time where the
-[two-person rule](14-team-mode.md) is on. Until then the admin's passkey alone lifts a limit.
+*Not yet:* a second person for a longer time where the [two-person rule](14-team-mode.md) is on. Until then the
+admin's passkey alone lifts a limit.
 
 Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
 shortens them.

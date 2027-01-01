@@ -5,7 +5,7 @@ import { Button, PlainText, useStepUp } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
 import { useEffect, useRef } from "react";
 
-import { accessChoices, accessEndText, endText } from "../lib/access-end-i18n";
+import { accessChoices, accessEndText, endText, limitText } from "../lib/access-end-i18n";
 import type { Lang } from "../lib/permissions";
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -18,6 +18,7 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
   const stepUp = useStepUp();
   const t = accessEndText[lang];
   const can = accessChoices(access);
+  const limit = limitText(access, lang);
   const act = useAction(async (f: () => Promise<unknown>) => {
     await f();
     onDone?.();
@@ -48,7 +49,7 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
   return (
     <div className="flex flex-col items-start gap-1" data-testid="access-end">
       <span>{endText(access, lang)}</span>
-      {access.until_ended && access.ends_at ? <span className="text-muted-foreground">{t.fixedKept}</span> : null}
+      {limit ? <span className="text-muted-foreground">{limit}</span> : null}
       {can.keep || can.untilEnded || can.whileUsed || can.removeEnd ? (
         <span className="flex flex-wrap gap-2">
           {can.keep ? (
@@ -169,7 +170,7 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
             <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
             {a.access.unless_used ? null : (
               <span className="text-muted-foreground">
-                <Again holder={a.holder} lang={lang} /> {t.longest}
+                <Again holder={a.holder} lang={lang} />
               </span>
             )}
           </li>
