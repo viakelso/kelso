@@ -90,18 +90,33 @@ type entry struct {
 	Decision *struct {
 		Taint string `json:"taint"`
 	} `json:"decision"`
-	Class *struct {
-		By         string   `json:"by"`
-		ID         string   `json:"id"`
-		Kind       string   `json:"kind"`
-		Risk       int      `json:"risk"`
-		Effects    []string `json:"effects"`
-		Flow       []string `json:"flow"`
-		Explicit   bool     `json:"explicit"`
-		Candidates []string `json:"candidates"`
-	} `json:"class"`
+	Class   *class           `json:"class"`
 	HTTP    *core.HTTPRef    `json:"http"`
 	GraphQL *core.GraphQLRef `json:"graphql"`
+}
+
+type class struct {
+	By         string   `json:"by"`
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	Risk       int      `json:"risk"`
+	Effects    []string `json:"effects"`
+	Flow       []string `json:"flow"`
+	Explicit   bool     `json:"explicit"`
+	Candidates []string `json:"candidates"`
+	Near       *class   `json:"near"`
+}
+
+func (c *class) op() *core.OpRef {
+	if c == nil {
+		return nil
+	}
+	op := &core.OpRef{ID: c.ID, Kind: c.Kind, Risk: c.Risk, Effects: c.Effects, Flow: c.Flow, Wire: "single", Explicit: c.Explicit,
+		ClassifiedBy: c.By, Candidates: c.Candidates, Near: c.Near.op()}
+	if id, v, ok := cutVersion(c.ID); ok {
+		op.ID, op.Version = id, v
+	}
+	return op
 }
 
 // descriptor rebuilds the descriptor of a decided raw call entry; ok is false for anything else, and for an entry
@@ -128,15 +143,7 @@ func (s Source) descriptor(ctx context.Context, wsp core.WorkspaceID, raw json.R
 	if err != nil {
 		return "", core.Descriptor{}, false // removed, or no longer the caller's to use: nothing to decide
 	}
-	op := &core.OpRef{Kind: e.Class.Kind, Risk: e.Class.Risk, Effects: e.Class.Effects, Flow: e.Class.Flow,
-		Wire: "single", Explicit: e.Class.Explicit, ClassifiedBy: e.Class.By, Candidates: e.Class.Candidates}
-	if e.Class.ID != "" {
-		op.ID, op.Version = e.Class.ID, 0
-		if id, v, ok := cutVersion(e.Class.ID); ok {
-			op.ID, op.Version = id, v
-		}
-	}
-	d := core.Descriptor{Workspace: wsp, Connection: con, Tier: tier, Action: core.ActionCall, Op: op, HTTP: e.HTTP,
+	d := core.Descriptor{Workspace: wsp, Connection: con, Tier: tier, Action: core.ActionCall, Op: e.Class.op(), HTTP: e.HTTP,
 		GraphQL: e.GraphQL, Args: map[string]any{}, Targets: map[string][]string{}, Principal: pr,
 		Session: core.SessionRef{ID: pr.Session, Taint: core.Taint(e.Decision.Taint)}}
 	return e.Call, d, true

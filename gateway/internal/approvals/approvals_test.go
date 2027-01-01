@@ -1530,6 +1530,39 @@ func TestApprovalsThatFailDontKeepTheOthers(t *testing.T) {
 	}
 }
 
+// An approval whose run starts just as its time ends isn't read as expired: an app that hears so sends its request again, and it
+// is carried out twice.
+func TestAnApprovalThatStartsToRunIsNotExpired(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.approved("now")
+	claiming, goOn := make(chan struct{}), make(chan struct{})
+	w.audit.Fail = func(e core.AuditEntry) error {
+		if e.Event == approvals.EventExecuting {
+			close(claiming)
+			<-goOn
+		}
+		return nil
+	}
+	claimed := make(chan struct{})
+	go func() {
+		defer close(claimed)
+		_, _ = w.svc.Claim(w.ctx, w.wsp, id) // what becomes of the run doesn't matter here
+	}()
+	select {
+	case <-claiming:
+	case <-claimed:
+		t.Fatal("it wasn't claimed")
+	}
+	w.clock.Advance(48 * time.Hour)
+	time.AfterFunc(3*time.Second, func() { close(goOn) }) // longer than a list waits for an approval to end
+	a, err := w.svc.Get(w.ctx, w.wsp, id)
+	if err != nil || a.Status == core.ApprovalExpired || a.Status == core.ApprovalApproved {
+		t.Errorf("read while it starts: %s, %v", a.Status, err)
+	}
+	<-claimed
+}
+
 // One approval whose end can't be written down hides none from the people who decide. It is listed as what it is, expired, and
 // nobody can decide it.
 func TestTheListGoesOnWithoutAnExpiry(t *testing.T) {
@@ -1548,6 +1581,12 @@ func TestTheListGoesOnWithoutAnExpiry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
+			subs := &fakes.Subscriptions{Clock: w.clock}
+			w.svc = w.service(approvals.Config{Events: subs})
+			sub, err := subs.Create(w.ctx, w.agent, core.SubscriptionRequest{SystemTypes: []string{approvals.SystemExpired}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			over := w.hold(w.comment("over")).ID
 			w.clock.Advance(48 * time.Hour)
 			open := w.hold(w.comment("open")).ID
@@ -1572,8 +1611,28 @@ func TestTheListGoesOnWithoutAnExpiry(t *testing.T) {
 					t.Errorf("%v: %v, want %v", tc.status, got, tc.want)
 				}
 			}
+			// It opens as what the list calls it. Nobody decides it, and it isn't carried out.
+			looks, done := context.WithTimeout(w.ctx, 15*time.Second)
+			defer done()
+			if v, err := w.svc.View(looks, w.owner, over); err != nil || v.Approval.Status != core.ApprovalExpired || v.CanDecide || v.ByPasskey {
+				t.Errorf("opened: %s, can be decided %v %v, %v", v.Approval.Status, v.CanDecide, v.ByPasskey, err)
+			}
+			if a, err := w.svc.Get(looks, w.wsp, over); err != nil || a.Status != core.ApprovalExpired {
+				t.Errorf("read: %s, %v", a.Status, err)
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, 2*time.Second)
+			defer cancel()
+			if _, err := w.svc.Claim(ctx, w.wsp, over); err == nil {
+				t.Error("it can be carried out")
+			}
+			if ok, err := w.svc.MayDecide(ctx, w.owner, over); ok || err == nil {
+				t.Errorf("it can be decided: %v, %v", ok, err)
+			}
 			if got := w.row(over).Status; got != string(core.ApprovalPending) {
 				t.Errorf("the one that couldn't end is stored as %s", got)
+			}
+			if page, err := subs.Read(w.ctx, w.agent, sub.ID, "", 10, 0); err != nil || len(page.Events) != 0 {
+				t.Errorf("it didn't end, and %d events say so, %v", len(page.Events), err)
 			}
 		})
 	}

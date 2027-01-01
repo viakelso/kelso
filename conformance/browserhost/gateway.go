@@ -27,6 +27,8 @@ type FakeGateway struct {
 	url    string
 	client *http.Client
 	ca     *x509.Certificate
+	// enrolment is its side of a worker's enrolment and renewals (enrolment.go).
+	enrolment *enrolment
 
 	mu   sync.Mutex
 	conn *hostConn          // the newest; nil: none
@@ -81,11 +83,11 @@ type pending struct {
 // NewFakeGateway starts a gateway that knows the profiles "p" and "q".
 func NewFakeGateway(t *testing.T, c *clock.Fake) *FakeGateway {
 	g := &FakeGateway{clock: c, sessions: map[string]*session{}, viewers: map[string]bool{}, pending: map[uint64]*pending{}, waiting: map[uint64]*waiting{},
-		profiles: map[string]*gatewayProfile{}}
+		profiles: map[string]*gatewayProfile{}, enrolment: newEnrolment(t)}
 	for _, id := range []string{"p", "q"} {
 		g.profiles[id] = &gatewayProfile{want: &v1.Want{ProfileId: id, Number: 1, State: &v1.Want_Stopped{Stopped: &v1.Stopped{}}}}
 	}
-	g.url, g.client, g.ca = serve(t, g)
+	g.url, g.client, g.ca = serveGateway(t, g)
 	return g
 }
 
@@ -108,12 +110,15 @@ func (g *FakeGateway) Address() (string, *http.Client) { return g.url, g.client 
 
 // Connect is one connection of the host.
 
-// RenewCertificate refuses: the fake hands out no certificates.
-func (*FakeGateway) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("no certificates"))
+// RenewCertificate renews the certificate of the worker that enrolled (enrolment.go).
+func (g *FakeGateway) RenewCertificate(ctx context.Context, req *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error) {
+	return g.enrolment.renew(req, peerOf(ctx))
 }
 
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
+	if err := g.enrolment.inDate(ctx); err != nil {
+		return err
+	}
 	f, err := s.Receive()
 	if err != nil {
 		return err

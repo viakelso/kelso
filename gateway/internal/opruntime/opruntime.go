@@ -37,6 +37,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -163,6 +164,9 @@ type Config struct {
 	// FileItems refuses a download's metadata read holding an item the content filter withholds as a whole
 	// (download_reads.go). nil: no item check.
 	FileItems FileItemScreen
+	// HostsApp reports whether a connection's own sign-in was made with an OAuth app of its broker pool's host: then only the
+	// host can do something about a refusal of the app, and the texts say so. nil: no connection's was.
+	HostsApp func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool
 }
 
 // Runtime implements core.OpRuntime.
@@ -1090,7 +1094,7 @@ func (c *runCtx) response(res core.ExecResult, gid, rh []byte) (*kit.Response, e
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		return nil, refusalOf(r)
+		return nil, c.hostsApp(refusalOf(r))
 	case brokerv1.ExecResult_FAILED:
 		return nil, &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 	default:
@@ -1207,6 +1211,25 @@ func refusalOf(r *brokerv1.ExecResult) error {
 		return consents.Refusal(appuse.Reason(r.GetRefusalDetail()))
 	}
 	return refusal(r.GetRefusal())
+}
+
+// hostsApp puts core.HostAppText in the place of advice that nobody in the workspace can follow.
+func (r *Runtime) hostsApp(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID, err error) error {
+	var ke *kelso.Error
+	if r.cfg.HostsApp == nil || !errors.As(err, &ke) ||
+		ke.Refusal != grant.RefusalOAuthClientRejected && ke.Refusal != grant.RefusalCredentialMoved || !r.cfg.HostsApp(ctx, wsp, con) {
+		return err
+	}
+	told := *ke
+	told.Detail = core.HostAppText
+	if strings.HasPrefix(ke.Detail, nothingWasSent) {
+		told.Detail = nothingWasSent + core.HostAppText
+	}
+	return &told
+}
+
+func (c *runCtx) hostsApp(err error) error {
+	return c.rt.hostsApp(c, c.call.Descriptor.Workspace, c.conn.Ref.ID, err)
 }
 
 func (c *runCtx) sign(slot string, rh []byte) ([]byte, []byte, error) {

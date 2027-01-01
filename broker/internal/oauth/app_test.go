@@ -172,6 +172,8 @@ func (a twoSecrets) Use(context.Context, string, string) ([]store.Credential, er
 	return out, nil
 }
 
+func (twoSecrets) NoUse(string, string, string) {}
+
 // The secret that the service refused was sent to it, so a scope that repeats it is withheld as well.
 func TestARefusedSecretIsNoScope(t *testing.T) {
 	m, rec, _ := tokenEndpoint(t, func(url.Values) string { return "" })

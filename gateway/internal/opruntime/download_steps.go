@@ -357,7 +357,7 @@ func (t *Transfer) head() error {
 		if r.GetRefusal() == grant.RefusalCeilingDenied {
 			return t.fail("refused", fileCeilingDenied(t.con))
 		}
-		return t.fail("refused", refusalOf(r))
+		return t.fail("refused", t.rt.hostsApp(t.ctx, t.wsp, t.con, refusalOf(r)))
 	case brokerv1.ExecResult_FAILED:
 		t.recordEnd(r)
 		return t.fail("failed", &kelso.Error{Code: problem.Transient, Detail: "broker: file step failed",
@@ -511,7 +511,7 @@ func (t *Transfer) cut(err error) error {
 			if code == grant.RefusalCeilingDenied {
 				return t.fail("refused", fileCeilingDenied(t.con))
 			}
-			return t.fail("refused", refusal(code))
+			return t.fail("refused", t.rt.hostsApp(t.ctx, t.wsp, t.con, refusal(code)))
 		case brokerv1.ExecResult_FAILED:
 			t.refusal = code
 			return t.fail("failed", &kelso.Error{Code: problem.Transient, Detail: "broker: file step failed", Refusal: code})

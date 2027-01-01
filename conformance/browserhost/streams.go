@@ -81,6 +81,9 @@ func (g *FakeGateway) open(session string, o *v1.Open) (*Stream, error) {
 
 // Carry is one stream of the host. Its Attach has to name an Open of the present Connect that waits.
 func (g *FakeGateway) Carry(ctx context.Context, s *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
+	if err := g.enrolment.inDate(ctx); err != nil {
+		return err
+	}
 	f, err := s.Receive()
 	if err != nil {
 		return err

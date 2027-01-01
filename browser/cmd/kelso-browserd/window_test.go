@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,8 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
+	"viakelso.com/kelso/pkg/gatewaydial"
+	"viakelso.com/kelso/pkg/gatewayid"
 )
 
 // piece is what one Send of a test stream carries. Random, because the gateway's sends are compressed: zeros would hardly
@@ -61,14 +66,34 @@ func TestFullStreamsDontStopControl(t *testing.T) {
 	gw := &filling{ended: make(chan struct{})}
 	mux := http.NewServeMux()
 	mux.Handle(browserhostv1connect.NewLinkHandler(gw))
-	srv := httptest.NewUnstartedServer(mux)
+	_, identity, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srv *httptest.Server
+	mux.HandleFunc("GET /.well-known/kelso", func(w http.ResponseWriter, _ *http.Request) { // the gateway's identity vouches for its TLS key
+		origin, _ := gatewayid.CanonicalOrigin(srv.URL)
+		spki := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+		now := uint64(time.Now().Unix())
+		b, err := gatewayid.SignBinding(context.Background(), gatewayid.NewSigner(identity), gatewayid.Binding{V: 1, Origin: origin,
+			SPKI: [][]byte{spki[:]}, Iat: now - 60, Exp: now + 3600})
+		if err != nil {
+			http.Error(w, "binding", http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(gatewayid.Discovery{IdentityPub: identity.Public().(ed25519.PublicKey), TLSBinding: b}.Encode()) //nolint:forcetypeassert // Ed25519
+	})
+	srv = httptest.NewUnstartedServer(mux)
 	srv.EnableHTTP2 = true
 	srv.Config.HTTP2 = receiving(defaults)
 	srv.StartTLS()
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	client := browserhostv1connect.NewLinkClient(&http.Client{Transport: transport(roots, nil, defaults)}, srv.URL)
+	// The worker's own link: its windows, and the check of the gateway's identity on the connection.
+	dialer := &gatewaydial.Gateway{URL: srv.URL, GID: gatewayid.GID(identity.Public().(ed25519.PublicKey)), RootCAs: roots, //nolint:forcetypeassert // Ed25519
+		HTTP2: receiving(defaults)}
+	client := browserhostv1connect.NewLinkClient(&http.Client{Transport: &gatewaydial.Transport{Gateway: dialer}}, srv.URL)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

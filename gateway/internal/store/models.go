@@ -1668,6 +1668,7 @@ type WithheldItem struct {
 	SubscriptionID *string
 	EventID        *string
 	ShreddedAt     *time.Time
+	Way            *string
 	Origin         json.RawMessage
 }
 

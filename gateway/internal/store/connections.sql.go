@@ -1042,16 +1042,17 @@ UPDATE connections SET broker_id = $3::text, record = $4::bytea, record_digest =
                        config = COALESCE($8::jsonb, connections.config),
                        connector_major = COALESCE($9::int, connections.connector_major),
                        stored_ceiling = $10, account_id = $11, updated_at = $12,
-                       -- A label describes the account it came with: another account drops it until its own arrives.
-                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
+                       -- A label describes the account it came with: another account drops it until its own arrives. So does the same id
+                       -- at another server (moved), where it can be another person's.
+                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11 AND NOT $13::boolean
                          THEN connections.account_label END,
-                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
+                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11 AND NOT $13::boolean
                          THEN connections.account_kind END,
-                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
+                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11 AND NOT $13::boolean
                          THEN connections.account_context END,
-                       account_acts_as = CASE WHEN $13::text IS NOT NULL THEN $13::text
-                         WHEN connections.account_id IS NOT DISTINCT FROM $11 THEN connections.account_acts_as END,
-                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
+                       account_acts_as = CASE WHEN $14::text IS NOT NULL THEN $14::text
+                         WHEN connections.account_id IS NOT DISTINCT FROM $11 AND NOT $13::boolean THEN connections.account_acts_as END,
+                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11 AND NOT $13::boolean
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = $3::text
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $1 AND b.id = $3::text), connections.broker_group_id)
@@ -1077,6 +1078,7 @@ type ConnectionReportedParams struct {
 	StoredCeiling  json.RawMessage
 	AccountID      *string
 	Now            time.Time
+	Moved          bool
 	AccountActsAs  *string
 }
 
@@ -1102,6 +1104,7 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 		arg.StoredCeiling,
 		arg.AccountID,
 		arg.Now,
+		arg.Moved,
 		arg.AccountActsAs,
 	)
 	return err
@@ -1290,7 +1293,7 @@ func (q *Queries) ConnectionSetConnectorVersion(ctx context.Context, connectorVe
 
 const connectionSetHealth = `-- name: ConnectionSetHealth :exec
 UPDATE connections SET health = $1, health_checked_at = $2::timestamptz, health_code = $3::text, updated_at = $2
-WHERE workspace_id = $4 AND id = $5
+WHERE workspace_id = $4 AND id = $5 AND health_checked_at IS NOT DISTINCT FROM $6::timestamptz
 `
 
 type ConnectionSetHealthParams struct {
@@ -1299,10 +1302,12 @@ type ConnectionSetHealthParams struct {
 	Code        string
 	WorkspaceID string
 	ID          string
+	Seen        *time.Time
 }
 
 // The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
-// broker could not be reached).
+// broker could not be reached). seen is health_checked_at from before the probe: an outcome that was stored since is of a newer
+// credential or probe, and stays.
 func (q *Queries) ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error {
 	_, err := q.db.Exec(ctx, connectionSetHealth,
 		arg.Health,
@@ -1310,6 +1315,7 @@ func (q *Queries) ConnectionSetHealth(ctx context.Context, arg ConnectionSetHeal
 		arg.Code,
 		arg.WorkspaceID,
 		arg.ID,
+		arg.Seen,
 	)
 	return err
 }

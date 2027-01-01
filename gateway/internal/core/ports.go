@@ -837,6 +837,9 @@ type Approval struct {
 	Origin Origin `json:"-"`
 	// DH is the descriptor hash of the held call, which its execution runs under. Not part of the approval's view.
 	DH [32]byte `json:"-"`
+	// Use is for what use the requester is as the call runs (05 The use of a caller): set for an internal op's execution only.
+	// Not part of the approval's view.
+	Use Use `json:"-"`
 }
 
 // MadeBy reports whether p is the principal that made the held call: its leaf, through the same app (an app's

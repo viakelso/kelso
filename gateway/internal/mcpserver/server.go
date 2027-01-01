@@ -22,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
+	"viakelso.com/kelso/gateway/internal/ratelimit"
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/pkg/tunnelwire"
@@ -78,10 +79,7 @@ type NonceSource interface {
 type ContentReleaser func(ctx context.Context, p core.Principal, id core.WithheldID) (core.Approval, error)
 
 // RateLimit is a token bucket per client address: Burst at once, one more every Every.
-type RateLimit struct {
-	Burst int
-	Every time.Duration
-}
+type RateLimit = ratelimit.Limit
 
 // DefaultRefusalLimit bounds the audit entries of refusals at the boundary per client address, so unauthenticated
 // traffic can't flood the audit log.
@@ -155,12 +153,12 @@ type Server struct {
 	sdk      http.Handler
 	scopes   string // the scopes this surface serves, as a challenge's scope attribute
 
-	refusals    *limiter[refusalKey]
-	refusalAll  *limiter[struct{}]
-	requests    *limiter[core.PrincipalID]
-	waits       *gauge[core.PrincipalID]
+	refusals    *ratelimit.Limiter[refusalKey]
+	refusalAll  *ratelimit.Limiter[struct{}]
+	requests    *ratelimit.Limiter[core.PrincipalID]
+	waits       *ratelimit.Gauge[core.PrincipalID]
 	maxListen   time.Duration // MaxListen, but in a test
-	listens     *gauge[core.PrincipalID]
+	listens     *ratelimit.Gauge[core.PrincipalID]
 	listening   atomic.Int64 // listen streams acknowledged and watching (tests wait for it)
 	listenRead  func()       // tests: runs after a listen stream's session read the catalog, before its ack
 	installStep func()       // tests: runs before each change a refresh makes to a session's tools
@@ -228,9 +226,9 @@ func New(cfg Config) (*Server, error) {
 		scopes = append(scopes, core.ScopeContentRelease)
 	}
 	s := &Server{cfg: cfg, origin: origin, metadata: origin + "/.well-known/oauth-protected-resource" + Path,
-		scopes: strings.Join(scopes, " "), refusals: newLimiter[refusalKey](cfg.RefusalLimit),
-		refusalAll: newLimiter[struct{}](refusalCeiling), requests: newLimiter[core.PrincipalID](cfg.RequestLimit),
-		maxListen: MaxListen, waits: newGauge[core.PrincipalID](cfg.MaxWaits), listens: newGauge[core.PrincipalID](cfg.MaxListens),
+		scopes: strings.Join(scopes, " "), refusals: ratelimit.New[refusalKey](cfg.RefusalLimit),
+		refusalAll: ratelimit.New[struct{}](refusalCeiling), requests: ratelimit.New[core.PrincipalID](cfg.RequestLimit),
+		maxListen: MaxListen, waits: ratelimit.NewGauge[core.PrincipalID](cfg.MaxWaits), listens: ratelimit.NewGauge[core.PrincipalID](cfg.MaxListens),
 		changed: make(chan struct{})}
 	s.sdk = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if sess, ok := r.Context().Value(sessionKey{}).(*session); ok {
@@ -304,7 +302,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reqbody.Authenticated(r.Context())
-	if ok, wait := s.requests.allow(p.ID, s.cfg.Clock.Now()); !ok {
+	if ok, wait := s.requests.Allow(p.ID, s.cfg.Clock.Now()); !ok {
 		err := &kelso.Error{Code: problem.RateLimited, Detail: "requests", RetryAfter: wait}
 		s.auditRefusal(r, addr, &p, err)
 		s.writeProblem(w, r, err)
@@ -361,7 +359,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := context.WithValue(r.Context(), sessionKey{}, sess)
 	if listen {
-		release, ok := s.listens.acquire(p.ID)
+		release, ok := s.listens.Acquire(p.ID)
 		if !ok {
 			err := kelso.New(problem.RateLimited, "too many open listen streams")
 			s.auditRefusal(r, addr, &p, err)
@@ -669,10 +667,10 @@ func (s *Server) auditRefusal(r *http.Request, addr netip.Addr, p *core.Principa
 	if p != nil {
 		k = refusalKey{root: p.Root(), app: p.App}
 	}
-	if ok, _ := s.refusals.allow(k, now); !ok {
+	if ok, _ := s.refusals.Allow(k, now); !ok {
 		return
 	}
-	if ok, _ := s.refusalAll.allow(struct{}{}, now); !ok {
+	if ok, _ := s.refusalAll.Allow(struct{}{}, now); !ok {
 		return
 	}
 	code := kelso.CodeOf(err)

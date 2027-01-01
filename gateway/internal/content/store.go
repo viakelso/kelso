@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tunnelwire"
 	"viakelso.com/kelso/screen"
 )
@@ -75,7 +76,10 @@ type Config struct {
 	Approvals   core.ApprovalService
 	Policy      core.PolicyEngine
 	Connections Connections
-	Filters     core.FilterConfig
+	// Manifest gives a connector's manifest, whose provider can have a rule about who gets what came by which way. Nothing is
+	// released without it.
+	Manifest func(connector string, major int) (*manifest.Manifest, bool)
+	Filters  core.FilterConfig
 	// Taints, optional, gives the session taint the policy decides on; Raise, optional, raises the receiving
 	// session at release, in the release's transaction.
 	Taints core.TaintTracker
@@ -248,7 +252,7 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 			WorkspaceID: string(wsp), ID: v.ID, ConnectionID: string(owner.Connection),
 			SessionID: optional(string(owner.Session)), CallID: optional(string(owner.Call)),
 			SubscriptionID: optional(string(owner.Subscription)), EventID: optional(owner.Event),
-			Path: v.Path, Reason: v.Reason, ValueEnc: ct, ValueWdek: w.DEK, ValueKref: w.KeyRef,
+			Path: v.Path, Reason: v.Reason, ValueEnc: ct, ValueWdek: w.DEK, ValueKref: w.KeyRef, Way: optional(owner.Way),
 			Now: now, ExpiresAt: now.Add(s.ttl(v.TTL)), Origin: cameBy,
 		})
 		if err != nil {
@@ -339,7 +343,7 @@ func deref(p *string) string {
 func rowOwner(row store.WithheldItem) core.WithheldOwner {
 	return core.WithheldOwner{Session: core.SessionID(deref(row.SessionID)), Call: core.CallID(deref(row.CallID)),
 		Subscription: core.SubscriptionID(deref(row.SubscriptionID)), Event: deref(row.EventID),
-		Connection: core.ConnectionID(row.ConnectionID)}
+		Connection: core.ConnectionID(row.ConnectionID), Way: deref(row.Way)}
 }
 
 // Sweep crypto-shreds the workspace's expired values (the ciphertext and wrapped DEK are deleted; the tombstone stays

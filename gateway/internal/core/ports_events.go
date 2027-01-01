@@ -10,6 +10,7 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/screen"
@@ -492,6 +493,15 @@ type EventPage struct {
 	Events []json.RawMessage
 	Cursor string // after the last event; empty when there are none
 	More   bool
+	// HeldBack are the sources of which events wait that this reader can't have for a reason it can do something about.
+	HeldBack []HeldBack
+}
+
+// HeldBack says why events of a source stay queued.
+type HeldBack struct {
+	Source SourceID
+	Code   problem.Code
+	Detail string
 }
 
 // Delivery is one event of a stream with its cursor (the SSE id).
@@ -777,6 +787,9 @@ type WithheldOwner struct {
 	// Connection is the connection the value was read from: the seal binds it, and the data rule that withheld the
 	// value (its ttl) is looked up on it. Put refuses an owner without it.
 	Connection ConnectionID
+	// Way is how the value was read, manifest.WayAPI or WayTool; "" counts as the API. It says who may get the value
+	// (09 A provider's rule), not whose it is: Release doesn't compare it.
+	Way string
 }
 
 // TaintTracker tracks taint by provenance (23 Taint). Without it only the stored work session taint counts.

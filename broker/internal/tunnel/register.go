@@ -2,7 +2,6 @@ package tunnel
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,39 +12,20 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/gatewaydial"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
 
 // MaxJoinTokenLen bounds a join token.
-const MaxJoinTokenLen = 256
+const MaxJoinTokenLen = gatewaydial.MaxJoinTokenLen
 
 // ErrJoinToken: the join token is not of the form kelso_join_<id>_<secret>.
-var ErrJoinToken = errors.New("tunnel: the join token is not of the form kelso_join_<id>_<secret>")
+var ErrJoinToken = gatewaydial.ErrJoinToken
 
-// JoinTokenID returns the id of a join token "kelso_join_<id>_<secret>" as the gateway names it ("join_<id>"),
-// which the short authentication string covers.
-func JoinTokenID(token string) (string, error) {
-	rest, ok := strings.CutPrefix(token, "kelso_join_")
-	if !ok || len(token) > MaxJoinTokenLen {
-		return "", ErrJoinToken
-	}
-	id, secret, ok := strings.Cut(rest, "_")
-	if !ok || id == "" || secret == "" || !idChars(id) {
-		return "", ErrJoinToken
-	}
-	return "join_" + id, nil
-}
-
-func idChars(s string) bool {
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
-			return false
-		}
-	}
-	return true
-}
+// JoinTokenID returns the id of a join token as the gateway names it (gatewaydial.JoinTokenID).
+func JoinTokenID(token string) (string, error) { return gatewaydial.JoinTokenID(token) }
 
 // RevokedMessage is the gateway's Register and RenewCertificate refusal for a broker identity an admin revoked.
 const RevokedMessage = "broker revoked"
@@ -218,19 +198,8 @@ func ReadTrustBundle(b []byte) (grant.TrustBundle, error) {
 
 // checkIssuer verifies the broker certificate chains to the trust bundle's broker CA.
 func checkIssuer(certDER, caDER []byte, now time.Time) error {
-	ca, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return fmt.Errorf("tunnel: broker CA: %w", err)
-	}
-	c, err := x509.ParseCertificate(certDER)
-	if err != nil {
-		return fmt.Errorf("tunnel: broker certificate: %w", err)
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(ca)
-	if _, err := c.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now,
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return fmt.Errorf("tunnel: the broker certificate is not issued by the pinned broker CA: %w", err)
+	if err := gatewaydial.CheckIssuer(certDER, caDER, now); err != nil {
+		return fmt.Errorf("tunnel: %w", err)
 	}
 	return nil
 }

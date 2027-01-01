@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
@@ -75,7 +77,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		if after == nil {
 			return
 		}
-		p.cfg.Results.put(wsp, id, r.origin(), resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, shown: r.shown,
+		p.cfg.Results.put(wsp, id, r.origin(), resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, way: r.way, shown: r.shown,
 			failed: r.hidErrors, size: int64(len(r.input))})
 		after(ctx)
 	}
@@ -208,6 +210,7 @@ type InternalResult struct {
 func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl core.Claimed,
 	finish func(core.ExecutionResult, error), refuse func(error) error, resp *CallResponse) (CallResponse, error) {
 	a := cl.Approval
+	a.Use = cl.Descriptor.Principal.Use()
 	fail := func(err error) (CallResponse, error) {
 		err = refuse(err)
 		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
@@ -307,6 +310,7 @@ type resultEntry struct {
 	read   bool // the call was a read (Look)
 	desc   core.Descriptor
 	origin core.Origin // what the answer came by (put)
+	way    string      // how the service was asked (core.RunResult.Way); "" counts as its API
 	// shown are the reads that filled the answer beside the call itself (run.answerReads), and failed says that the service
 	// reported errors in what was left out of it.
 	shown  []core.OpRef
@@ -564,6 +568,11 @@ func refusal(err error) bool {
 	return true
 }
 
+// saysWhy reports whether err's own text says why content isn't handed out, and who can change it. Otherwise a rule of kelso's does.
+func saysWhy(err *kelso.Error) bool {
+	return err.Code == problem.ProviderRule || err.Code == problem.UseNotPermitted
+}
+
 // keptBack is err as the answer of a call that ran: it must not read as if the call hadn't.
 func keptBack(err error) error {
 	ke := &kelso.Error{Code: problem.Internal, Err: err}
@@ -572,9 +581,13 @@ func keptBack(err error) error {
 		ke = &c
 	}
 	ke.Sent, ke.Reached = true, kelso.ReachedUnknown
+	says := ke.Detail
 	ke.Detail = "the call ran, but its result can't be handed out now; wait for the approval again, don't repeat the call"
 	if refusal(err) {
 		ke.Detail = "the call ran, but its result may no longer be read"
+		if saysWhy(ke) {
+			ke.Detail += ": " + says
+		}
 	}
 	return ke
 }
@@ -612,7 +625,22 @@ func (p *Pipeline) mayHave(ctx context.Context, by core.Principal, made bool, e 
 			return core.Denial(dec)
 		}
 	}
-	return p.cfg.Consents.Kept(ctx, by.Workspace, e.origin)
+	// The consent first: without it nothing that the rule asks for helps.
+	if err := p.cfg.Consents.Kept(ctx, by.Workspace, e.origin); err != nil {
+		return err
+	}
+	if p.cfg.MCPServers == nil {
+		return nil
+	}
+	// What the service's provider says about who gets what came this way, for who reads it and as it is now.
+	m, err := p.cfg.MCPServers.MCPManifest(ctx, by.Workspace, conn.ID)
+	if err != nil {
+		return err
+	}
+	if rule := m.Forbids(string(now.Use()), cmp.Or(e.way, manifest.WayAPI), d.Now); rule != nil {
+		return &kelso.Error{Code: problem.ProviderRule, Detail: core.SaysTo(rule, now)}
+	}
+	return nil
 }
 
 // Use uses up the result of approval id, and reports whether it was still there: of two who looked at it, one may hand it out.

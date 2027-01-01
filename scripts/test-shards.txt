@@ -32,6 +32,7 @@ gateway-2 ./gateway/internal/mcpserver
 gateway-2 ./gateway/internal/pipeline
 gateway-2 ./gateway/internal/core/...
 gateway-2 ./gateway/internal/catalog
+gateway-2 ./gateway/internal/ratelimit
 gateway-2 ./gateway/internal/reqbody
 gateway-2 ./gateway/internal/stall
 gateway-2 ./gateway/internal/routes

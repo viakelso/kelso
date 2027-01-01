@@ -279,6 +279,7 @@ type Querier interface {
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	BrowserProfileNumbers(ctx context.Context, workspaceID string, connectionIds []string) ([]BrowserProfileNumbersRow, error)
 	// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
 	BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Lets the provider's profile be connected again, unless a browser may still be able to write it.
@@ -603,7 +604,8 @@ type Querier interface {
 	// A refresh (admin.RefreshConnection) moved the connection to its connector's current version's fence and slots.
 	ConnectionSetConnectorVersion(ctx context.Context, connectorVersion string, now time.Time, workspaceID string, iD string) error
 	// The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
-	// broker could not be reached).
+	// broker could not be reached). seen is health_checked_at from before the probe: an outcome that was stored since is of a newer
+	// credential or probe, and stays.
 	ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error
 	// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
 	// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only
@@ -1687,7 +1689,8 @@ type Querier interface {
 	TeamHandleTaken(ctx context.Context, workspaceID string, handle string) (bool, error)
 	TeamInsertInvite(ctx context.Context, arg TeamInsertInviteParams) (Invite, error)
 	// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
-	// but a managing app's users (37).
+	// but a managing app's users (37). No row when the app's user is there already: as an error, the app's own name for them would
+	// stand in the database's log.
 	TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) (User, error)
 	TeamInviteTTLSet(ctx context.Context, inviteTtlS int32, workspaceID string) (int64, error)
 	// Invites, newest first, with the role's name: open ones and those that ended after @since.
@@ -1714,6 +1717,8 @@ type Querier interface {
 	TeamSetDisplayName(ctx context.Context, displayName string, now time.Time, workspaceID string, iD string) (int64, error)
 	// Disable or enable a membership (never 'left': that is the leave procedure).
 	TeamSetUserStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) (int64, error)
+	// How many users the workspace may hold; NULL is the gateway's default.
+	TeamSetUsersLimit(ctx context.Context, usersPerWorkspace *int32, workspaceID string) (int64, error)
 	// Team core, workspace side (14 Members and connections, 29 Membership, Invitations): users and their roles, the
 	// last-owner lock, invites, owner offers and the team's settings. Every query filters by workspace_id explicitly;
 	// row-level security is the second line of defence.

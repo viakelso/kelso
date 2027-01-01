@@ -250,6 +250,67 @@ func TestAccountLabelOfALocalCredential(t *testing.T) {
 	}
 }
 
+// The same account id at another server can be another person's, so what was known of the account there goes: label, kind, context,
+// the id its answers use and the admin mark. A change that leaves the server keeps them.
+func TestAnotherServerDropsTheAccountsLabel(t *testing.T) {
+	w := newWorld(t)
+	brk, con := w.broker(), ids.New(ids.PrefixConnection)
+	st := routing.NewState(w.st.WithWorkspace, nil)
+	report := func(config map[string]string, host string, outcome *brokerv1.ChangeOutcome) store.Connection {
+		t.Helper()
+		rec, err := brokerlocal.DecodeRecord(recordOf(t, con, "7"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Config = config
+		rec.Fence = map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: host, PathPrefix: "/"}}}
+		obj, err := brokerlocal.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome.Status, outcome.Kind, outcome.Id, outcome.Object, outcome.Label = "applied_locally", brokerv1.ChangeProposal_CREDENTIAL, con, obj, "git"
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{outcome}}); err != nil {
+			t.Fatal(err)
+		}
+		var c store.Connection
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), con)
+			if err == nil {
+				c = rows[0]
+			}
+			return err
+		})
+		return c
+	}
+	known := func(c store.Connection) string {
+		var out []string
+		for _, s := range []*string{c.AccountID, c.AccountLabel, c.AccountKind, c.AccountContext, c.AccountActsAs} {
+			if s == nil {
+				s = ptr("-")
+			}
+			out = append(out, *s)
+		}
+		return fmt.Sprint(strings.Join(out, " "), " ", c.AccountAdmin)
+	}
+	ann := func() *brokerv1.ChangeOutcome {
+		return &brokerv1.ChangeOutcome{AccountLabel: "ann", AccountKind: "person", AccountContext: "Acme", AccountActsAs: "u7", AccountAdmin: true, CredentialRevision: 1}
+	}
+	a := map[string]string{"host": "a.example.org"}
+	if got := known(report(a, "a.example.org", ann())); got != "7 ann person Acme u7 true" {
+		t.Fatalf("stored %s", got)
+	}
+	if got := known(report(map[string]string{"host": "a.example.org", "page": "50"}, "a.example.org", &brokerv1.ChangeOutcome{})); got != "7 ann person Acme u7 true" {
+		t.Errorf("after another setting: %s", got)
+	}
+	if got := known(report(map[string]string{"host": "b.example.org"}, "b.example.org", &brokerv1.ChangeOutcome{})); got != "7 - - - - false" {
+		t.Errorf("at another server: %s", got)
+	}
+	bob := &brokerv1.ChangeOutcome{AccountLabel: "bob", AccountKind: "person", CredentialRevision: 2}
+	if got := known(report(a, "a.example.org", bob)); got != "7 bob person - - false" {
+		t.Errorf("moved with a new credential: %s", got)
+	}
+}
+
 // TestActsAsOfALocalCredential: after a sign-in on the broker's host only the report says which id the service's answers use
 // for the account. Without it the gateway takes kelso's own writes for somebody else's. Another account drops it.
 func TestActsAsOfALocalCredential(t *testing.T) {

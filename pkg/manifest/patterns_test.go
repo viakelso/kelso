@@ -143,6 +143,56 @@ func TestClassifyWriteSpellings(t *testing.T) {
 	}
 }
 
+// A request that misses a read op's route only by a "/" at its end keeps its class and counts as that op too. One of a write op's
+// route is that write already, and a path that is no op's without the "/" either stays as it is.
+func TestClassifyNearAReadOp(t *testing.T) {
+	m := load(t, "github")
+	m.Patterns = append(m.Patterns, Pattern{ID: "github.any.issue", Match: PatternMatch{HTTP: &HTTPMatch{Methods: []string{"GET"},
+		Path: "/repos/*/*/issues/**"}}, As: PatternClass{Kind: KindRead, Risk: 1}})
+	r, err := NewRouter(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ method, path, by, kind, near string }{
+		{"GET", "/repos/acme/web/", ByDefault, KindRead, "github.repo.get@1"},
+		{"HEAD", "/repos/Acme/web/", ByDefault, KindRead, "github.repo.get@1"},
+		{"GET", "/repos/acme/web/issues/3/", ByPattern, KindRead, "github.issue.get@1"},
+		{"GET", "/repos/acme/web", ByOp, KindRead, ""},
+		{"GET", "/repos/acme/web/x/", ByDefault, KindRead, ""},
+		{"DELETE", "/repos/acme/web/", ByOp, KindWrite, ""},
+	} {
+		got, err := r.Classify(c.method, c.path)
+		near := ""
+		if got.Near != nil {
+			near = strings.Join(got.Near.Ops, " ")
+		}
+		if err != nil || got.By != c.by || got.Kind != c.kind || near != c.near {
+			t.Errorf("%s %s = %+v near %q, %v; want %+v", c.method, c.path, got, near, err, c)
+		}
+	}
+	for i := range m.Ops {
+		if m.Ops[i].ID == "github.repo.get" {
+			m.Ops[i].TypedOnly = true
+		}
+	}
+	if r, err = NewRouter(m); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.Classify("GET", "/repos/acme/web/"); !errors.Is(err, ErrTypedOnly) || !slices.Equal(c.Ops, []string{"github.repo.get@1"}) {
+		t.Errorf("a typed-only read with a slash: %+v %v", c, err)
+	}
+	// Where a GET isn't taken for a read, the "/" doesn't make it one.
+	no := false
+	m = load(t, "github")
+	m.Classify = &Classify{GetReads: &no}
+	if r, err = NewRouter(m); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.Classify("GET", "/repos/acme/web/"); err != nil || c.Kind != KindWrite || c.Near == nil {
+		t.Errorf("no default reads: %+v %v", c, err)
+	}
+}
+
 func TestClassifyGetReads(t *testing.T) {
 	m := load(t, "github")
 	no := false

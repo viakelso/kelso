@@ -39,6 +39,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -69,6 +70,7 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
+	noApp  bool // there is no OAuth app to sign in with
 	silent bool // connected, and never answers
 	old    bool // from before connection_unknown
 	// tx is the hub's transaction, and joinTokens counts the join tokens it made.
@@ -507,6 +509,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	case "oauth.begin":
 		if f.opened {
 			return refused(brokerlocal.CodeWideningRequiresLocal)
+		}
+		if f.noApp {
+			return refused(grant.RefusalChangeRequired)
 		}
 		if res.Variant = a.GetVariant(); res.Variant == "" {
 			if f.beginRuns == "" {
@@ -2243,6 +2248,130 @@ func TestOAuthCallbackShowsTheBrokersRefusalOfABrokerBegunFlow(t *testing.T) {
 	}
 }
 
+// In a workspace that an app manages, people are told that the OAuth app is for the pool's host, and not to enter one.
+func TestTheHostsAppIsTheHostsBusiness(t *testing.T) {
+	managed := false
+	w := newWorldWith(t, func(c *admin.Config) {
+		c.Managed = func(_ context.Context, wsp core.WorkspaceID) (bool, error) {
+			if wsp != c.Workspace {
+				t.Errorf("asked about workspace %q", wsp)
+			}
+			return managed, nil
+		}
+	})
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	for _, managed = range []bool{false, true} {
+		for _, code := range []string{grant.RefusalOAuthClientRejected, grant.RefusalChangeRequired, grant.RefusalCredentialMoved, grant.RefusalAccountMismatch} {
+			want := code
+			if managed && code != grant.RefusalAccountMismatch {
+				want = httpapi.ReasonHostApp
+			}
+			res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			begun := res.(gen.BeginConnectionOAuth200JSONResponse)
+			out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+				State: strings.TrimPrefix(begun.AuthorizeUrl, "https://auth.fakes.test/authorize?state="), Code: ptr("refuse:" + code)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != "/oauth-done?connection="+c.Id+"&reason="+want+"&result=refused" {
+				t.Errorf("managed %v, %s: sent the browser to %s", managed, code, loc)
+			}
+			flow, err := w.admin.GetConnectionOAuthFlow(w.as(), gen.GetConnectionOAuthFlowRequestObject{Connection: "work", Flow: *begun.Flow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flow.(gen.GetConnectionOAuthFlow200JSONResponse).Reason; got == nil {
+				t.Errorf("managed %v, %s: the flow gives no reason", managed, code)
+			} else if *got != want {
+				t.Errorf("managed %v, %s: the flow says %s", managed, code, *got)
+			}
+		}
+		// No app at all: the sign-in doesn't begin.
+		w.broker.mu.Lock()
+		w.broker.noApp = true
+		w.broker.mu.Unlock()
+		_, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		var ke *kelso.Error
+		want := grant.RefusalChangeRequired
+		if managed {
+			want = httpapi.ReasonHostApp
+		}
+		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != want || managed != strings.Contains(ke.Detail, "broker pool") {
+			t.Errorf("managed %v, no app: %+v", managed, err)
+		}
+		w.broker.mu.Lock()
+		w.broker.noApp = false
+		w.broker.mu.Unlock()
+	}
+}
+
+// The connection's page says the same of the host's app as the page a sign-in ends on: in the list, on its own and after a check.
+func TestTheConnectionsPageSendsToTheHost(t *testing.T) {
+	managed := false
+	w := newWorldWith(t, func(c *admin.Config) {
+		// The gateway's own reads the workspace's standing in a transaction, which panics when the caller holds one (store.Join).
+		c.Managed = func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+			return managed, c.Tx(ctx, wsp, func(*store.Queries) error { return nil })
+		}
+	})
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: c.Id, Source: "oauth"})
+	})
+	w.broker.mu.Lock()
+	w.broker.checkRefusal = grant.RefusalOAuthClientRejected
+	w.broker.mu.Unlock()
+	checked, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := func(v gen.Connection) string {
+		if v.HealthCode == nil {
+			return ""
+		}
+		return *v.HealthCode
+	}
+	if got := code(gen.Connection(checked.(gen.CheckConnection200JSONResponse))); got != grant.RefusalOAuthClientRejected {
+		t.Fatalf("an ordinary workspace: %s", got)
+	}
+	for _, managed = range []bool{false, true} {
+		want := grant.RefusalOAuthClientRejected
+		if managed {
+			want = httpapi.ReasonHostApp
+		}
+		list, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		one, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"}) // as last checked
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.GetConnectionHealth(w.as(), gen.GetConnectionHealthRequestObject{Connection: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.ListConnectionHealth(w.as(), gen.ListConnectionHealthRequestObject{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+		for where, got := range map[string]string{"list": code(list.(gen.ListConnections200JSONResponse).Items[0]),
+			"connection": code(one.(gen.GetConnection200JSONResponse).Body), "check": code(gen.Connection(again.(gen.CheckConnection200JSONResponse)))} {
+			if got != want {
+				t.Errorf("managed %v, %s: %s, want %s", managed, where, got, want)
+			}
+		}
+	}
+}
+
 // Every broker refusal of a callback shows the result page with its code and writes connection.oauth_completed when
 // the caller held a state this instance began; for a state the broker began, only the refusals the broker makes
 // after it took the state do, and the others stay oauth_state_unknown without an audit entry.
@@ -2865,6 +2994,87 @@ func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
 	expect("a probe that worked", check("default"), ok, "", "", "")
 	refusal(grant.RefusalChangeRequired)
 	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
+}
+
+// What was checked isn't what the connection has any more: the broker says that it changed meanwhile, or an answer comes after
+// a newer credential was stored. Neither says anything of the credential there is, so the health stays.
+func TestACheckThatAChangeOvertakesIsNoHealth(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	check := func(ctx context.Context, refusal string, meanwhile func()) (gen.Connection, error) {
+		t.Helper()
+		w.clock.Advance(admin.CheckInterval)
+		w.broker.mu.Lock()
+		w.broker.checkRefusal = refusal
+		w.broker.mu.Unlock()
+		w.broker.answered = func() {
+			w.broker.answered = nil
+			if meanwhile != nil {
+				meanwhile()
+			}
+		}
+		out, err := w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			return gen.Connection{}, err
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse)), nil
+	}
+	health := func(when, want string) {
+		t.Helper()
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), c.Id)
+			if err == nil && rows[0].Health+" "+rows[0].HealthCode != want {
+				t.Errorf("%s: health %s %s, want %s", when, rows[0].Health, rows[0].HealthCode, want)
+			}
+			return err
+		})
+	}
+	if _, err := check(w.as(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	health("a check that worked", "ok ")
+	if _, err := check(w.as(), grant.RefusalRequestMismatch, nil); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("an overtaken check answers %v", err)
+	}
+	health("an overtaken check", "ok ")
+	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+	got, err := check(w.as(), grant.RefusalAccountProbeFailed, func() {
+		w.clock.Advance(time.Second)
+		if _, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}}); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil || got.Health != gen.ConnectionHealthOk {
+		t.Errorf("an answer after a newer credential: %s, %v", got.Health, err)
+	}
+	health("an answer after a newer credential", "ok ")
+	if _, err := check(w.as(), grant.RefusalAccountProbeFailed, nil); err != nil {
+		t.Fatal(err)
+	}
+	health("a check that failed", "failing "+grant.RefusalAccountProbeFailed)
+
+	// A slot that the connection's record doesn't have gets the same code, and doesn't go away by checking again.
+	w.q(func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), c.Id)
+		if err != nil {
+			return err
+		}
+		rec, err := brokerlocal.DecodeRecord(rows[0].Record)
+		if err != nil {
+			return err
+		}
+		rec.Slots = []string{"other"}
+		obj, err := brokerlocal.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		return routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, w.clock.Now())
+	})
+	if _, err := check(w.as(), grant.RefusalRequestMismatch, nil); err != nil {
+		t.Errorf("a slot the record lacks: %v", err)
+	}
+	health("a slot the record lacks", "failing "+grant.RefusalRequestMismatch)
 }
 
 // Slack's app token opens the socket and calls nothing else: that the service takes it doesn't mean that the

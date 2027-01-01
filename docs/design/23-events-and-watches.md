@@ -1323,7 +1323,8 @@ empty poll is not reported as `poll_unlogged`.
 - **Limits across subscriptions**, all checked, each answered with `limit_exceeded` naming the limit: subscriptions
   per principal (default 20) and per workspace (500), including those with system types only, both workspace
   settings ([Limit settings](#limit-settings)); queue storage per workspace (default 2 GB: past it, the
-  subscriptions with the largest backlog drop their oldest events with a gap event first); concurrent long-polls per
+  subscriptions with the largest backlog drop their oldest events with a gap event first. A backlog that can't drop its events
+  is left out, and the workspace stays over the limit by as much until it can); concurrent long-polls per
   principal (20) and per workspace (1 000); SSE streams per principal (10), one per subscription; watches per source
   (32), which bounds the distinct (policy hash, masking profile) pairs screened per batch.
 - **Order** is per source (the order of batches and, within a batch, of the service's change times). There is no
@@ -1416,7 +1417,9 @@ It is not built yet: apps pull, which also works on a private network.
 - A subscriber receives an event only if its principal may run the source's read op on that connection with that
   target, at delivery time (policy decision cached per policy version). An event for a target its policy denies
   now is held back, not delivered: it stays queued until its normal end of life, for when the policy allows it or another
-  access of the same owner reads. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
+  access of the same owner reads. So is one from a service whose [provider's rule](09-connectors.md#a-providers-rule) keeps the
+  reader off what the API gave; then the page names the source and the rule in `held_back`, as long as such events wait. An event
+  stream doesn't say it: there the watch does (`source_reason`), if it is for an agent too. One whose watch is deleted, or that the consent no longer covers, is dropped and counted in
   the audit.
 - Thin events are a special case: an admin can create a subscription with `content: none`, which
   delivers ids, types and subjects only, and lets the receiver fetch details with its own token. In a thin event

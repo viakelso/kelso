@@ -756,7 +756,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage:   g.mcpUsage,
+		Usage: g.mcpUsage,
+		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
+		},
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {
@@ -804,18 +807,26 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Permissions: &taint.PermissionCache{Inner: rt, TTL: f.trustPermissionTTL, Clock: clock, Log: log}}
 	// The withheld store and content release (kelso.content.release@1).
 	if g.content, err = content.New(content.Config{Tx: st.WithWorkspace, Keys: km, Audit: alog, Approvals: apr,
-		Policy: tg.Policy(engine), Connections: conns, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
+		Policy: tg.Policy(engine), Connections: conns, Manifest: reg.Manifest, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
 		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		MaxResponse: g.hub.MaxResponse()}); err != nil { // the largest kept value follows the response size
 		return err
 	}
 	previews.src = g.content
 	ownTokens := pipeline.SecretCheck{Issuer: cfg.Origin} // kelso's own tokens never leave
+	var proxies []netip.Prefix
+	for _, p := range f.proxies {
+		pfx, err := netip.ParsePrefix(p)
+		if err != nil {
+			return fmt.Errorf("--trusted-proxy %q: %w", p, err)
+		}
+		proxies = append(proxies, pfx)
+	}
 	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
 		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
 		Leased: func() { g.jobs.Wake(browsersJob, cfg.Workspace) },
-		Host:   g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
+		Origin: cfg.Origin, Proxies: proxies, Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
 		Instances: func(ctx context.Context, q *store.Queries) ([]string, error) { // those whose word a cut waits for
 			return q.GatewayInstancesSeen(ctx, string(cfg.Workspace), clock.Now().Add(-files.FleetLive))
 		}}); err != nil {
@@ -913,7 +924,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
-		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere})
+		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+			c, err := g.live.Ceiling(ctx, wsp)
+			return c != nil, err
+		}})
 	if err != nil {
 		return err
 	}
@@ -936,14 +951,6 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Issuer: cfg.Origin, Version: version})
 	if err != nil {
 		return err
-	}
-	var proxies []netip.Prefix
-	for _, p := range f.proxies {
-		pfx, err := netip.ParsePrefix(p)
-		if err != nil {
-			return fmt.Errorf("--trusted-proxy %q: %w", p, err)
-		}
-		proxies = append(proxies, pfx)
 	}
 	refusals := func(ctx context.Context, e core.AuditEntry) error {
 		return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
@@ -1061,6 +1068,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return err
 		}
 	}
+	mux.Handle("GET "+browsers.AgentPath, openapi.WorkspaceHome, g.browsers.AgentHandler())
 	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
@@ -1211,6 +1219,7 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	cancel()
 	sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer scancel()
+	g.browsers.StopAgents(sctx)
 	_ = hs.Shutdown(sctx)
 	if ts != nil {
 		_ = ts.Shutdown(sctx)

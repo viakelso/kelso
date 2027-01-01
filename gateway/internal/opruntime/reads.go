@@ -898,7 +898,7 @@ func (rd *reader) send(ctx context.Context, ro manifest.Op, p *kit.Prepared, tar
 			if res.Result.GetRefusal() == grant.RefusalRouteMismatch {
 				return readRouteRefused(manifest.OpRef(ro), rd.m, res.Manifests)
 			}
-			return refusalOf(res.Result)
+			return rd.rt.hostsApp(ctx, rd.p.Workspace, rd.conn.Ref.ID, refusalOf(res.Result))
 		},
 	})
 	if err != nil {

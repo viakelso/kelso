@@ -11,6 +11,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/team"
 )
@@ -269,6 +270,43 @@ func TestReconcileGoesOnBehindAFailure(t *testing.T) {
 	e.exec(`DROP TRIGGER stuck ON ` + idx)
 	if n, err := e.svc.Reconcile(t.Context(), e.wsp); n != 1 || err != nil {
 		t.Errorf("when nothing keeps it any more: %d rows, %v", n, err)
+	}
+}
+
+// What happens while the repairs run counts: somebody who leaves before their turn gets no index row, and an account whose membership
+// ended elsewhere keeps the sign-in it has made since.
+func TestReconcileSeesWhatHappensMeanwhile(t *testing.T) {
+	e := newEnv(t)
+	accounts := map[string]string{}
+	var users []string
+	for _, h := range []string{"ada", "bob", "cleo"} {
+		u, acc := e.member(h, "member")
+		users, accounts[string(u)] = append(users, string(u)), string(acc)
+	}
+	slices.Sort(users)
+	first, leaves, ended := users[0], users[1], users[2]
+	idx, sess := e.db.IdentitySchema+".memberships", ids.New("wss_")
+	e.exec(`DELETE FROM `+idx+` WHERE user_id = ANY($1)`, []string{first, leaves})
+	e.exec(`UPDATE users SET status = 'left', left_at = now() WHERE workspace_id = $1 AND id = $2`, string(e.wsp), ended)
+	e.exec(`INSERT INTO `+e.db.IdentitySchema+`.account_sessions (id, id_hash, account_id, idle_expires_at, absolute_expires_at)
+		VALUES ($1, $2, $3, now() + interval '1 hour', now() + interval '1 day')`, sess, []byte(sess), accounts[ended])
+	e.exec(`INSERT INTO `+e.db.IdentitySchema+`.session_grants (session_id, workspace_id, method, expires_at)
+		VALUES ($1, $2, 'passkey', now() + interval '1 day')`, sess, string(e.wsp))
+	table := e.scalar(`SELECT current_schema()`).(string) + ".users"
+	e.exec(`CREATE FUNCTION ` + e.db.IdentitySchema + `.meanwhile() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+		UPDATE ` + table + ` SET status = 'left', left_at = now() WHERE id = '` + leaves + `';
+		UPDATE ` + idx + ` SET status = 'ended', ended_at = now() WHERE user_id = '` + ended + `';
+		RETURN NEW; END $$`)
+	e.exec(`CREATE TRIGGER meanwhile BEFORE INSERT ON ` + idx + ` FOR EACH ROW WHEN (NEW.user_id = '` + first + `') EXECUTE FUNCTION ` +
+		e.db.IdentitySchema + `.meanwhile()`)
+	if n, err := e.svc.Reconcile(t.Context(), e.wsp); n != 1 || err != nil {
+		t.Errorf("%d rows, %v; want the first one's", n, err)
+	}
+	if n := e.scalar(`SELECT count(*) FROM `+idx+` WHERE user_id = $1`, leaves).(int64); n != 0 {
+		t.Error("who left meanwhile has an index row")
+	}
+	if n := e.scalar(`SELECT count(*) FROM `+e.db.IdentitySchema+`.session_grants WHERE session_id = $1 AND ended_at IS NULL`, sess).(int64); n != 1 {
+		t.Error("the sign-in made meanwhile ended")
 	}
 }
 

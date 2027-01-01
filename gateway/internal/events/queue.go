@@ -123,7 +123,8 @@ const (
 // DeliveryPolicy answers, at delivery time, whether a principal may receive a subscription's events of a source: whether the
 // subscription's watches on it may run, and the principal may run the source's read op on the source's connection with its
 // target (23 Who sees what). It is provided with the watches, which build the read op's descriptor; it may cache per policy
-// version. An error fails the read (nothing is delivered and nothing is dropped), except with Withhold.
+// version. An error fails the read (nothing is delivered and nothing is dropped), but for two: with Withhold it says why the event
+// is dropped, and with provider_rule the event is held, and the page says why (core.EventPage.HeldBack).
 type DeliveryPolicy interface {
 	Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error)
 }

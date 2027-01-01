@@ -144,7 +144,7 @@ func newWorld(t *testing.T, c *clock.Fake) *world {
 	must(err)
 	w.host = ids.New(ids.PrefixBrowserHost)
 	w.exec("INSERT INTO browser_hosts (workspace_id, id, name) VALUES ('%s', '%s', 'den')", w.wsp, w.host)
-	w.cfg = Config{Workspace: w.wsp, Outbound: pipeline.SecretCheck{Issuer: origin}, Tx: w.st.WithWorkspace, Tokens: w.tokens, Members: team.NewMembership(w.st), Policy: engine,
+	w.cfg = Config{Workspace: w.wsp, Origin: origin, Outbound: pipeline.SecretCheck{Issuer: origin}, Tx: w.st.WithWorkspace, Tokens: w.tokens, Members: team.NewMembership(w.st), Policy: engine,
 		Policies: w.policy, Approvals: w.apr, Taints: w.taint, Audit: committed{w.audit, t}, Clock: c,
 		Log:  slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Host: func(context.Context) (string, error) { return w.host, nil }}

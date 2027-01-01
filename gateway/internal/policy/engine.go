@@ -206,7 +206,8 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 //
 // A call is decided as its op and as every op that op covers (WithCovers; one covered only for some calls, when this
 // call uses that part of the input), and a raw request whose route several ops share, with nothing in it to pick one
-// (core.OpRef.Candidates), as each of them and what they cover. The strictest decision stands: a rule or a per-action
+// (core.OpRef.Candidates), as each of them and what they cover. One whose path is an op's but for a "/" at its end is decided as
+// that op too (core.OpRef.Near). The strictest decision stands: a rule or a per-action
 // override on any of the ops reaches the call. An op somebody set by name keeps that against a mere category of what it
 // covers (decideSide.namedOnly). When the strictest is ask, every op that asks is joined in as asking rules are
 // (intersectApprovers): the approver sets intersect, the largest quorum, the shortest expiry, a person with a passkey
@@ -289,6 +290,9 @@ func evaluateAll(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Exp
 		dec.Reasons = append(dec.Reasons,
 			"several ops share the request's route; it is decided as the strictest of "+strings.Join(d.Op.Candidates, ", "))
 	}
+	if d.Op.Near != nil {
+		dec.Reasons = append(dec.Reasons, "the path is "+d.Op.Near.ID+`'s but for the "/" at its end; it is decided as that too`)
+	}
 	if dc.Approved && dec.Outcome == core.OutcomeAsk {
 		countApproval(dec)
 	}
@@ -301,16 +305,21 @@ type decidedOp struct {
 	coveredBy string // the op of the call that covers it; empty for the call's own op or a candidate
 }
 
-// decideAs lists the ops a call of op is decided as: the op itself, or each candidate of a raw request's route, then
+// decideAs lists the ops a call of op is decided as: the op itself, or each candidate of a raw request's route, and its Near, then
 // what they cover and the call reaches (coveredOp.reachedBy). ok is false when a candidate can't be read.
 func (p *Policy) decideAs(d *core.Descriptor, dc core.DecisionContext) (as []decidedOp, ok bool) {
 	op := d.Op
 	if op == nil {
 		return nil, true
 	}
-	if len(op.Candidates) < 2 {
-		as = []decidedOp{{op: *op}}
-	} else {
+	for _, op := range []*core.OpRef{op, op.Near} {
+		if op == nil {
+			continue
+		}
+		if len(op.Candidates) < 2 {
+			as = append(as, decidedOp{op: *op})
+			continue
+		}
 		for _, ref := range op.Candidates {
 			id, v, err := manifest.ParseOpRef(ref)
 			if err != nil {
@@ -329,7 +338,7 @@ func (p *Policy) decideAs(d *core.Descriptor, dc core.DecisionContext) (as []dec
 			if slices.ContainsFunc(as, func(a decidedOp) bool { return a.op.ID == c.ID && a.op.Version == c.Version }) {
 				continue
 			}
-			c.ClassifiedBy = op.ClassifiedBy
+			c.ClassifiedBy = own.op.ClassifiedBy
 			as = append(as, decidedOp{op: c.OpRef, coveredBy: own.op.ID})
 		}
 	}

@@ -487,7 +487,8 @@ type Subscriptions struct {
 	Clock         core.Clock
 	Taints        core.TaintTracker
 	MaxDeliveries int
-	Tx            Tx // for SubscriptionRequest.Created
+	Tx            Tx              // for SubscriptionRequest.Created
+	HeldBack      []core.HeldBack // said on every page
 
 	mu     sync.Mutex
 	subs   map[core.SubscriptionID]*fakeSub
@@ -689,6 +690,7 @@ func (s *Subscriptions) Read(ctx context.Context, p core.Principal, id core.Subs
 			}
 		}
 		page, raise := s.take(sub, from, limit)
+		page.HeldBack = s.HeldBack
 		ch := s.notify
 		s.mu.Unlock()
 		if len(page.Events) > 0 || wait <= 0 {

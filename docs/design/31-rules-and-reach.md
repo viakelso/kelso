@@ -206,7 +206,8 @@ the connection.
   `op.classified_by` (`op`, `pattern`, `default`; a pattern's id is the `op.id`), `instance`, `surface` and
   `principal.group`.
 - The categories reach every known action: an op, a pattern, a classified MCP tool. A raw request matched to an op
-  still takes the stricter of the op's and the raw rule's decision.
+  still takes the stricter of the op's and the raw rule's decision. A raw read whose path is a read op's but for a `/` at its
+  end stays unknown, or a pattern's, and is decided as that op too; the stricter decision stands.
 - Per-action overrides name ops and patterns alike (`permissions.services.<connection>.ops.<id>`) and record the class, as
   for an op ([30](30-agent-permissions.md#advanced-settings)): if the pattern is made stricter, the override stops
   applying.

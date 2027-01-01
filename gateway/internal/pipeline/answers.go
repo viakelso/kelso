@@ -26,6 +26,7 @@ type leftOut struct {
 	rules  []string // the rules that don't allow them
 	paths  []string // the fields, as screening names them; "" is the whole answer
 	failed bool     // the service reported errors in a part that is left out
+	why    string   // why they aren't allowed, when it is no rule of kelso's
 }
 
 // answerReads are the reads that show what the call's answer holds beside what the call was decided as: for an op the item
@@ -127,8 +128,10 @@ func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
 // and of a raw request how the service answered.
 func (e resultEntry) withoutContent(no error) CallResponse {
 	left := &leftOut{failed: e.failed}
-	if rule := asKelso(no).Rule; rule != "" {
-		left.rules = []string{rule}
+	if ke := asKelso(no); saysWhy(ke) {
+		left.rules, left.why = []string{string(ke.Code)}, ke.Detail
+	} else if ke.Rule != "" {
+		left.rules = []string{ke.Rule}
 	}
 	scr := Screened{}
 	var doc map[string]any
@@ -258,10 +261,14 @@ func (l *leftOut) mark(scr *Screened) {
 			Actions: []screen.ActionReport{{Kind: kindReadNotAllowed, Action: screen.ActionWithhold, Count: 1, Rule: rule}}})
 	}
 	scr.Markers += len(l.paths)
-	note := "Fields marked " + markers.ReadNotAllowed + " are left out of the answer, because reading them isn't allowed " +
-		"without asking"
-	if rule != "" {
-		note += " (" + rule + ")"
+	note := "Fields marked " + markers.ReadNotAllowed + " are left out of the answer"
+	switch {
+	case l.why != "":
+		note += ": " + l.why
+	case rule != "":
+		note += ", because reading them isn't allowed without asking (" + rule + ")"
+	default:
+		note += ", because reading them isn't allowed without asking"
 	}
 	note += "."
 	if l.failed {

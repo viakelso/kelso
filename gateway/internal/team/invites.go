@@ -449,6 +449,11 @@ func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, err
 		return users, err
 	}, func(ctx context.Context, id string) error {
 		rows := 0
+		if add := wrong[id].add; add != nil {
+			if still, err := s.stillThere(ctx, wsp, *add); err != nil || !still {
+				return internal(err)
+			}
+		}
 		err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) (err error) {
 			rows, err = s.repair(ctx, q, wsp, wrong, id)
 			return err
@@ -459,6 +464,16 @@ func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, err
 		return internal(err)
 	})
 	return n, err
+}
+
+// stillThere reads a users row again: it was read for all of them at once, and the repair of others comes before its own.
+func (s *Service) stillThere(ctx context.Context, wsp core.WorkspaceID, was store.TeamAccountMembersRow) (still bool, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.TeamGetUser(ctx, string(wsp), was.ID)
+		still = err == nil && len(rows) == 1 && rows[0].Status == core.UserActive && rows[0].AccountID != nil && *rows[0].AccountID == was.AccountID
+		return err
+	})
+	return still, err
 }
 
 // repair is what the identity side of one user's membership lacks.
@@ -473,6 +488,9 @@ func (s *Service) repair(ctx context.Context, q *identitydb.Queries, wsp core.Wo
 		n, err := q.EndMembership(ctx, s.now(), acc, string(wsp), user)
 		if err != nil {
 			return 0, err
+		}
+		if n == 0 {
+			continue // ended elsewhere meanwhile: the account may have come back and signed in since
 		}
 		// What the leave's identity step would have ended with it: the account's web-session grants here.
 		if _, err := q.EndSessionGrants(ctx, s.now(), "member_left", acc, string(wsp)); err != nil {

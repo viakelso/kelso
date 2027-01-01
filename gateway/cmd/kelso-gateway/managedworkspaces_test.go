@@ -206,6 +206,31 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	}
 }
 
+// The gateway as it is assembled knows which workspace an app manages: there an OAuth app is for the host of the broker pool. Its
+// own workspace is nobody's.
+func TestTheHostsAppInAManagedWorkspace(t *testing.T) {
+	home, _, _ := newSides(t)
+	p := newProduct(t, home)
+	var w struct{ ID string }
+	if a := p.send(p.token("m1"), http.MethodPost, "/v1/managed-workspaces", `{"external_id":"c-1"}`); a.code != http.StatusAccepted || json.Unmarshal(a.body, &w) != nil {
+		t.Fatalf("%d %s", a.code, a.body)
+	}
+	fix := team.New(t, home.db)
+	for _, wsp := range []string{w.ID, string(home.cfg.Workspace)} {
+		fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+		for con, source := range map[string]string{"con_oauth": "oauth", "con_pasted": "pasted"} {
+			fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+				VALUES ($1, $2, $2, 'github', 1, 'bgr_a', 'active', 'tunnel')`, wsp, con)
+			fix.Exec(`INSERT INTO connection_activity (workspace_id, connection_id, credential_source) VALUES ($1, $2, $3)`, wsp, con, source)
+		}
+		for con, want := range map[core.ConnectionID]bool{"con_oauth": wsp == w.ID, "con_pasted": false} {
+			if got := home.admin.HostsApp(t.Context(), core.WorkspaceID(wsp), con); got != want {
+				t.Errorf("managed %v, %s: %v", wsp == w.ID, con, got)
+			}
+		}
+	}
+}
+
 // An app suspends, deletes and restores its workspace through the API, with the real deletion behind it. It takes back only
 // what it did itself, and of a deleted workspace the proof is left, without the app's own name for the customer.
 func TestManagedWorkspaceIsDeleted(t *testing.T) {
@@ -449,7 +474,12 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	do(`state +suspended by the operator`, "suspend")
-	do(`state +active\n`, "resume")
+	do(`state +active\n(.*\n)*users at most +1000 \(the default\)`, "resume")
+	do(`users at most +5000\n`, "limit", "--users", "5000")
+	do(`users at most +5000\n`, "show")
+	do(`users at most +1000 \(the default\)`, "limit", "--users", "0")
+	refused("--users must say", "limit", "--workspace", wsp)
+	refused("no app runs", "limit", "--workspace", home, "--users", "5")
 	do(`state +deleting by the operator\n(.*\n)*can be restored +until 20`, "delete")
 	do(`state +active\n`, "restore")
 	refused("add --yes", "delete", "--workspace", wsp, "--without-grace")
@@ -469,7 +499,7 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 	refused("wsp_…", "suspend", "--workspace", "Board")
 	refused("--state must be", "list", "--state", "gone")
 
-	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
+	for event, want := range map[string]int{managed.EventUsersLimit: 2, managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
 		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2`, home, event); n != want {
 			t.Errorf("%s: %d entries in the home workspace's log, want %d", event, n, want)
 		}

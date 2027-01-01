@@ -59,14 +59,20 @@ func (o Operator) List(ctx context.Context, app core.AppID, state string) (out [
 	return out, nil
 }
 
+func (o Operator) row(ctx context.Context, q *identitydb.Queries, id core.WorkspaceID) (identitydb.ManagedWorkspace, error) {
+	row, err := q.AnyManagedWorkspace(ctx, string(id))
+	if store.IsNotFound(err) {
+		err = kelso.New(problem.NotFound, "no app runs a workspace with this id")
+	}
+	return row, err
+}
+
 // on runs fn with the workspace's row, which nobody changes meanwhile. fn returns the row as it is afterwards.
 func (o Operator) on(ctx context.Context, id core.WorkspaceID, event string,
 	fn func(q *identitydb.Queries, row identitydb.ManagedWorkspace, now time.Time) (after identitydb.ManagedWorkspace, changed bool, err error)) (out Workspace, err error) {
 	err = o.w.r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
-		row, err := q.AnyManagedWorkspace(ctx, string(id))
-		if store.IsNotFound(err) {
-			return nil, kelso.New(problem.NotFound, "no app runs a workspace with this id")
-		} else if err != nil {
+		row, err := o.row(ctx, q, id)
+		if err != nil {
 			return nil, err
 		}
 		row, changed, err := fn(q, row, now)
@@ -122,6 +128,61 @@ func (o Operator) Resume(ctx context.Context, id core.WorkspaceID) (Workspace, e
 		}
 		row, err := q.ResumeManagedByOperator(ctx, now, string(id))
 		return row, true, err
+	})
+}
+
+// UsersLimit answers how many users a workspace may hold, 0 for the gateway's default (team.DefaultUsersPerWorkspace).
+func (o Operator) UsersLimit(ctx context.Context, id core.WorkspaceID) (n int, err error) {
+	err = o.w.st.WithWorkspace(ctx, id, func(q *store.Queries) error {
+		row, err := q.TeamSettings(ctx, string(id))
+		if store.IsNotFound(err) { // not made yet, or removed
+			return nil
+		}
+		if err == nil && row.UsersPerWorkspace != nil {
+			n = int(*row.UsersPerWorkspace)
+		}
+		return err
+	})
+	return n, err
+}
+
+// SetUsersLimit changes that number. Who is there already stays. The log says so first: a change that broke off is in it and is
+// made by the repeat, so none goes unlogged.
+func (o Operator) SetUsersLimit(ctx context.Context, id core.WorkspaceID, n int) (out Workspace, err error) {
+	if n < 0 || n > core.MaxLimitSetting {
+		return Workspace{}, kelso.New(problem.InvalidInput, fmt.Sprintf("the number of users is 1 to %d, or 0 for the default", core.MaxLimitSetting))
+	}
+	is, err := o.UsersLimit(ctx, id)
+	if err != nil {
+		return Workspace{}, err
+	}
+	err = o.w.r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+		row, err := o.row(ctx, q, id)
+		if err != nil {
+			return nil, err
+		}
+		if out = workspaceOf(row, now); usable(row, now) != nil {
+			return nil, usable(row, now)
+		}
+		if n == is {
+			return nil, nil
+		}
+		return &core.AuditEntry{Event: EventUsersLimit, Fields: map[string]any{"app": row.AppID, "workspace": string(id), "from": is, "to": n}}, nil
+	})
+	if err != nil || n == is {
+		return out, err
+	}
+	return out, o.w.st.WithWorkspace(ctx, id, func(q *store.Queries) error {
+		var to *int32
+		if n > 0 {
+			v := int32(n) // #nosec G115 -- at most core.MaxLimitSetting
+			to = &v
+		}
+		rows, err := q.TeamSetUsersLimit(ctx, to, string(id))
+		if err == nil && rows != 1 {
+			err = kelso.New(problem.NotFound, "the workspace is gone")
+		}
+		return err
 	})
 }
 

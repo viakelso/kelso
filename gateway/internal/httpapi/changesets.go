@@ -594,9 +594,17 @@ func setSummary(items []changeset.Item) (string, bool) {
 	return "Doesn't widen what agents may do: " + strings.Join(sums, "; "), false
 }
 
-// routeOf matches a method and concrete path to the route the API's router serves it under.
+// routeOf matches a method and concrete path under /v1 to the route the API's router serves it under.
 func (s *Server) routeOf(method, path string) (string, map[string]string, bool) {
-	if s.mux == nil || !strings.HasPrefix(path, "/v1/") || strings.ContainsAny(path, "?#") {
+	if !strings.HasPrefix(path, "/v1/") {
+		return "", nil, false
+	}
+	return s.anyRouteOf(method, path)
+}
+
+// anyRouteOf is routeOf for every route, also those of the authorization server and the discovery documents.
+func (s *Server) anyRouteOf(method, path string) (string, map[string]string, bool) {
+	if s.mux == nil || strings.ContainsAny(path, "?#") {
 		return "", nil, false
 	}
 	u, err := url.Parse(path)

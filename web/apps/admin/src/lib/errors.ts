@@ -46,6 +46,7 @@ const refusals: Record<string, string> = {
   account_probe_failed: "the broker couldn't check the account with the service; check the token",
   endpoint_unreachable: "the broker couldn't connect to the connection's server, so the credential wasn't checked",
   credential_moved: "the connection now goes to a server this credential wasn't entered for; check the server, then enter it again",
+  host_oauth_app: "the host of the broker pool looks after its OAuth apps",
   change_required: "the broker holds no matching change; try again",
   local_only: "this is done only on the broker host",
   app_secret_local_only: "the OAuth app secret is set only on the broker host",

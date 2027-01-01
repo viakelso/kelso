@@ -761,8 +761,42 @@ func (s *State) accountIDSteady(tx *store.Tx, rec brokerlocal.ConnectionRecord) 
 // Check probes the stored credential of a slot and compares the account with the pin (06 Identity probe: "and on
 // check"). Nothing is stored but an OAuth credential's renewal (the renewer commits it, as before a call). The slot
 // must be one of the connection's and not "app": the OAuth client secret is never sent as a bearer credential (06
-// OAuth apps). A slot without a credential answers change_required.
+// OAuth apps). A slot without a credential answers change_required. When the connection or its credential changed meanwhile,
+// a refusal says nothing of what is there now, so it is request_mismatch.
 func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) {
+	var of checkedState
+	res, err := s.check(ctx, con, slot, &of)
+	if err != nil && s.overtaken(con, slot, of) {
+		return Committed{}, refuse(grant.RefusalRequestMismatch, "the connection or its credential changed meanwhile: check again")
+	}
+	return res, err
+}
+
+// checkedState is what a check looked at.
+type checkedState struct {
+	rec  brokerlocal.ConnectionRecord // without an id until the check has come to the credential
+	cred [32]byte                     // its fingerprint, zero for an empty slot
+}
+
+// overtaken reports whether con goes elsewhere, has another account or has another credential in slot than a check saw.
+func (s *State) overtaken(con, slot string, of checkedState) (changed bool) {
+	if of.rec.ID == "" {
+		return false
+	}
+	_ = s.st.View(func(tx *store.Tx) error {
+		now, ok, err := tx.Record(con)
+		if err != nil {
+			return err
+		}
+		m, _, err := tx.CredentialMeta(con, slot)
+		changed = err == nil && (!ok || !SameDestination(of.rec, now) || now.Account != of.rec.Account ||
+			now.AccountActsAs != of.rec.AccountActsAs || m.Fingerprint != of.cred)
+		return err
+	})
+	return changed
+}
+
+func (s *State) check(ctx context.Context, con, slot string, of *checkedState) (Committed, error) {
 	rec, ok, err := s.Record(con)
 	if err != nil {
 		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
@@ -782,11 +816,13 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 	}
 	cred, err := s.st.Credential(ctx, con, slot)
 	if errors.Is(err, store.ErrNotFound) {
+		of.rec = rec
 		return Committed{}, refuse(grant.RefusalChangeRequired, "no credential in the slot")
 	}
 	if err != nil {
 		return Committed{}, refuse(grant.RefusalStoreUnavailable, "")
 	}
+	of.rec, of.cred = rec, cred.Fingerprint
 	// An OAuth access token lives an hour at most services (Google): probe with the renewed one, as a call would,
 	// so a check reports a refresh token the service no longer accepts, not an expired access token.
 	if r := s.renewer.Load(); r != nil && cred.Kind == store.KindOAuth2 {
@@ -802,6 +838,7 @@ func (s *State) Check(ctx context.Context, con, slot string) (Committed, error) 
 		case err != nil:
 			return Committed{}, refuse(brokerlocal.CodeAccountProbeFailed, "the credential could not be renewed")
 		}
+		of.cred = cred.Fingerprint
 	}
 	defer cred.Secret.Clear()
 	// The connection can move while the credential is renewed, and then hold another host's: don't try that here.

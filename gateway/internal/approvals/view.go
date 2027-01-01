@@ -46,6 +46,27 @@ func (s *Service) load(ctx context.Context, wsp core.WorkspaceID, id core.Approv
 	return s.read(ctx, wsp, id)
 }
 
+// loadToShow is load for a reader who only looks: a pending approval that is over and can't be ended now is shown as expired, as
+// in the list. Nothing is decided or carried out on what it returns. An approved one may be starting to run at this moment, and
+// an app that hears that it expired sends its request again: that one is waited for, and is an error when it can't be ended.
+func (s *Service) loadToShow(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (record, []store.ApprovalDecision, error) {
+	lctx, cancel := context.WithTimeout(ctx, listExpiry)
+	defer cancel()
+	rec, decs, err := s.load(lctx, wsp, id)
+	if err == nil || kelso.CodeOf(err) == problem.NotFound {
+		return rec, decs, err
+	}
+	rec, decs, err = s.read(ctx, wsp, id)
+	if err != nil || !rec.due(s.now()) {
+		return rec, decs, err
+	}
+	if rec.status() != core.ApprovalPending {
+		return s.load(ctx, wsp, id)
+	}
+	rec.row.Status = string(core.ApprovalExpired)
+	return rec, decs, nil
+}
+
 // read is load without the expiry. It takes no lock: the transaction that ends a call holds the approval's row until it is
 // over, and readers waiting for it would use up the database connections.
 func (s *Service) read(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (rec record, decs []store.ApprovalDecision, err error) {
@@ -72,7 +93,7 @@ func (s *Service) read(ctx context.Context, wsp core.WorkspaceID, id core.Approv
 // Get implements core.ApprovalService for trusted callers (the pipeline, the audit view): the approval with its
 // masked preview, never the sealed input. Request handlers use View, which checks who is asking.
 func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (core.Approval, error) {
-	rec, decs, err := s.load(ctx, wsp, id)
+	rec, decs, err := s.loadToShow(ctx, wsp, id)
 	if err != nil {
 		return core.Approval{}, err
 	}
@@ -152,7 +173,7 @@ type seen struct {
 }
 
 func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID) (seen, error) {
-	rec, decs, err := s.load(ctx, p.Workspace, id)
+	rec, decs, err := s.loadToShow(ctx, p.Workspace, id)
 	if err != nil {
 		return seen{}, err
 	}
@@ -442,12 +463,12 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 }
 
 // expireForList ends what is due. What can't be ended keeps nobody from the rest: it is listed as expired all the same, and the
-// sweep goes on trying.
+// sweep goes on trying, and warns of it.
 func (s *Service) expireForList(ctx context.Context, wsp core.WorkspaceID) {
 	ctx, cancel := context.WithTimeout(ctx, listExpiry)
 	defer cancel()
 	if _, err := s.sweepExpired(ctx, wsp, new(jobs.Rows)); err != nil {
-		s.cfg.Log.WarnContext(ctx, "approvals that are over couldn't be ended; the list shows them as expired", "workspace", string(wsp), "err", err)
+		s.cfg.Log.DebugContext(ctx, "approvals that are over couldn't be ended; the list shows them as expired", "workspace", string(wsp), "err", err)
 	}
 }
 

@@ -87,7 +87,8 @@ type ClientInterface interface {
 	// access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 	// the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
 	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
-	// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+	// oauth_code_rejected or endpoint_unreachable, or host_oauth_app, when an app manages the workspace and its broker pool's
+	// host has to look at the OAuth app; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 	// rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 	// maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 	//
@@ -701,6 +702,7 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
@@ -724,6 +726,7 @@ type ClientInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a

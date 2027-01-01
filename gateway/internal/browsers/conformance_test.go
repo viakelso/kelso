@@ -66,7 +66,7 @@ func (g *gateway) Token(session string) (string, error) {
 
 func (g *gateway) Accepts(profile, token string) bool {
 	id := deref(g.wanted(profile).SessionID)
-	a, err := g.s().byToken(g.ctx, id, token)
+	a, err := g.s().byToken(g.ctx, id, token, nil)
 	return err == nil && a.con == profile
 }
 

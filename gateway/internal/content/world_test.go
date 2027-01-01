@@ -33,6 +33,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 )
@@ -66,6 +67,8 @@ type world struct {
 	sensitive string            // the connection's setting for sensitive text
 	wsp       core.WorkspaceID
 	con       catalog.Connection
+	tokens    *fakes.TokenService
+	manifest  manifest.Manifest // of the connection's connector
 
 	ownerKey *webauthntest.Key
 	owner    core.Principal // the owner in the web UI: the approver
@@ -134,6 +137,7 @@ func newWorld(t *testing.T) *world {
 		logs: &syncBuffer{}, ownerKey: webauthntest.New(origin, rpID, webauthntest.ES256)}
 	log := slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	tokens := &fakes.TokenService{}
+	w.tokens = tokens
 	an, err := authn.New(authn.Config{Workspace: w.wsp, Store: st, Identity: idn, Audit: w.audit, Keys: km,
 		Clock: clock, AllowUnboundSessions: true})
 	if err != nil {
@@ -186,7 +190,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.cfg = content.Config{Tx: st.WithWorkspace, Keys: km, Audit: w.audit, Approvals: w.apr, Raise: w.tracker,
-		Policy: engine, Connections: conns{&w.con}, Taints: w.tracker, Filter: filter.New(), Clock: clock, Log: log,
+		Policy: engine, Connections: conns{&w.con}, Manifest: w.manifestOf, Taints: w.tracker, Filter: filter.New(), Clock: clock, Log: log,
 		Filters: fakes.FilterConfig(func(core.WorkspaceID, core.ConnectionRef) (screen.Connection, error) {
 			if len(w.rules) == 0 {
 				return screen.Connection{}, core.ErrNoFilterRules
@@ -203,6 +207,10 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	return w
+}
+
+func (w *world) manifestOf(connector string, major int) (*manifest.Manifest, bool) {
+	return &w.manifest, connector == "github" && major == 1
 }
 
 // service returns a content service over the world, with alter's changes to its configuration.

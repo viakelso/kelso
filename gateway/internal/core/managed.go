@@ -145,3 +145,8 @@ func (s Standing) Fault(err error, proven bool) error {
 	}
 	return CheckUnavailable(err)
 }
+
+// HostAppText is what people of a managed workspace are told when its OAuth app is missing, or refused by the service. The app
+// is the business of its broker pool's host (37 OAuth apps).
+const HostAppText = "The host of this workspace's broker pool has no OAuth app that this workspace may use here, or the service doesn't accept it. " +
+	"Only the host can change that."

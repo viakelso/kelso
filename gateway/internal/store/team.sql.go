@@ -326,6 +326,7 @@ func (q *Queries) TeamInsertInvite(ctx context.Context, arg TeamInsertInvitePara
 const teamInsertUser = `-- name: TeamInsertUser :one
 INSERT INTO users (workspace_id, id, handle, display_name, account_id, external_id)
 VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (workspace_id, external_id) WHERE status IN ('active', 'disabled') DO NOTHING
 RETURNING workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id
 `
 
@@ -339,7 +340,8 @@ type TeamInsertUserParams struct {
 }
 
 // A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
-// but a managing app's users (37).
+// but a managing app's users (37). No row when the app's user is there already: as an error, the app's own name for them would
+// stand in the database's log.
 func (q *Queries) TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, teamInsertUser,
 		arg.WorkspaceID,
@@ -708,6 +710,19 @@ func (q *Queries) TeamSetUserStatus(ctx context.Context, status string, now time
 		workspaceID,
 		iD,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const teamSetUsersLimit = `-- name: TeamSetUsersLimit :execrows
+UPDATE workspaces SET users_per_workspace = $1 WHERE workspace_id = $2
+`
+
+// How many users the workspace may hold; NULL is the gateway's default.
+func (q *Queries) TeamSetUsersLimit(ctx context.Context, usersPerWorkspace *int32, workspaceID string) (int64, error) {
+	result, err := q.db.Exec(ctx, teamSetUsersLimit, usersPerWorkspace, workspaceID)
 	if err != nil {
 		return 0, err
 	}

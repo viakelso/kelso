@@ -23,6 +23,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -376,13 +377,45 @@ func (o AppsOf) Use(ctx context.Context, connector, client string) ([]store.Cred
 	return out, err
 }
 
+// NoUse writes down for the host that an app which these workspaces may use is of no use to them.
+func (o AppsOf) NoUse(connector, client, refusal string) {
+	said := "the service refuses an OAuth app that people of a workspace sign in with: enter its present secret (pool oauth-app set)"
+	if refusal == grant.RefusalCredentialMoved {
+		said = "the secret of an OAuth app that a workspace needs wasn't entered for the server it would go to: enter it again (pool oauth-app set)"
+	}
+	if log := o.again(connector, client, refusal); log != nil {
+		log.Warn(said + o.whose(connector, client))
+	}
+}
+
+// whose says who has the new secret of an app, where that isn't the host.
+func (o AppsOf) whose(connector, client string) string {
+	if a, err := o.s.App(connector, client); err != nil || a.Owner == "" {
+		return ""
+	}
+	return ". The app is the managing app's own, so its owner has to give you the secret"
+}
+
 // tell writes down for the host why these workspaces can't use an app. client is "" for a new sign-in.
 func (o AppsOf) tell(connector, client string, err error) {
 	if err == nil {
 		return
 	}
-	s, now, missing := o.s, time.Now(), errors.Is(err, ErrNoApp)
-	key := strings.Join([]string{connector, client, o.managingApp, strconv.FormatBool(missing)}, "\x00")
+	missing := errors.Is(err, ErrNoApp)
+	log := o.again(connector, client, strconv.FormatBool(missing))
+	switch {
+	case log == nil:
+	case missing:
+		log.Warn("a workspace needs an OAuth app that this pool doesn't have or that its managing app may not use (see pool oauth-app list)")
+	default:
+		log.Error("an OAuth app that a workspace needs can't be opened (see pool oauth-app list)"+o.whose(connector, client), "err", err)
+	}
+}
+
+// again is the log for a trouble with an app, or nil when the host was told of it lately.
+func (o AppsOf) again(connector, client, trouble string) *slog.Logger {
+	s, now := o.s, time.Now()
+	key := strings.Join([]string{connector, client, o.managingApp, trouble}, "\x00")
 	s.toldMu.Lock()
 	maps.DeleteFunc(s.told, func(_ string, at time.Time) bool { return now.Sub(at) >= tellAgain })
 	_, told := s.told[key]
@@ -391,14 +424,9 @@ func (o AppsOf) tell(connector, client string, err error) {
 	}
 	s.toldMu.Unlock()
 	if told {
-		return
+		return nil
 	}
-	log := s.Log.With("connector", connector, "client_id", client, "managing_app", o.managingApp)
-	if missing {
-		log.Warn("a workspace needs an OAuth app that this pool doesn't have or that its managing app may not use (see pool oauth-app list)")
-		return
-	}
-	log.Error("an OAuth app that a workspace needs can't be opened (see pool oauth-app list)", "err", err)
+	return s.Log.With("connector", connector, "client_id", client, "managing_app", o.managingApp)
 }
 
 // Secrets opens the secrets of an app to look for them.

@@ -1,24 +1,25 @@
 // Command kelso-browserd is kelso's own browser worker (38 The browser host). It dials the gateway, and runs the browsers
 // that the gateway wants in containers next to its own (38 Where the worker runs).
 //
-//	kelso-browserd -new -state DIR                 makes the memory of a worker that has just been enrolled
-//	kelso-browserd -gateway URL -name NAME ...     serves until SIGTERM
+//	kelso-browserd -key -state DIR                 makes the worker's key if it has none, and prints its id
+//	kelso-browserd -enrol -state DIR -gateway URL -gateway-identity ID -trust-bundle-hash HASH < token
+//	                                               enrols the worker with the join token on standard input
+//	kelso-browserd -name NAME ...                  serves until SIGTERM
 //
-// The state folder holds what has to outlive the process: ca.pem, cert.pem and key.pem from the enrolment, the memory and
-// the journal. On SIGTERM it ends its browsers, each after a moment to write its profile, and then itself.
+// The state folder holds what has to outlive the process: the key, the certificate and the gateway of the enrolment
+// (key.pem, cert.pem, gateway.json), the memory and the journal, and ca.pem when the gateway's TLS certificate isn't from
+// a public CA. On SIGTERM it ends its browsers, each after a moment to write its profile, and then itself.
 package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,7 +29,6 @@ import (
 	"time"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
-	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/containers"
 	"viakelso.com/kelso/browser/internal/deadline"
@@ -52,8 +52,9 @@ const (
 )
 
 type options struct {
-	create                    bool
-	gateway, state, sockets   string
+	key, enrol                bool
+	enrolment                 enrolOptions
+	state, sockets            string
 	socketVolume, name, image string
 	memory                    int64
 	slots, viewers, rate      int
@@ -86,8 +87,12 @@ func (l limits) proto() *v1.Limits {
 
 func main() {
 	var o options
-	flag.BoolVar(&o.create, "new", false, "make the memory of a worker that has just been enrolled, in -state, and end")
-	flag.StringVar(&o.gateway, "gateway", "", "the gateway's address for workers (https://...)")
+	flag.BoolVar(&o.key, "key", false, "make the worker's key in -state if it has none, print its id, and end")
+	flag.BoolVar(&o.enrol, "enrol", false, "enrol the worker with the join token on standard input, or go on with the join a restart interrupted, and end")
+	flag.StringVar(&o.enrolment.gateway, "gateway", "", "with -enrol: the gateway's address for workers (https://...)")
+	flag.StringVar(&o.enrolment.gatewayIdentity, "gateway-identity", "", "with -enrol: the gateway's identity, as the join token's page gives it")
+	flag.StringVar(&o.enrolment.trustBundleHash, "trust-bundle-hash", "", "with -enrol: the hash of the workspace's trust bundle, as the join token's page gives it")
+	flag.BoolVar(&o.enrolment.bindingOnly, "binding-only", false, "with -enrol: the gateway's TLS certificate is from no CA this worker trusts; its identity alone vouches for it")
 	flag.StringVar(&o.state, "state", "/var/lib/kelso-browserd", "the folder that outlives the process")
 	flag.StringVar(&o.sockets, "sockets", "/run/kelso-browser", "the folder of the browsers' sockets; short, a socket's path has at most 107 bytes")
 	flag.StringVar(&o.socketVolume, "socket-volume", "", "the Docker volume mounted at -sockets, when this runs in a container")
@@ -107,20 +112,30 @@ func main() {
 	flag.IntVar(&o.limits.control, "control-reserve", window, "bytes kept for control above all streams")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(o, log); err != nil {
+	if err := run(o, log, os.Stdin, os.Stdout); err != nil {
 		log.Error("kelso-browserd ends", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(o options, log *slog.Logger) error {
+func run(o options, log *slog.Logger, in io.Reader, out io.Writer) error {
 	lock, err := own(o.state)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	if o.create {
-		return memory.Create(filepath.Join(o.state, "memory"))
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	switch {
+	case o.key:
+		key, err := identity(o.state, true)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, keyID(key))
+		return err
+	case o.enrol:
+		return enrol(ctx, o.state, o.enrolment, in, out)
 	}
 	if err := o.limits.check(); err != nil {
 		return err
@@ -128,20 +143,14 @@ func run(o options, log *slog.Logger) error {
 	if o.viewers < 1 || o.rate < 1 || o.rate > host.MaxRate {
 		return fmt.Errorf("-viewers must be at least 1, -rate 1 to %d", host.MaxRate)
 	}
-	u, err := url.Parse(o.gateway)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("-gateway needs an https address")
-	}
 	forbid, err := prefixes(o.forbid)
 	if err != nil {
 		return err
 	}
-	client, err := linkClient(o.state, o.limits)
+	gw, err := openLink(o.state, o.limits, log)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer cancel()
 	// The backend ends the browsers of an earlier process, so it comes after everything that can still refuse.
 	mem, err := memory.Open(filepath.Join(o.state, "memory"))
 	if err != nil {
@@ -172,9 +181,8 @@ func run(o options, log *slog.Logger) error {
 	work, stopWork := context.WithCancel(context.Background())
 	ended := make(chan error, 2)
 	go func() { ended <- h.Serve(work) }()
-	go func() {
-		ended <- h.Connect(work, browserhostv1connect.NewLinkClient(client, strings.TrimSuffix(o.gateway, "/")))
-	}()
+	go func() { ended <- h.Connect(work, gw.linkClient()) }()
+	go gw.renew(work)
 	log.Info("kelso-browserd runs", "name", o.name, "sandbox", b.Sandbox())
 	var failed error
 	select {
@@ -187,34 +195,6 @@ func run(o options, log *slog.Logger) error {
 	stopped := h.Stop(stopping)
 	stopWork()
 	return errors.Join(failed, stopped, h.Close(stopping))
-}
-
-// linkClient is the HTTP client for the gateway: HTTP/2 only, with the certificate of the enrolment.
-func linkClient(state string, l limits) (*http.Client, error) {
-	ca, err := os.ReadFile(filepath.Join(state, "ca.pem")) //nolint:gosec // the worker's own folder
-	if err != nil {
-		return nil, err
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("ca.pem holds no certificate")
-	}
-	cert, err := tls.LoadX509KeyPair(filepath.Join(state, "cert.pem"), filepath.Join(state, "key.pem"))
-	if err != nil {
-		return nil, err
-	}
-	return &http.Client{Transport: transport(roots, []tls.Certificate{cert}, l)}, nil
-}
-
-func transport(roots *x509.CertPool, certs []tls.Certificate, l limits) *http.Transport {
-	t := &http.Transport{
-		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: certs},
-		ForceAttemptHTTP2: true,
-		Protocols:         new(http.Protocols),
-		HTTP2:             receiving(l),
-	}
-	t.Protocols.SetHTTP2(true)
-	return t
 }
 
 // receiving is the HTTP/2 configuration of a receiver that keeps to the limits. The gateway's server needs the same

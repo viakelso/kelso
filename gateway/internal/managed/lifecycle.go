@@ -18,6 +18,8 @@ import (
 const (
 	EventSuspended = "managed_workspace.suspended" // app, workspace; with_kid, or via=host for the operator
 	EventResumed   = "managed_workspace.resumed"   // as above
+	// EventUsersLimit is written before the limit changes: app, workspace, from, to (0: the default), via=host.
+	EventUsersLimit = "managed_workspace.users_limit_changed"
 )
 
 // Removals deletes workspaces and takes that back (*removal.Remover). It asks again whether the app may order that, in the
