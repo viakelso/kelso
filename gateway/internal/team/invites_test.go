@@ -2,6 +2,8 @@ package team_test
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -243,6 +245,43 @@ func TestReconcileRepairsTheIndex(t *testing.T) {
 	}
 	if n, err = e.svc.Reconcile(ctx, e.wsp); err != nil || n != 0 {
 		t.Fatalf("a second reconcile = %d, %v", n, err)
+	}
+}
+
+// A member whose index row can't be written, and never will be, keeps none of the others.
+func TestReconcileGoesOnBehindAFailure(t *testing.T) {
+	e := newEnv(t)
+	var users []string
+	for _, h := range []string{"ada", "bob", "cleo"} {
+		u, _ := e.member(h, "member")
+		users = append(users, string(u))
+	}
+	slices.Sort(users)
+	idx := e.db.IdentitySchema + ".memberships"
+	e.exec(`DELETE FROM `+idx+` WHERE user_id = ANY($1)`, users)
+	e.exec(`CREATE FUNCTION ` + e.db.IdentitySchema + `.stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stuck'; END $$`)
+	e.exec(`CREATE TRIGGER stuck BEFORE INSERT ON ` + idx + ` FOR EACH ROW WHEN (NEW.user_id = '` + users[0] + `') EXECUTE FUNCTION ` +
+		e.db.IdentitySchema + `.stuck()`)
+	n, err := e.svc.Reconcile(t.Context(), e.wsp)
+	if n != 2 || err == nil || !strings.Contains(err.Error(), users[0]) || strings.Contains(err.Error(), users[1]) {
+		t.Errorf("%d rows, %v; want the two others, and the first named", n, err)
+	}
+	e.exec(`DROP TRIGGER stuck ON ` + idx)
+	if n, err := e.svc.Reconcile(t.Context(), e.wsp); n != 1 || err != nil {
+		t.Errorf("when nothing keeps it any more: %d rows, %v", n, err)
+	}
+}
+
+// An account that left and joined again as another user gets its new index row, whichever of the two users comes first.
+func TestReconcileOfAnAccountThatCameBack(t *testing.T) {
+	e := newEnv(t)
+	for i := range 4 {
+		old, acc := e.member(fmt.Sprint("old", i), "member")
+		e.exec(`UPDATE users SET status = 'left', left_at = now() WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(old))
+		e.fix.WorkspaceOnly(string(e.wsp), string(acc), fmt.Sprint("new", i), "member")
+	}
+	if n, err := e.svc.Reconcile(t.Context(), e.wsp); n != 8 || err != nil {
+		t.Errorf("%d rows, %v; want 8", n, err)
 	}
 }
 

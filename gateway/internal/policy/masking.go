@@ -246,7 +246,10 @@ func (m *DataRuleMatch) normalise(path string) error {
 		if p.Apps, err = normScreenGlobs(path+".principal.apps", p.Apps); err != nil {
 			return err
 		}
-		if len(p.Kinds) == 0 && len(p.Roles) == 0 && len(p.Apps) == 0 {
+		if p.Of, err = normList(path+".principal.of", p.Of, principalOwners); err != nil {
+			return err
+		}
+		if len(p.Kinds) == 0 && len(p.Roles) == 0 && len(p.Apps) == 0 && len(p.Of) == 0 {
 			m.Principal = nil
 		}
 	}
@@ -509,7 +512,7 @@ func (r DataRule) screenRule() screen.DataRule {
 	}
 	if p := m.Principal; p != nil {
 		sr.Match.Principal = &screen.PrincipalMatch{Kinds: slices.Clone([]string(p.Kinds)),
-			Roles: slices.Clone([]string(p.Roles)), Apps: slices.Clone([]string(p.Apps))}
+			Roles: slices.Clone([]string(p.Roles)), Apps: slices.Clone([]string(p.Apps)), Of: slices.Clone([]string(p.Of))}
 	}
 	return sr
 }
@@ -597,7 +600,7 @@ func (p *Policy) DataRules(con core.ConnectionRef) []DataRule {
 // Which of them act depends on the output. It names rules and actions only, never a value a rule matches.
 func (p *Policy) ExplainContent(d core.Descriptor) []core.ContentExplanation {
 	c, _ := p.FilterConnection(d.Connection)
-	op := screen.Op{PrincipalKind: string(d.Principal.Kind), Roles: d.Principal.Roles, App: d.Principal.App}
+	op := screen.Op{PrincipalKind: string(d.Principal.Kind), Roles: d.Principal.Roles, App: d.Principal.App, Of: d.Principal.Of()}
 	if d.Op != nil {
 		op.ID, op.Version = d.Op.ID, d.Op.Version
 	}

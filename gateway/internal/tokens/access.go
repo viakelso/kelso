@@ -191,7 +191,7 @@ type lineage struct {
 	wsp      ids.WorkspaceID
 	fams     []store.GetTokenFamilyChainRow // leaf first
 	chain    []core.PrincipalID             // root first
-	root     core.UserID
+	root     core.PrincipalID
 	eff      constraintSet
 	scopes   []string
 	notAfter *time.Time // the earliest ceiling in the chain
@@ -279,8 +279,22 @@ var (
 	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
 )
 
+// rooted reports whether the chain may start where it does: at a person, or at an agent of the workspace by itself. Such an agent
+// has its own access and no app: an app acts for a person only. An app that manages the workspace vouches for the people in it,
+// so nothing starts there without one.
+func (l *lineage) rooted(st core.Standing) bool {
+	switch l.root.Kind() {
+	case ids.KindUser:
+		return true
+	case ids.KindAgent:
+		first := l.fams[len(l.fams)-1]
+		return first.PrincipalID == string(l.root) && first.Manager == "" && st.App == "" && l.app() == ""
+	}
+	return false
+}
+
 // loadLineage reads a family and its ancestors and checks every member: not revoked, not over (kelso_family_end), its
-// principal and the root user active, one root throughout, and a chain that ends at a root family.
+// principal and the root active, one root throughout, and a chain that ends at a root family.
 // A missing ancestor, a parent cycle or an over-long chain fails closed (revoked). A lineage whose only fault is that its
 // access ended by the clock, a disabled root user, or a refusal of the live check (st, read before the transaction), is
 // returned with a lateRefusal; every other fault comes first.
@@ -302,14 +316,17 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		return nil, errRevoked
 	}
 	root := deref(rows[0].RootPrincipalID)
-	if core.PrincipalID(root).Kind() != ids.KindUser {
+	l := &lineage{wsp: wsp, fams: rows, root: core.PrincipalID(root), now: rows[0].Now}
+	if !l.rooted(st) {
 		return nil, errRevoked
 	}
-	l := &lineage{wsp: wsp, fams: rows, root: core.UserID(root), now: rows[0].Now}
 	disabled, noUser := false, false
 	over := endedBy(rows[len(rows)-1])
 	for i, f := range rows {
 		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
+			return nil, errRevoked
+		}
+		if !f.AgentOfRoot { // the agent has another owner than the chain it acts in
 			return nil, errRevoked
 		}
 		if f.AwaitsKey { // no token names it, and nothing may act for it before the new key is bound
@@ -360,8 +377,8 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	if len(rows) > MaxChainLen {
 		return nil, errRevoked
 	}
-	// The chain: the root user, then each family's principal from the rootmost family down, without repeats.
-	l.chain = []core.PrincipalID{core.PrincipalID(root)}
+	// The chain: the root, then each family's principal from the rootmost family down, without repeats.
+	l.chain = []core.PrincipalID{l.root}
 	for i := len(rows) - 1; i >= 0; i-- {
 		p := core.PrincipalID(rows[i].PrincipalID)
 		if p != l.chain[len(l.chain)-1] {
@@ -417,11 +434,25 @@ func tokenMatchesFamily(ctx context.Context, q *store.Queries, c accessClaims, l
 }
 
 // sessionUsable checks a work session for use by a lineage: open, inside its lifetime and idle limit, not continued by
-// another one, and rooted at the same user.
-func (s *Service) sessionUsable(ws store.WorkSession, root core.UserID) bool {
+// another one, and of the same root.
+func (s *Service) sessionUsable(ws store.WorkSession, root core.PrincipalID) bool {
 	now := s.now()
 	return ws.ClosedAt == nil && ws.ContinuedBy == nil && now.Before(ws.ExpiresAt) && now.Before(ws.LastActiveAt.Add(s.cfg.SessionIdle)) &&
 		ws.RootPrincipalID == string(root)
+}
+
+// WorkspaceAgentScopes are all that an agent of the workspace may hold: no role gives it more or less. Watches and
+// subscriptions are a person's for now, and nothing here decides or administers.
+var WorkspaceAgentScopes = []string{core.ScopeApprovalsRead, core.ScopeApprovalsWait, core.ScopeCatalogRead, core.ScopeContentRelease,
+	core.ScopeGraphQLRaw, core.ScopeHTTPRaw, core.ScopeOpsRead, core.ScopeOpsWrite}
+
+// rootBound returns the workspace role names of a chain's root and the scopes a token family under it may hold. An agent of the
+// workspace has no role.
+func rootBound(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, root core.PrincipalID) (names, scopes []string, err error) {
+	if root.Kind() == ids.KindAgent {
+		return nil, slices.Clone(WorkspaceAgentScopes), nil
+	}
+	return userBound(ctx, q, wsp, string(root))
 }
 
 // userBound returns the workspace role names of user and the scopes a token family rooted at them may hold: what
@@ -444,10 +475,10 @@ func userBound(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, user 
 	return names, authn.TokenScopesFor(perms), nil
 }
 
-// withinRoles bounds a lineage's scopes by what its root user's roles allow now, as principalOf does, so that a
+// withinRoles bounds a lineage's scopes by what its root may hold now, as principalOf does, so that a
 // token minted from it (refresh, exchange) never carries a scope the user lost (05 rule 1).
 func (l *lineage) withinRoles(ctx context.Context, q *store.Queries) error {
-	_, bound, err := userBound(ctx, q, l.wsp, string(l.root))
+	_, bound, err := rootBound(ctx, q, l.wsp, l.root)
 	if err != nil {
 		return err
 	}
@@ -459,7 +490,7 @@ func (l *lineage) withinRoles(ctx context.Context, q *store.Queries) error {
 // user's roles allow now: a role taken away narrows every token of theirs on its next use.
 func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage, st core.Standing) (core.Principal, error) {
 	leaf := l.leaf()
-	names, bound, err := userBound(ctx, q, l.wsp, string(l.root))
+	names, bound, err := rootBound(ctx, q, l.wsp, l.root)
 	if err != nil {
 		return core.Principal{}, err
 	}
@@ -593,7 +624,7 @@ func (s *Service) VerifyAccess(ctx context.Context, req core.AccessRequest) (cor
 }
 
 // useSession refuses a work session (nil: none) that is over, and records that it was used.
-func (s *Service) useSession(ctx context.Context, q *store.Queries, ws *store.WorkSession, root core.UserID) error {
+func (s *Service) useSession(ctx context.Context, q *store.Queries, ws *store.WorkSession, root core.PrincipalID) error {
 	if ws == nil {
 		return nil
 	}
@@ -844,7 +875,7 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		if err != nil {
 			return err
 		}
-		if req.Connections, req.May, err = connectionIDs(ctx, q, wsp, core.UserID(deref(f.RootPrincipalID)), cur.Connections, req.Connections, req.May); err != nil {
+		if req.Connections, req.May, err = connectionIDs(ctx, q, wsp, l.root, cur.Connections, req.Connections, req.May); err != nil {
 			return kelso.New(problem.InvalidInput, "constraints: "+err.Error())
 		}
 		next, err := narrow(cur, req)
@@ -861,8 +892,8 @@ func (s *Service) NarrowFamily(ctx context.Context, wsp core.WorkspaceID, family
 		if scopes == nil {
 			scopes = f.Scopes
 		} else {
-			// Narrowed to what the family holds and its root user's roles still allow.
-			_, bound, err := userBound(ctx, q, wsp, deref(f.RootPrincipalID))
+			// Narrowed to what the family holds and its root may still hold.
+			_, bound, err := rootBound(ctx, q, wsp, l.root)
 			if err != nil {
 				return err
 			}

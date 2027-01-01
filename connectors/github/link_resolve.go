@@ -24,9 +24,9 @@ const (
 )
 
 // LinkIn is a link somebody pasted. The pattern holds the host, so another one is refused before the rules are asked. What often
-// comes with a pasted link, white space and <…>, is left off (parseLink).
+// comes with a pasted link is left off (parseLink).
 type LinkIn struct {
-	Link string `json:"link" kelso:"free_text" doc:"A link (URL) to a repository on github.com, or to an issue, pull request, comment or review in one, as the browser shows it. It must begin with https:// and the repository's owner and name: https://github.com/owner/name/… . It is not opened." jsonschema:"maxLength=2048,pattern=^\\s*<?https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?>?\\s*$"`
+	Link string `json:"link" kelso:"free_text" doc:"A link (URL) to a repository on github.com, or to an issue, pull request, comment or review in one, as the browser shows it. It must begin with https:// and the repository's owner and name: https://github.com/owner/name/… . It is not opened." jsonschema:"maxLength=2048,pattern=^\\s*<?https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#|].*)?[.)\\]>]*\\s*$"`
 }
 
 // Link is the place a link names, read from GitHub, and the item in it, taken from the link and not read.
@@ -62,6 +62,11 @@ const (
 // parseLink reads a link that LinkIn's pattern let through. A name that isn't a repository's is refused as a target.
 func parseLink(link string) linkTarget {
 	_, rest, _ := strings.Cut(kit.PastedLink(link), "github.com/")
+	if strings.Count(rest, "/") > 1 || strings.ContainsAny(rest, "?#") {
+		rest = kit.CutLinkEnd(rest)
+	} else if i := strings.IndexAny(rest, ")]>"); i >= 0 {
+		rest = rest[:i] // but no full stop: a repository's name can end in one
+	}
 	rest, fragment, _ := strings.Cut(rest, "#")
 	fragment, _, _ = strings.Cut(fragment, ":~:") // a marked text, which Chrome adds
 	rest, _, _ = strings.Cut(rest, "?")

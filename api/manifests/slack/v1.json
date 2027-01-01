@@ -377,7 +377,10 @@
       "routes": [
         {
           "method": "GET",
-          "path": "/auth.test"
+          "path": "/auth.test",
+          "raw_reads": [
+            "slack.auth.get"
+          ]
         },
         {
           "method": "GET",
@@ -2293,7 +2296,7 @@
     }
   ],
   "title": "Slack",
-  "version": "1.34.0",
+  "version": "1.34.1",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {

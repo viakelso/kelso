@@ -754,17 +754,27 @@ const sourcesToSync = `-- name: SourcesToSync :many
 SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
-ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT $4
+  AND s.id <> ALL(coalesce($4::text[], '{}'))
+ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT $5
 `
 
+type SourcesToSyncParams struct {
+	WorkspaceID string
+	Propose     bool
+	Epoch       int64
+	Tried       []string
+	Lim         int32
+}
+
 // Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
-func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error) {
+// last stop (@epoch), without those already tried. The removals go first, so that no broker that is away keeps one from going out.
+func (q *Queries) SourcesToSync(ctx context.Context, arg SourcesToSyncParams) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourcesToSync,
-		workspaceID,
-		propose,
-		epoch,
-		lim,
+		arg.WorkspaceID,
+		arg.Propose,
+		arg.Epoch,
+		arg.Tried,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

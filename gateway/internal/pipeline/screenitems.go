@@ -56,7 +56,7 @@ func (p *Pipeline) ScreenItems(ctx context.Context, pr core.Principal, session c
 			fm = *m
 		}
 	}
-	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App}
+	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App, Of: pr.Of()}
 	con, err := p.filterConnection(ctx, pr, def)
 	if err != nil {
 		return Screened{}, err

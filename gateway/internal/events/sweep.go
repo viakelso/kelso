@@ -3,8 +3,10 @@ package events
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -73,65 +75,72 @@ func (s *Queue) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 }
 
 // capWorkspace drops the oldest events of the largest backlogs while the workspace's queue storage is over its cap
-// (23 The queue: past it, the subscriptions with the largest backlog drop their oldest events with a gap event).
+// (23 The queue: past it, the subscriptions with the largest backlog drop their oldest events with a gap event). One for which that
+// fails, or takes too long, is left out and its bytes don't count: the others don't lose their events in its place.
 func (s *Queue) capWorkspace(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	total := 0
+	total, errs, failed, apart := 0, []error(nil), []string(nil), int64(0)
 	for range sweepBatch {
-		over, done := int64(0), false
+		over := int64(0)
 		err := s.tx(ctx, wsp, func(q *store.Queries) error {
 			b, err := q.EventWorkspaceBytes(ctx, string(wsp))
-			if err != nil {
-				return err
-			}
-			over = b - s.lim.WorkspaceQueueBytes
-			done = over <= 0
-			return nil
+			over = b - apart - s.lim.WorkspaceQueueBytes
+			return err
 		})
-		if err != nil || done {
-			return total, err
+		if err != nil || over <= 0 {
+			return total, errors.Join(append(errs, err)...)
 		}
-		dropped := 0
-		var sub string
-		err = s.tx(ctx, wsp, func(q *store.Queries) error {
-			dropped = 0
-			big, err := q.EventLargestBacklog(ctx, string(wsp))
-			if err != nil || len(big) == 0 {
-				return err
-			}
-			sub = big[0].SubscriptionID
-			rows, err := q.SubGetForUpdate(ctx, string(wsp), sub)
-			if err != nil || len(rows) != 1 {
-				return err
-			}
-			st, err := q.EventStats(ctx, string(wsp), sub)
-			if err != nil || st.N == 0 {
-				return err
-			}
-			// Drop the bytes over the cap, and at least a tenth of the backlog, so the loop ends quickly.
-			k := max(int64(st.N)/10, 1)
-			if st.Bytes > 0 {
-				k = max(k, int64(st.N)*min(over, st.Bytes)/st.Bytes+1)
-			}
-			gone, err := q.EventDropOldest(ctx, string(wsp), sub, int32(min(k, int64(st.N)))) //nolint:gosec // bounded
-			if err != nil {
-				return err
-			}
-			dropped = len(gone)
-			ls := make([]lost, 0, len(gone))
-			for _, g := range gone {
-				ls = append(ls, lost{typ: g.Type, src: g.SourceID, at: g.CreatedAt, size: int64(g.BodyBytes),
-					id: g.EventID, gapEnc: g.GapBodyEnc})
-			}
-			return s.gap(ctx, q, wsp, rows[0], nil, ls, "workspace_storage", s.now())
-		})
-		if err != nil {
-			return total, err
+		part, cancel := context.WithTimeout(ctx, jobs.RowTime(ctx))
+		big, dropped, err := s.dropOldest(part, wsp, over, failed)
+		cancel()
+		switch {
+		case err != nil && big.SubscriptionID != "" && ctx.Err() == nil:
+			errs = append(errs, fmt.Errorf("subscription %s: %w", big.SubscriptionID, err))
+			failed, apart = append(failed, big.SubscriptionID), apart+big.Bytes
+		case err != nil || dropped == 0:
+			return total, errors.Join(append(errs, err)...)
+		default:
+			total += dropped
+			s.hub.wake(wsp, core.SubscriptionID(big.SubscriptionID))
 		}
-		if dropped == 0 {
-			return total, nil
-		}
-		total += dropped
-		s.hub.wake(wsp, core.SubscriptionID(sub))
 	}
-	return total, nil
+	return total, errors.Join(errs...)
+}
+
+// dropOldest drops the oldest events of the subscription with the largest backlog, but none of those in but, and returns which it is
+// and how many went.
+func (s *Queue) dropOldest(ctx context.Context, wsp core.WorkspaceID, over int64, but []string) (big store.EventLargestBacklogRow, dropped int, err error) {
+	err = s.tx(ctx, wsp, func(q *store.Queries) error {
+		dropped = 0
+		largest, err := q.EventLargestBacklog(ctx, string(wsp), but)
+		if err != nil || len(largest) == 0 {
+			return err
+		}
+		big = largest[0]
+		sub := big.SubscriptionID
+		rows, err := q.SubGetForUpdate(ctx, string(wsp), sub)
+		if err != nil || len(rows) != 1 {
+			return err
+		}
+		st, err := q.EventStats(ctx, string(wsp), sub)
+		if err != nil || st.N == 0 {
+			return err
+		}
+		// Drop the bytes over the cap, and at least a tenth of the backlog, so the loop ends quickly.
+		k := max(int64(st.N)/10, 1)
+		if st.Bytes > 0 {
+			k = max(k, int64(st.N)*min(over, st.Bytes)/st.Bytes+1)
+		}
+		gone, err := q.EventDropOldest(ctx, string(wsp), sub, int32(min(k, int64(st.N)))) //nolint:gosec // bounded
+		if err != nil {
+			return err
+		}
+		dropped = len(gone)
+		ls := make([]lost, 0, len(gone))
+		for _, g := range gone {
+			ls = append(ls, lost{typ: g.Type, src: g.SourceID, at: g.CreatedAt, size: int64(g.BodyBytes),
+				id: g.EventID, gapEnc: g.GapBodyEnc})
+		}
+		return s.gap(ctx, q, wsp, rows[0], nil, ls, "workspace_storage", s.now())
+	})
+	return big, dropped, err
 }

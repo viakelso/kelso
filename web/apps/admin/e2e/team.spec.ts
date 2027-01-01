@@ -69,6 +69,19 @@ test("while the two-person rule holds, everybody joins as a member and a role of
   await expect(page.getByTestId("held")).toContainText("Held for a second owner or admin");
 });
 
+/** inPages answers the list of connections in two pages; the last one holds one connection, changed by edit. */
+async function inPages(page: import("@playwright/test").Page, edit: (c: Record<string, unknown>) => Record<string, unknown>) {
+  await page.route(/\/v1\/connections(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: Record<string, unknown>[] };
+    const last = items.filter((c) => c.status === "active").at(-1)!;
+    const json = new URL(route.request().url()).searchParams.has("cursor")
+      ? { items: [edit(last)], complete: true }
+      : { items: items.filter((c) => c !== last), complete: false, next: "con_next" };
+    await route.fulfill({ response, json });
+  });
+}
+
 test("inviting somebody says which connections they can't use because they are personal", async ({ signedIn: page }) => {
   await go(page, "/team/invites");
   await expect(page.getByRole("heading", { name: "Invite someone" })).toBeVisible();
@@ -84,13 +97,18 @@ test("inviting somebody says which connections they can't use because they are p
   await go(page, "/team/invites");
   await expect(page.getByTestId("invite-personal")).toContainText("Every connection here is personal, so whoever joins can't use any of them");
   await axe(page, "invites beside personal connections");
-  // Only the first page of a longer list is read, and a shared connection may be on the next one.
-  await page.route("**/v1/connections", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), complete: false, next: "con_next" } });
-  });
+  // A shared connection on a later page of the list counts too.
+  await inPages(page, (c) => ({ ...c, scope: "shared" }));
   await page.reload();
-  await expect(page.getByTestId("invite-personal")).toContainText("Some connections here are personal, so whoever joins can't use them: to share one, ");
+  await expect(page.getByTestId("invite-personal")).toContainText(/^\d+ of the \d+ connections here (is|are) personal, so whoever joins can't use (it|them): to share one, /);
+});
+
+test("an agent can be given a connection from a later page of the list", async ({ signedIn: page }) => {
+  await inPages(page, (c) => ({ ...c, label: "from-the-last-page" }));
+  await go(page, "/connect");
+  await expect(page.getByRole("checkbox", { name: "from-the-last-page", exact: true })).toBeVisible();
+  await go(page, "/connections");
+  await expect(page.getByText("from-the-last-page").first()).toBeVisible();
 });
 
 test("a member who can't open the permission settings reads what a new connection follows", async ({ signedIn: page }) => {

@@ -302,25 +302,28 @@ func (r *Runner) Ensure(ctx context.Context, wsp core.WorkspaceID) ([]Job, error
 }
 
 // Run ensures the workspace's jobs and steps them until none has work left that it can do now, ctx ends or budget
-// has passed (0: no limit). It returns the jobs as they are then.
+// has passed (0: no limit). It returns the jobs as they are then. A job whose step fails, or takes more than its share of ctx's time,
+// gets no other step in this Run and keeps none of the others; the error names it.
 func (r *Runner) Run(ctx context.Context, wsp core.WorkspaceID, budget time.Duration) ([]Job, error) {
 	start := time.Now()
 	jobs, err := r.Ensure(ctx, wsp)
 	if err != nil {
 		return nil, err
 	}
-	if err := r.resealLocals(ctx, wsp, jobs); err != nil {
-		return nil, err
-	}
+	errs := []error{r.resealLocals(ctx, wsp, jobs)}
+	failed := map[keywrap.Purpose]bool{}
 	for {
 		worked := false
-		for _, j := range jobs {
-			if !j.Live() {
-				continue
+		jobs = slices.DeleteFunc(jobs, func(j Job) bool { return !j.Live() || failed[j.Purpose] })
+		for n, j := range jobs {
+			part, cancel := ctx, func() {}
+			if d, ok := ctx.Deadline(); ok {
+				part, cancel = context.WithTimeout(ctx, time.Until(d)/time.Duration(len(jobs)-n))
 			}
-			w, err := r.Step(ctx, j)
+			w, err := r.Step(part, j)
+			cancel()
 			if err != nil {
-				return nil, err
+				errs, failed[j.Purpose] = append(errs, err), true
 			}
 			worked = worked || w
 		}
@@ -328,10 +331,11 @@ func (r *Runner) Run(ctx context.Context, wsp core.WorkspaceID, budget time.Dura
 			break
 		}
 		if jobs, err = Jobs(ctx, r.cfg.Store, wsp); err != nil {
-			return nil, err
+			return nil, errors.Join(append(errs, err)...)
 		}
 	}
-	return Jobs(ctx, r.cfg.Store, wsp)
+	jobs, err = Jobs(ctx, r.cfg.Store, wsp)
+	return jobs, errors.Join(append(errs, err)...)
 }
 
 // resealLocals reseals the Local copies of every purpose with a live job, when the runner owns them. It runs on every
@@ -341,6 +345,7 @@ func (r *Runner) resealLocals(ctx context.Context, wsp core.WorkspaceID, jobs []
 	if !r.cfg.OwnsLocal {
 		return nil
 	}
+	var errs []error
 	for _, j := range jobs {
 		if !j.Live() {
 			continue
@@ -350,11 +355,11 @@ func (r *Runner) resealLocals(ctx context.Context, wsp core.WorkspaceID, jobs []
 				continue
 			}
 			if err := l.Reseal(ctx, wsp); err != nil {
-				return fmt.Errorf("reseal %s: %w", l.Name(), err)
+				errs = append(errs, fmt.Errorf("reseal %s: %w", l.Name(), err)) // the job retires nothing before it is done
 			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (r *Runner) sources(p keywrap.Purpose) []Source {

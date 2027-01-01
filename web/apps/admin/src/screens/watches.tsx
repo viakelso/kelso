@@ -10,6 +10,7 @@ import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useMemo, useState } from "react";
 
 import { mayRead } from "../lib/home";
+import { allConnections } from "../lib/connection-names";
 import { pageLang } from "../lib/connstate";
 import type { Lang } from "../lib/permissions";
 
@@ -115,11 +116,11 @@ export interface Names {
 /** useNames loads the labels and names to show instead of ids; an account that may not list apps gets ids. */
 export function useNames(lang: Lang = "en"): Names {
   const { api, me } = useSession();
-  const cons = useLoad(() => api.listConnections(), [api]);
+  const cons = useLoad(() => allConnections(api), [api]);
   const apps = useLoad(() => api.listApps({ limit: 200 }).catch((e: unknown) => (e instanceof ApiError && (e.status === 403 || e.status === 404) ? { items: [], complete: true } : Promise.reject(e))), [api]);
   const devices = useLoad(() => api.listSignedInDevices().catch((e: unknown) => (e instanceof ApiError ? { items: [] } : Promise.reject(e))), [api]);
   return {
-    connections: new Map((cons.data?.items ?? []).map((c) => [c.id, c.label])),
+    connections: new Map((cons.data ?? []).map((c) => [c.id, c.label])),
     apps: new Map((apps.data?.items ?? []).map((a) => [a.id, a.name])),
     agents: new Map((devices.data?.items ?? []).filter((d) => d.kind === "agent").map((d) => [d.id, d.name || d.id])),
     me: me?.principal,

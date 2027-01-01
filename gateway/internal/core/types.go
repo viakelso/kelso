@@ -204,6 +204,24 @@ type Principal struct {
 // Root is the chain root.
 func (p Principal) Root() PrincipalID { return p.Chain.Root() }
 
+// Whose an agent or another caller is (07 Matchers, principal.of).
+const (
+	OfPerson    = "person"
+	OfWorkspace = "workspace"
+)
+
+// Of says whose the caller is: a person's, or the workspace's, for the chain of an agent that has no person behind it and so no
+// role. It is "" for a chain that starts at anything else.
+func (p Principal) Of() string {
+	switch p.Root().Kind() {
+	case ids.KindUser:
+		return OfPerson
+	case ids.KindAgent:
+		return OfWorkspace
+	}
+	return ""
+}
+
 // Consumer is who uses a connection when p does (40 The consumer), as grant.Action.Consumer names it; "" when p doesn't
 // say, as for a request that runs in somebody else's name. It goes by what the session or the token was issued as, which
 // every token derived from it shares. A client id doesn't count: anybody can name one.

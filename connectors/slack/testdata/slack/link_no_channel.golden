@@ -2,7 +2,7 @@
   "error": {
     "class": "invalid_input",
     "kind": "kit",
-    "message": "input.link: does not match the pattern ^\\s*<?https://[A-Za-z0-9.-]+[.]slack[.]com/(archives/[CGD][A-Z0-9]{6}[A-Z0-9]*|client/T[A-Z0-9]+/[CGD][A-Z0-9]{6}[A-Z0-9]*)([/?#].*)?>?\\s*$"
+    "message": "input.link: does not match the pattern ^\\s*<?https://[A-Za-z0-9.-]+[.]slack[.]com/(archives/[CGD][A-Z0-9]{6}[A-Z0-9]*|client/[TE][A-Z0-9]+/[CGD][A-Z0-9]{6}[A-Z0-9]*)([/?#|].*)?[.)\\]>]*\\s*$"
   },
   "input": {
     "link": "https://kelso-test.slack.com/team/U0KELSOUSR"

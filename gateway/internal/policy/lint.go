@@ -135,10 +135,22 @@ func (l *linter) rule(r *Rule, id, path string) {
 		return
 	}
 	mp := path + ".match.principal"
+	if len(p.Of) > 0 && !slices.Contains(p.Of, core.OfPerson) {
+		switch {
+		case len(p.App) > 0:
+			l.add(LintNeverMatches, mp+".of", id, "an agent of the workspace comes from no app, so with principal.app the rule never applies", nil, "")
+		case len(p.Roles) > 0 && r.Outcome == core.OutcomeAllow:
+			l.add(LintNeverMatches, mp+".of", id, "an agent of the workspace has no role, so a rule that allows by principal.roles never "+
+				"applies to it", nil, "")
+		}
+	}
 	if len(p.Kind) > 0 {
 		reachable := callerKinds
 		if len(p.App) > 0 {
 			reachable = appKinds
+		}
+		if len(p.Of) > 0 && !slices.Contains(p.Of, core.OfPerson) {
+			reachable = []string{string(ids.KindAgent)}
 		}
 		switch {
 		case !slices.ContainsFunc(p.Kind, func(k string) bool { return slices.Contains(reachable, k) }):
@@ -146,6 +158,9 @@ func (l *linter) rule(r *Rule, id, path string) {
 			if slices.Contains(p.Kind, string(ids.KindApp)) {
 				msg = "no caller has kind app, so the rule never applies: an app's calls are made as the user who consented " +
 					"to it (kind user) or as an agent it minted (kind agent); match the app with principal.app alone"
+			} else if len(p.Of) > 0 && !slices.Contains(p.Of, core.OfPerson) {
+				msg = "principal.of workspace is an agent of the workspace, which has kind agent, so with the kinds listed the rule " +
+					"never applies"
 			} else if len(p.App) > 0 {
 				msg = "principal.app is set only for kinds user and agent, so with the kinds listed the rule never applies"
 			}

@@ -128,9 +128,9 @@ WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id;
 SELECT coalesce(sum(body_bytes), 0)::bigint AS bytes FROM event_queue WHERE workspace_id = @workspace_id;
 
 -- name: EventLargestBacklog :many
--- The subscription with the most queued bytes (the workspace cap drops its oldest events first).
+-- The subscription with the most queued bytes (the workspace cap drops its oldest events first), but none of @but.
 SELECT subscription_id, sum(body_bytes)::bigint AS bytes FROM event_queue
-WHERE workspace_id = @workspace_id
+WHERE workspace_id = @workspace_id AND subscription_id <> ALL(coalesce(@but::text[], '{}'))
 GROUP BY subscription_id
 ORDER BY bytes DESC, subscription_id
 LIMIT 1;

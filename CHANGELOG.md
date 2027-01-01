@@ -46,8 +46,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - `github.repo.get` and `github.repo.list` give `owner` and `name` in lower case, as every GitHub operation takes them.
   Before, those of a repository with capital letters were refused by the next operation.
 - `slack.link.resolve` does the same for a Slack link: it gives the conversation, and the message or reply it points to. A link of
-  another Slack workspace is refused. A rule against `slack.channel.get` holds for it too, and now also for a raw `GET` of
-  Slack's `auth.test`, which the operation sends as well.
+  another Slack workspace is refused. A rule against `slack.channel.get` holds for it too.
 - Raw requests for a GitHub repository's list of all issue comments or all review comments now also count as reads of
   what they return. Before, they counted only as reads of a single issue or pull request. So a rule against reading issue
   comments or pull requests refuses the first list too, and one against reading reviews the second. A token or a ceiling
@@ -186,7 +185,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso
   deletes them at Slack first, and names those it couldn't delete with the time they post. Disabling a connection
   deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
-  left goes to the owners and admins.
+  left goes to the owners and admins. Nor do they post when a stricter rule is saved later, or when whoever made one is
+  taken off the connection: kelso goes on moving it to a later time until somebody sends or deletes it, or the connection
+  is removed.
 - Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
@@ -326,6 +327,10 @@ This will be the first public release. **There is no upgrade path from an instal
   still take names, look them up and send the id; `kelso connections create --group` takes a group's name too. Reading and
   calling go on with names. Update the CLI together with the gateway.
 - In a policy condition `connection.label` is gone; use `connection.id`.
+- A policy rule, a data rule and a condition can name whose the caller is with `principal.of`: `person`, or `workspace` for an
+  agent that belongs to the workspace and has no person behind it. Nothing makes such an agent yet. It has no role: a rule about
+  roles that refuses or asks will hold for it, and one that allows won't. Add `of: person` to a rule that is meant for people
+  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)).
 
 ### People and apps
 

@@ -240,7 +240,7 @@ nobinaries:
 # the workflow runs every shard and step and waits for every job.
 ci-guard:
 	@node --test --test-reporter=dot scripts/ci-guard.test.mjs scripts/makefile.test.mjs \
-		scripts/check-changed.test.mjs scripts/vet.test.mjs
+		scripts/check-changed.test.mjs scripts/vet.test.mjs scripts/pull-image.test.mjs
 	@node scripts/ci-guard.mjs
 
 # The copy of Docker's default seccomp profile is the pinned one.

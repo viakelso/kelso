@@ -83,7 +83,11 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 	}
 	if p.tell {
 		host := deref(p.con.BrowserHostID)
-		store.AfterCommit(p.ctx, func(ctx context.Context) { s.push(ctx, host, con) })
+		number := uint64(p.row.Number) //nolint:gosec // never negative: a CHECK
+		store.AfterCommit(p.ctx, func(ctx context.Context) {
+			s.line(host).endBelow(con, number)
+			s.push(ctx, host, con)
+		})
 	}
 	return nil
 }

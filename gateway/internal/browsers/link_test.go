@@ -66,6 +66,9 @@ func (w *world) dial(ctx context.Context, s *Service, con string) *hostStream {
 	if err := st.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: hello}}); err != nil {
 		w.Fatal(err)
 	}
+	if f, err := st.Receive(); err != nil || f.GetSettings() == nil {
+		w.Fatalf("connected: %v, %v", f, err)
+	}
 	if f, err := st.Receive(); err != nil || f.GetWant() == nil {
 		w.Fatalf("connected: %v, %v", f, err)
 	}

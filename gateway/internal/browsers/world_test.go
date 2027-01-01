@@ -179,7 +179,9 @@ func (w *world) serveFrom(from func() *Service) (string, *http.Client) {
 		h.ServeHTTP(rw, r)
 	}))
 	s.EnableHTTP2 = true
+	Windows(s.Config)
 	s.StartTLS()
+	s.Client().Transport.(*http.Transport).HTTP2 = s.Config.HTTP2 // a host's windows are the same
 	w.Cleanup(func() { s.CloseClientConnections(); s.Close() })
 	return s.URL, s.Client()
 }

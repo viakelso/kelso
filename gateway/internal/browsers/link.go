@@ -2,6 +2,7 @@ package browsers
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -42,10 +43,18 @@ type line struct {
 }
 
 type conn struct {
-	from  from // set before line.conn is
+	from  from // set before line.conn is, as limit is
+	limit int  // streams at once
 	out   chan *v1.GatewayFrame
-	end   func()        // ends the connection, also while a frame is being sent
-	again chan struct{} // look at once whether the host is still let in on it
+	ctx   context.Context // of its streams too
+	end   func()          // ends the connection, also while a frame is being sent
+	again chan struct{}   // look at once whether the host is still let in on it
+	link  []byte          // names it in an Attach
+
+	// line.mu guards these.
+	last     uint64 // stream id
+	openings map[uint64]*opening
+	streams  map[*Stream]struct{}
 }
 
 type question struct {
@@ -86,6 +95,10 @@ func (l *line) numberOf(c *conn) (int64, bool) {
 func (l *line) replaceLocked(c *conn) {
 	if l.conn != nil {
 		l.conn.end()
+		for _, w := range l.conn.openings {
+			w.refuse(v1.Closed_REASON_ENDED)
+		}
+		clear(l.conn.openings)
 	}
 	l.conn = c
 	for _, q := range l.pending {
@@ -237,25 +250,29 @@ type linkService struct{ s *Service }
 
 type stream = connect.BidiStream[v1.HostFrame, v1.GatewayFrame]
 
-// Carry refuses every stream: the gateway sends no Open yet.
-func (linkService) Carry(context.Context, *connect.BidiStream[v1.CarryUp, v1.CarryDown]) error {
-	return connect.NewError(connect.CodeUnimplemented, errors.New("no streams yet"))
+// who is the host at the other end of a request.
+func (ls linkService) who(ctx context.Context) (*http.ResponseController, string, error) {
+	rc, _ := ctx.Value(controllerKey{}).(*http.ResponseController)
+	if rc == nil {
+		return nil, "", connect.NewError(connect.CodeInternal, errors.New("no response controller"))
+	}
+	host, err := ls.s.cfg.Host(ctx)
+	if err != nil {
+		var ce *connect.Error
+		if errors.As(err, &ce) { // a withdrawn host hears so, and stops asking
+			return nil, "", ce
+		}
+		return nil, "", connect.NewError(connect.CodeUnauthenticated, errors.New("no browser host"))
+	}
+	return rc, host, nil
 }
 
 // Connect is one connection of a host.
 func (ls linkService) Connect(ctx context.Context, st *stream) error {
 	s := ls.s
-	rc, _ := ctx.Value(controllerKey{}).(*http.ResponseController)
-	if rc == nil {
-		return connect.NewError(connect.CodeInternal, errors.New("no response controller"))
-	}
-	host, err := s.cfg.Host(ctx)
+	rc, host, err := ls.who(ctx)
 	if err != nil {
-		var ce *connect.Error
-		if errors.As(err, &ce) { // a withdrawn host hears so, and stops asking
-			return ce
-		}
-		return connect.NewError(connect.CodeUnauthenticated, errors.New("no browser host"))
+		return err
 	}
 	if err := s.stillIn(ctx, nil, host, nil); err != nil {
 		return err
@@ -263,7 +280,9 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 	reqbody.Stream(ctx) // an active host with its certificate: from here on the connection has no end
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	l, c := s.line(host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), again: make(chan struct{}, 1)}
+	l, c := s.line(host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), ctx: ctx, again: make(chan struct{}, 1), link: make([]byte, 16),
+		openings: map[uint64]*opening{}, streams: map[*Stream]struct{}{}}
+	_, _ = rand.Read(c.link) // never fails
 	// The deadline in the past breaks off a frame that is being sent. The response controller can't be used after
 	// Connect returns, nor be given a deadline for the next frame after the connection has ended.
 	var sending sync.Mutex
@@ -461,12 +480,18 @@ func (s *Service) receive(ctx context.Context, l *line, c *conn, host string, st
 	if s.afterLook != nil {
 		s.afterLook()
 	}
+	if c.limit, err = streamsWith(f.GetHello().GetLimits()); err != nil {
+		s.cfg.Log.WarnContext(ctx, "browser host: its limits can't be kept", "host", host, "err", err.Error())
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := func() error {
 		l.turn.Lock()
 		defer l.turn.Unlock()
 		if c.from, err = s.connected(ctx, host); err != nil {
 			return err
 		}
+		// Before anybody can send on c: the answer to Hello comes first.
+		c.out <- &v1.GatewayFrame{Frame: &v1.GatewayFrame_Settings{Settings: &v1.Settings{Lease: durationpb.New(Lease), Limits: ownLimits()}}}
 		if !l.replace(c) {
 			return errNotLetIn
 		}
@@ -514,6 +539,8 @@ func (s *Service) handle(ctx context.Context, l *line, c *conn, f *v1.HostFrame)
 		l.answered(f.Token)
 	case *v1.HostFrame_ProfilesDeleted:
 		l.ended(c, f.ProfilesDeleted)
+	case *v1.HostFrame_Refused:
+		l.refused(f.Refused)
 	case *v1.HostFrame_Events:
 		var last uint64
 		if last, err = s.events(ctx, c.from, f.Events.GetEvents()); err == nil {

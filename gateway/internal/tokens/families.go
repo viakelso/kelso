@@ -22,7 +22,7 @@ type familySpec struct {
 	id          string
 	principal   core.PrincipalID
 	parent      *lineage // nil for a root family (device flow, authorization code)
-	root        core.UserID
+	root        core.PrincipalID
 	level       core.Level
 	scopes      []string
 	cons        constraintSet
@@ -49,7 +49,7 @@ type minted struct {
 // createFamily inserts a family (and its first refresh token when refreshable) and returns what to sign.
 func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refreshIDs, f familySpec) (minted, error) {
 	depth := int32(0)
-	chain := []core.PrincipalID{core.PrincipalID(f.root)}
+	chain := []core.PrincipalID{f.root}
 	var parentID *string
 	if f.parent != nil {
 		depth = f.parent.leaf().Depth + 1
@@ -613,7 +613,9 @@ func (s *Service) recheckFamily(ctx context.Context, wsp ids.WorkspaceID, id, se
 		if err != nil {
 			return nil //nolint:nilerr // the refresh itself refuses it
 		}
-		root = l.root
+		if l.root.Kind() == ids.KindUser { // no provider knows an agent of the workspace
+			root = core.UserID(l.root)
+		}
 		return nil
 	})
 	if err != nil || root == "" {
@@ -743,7 +745,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		// connections need no check: a change of the consent is written to the family's constraint in the same
 		// transaction (apps.Registry), and every verification reads that.
 		if app := l.app(); app != "" {
-			g, err := s.appGrant(ctx, q, wsp, core.AppGrantRequest{App: app, User: l.root, Scopes: scopes, Level: core.Level(leaf.Level)})
+			g, err := s.appGrant(ctx, q, wsp, core.AppGrantRequest{App: app, User: core.UserID(l.root), Scopes: scopes, Level: core.Level(leaf.Level)})
 			if err != nil {
 				return err
 			}

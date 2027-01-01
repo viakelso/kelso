@@ -27,7 +27,7 @@ var errNotFound = func(what string) error { return kelso.New(problem.NotFound, w
 type caller struct {
 	p      core.Principal
 	web    bool
-	root   core.UserID
+	root   core.PrincipalID
 	lin    *lineage // token callers only
 	family []string // token callers: the ids of their family and its descendants
 }
@@ -72,7 +72,7 @@ func (s *Service) resolveCaller(ctx context.Context, q *store.Queries, p core.Pr
 		if _, refusal := st.Check(core.ManagedSide{}); refusal != nil { // nobody signs in to a managed workspace on the web
 			return nil, refusal
 		}
-		return &caller{p: p, web: true, root: core.UserID(p.ID)}, nil
+		return &caller{p: p, web: true, root: p.ID}, nil
 	}
 	l, err := s.loadLineage(ctx, q, p.Workspace, string(p.Family), st)
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *Service) resolveCaller(ctx context.Context, q *store.Queries, p core.Pr
 
 // app is the app that acts as its user here, "" for the user and for an agent, also for one that an app made.
 func (c *caller) app() string {
-	if c.p.ID != core.PrincipalID(c.root) {
+	if c.p.ID != c.root {
 		return ""
 	}
 	return c.p.App
@@ -103,12 +103,36 @@ func (c *caller) app() string {
 // by names the caller in the audit log: an app by its own id, since its principal is the user.
 func (c *caller) by() string { return cmp.Or(c.app(), string(c.p.ID)) }
 
+// ownerUnder is the owner of an agent that is registered in a chain from root: its person, or nobody in the chain of an agent of
+// the workspace.
+func ownerUnder(root core.PrincipalID) *string {
+	if root.Kind() != ids.KindUser {
+		return nil
+	}
+	return strPtr(string(root))
+}
+
+// belongsTo reports whether the agent has the owner that an agent in a chain from root has. Which of the workspace's agents a
+// helper is from, its parent says.
+func belongsTo(a store.Agent, root core.PrincipalID) bool {
+	owner := ownerUnder(root)
+	return (a.OwnerUserID == nil) == (owner == nil) && deref(a.OwnerUserID) == deref(owner)
+}
+
+// withOwner adds the agent's person to the fields of an audit entry, and nothing for an agent of the workspace.
+func withOwner(key string, a store.Agent, fields map[string]any) map[string]any {
+	if a.OwnerUserID != nil {
+		fields[key] = *a.OwnerUserID
+	}
+	return fields
+}
+
 // hasAgent reports whether the agent is the caller's to see and remove.
 func (c *caller) hasAgent(a store.Agent) bool {
-	if a.OwnerUserID != string(c.root) {
+	if !belongsTo(a, c.root) {
 		return false
 	}
-	own := a.ParentID == a.OwnerUserID && a.AppID == nil // it has an access of its own (CreateAgentLogin)
+	own := a.ParentID == deref(a.OwnerUserID) && a.AppID == nil // it has an access of its own (CreateAgentLogin)
 	return c.web || a.ParentID == string(c.p.ID) && (c.app() == "" || deref(a.AppID) == c.app()) || own && isDevice(c.p)
 }
 
@@ -304,7 +328,7 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 	err := s.asCaller(ctx, p, func(q *store.Queries, c *caller) error {
 		a, err := q.InsertAgent(ctx, store.InsertAgentParams{
 			WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixAgent), ParentID: string(p.ID), AppID: strPtr(c.app()),
-			OwnerUserID: string(c.root), Name: name, Jkt: jkt,
+			OwnerUserID: ownerUnder(c.root), Name: name, Jkt: jkt,
 		})
 		if err != nil {
 			if store.IsUniqueViolation(err) {
@@ -318,8 +342,8 @@ func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt s
 				return err
 			}
 		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.created", map[string]any{"agent": a.ID, "parent": a.ParentID,
-			"owner": a.OwnerUserID, "by": c.by(), "jkt": jkt})
+		return s.appendAudit(ctx, q, p.Workspace, "agent.created", withOwner("owner", a, map[string]any{"agent": a.ID, "parent": a.ParentID,
+			"by": c.by(), "jkt": jkt}))
 	})
 	return out, err
 }
@@ -352,7 +376,7 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 		if err := s.afterRevoke(ctx, q, p.Workspace, revoked, reason); err != nil {
 			return err
 		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", map[string]any{"agent": a.ID, "by": c.by(), "user": a.OwnerUserID})
+		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", withOwner("user", a, map[string]any{"agent": a.ID, "by": c.by()}))
 	})
 }
 

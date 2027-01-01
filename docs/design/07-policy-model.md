@@ -23,7 +23,8 @@ RequestDescriptor = {
   args: map<string, any>,                            // validated input; targets canonicalised by the connector
   targets: map<string, string[]>,                    // canonical target fields incl. implied ones (e.g. a page's space)
   principal: { id, kind, level: "standard" | "reviewer" | "top", roles: string[],
-               chain: string[], root: string, client_id?, dpop: bool, app?: string },
+               chain: string[], root: string, client_id?, dpop: bool, app?: string,
+               of: "person" | "workspace" },
   session: { id, taint: "none" | "base" | "high", conf_max: ConfLabel, read_sources: string[] },
   now: timestamp
 }
@@ -147,7 +148,7 @@ Structured matchers cover the common cases and stay editable in a form-based UI:
 
 | Field | Semantics |
 |---|---|
-| `connection`, `tier`, `op.id`, `op.kind`, `op.risk`, `op.effects`, `op.flow`, `http.methods`, `http.path`, `graphql.type`, `graphql.roots`, `mcp.server`, `mcp.tool`, `principal.kind`, `principal.level`, `principal.roles`, `principal.app`, `connection.scope`, `connection.env` | lists mean "one of"; fields AND together; globs (`github.issue.*`) on ids and paths |
+| `connection`, `tier`, `op.id`, `op.kind`, `op.risk`, `op.effects`, `op.flow`, `http.methods`, `http.path`, `graphql.type`, `graphql.roots`, `mcp.server`, `mcp.tool`, `principal.kind`, `principal.level`, `principal.roles`, `principal.app`, `principal.of`, `connection.scope`, `connection.env` | lists mean "one of"; fields AND together; globs (`github.issue.*`) on ids and paths |
 | `targets.<field>` | list membership on canonical targets. On a **list** argument (several recipients), an `allow` holds only if **every** element is listed; a `deny`/`ask` holds if **any** is. A missing or empty target field counts as "all values": a deny holds, an allow does not |
 | `args.<field>` | comparisons `{eq, ne, lt, lte, gt, gte, in, not_in, glob}`, type-checked against the op's input schema at save |
 
@@ -157,6 +158,21 @@ for `google.draft.send` and `google.message.attach.send`. Ops that act alike, wi
 separate ops: saving a draft sends nothing, so that rule doesn't hold for `google.draft.create`. Where several such ops
 name the same rule field (Google's `recipient` on mail and draft writes), scope one rule to all of them; keep the
 scope, since an op without the field counts as "all values" ([setup/google.md](../setup/google.md)).
+
+<a id="no-role"></a>**An agent of the workspace has no role.** `principal.of` says whose the caller is: `person`, or `workspace` for an
+[agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace). A rule about roles was written with people in mind, so
+for such an agent it errs on the side of refusing:
+
+- A rule that names `principal.roles` and refuses or asks matches on that field. Its other fields still have to match. One that
+  allows doesn't match.
+- In a condition the roles are unknown, not empty. Where the outcome doesn't depend on them, it stands (`false && unknown` is false,
+  `true || unknown` is true). Where it does, the condition counts as met in a rule that refuses or asks, and as not met in one that
+  allows; a negation changes nothing about that. A condition that takes `principal` as a whole, such as
+  `[principal].exists(p, p.kind == "agent")`, counts as one about roles.
+- A data rule that names roles removes or masks for such an agent, and one that keeps doesn't keep.
+
+To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
+takes `of` too.
 
 ### CEL conditions
 
@@ -192,7 +208,7 @@ the token at the finding's line and column only, never a matching substring else
 
 | Code | When | Fix offered |
 |---|---|---|
-| `never_matches` | `principal.kind` lists no kind a caller can have, or none an app's calls can have where the rule also names `principal.app` | |
+| `never_matches` | `principal.kind` lists no kind a caller can have, or none an app's calls can have where the rule also names `principal.app`, or not `agent` where `principal.of` is `workspace` only; or the rule is for agents of the workspace alone and names `principal.app`, or allows by `principal.roles` | |
 | `principal_kind_app` | `principal.kind` lists `app`. No caller's leaf is an app: a consented app calls as its user (kind `user`), and agents an app mints are kind `agent`, both with `principal.app` set to the app's id. Match `principal.app` instead | |
 | `principal_app_name` | a `principal.app` value isn't an app id (`app_…`) | the app's id, when exactly one app of the workspace has that name |
 | `principal_app_unknown` | a well-formed id no app of the workspace has (removed, or a typo) | |

@@ -34,9 +34,26 @@ func TestLinkPathMoves(t *testing.T) {
 func TestPastedLink(t *testing.T) {
 	t.Parallel()
 	const link = "https://example.com/a"
-	for _, in := range []string{link, " " + link + "\n", "<" + link + ">", "\t<" + link + "> "} {
-		if got := kit.PastedLink(in); got != link {
-			t.Errorf("PastedLink(%q) = %q", in, got)
+	for in, want := range map[string]string{
+		link: link, " " + link + "\n": link, "<" + link + ">": link, "\t<" + link + "> ": link, "<" + link + ">.": link,
+		"<" + link + "|a | name>": link, link + "|a": link + "|a",
+		link + "?x=1&amp;y=2&amp;z=3": link + "?x=1&y=2&z=3", link + "&amp;b": link + "&amp;b",
+	} {
+		if got := kit.PastedLink(in); got != want {
+			t.Errorf("PastedLink(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// What a sentence puts behind a link is cut, and nothing that a browser would read as a step to another path.
+func TestCutLinkEnd(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"a/b": "a/b", "a/b.": "a/b", "a/b).": "a/b", "a/b]": "a/b", "a/b...": "a/b",
+		"a/b/": "a/b/", "a/b/.": "a/b/.", "a/b/..": "a/b/..", "a/b/..)": "a/b/..)", `a/b\..`: `a/b\..`, "a/b/%2e.": "a/b/%2e", "...": "...", "": "",
+	} {
+		if got := kit.CutLinkEnd(in); got != want {
+			t.Errorf("CutLinkEnd(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

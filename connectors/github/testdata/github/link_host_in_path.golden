@@ -2,7 +2,7 @@
   "error": {
     "class": "invalid_input",
     "kind": "kit",
-    "message": "input.link: does not match the pattern ^\\s*<?https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#].*)?>?\\s*$"
+    "message": "input.link: does not match the pattern ^\\s*<?https://(www\\.)?github\\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+([/?#|].*)?[.)\\]>]*\\s*$"
   },
   "input": {
     "link": "https://example.com/github.com/kelso-test/widgets"

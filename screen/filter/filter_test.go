@@ -223,6 +223,37 @@ func TestRuleConditions(t *testing.T) {
 	}
 }
 
+// An agent of the workspace has no role: a rule about roles removes for it, and one that keeps doesn't keep for it.
+func TestRoleRulesForAnAgentOfTheWorkspace(t *testing.T) {
+	email := screen.DetectorMatch{Kind: screen.KindEmail}
+	text := "write to a@b.example"
+	rule := func(name string, action screen.Action, p screen.PrincipalMatch) screen.DataRule {
+		return screen.DataRule{Name: name, Match: screen.Match{Detector: &email, Principal: &p}, Action: action}
+	}
+	drop := screen.DataRule{Name: "all", Match: screen.Match{Detector: &email}, Action: screen.ActionDrop}
+	ops := screen.PrincipalMatch{Roles: []string{"ops"}}
+	theirs := screen.Op{ID: "github.issue.list", PrincipalKind: "agent", Of: screen.OfWorkspace}
+	persons := screen.Op{ID: "github.issue.list", PrincipalKind: "agent", Of: screen.OfPerson}
+	for _, c := range []struct {
+		name    string
+		rules   []screen.DataRule
+		op      screen.Op
+		removed bool
+	}{
+		{"drop by role", []screen.DataRule{rule("r", screen.ActionDrop, ops)}, theirs, true},
+		{"drop by role, a person without it", []screen.DataRule{rule("r", screen.ActionDrop, ops)}, persons, false},
+		{"keep by role", []screen.DataRule{drop, rule("k", screen.ActionKeep, ops)}, theirs, true},
+		{"drop for the workspace's", []screen.DataRule{rule("r", screen.ActionDrop, screen.PrincipalMatch{Of: []string{screen.OfWorkspace}})}, theirs, true},
+		{"drop for the workspace's, a person's", []screen.DataRule{rule("r", screen.ActionDrop, screen.PrincipalMatch{Of: []string{screen.OfWorkspace}})}, persons, false},
+		{"keep for the workspace's", []screen.DataRule{drop, rule("k", screen.ActionKeep, screen.PrincipalMatch{Of: []string{screen.OfWorkspace}})}, theirs, false},
+	} {
+		r := runOp(t, conn(c.rules...), c.op, issueFM, issues(text))
+		if got := body(t, r, 0) != text; got != c.removed {
+			t.Errorf("%s: removed = %v (%s)", c.name, got, body(t, r, 0))
+		}
+	}
+}
+
 func TestKeepNarrowerWins(t *testing.T) {
 	email := screen.DetectorMatch{Kind: screen.KindEmail}
 	drop := screen.DataRule{Name: "emails", Match: screen.Match{Detector: &email}, Action: screen.ActionDrop}

@@ -7,7 +7,7 @@ import { Alert, Badge, Button, Field, Input, PlainText, Select, Textarea } from 
 import type { Api, Schemas } from "@kelso/sdk-ts";
 import { useEffect, useMemo, useState } from "react";
 
-import { useConnectionNames } from "../lib/connection-names";
+import { allConnections, useConnectionNames } from "../lib/connection-names";
 import reference from "../lib/cel-reference.json";
 import { conditionMessage, conditionProbe, coverageText, explainPrincipal, parseInput, type WhatIf } from "../lib/policy";
 import { ErrorAlert } from "../lib/ui";
@@ -21,9 +21,9 @@ type Outcome = "allow" | "ask" | "deny";
 export function Explain({ api, labels, apps, draft }: { api: Api; labels: string[]; apps: Schemas["App"][]; draft: string | undefined }) {
   // The policy's labels include connections that are not active (disabled, pending), whose ops the gateway doesn't
   // list: until a connection is picked, the first active one is chosen, or none (the chooser) when none is active.
-  const conns = useLoad(() => api.listConnections(), [api]);
+  const conns = useLoad(() => allConnections(api), [api]);
   const name = useConnectionNames();
-  const status = new Map((conns.data?.items ?? []).map((c) => [c.id, c.status]));
+  const status = new Map((conns.data ?? []).map((c) => [c.id, c.status]));
   const firstActive = conns.data ? (labels.find((l) => status.get(l) === "active") ?? "") : "";
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const connection = picked ?? firstActive;

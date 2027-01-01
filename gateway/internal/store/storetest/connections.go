@@ -51,3 +51,31 @@ func LimitFamily(t testing.TB, db *testkit.DB, family string, connections ...str
 	t.Helper()
 	exec(t, db, `UPDATE token_families SET reach = 'fixed', constraints = jsonb_set(constraints, '{connections}', to_jsonb($2::text[])) WHERE id = $1`, family, connections)
 }
+
+// ToWorkspace makes a person's agent one of the workspace, with everything that it holds. It has every shared connection, or only
+// these.
+func ToWorkspace(t testing.TB, db *testkit.DB, agent string, every bool, connections ...string) {
+	t.Helper()
+	exec(t, db, `UPDATE agents SET owner_user_id = NULL, parent_id = workspace_id, every_shared = $2 WHERE id = $1`, agent, every)
+	exec(t, db, `UPDATE token_families SET root_principal_id = principal_id WHERE principal_id = $1`, agent)
+	exec(t, db, `UPDATE work_sessions SET root_principal_id = $1 WHERE creator_principal_id = $1 OR id IN
+		(SELECT wsid FROM token_families WHERE principal_id = $1)`, agent)
+	for _, c := range connections {
+		exec(t, db, `INSERT INTO agent_connections (workspace_id, agent_id, connection_id) SELECT workspace_id, id, $2 FROM agents WHERE id = $1`, agent, c)
+	}
+}
+
+// AgentOwner is the person an agent belongs to, empty for one of the workspace, and who made it.
+func AgentOwner(t testing.TB, db *testkit.DB, agent string) (owner, parent string) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT coalesce(owner_user_id, ''), parent_id FROM agents WHERE id = $1`, agent).Scan(&owner, &parent); err != nil {
+		t.Fatal(err)
+	}
+	return owner, parent
+}
+
+// SetScopes gives the accesses of a holder these scopes, whatever its person may hold.
+func SetScopes(t testing.TB, db *testkit.DB, holder string, scopes []string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET scopes = $2 WHERE principal_id = $1`, holder, scopes)
+}

@@ -169,6 +169,7 @@ type testTunnel struct {
 	Behind      time.Duration // the broker's clock is behind: it clips a source's lifetime by that much
 	Proposals   []*brokerv1.ChangeProposal
 	Renewals    []*brokerv1.SourceRenew
+	Hook        func(ctx context.Context, source string) error // comes before the answer to a proposal
 }
 
 func (t *testTunnel) Pick(context.Context, core.WorkspaceID, core.ConnectionID) (core.BrokerID, error) {
@@ -180,7 +181,16 @@ func (t *testTunnel) Pick(context.Context, core.WorkspaceID, core.ConnectionID) 
 	return t.Broker, nil
 }
 
-func (t *testTunnel) Propose(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
+func (t *testTunnel) Propose(ctx context.Context, _ core.WorkspaceID, _ core.BrokerID, p *brokerv1.ChangeProposal) (core.ChangeOutcome, error) {
+	if t.Hook != nil {
+		rec, err := brokerlocal.DecodeSource(p.GetObject())
+		if err == nil {
+			err = t.Hook(ctx, rec.ID)
+		}
+		if err != nil {
+			return core.ChangeOutcome{}, err
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.Proposals = append(t.Proposals, p)

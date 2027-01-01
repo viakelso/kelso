@@ -531,6 +531,7 @@ Watches make the broker poll on standing authority, and events carry service con
 |---|---|
 | member uses a shared connection beyond their role | policy rules on `principal.roles`; per-connection member lists ([14](14-team-mode.md)) |
 | admin uses another user's **personal** connection | personal connections are usable only by act chains rooted at their owner; the rule is in code, not policy, and the grant carries the root principal, which the broker checks. This holds against admins who use the API. It does **not** hold against an admin who controls the gateway host, who can sign any chain and read content in transit. Owners who need that keep the connection on their own broker with a narrow ceiling; owner evidence at the broker comes with the later broker-verified approvals ([14](14-team-mode.md#shared-and-personal-connections)) |
+| somebody uses an agent of the workspace to get past what they may do themselves | such an agent has no role and holds no scope to decide or to administer. It reaches only shared connections that it was given, never a personal one, and a member list has to name it. A rule about roles that refuses or asks holds for it, and one that allows doesn't ([05](05-identity-and-tokens.md#agents-of-the-workspace), [07](07-policy-model.md#no-role)) |
 | admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (a choice, offered once there are two admins; [14](14-team-mode.md#approvals-in-a-team)) |
 | admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens it, with their own touch; when somebody else loosens the workspace it keeps its permission settings, trusting more authors on it is refused, and every tightening holds for it; what the workspace gave everybody besides (other rules, content rules) the workspace can take back, and the owner is told ([14](14-team-mode.md#personal-connection-privacy)) |
 | a connection is renamed, or gets the name another one had | the policy holds ids, so a name carries no right; a name typed into a policy is resolved once, when it is saved, and the diff the person confirms shows the connection it leads to; a change of a connection or a broker group, sent, stepped up for or held in a change set, takes the id only ([07](07-policy-model.md#connections-by-id)) |
@@ -543,7 +544,10 @@ at the gateway at once, but the broker is told to disable it only when kelso has
 ([09](09-connectors.md#items-kelso-keeps-alive)): usually within seconds, else about ten minutes after the broker can be
 reached. Until then the gateway can still get the credential used, which only a compromised gateway could turn to
 something else. The one op that runs then deletes, names only drafts from the gateway's own record, and can't be called by
-an agent; the policy isn't asked, since a denial would let the draft post. The answer, the connection's page and the CLI
+an agent; the policy isn't asked, since a denial would let the draft post. The same holds while the connection stands: the
+gateway goes on moving a draft to a later time when a stricter rule is saved or its maker loses the connection. To find it,
+it reads the account's own scheduled messages in that conversation, shows them to nobody and audits both as its own upkeep.
+The answer, the connection's page and the CLI
 say while the broker hasn't disabled it (`disabled_at_broker`). Whoever suspects the gateway or the credential
 disables the connection instead, before removing it or after: a disabling is never held back, so the broker is told at
 once, and the drafts are named instead of deleted. A broker that is away when a connection is disabled or removed is told

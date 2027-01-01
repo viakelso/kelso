@@ -7,6 +7,7 @@ import type { Schemas } from "@kelso/sdk-ts";
 import { useMemo, useState } from "react";
 
 import { methodOf, useConfirmWords } from "../lib/confirm-words";
+import { allConnections } from "../lib/connection-names";
 import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, newKey, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -94,14 +95,12 @@ export function Invites() {
   const names = useMemo(() => new Map((users.data ?? []).map((u) => [u.id, u.display_name])), [users.data]);
   const [role, setRole] = useState<string>("member");
   const settings = useLoad(() => api.getTeamSettings(), [api]);
-  const cons = useLoad(() => api.listConnections().catch(() => ({ items: [] as Schemas["Connection"][], complete: false })), [api]);
-  const kept = (cons.data?.items ?? []).filter((c) => c.status === "active");
+  const cons = useLoad(() => allConnections(api).catch(() => [] as Schemas["Connection"][]), [api]);
+  const kept = (cons.data ?? []).filter((c) => c.status === "active");
   // Somebody who joins can't use these, and who invites them learns it here: a scope can't be changed later.
   const personal = kept.filter((c) => c.scope === "personal").length;
-  // Counts only hold for the whole list: a page that isn't the last says nothing about the connections after it.
-  const which = !cons.data?.complete
-    ? "Some connections here are personal, so whoever joins can't use them"
-    : personal === kept.length
+  const which =
+    personal === kept.length
       ? "Every connection here is personal, so whoever joins can't use any of them"
       : `${personal} of the ${kept.length} connections here ${personal === 1 ? "is personal, so whoever joins can't use it" : "are personal, so whoever joins can't use them"}`;
   const max = settings.data?.invite_ttl;

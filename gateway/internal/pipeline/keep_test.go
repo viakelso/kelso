@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/manifest"
@@ -500,8 +501,7 @@ func TestKeptDrafts(t *testing.T) {
 	}
 
 	// The operator took Slack out of the ceiling of the app that runs the workspace. Its agent can't list drafts any
-	// more, but the draft it left is still moved on in its name, or Slack would post it. The policy is asked as before.
-	asked = nil
+	// more, but the draft it left is still moved on in its name, or Slack would post it.
 	w.policy.Func = func(desc core.Descriptor, _ core.DecisionContext) core.Decision {
 		asked = append(asked, desc.Op.ID)
 		if c := desc.Principal.Ceiling; c != nil {
@@ -521,11 +521,75 @@ func TestKeptDrafts(t *testing.T) {
 	asked = nil
 	res, err = p.Renew(ctx, pipeline.Renewal{Principal: creator, Connection: w.conn.Ref.ID, Op: "slack.draft.renew", Item: d5.ID,
 		Input: kept.items["slack.draft.renew/"+d5.ID].Input, Chain: it.Chain})
-	if err != nil || !res.Executed || res.Response.Status != pipeline.StatusOK || !slices.Contains(asked, "slack.draft.list") {
+	if err != nil || !res.Executed || res.Response.Status != pipeline.StatusOK || len(asked) != 0 {
 		t.Fatalf("a renewal outside the ceiling: %v %+v, policy asked for %v", err, res, asked)
 	}
 	if got := kept.ids(); len(got) != 1 || got[0] == "slack.draft.renew/"+d5.ID {
 		t.Fatalf("after a renewal outside the ceiling: kept %v", got)
+	}
+
+}
+
+// A rule saved after a draft was made denies everything on its connection. Without its renewal the draft would post by itself, so that
+// goes on, with the one read it needs, and the audit entries say for whom. Nobody else gets that read, and no new draft is made.
+func TestKeptDraftUnderALaterRule(t *testing.T) {
+	mf, err := manifests.Get(slack.ID, slack.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: slack.Connector(), Manifest: m, Digest: mf.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorldReg(t, "slack", nil, reg)
+	env := cfakes.Start(t)
+	env.Clock.Set(time.Now())
+	w.router.Func = fakeBroker(env, "Bearer "+cfakes.SlackBotToken)
+	w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+		return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"later"}}
+	}
+	kept := &keeps{items: map[string]store.KeptPutParams{}}
+	w.p = w.with(func(c *pipeline.Config) { c.Keeps = kept })
+	ctx := context.Background()
+	at := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
+	id := schedule(t, env, cfakes.SlackGeneral, "Draft one", at)
+	in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": id, "posts_at": at.UTC().Format(time.RFC3339), "digest": slack.TextDigest("Draft one")})
+	_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: id, Input: in})
+	n := len(env.Slack.Scheduled())
+	for op, in := range map[string]string{"slack.draft.list": `{}`, "slack.draft.create": `{"channel":"` + cfakes.SlackGeneral + `","text":"No"}`} {
+		if _, err := w.p.Call(ctx, pipeline.CallRequest{Principal: w.principal(), Connection: "work-github", Op: op,
+			Input: json.RawMessage(in)}); kelso.CodeOf(err) != problem.PolicyDenied || len(env.Slack.Scheduled()) != n {
+			t.Errorf("%s under that rule: %v", op, err)
+		}
+	}
+
+	from := len(w.audit.Entries())
+	res, err := w.p.Renew(ctx, pipeline.Renewal{Principal: w.principal(), Connection: w.conn.Ref.ID, Op: "slack.draft.renew", Item: id, Input: in,
+		Chain: []string{string(w.user)}})
+	if got := kept.ids(); err != nil || res.Released != "" || len(got) != 1 || got[0] == "slack.draft.renew/"+id || len(env.Slack.Scheduled()) != n {
+		t.Fatalf("the renewal: %v %+v, kept %v, %d scheduled (before: %d)", err, res, got, len(env.Slack.Scheduled()), n)
+	}
+	reads, renewed := 0, 0
+	for _, e := range w.audit.Entries()[from:] {
+		switch e.Event {
+		case opruntime.EventRead:
+			reads++
+			if r, _ := e.Fields["read"].(map[string]any); r["authorized_by"] != opruntime.AuthorizedByUpkeep {
+				t.Errorf("the read's entry says %v", r)
+			}
+		case "call.completed":
+			renewed++
+			if r, _ := e.Fields["renewal"].(map[string]any); r["upkeep"] != true {
+				t.Errorf("the renewal's entry says %v", r)
+			}
+		}
+	}
+	if reads == 0 || renewed != 1 {
+		t.Errorf("audited %d reads and %d renewals", reads, renewed)
 	}
 }
 
