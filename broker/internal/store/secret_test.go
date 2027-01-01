@@ -85,6 +85,7 @@ func TestWhoReadsSecrets(t *testing.T) {
 			"internal/oauth.AccessToken",
 			"internal/oauth.postToken",
 			"internal/outbound.send",
+			"internal/pool.endToken", // release endpoint, original slot fence and app-secret destination pins
 		},
 		"AccessToken": {"internal/outbound.attach"},
 		"SecretUnsent": {

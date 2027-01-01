@@ -57,8 +57,9 @@ test("main flows against kelso-gateway serve", async ({ page, violations, authen
     });
 
     await test.step("the recovery key: made in the browser, its public half set once with step-up (ADR-0045)", async () => {
-      // The home's setup steps lead with it on a new install.
-      await page.getByTestId("home-setup").getByTestId("setup-recovery").getByRole("link", { name: "Save the recovery key" }).click();
+      // An owner can choose recovery on Account before connecting an account; first run does not require it.
+      await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
+      await nav(page, "Account");
       const card = page.getByTestId("recovery-key");
       await card.getByRole("button", { name: "Make a recovery key" }).click();
       await expect(card.getByTestId("recovery-key-value")).toHaveText(/^kelso-recovery-v1-[a-z2-7]{52}$/);

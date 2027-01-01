@@ -103,3 +103,15 @@ UPDATE account_emails SET verified_at = NULL, verified_by = NULL WHERE verified_
 -- name: RemoveCeremonies :execrows
 -- The passkey ceremonies for the invites and enrolment codes, which can name a person.
 DELETE FROM webauthn_ceremonies WHERE invite_id = ANY(@codes::text[]) OR enrol_code_id = ANY(@codes::text[]);
+
+-- name: RemovalAccessProofs :many
+-- NoteOutside already holds the store rows and pool epochs through the outside note.
+SELECT coalesce(s.broker_id,'')::text AS broker_id, s.service_endings,
+       coalesce(s.settled_at IS NULL AND s.gone_epoch=p.epoch, false)::boolean AS confirmed
+FROM pool_stores s JOIN broker_pools p ON p.id=s.pool_id
+WHERE s.workspace_id = @workspace_id AND s.app_id<>'' AND s.enrolment_id IS NOT NULL
+UNION ALL
+SELECT coalesce(s.broker_id,'')::text AS broker_id, s.service_endings,
+       coalesce(s.settled_at IS NULL AND s.gone_epoch=p.epoch, false)::boolean AS confirmed
+FROM former_pool_stores s JOIN broker_pools p ON p.id=s.pool_id
+WHERE s.workspace_id = @workspace_id AND s.app_id<>'';

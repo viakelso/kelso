@@ -76,6 +76,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "On your GitLab server revoke the app under Authorized applications, or revoke a pasted token under Access tokens.",
+    "page": "https://docs.gitlab.com/integration/oauth_provider/"
+  },
   "fence": {
     "default": [
       "https://{config.host}/api/v4/",
@@ -2418,7 +2422,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {

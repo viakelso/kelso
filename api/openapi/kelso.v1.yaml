@@ -13181,10 +13181,24 @@ components:
             example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at
             the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a
             backup later.
+        service_access:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceAccess" }
+          description: "In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained."
         credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "With credentials destroyed: when the last of them were gone." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing." }
+    ServiceAccess:
+      type: object
+      required: [service, ended, not_ended, not_known, page, instructions]
+      properties:
+        service: { type: string, description: "Connector id; no account or connection identity is retained." }
+        not_ended: { type: integer, format: int64, minimum: 0, description: "Known connections whose access kelso did not end at this service." }
+        ended: { type: integer, format: int64, minimum: 0, description: "Connections whose eligible tokens were all confirmed ended by the service." }
+        not_known: { type: integer, format: int64, minimum: 0, description: "Connections without a conclusive service ending result, including lost answers or missing store confirmations." }
+        page: { type: string, description: "The release manifest's manual revocation page; empty for an unknown connector." }
+        instructions: { type: string, description: "How the person can end access at the service; independent of other uses." }
     ManagedWorkspaceAnswer:
       allOf:
         - $ref: "#/components/schemas/ManagedWorkspace"

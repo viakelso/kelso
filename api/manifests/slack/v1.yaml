@@ -87,6 +87,10 @@ id: slack
 version: 1.37.0
 contract: 1
 title: "Slack"
+end_access:
+  page: https://slack.com/help/articles/360003125231-Remove-apps-and-custom-integrations-from-your-workspace
+  instructions: "Open Slack app settings, choose the app and revoke its access, asking your workspace owner if needed; tools using that same access may stop too."
+
 auth:
   variants:
     # A Slack app installed through the broker's OAuth flow. The bot token (xoxb-) is the one kept.

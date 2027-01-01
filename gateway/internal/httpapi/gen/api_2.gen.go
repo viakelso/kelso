@@ -1082,6 +1082,9 @@ type ManagedWorkspaceAnswer struct {
 	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
+	// ServiceAccess In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained.
+	ServiceAccess *[]ServiceAccess `json:"service_access,omitempty"`
+
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
 	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the

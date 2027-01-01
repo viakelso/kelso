@@ -260,3 +260,14 @@ it, and an index out of range is ignored. A streamed batch has no `cursor_after`
 cursor alone. Its receipt is a version 2 receipt of the kind's read op whose `rh` is SHA-256 of
 `"kelso-stream-v1\0" + connection + "\0" + stream kind`, since a stream message answers no request of its own, whose
 `st` is the status of the stream's request (101 for a socket), and whose `respd` is SHA-256 of the encoded pages.
+
+### Service ending at pooled workspace deletion
+
+`RemoveStore.purpose` distinguishes `PURPOSE_WORKSPACE_DELETION` from removal alone; absent and unknown values send no
+service request. `StoreRemoved.accesses` reports each connection's service and result, with unknown as the default.
+The gateway checks these against its connection inventory and existing epoch-qualified confirmation. The permanent
+`ServiceAccess` contract adds nonnegative `ended` and `not_known` counts; `not_ended` may now be zero. The meanings and
+retention rule are in [37 Access not ended at services](37-managed-workspaces.md). This prerelease change requires
+updating broker pools before gateways, and all gateways together. Provenance is a new optional `issued_here` field
+inside an encrypted OAuth token bundle; an absent field is ineligible. A marked store is unavailable to ordinary
+operations, even across a restart. Its format and deadline are described in [40](40-oauth-app-use.md#first-step-pooled-workspace-deletion).

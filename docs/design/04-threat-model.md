@@ -165,7 +165,10 @@ split exists for. Here is what the design does and doesn't deliver against it.
 6. **Connect a new account up to the creation cap.** Through a consent flow, which is silent for an account that is
    signed in to the browser and already authorised the app (for example a personal GitHub account next to a work
    one), the gateway can get a connection for an account no connection holds yet. That connection gets at most the
-   cap's ceiling: read-only by default. Where the host allowed changes for new connections (the installer's question,
+   cap's ceiling: read-only by the broker command's default. A fresh local passkey installation permits changes in
+   the creation cap but selects confirmed mode: each new connection requires the owner's exact record, checked by
+   the broker before it exists. Existing installs are not changed. Where the host allowed changes for new connections
+   without confirmed mode (the interactive installer's host choice,
    `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
    call the service's own tools, whatever the permission settings say.
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
@@ -708,7 +711,6 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
 
-
 ### Pool sign-in offers
 
 A pool's existing consent report can describe OAuth sign-in availability even without a credential. App choice follows
@@ -752,3 +754,15 @@ Socket Mode content delivery is disabled in pools until its routing can keep cus
 available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
 shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
 ([40](40-oauth-app-use.md#the-steps)).
+## Service revocation after workspace deletion
+
+Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can
+substitute it. See [37 Access not ended at services](37-managed-workspaces.md) for the retained inventory.
+Only a GitHub token obtained by this broker's exchange for this connection, without a refresh pair, is attempted.
+Its request uses the release recipe, the original connection fence, the ordinary outbound guard and the OAuth app
+secret's stored destination pins. Missing or unknown removal purposes send no request. A marked store is unavailable
+for every ordinary use, and its own fixed deadline bounds retention and retries; a restore from before that mark
+can retain the unused credential for another window. An error or lost answer never establishes success. Other
+services name their manual page, without revealing other uses of the app. Standalone brokers receive no such order.
+See [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service) for this step's scope and the separate
+rules that apply to whole-authorization ending later.

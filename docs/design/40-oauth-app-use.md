@@ -534,6 +534,9 @@ availability, and these offers do not replace the per-credential use decision.
 
 ### Four different acts
 
+The whole-authorization choices and separate secret job below describe the later phase; the pooled workspace-deletion
+first step is defined under [Revoking at the service](#revoking-at-the-service).
+
 | Act | What it does | What stays |
 |---|---|---|
 | **Take away** an agent's or app's access | it can't use the connection any more; a product's consent can be withdrawn with it | the connection, for everybody else |
@@ -604,8 +607,72 @@ whatever follows.
 
 ### Revoking at the service
 
+#### First step: pooled workspace deletion
+
+This step records manual revocation guidance and attempts independent GitHub tokens. Only a workspace
+in a broker pool gets an ending order. Ordinary store replacement and standalone brokers keep their existing behavior.
+A pasted credential, an old credential without issuance provenance, or a token with a refresh pair is not revoked.
+Only GitHub's single-token endpoint is eligible, for a token obtained by this broker's exchange for this connection.
+Google and Linear end a wider authorization; Slack may reuse a token. GitLab and Notion do not yet have a sufficiently
+established exclusive-token contract here. They, and every other service, get no request and name their manual page.
+No message depends on whether another workspace uses an app or account, or hints that one does.
+
+Each release manifest has `end_access.page` and `end_access.instructions`, a public page and one plain sentence.
+GitHub alone also has `end_access.single_token`: `kind: github_app_token` and the fixed URL
+`https://api.github.com/applications/{client_id}/token`. This recipe means DELETE, app client Basic authentication,
+a JSON `access_token` body and confirmation only on HTTP 204. It never uses the grant-wide endpoint. The address comes
+from the release, never an order; the broker's ordinary outbound checks still apply.
+
+After calls and drafts settle, the workspace store is marked `ending`, with an absolute deadline. From that mark it
+serves only ending: no calls, reads, watches, late writes or ordinary renewal. The store itself holds the credential
+and the mark; there is no separate secret job, owner register or gateway deadline witness. The broker operator sets
+the time, seven days by default. None means one attempt of at most ten seconds; a crash during it gives `not known`.
+Retries and restarts keep the mark's deadline. A restore from before the mark starts a new time: it can only retain an
+unused, sealed credential longer for the operator who restored it, and cannot affect a newer authorization.
+The store is destroyed when the ending finishes or the time is over; deletion waits at most for that time.
+Existing store confirmations, epochs, former-store handling and lost-pool settlements stay in force.
+The existing `RemoveStore` order carries `PURPOSE_WORKSPACE_DELETION`; absent or unknown purposes mean remove only.
+This includes former stores removed by a workspace deletion. The first purpose wins: a store already being removed
+for replacement or another reason is not upgraded to ending. Removal is recorded in the existing pool register before
+the ending mark is written; a crash between those writes removes only on restart, without inventing an ending order.
+
+The pool host sets `service_ending_for` in its `broker.json` before starting `pool run`: absent means seven days,
+`"none"` means the one ten-second attempt, and a positive Go duration such as `"24h"` sets another window. Changes
+apply only to newly marked stores. Each request gets at most ten seconds and never outlives the mark's deadline;
+transient failures retry with exponential delay bounded by that deadline. GitHub rate-limit refusals, including
+403 responses identified by its headers or documented secondary-limit wording, use the shared connector parser.
+`Retry-After` or the exhausted primary limit's reset time sets the next try (capped at one day,
+a minute when no usable advice exists), capped by the store deadline. Other 403, 404 and 422 responses are final refusals. A lost answer followed by a refusal stays
+unknown, because the first request may have ended the token. Only a later affirmative confirmation can establish success.
+New exchanges record provenance inside the encrypted token bundle, never a token fingerprint. Old bundles lack it.
+The OAuth app secret must already permit the recipe's origin as well as its token endpoint: entering a GitHub app
+with `pool oauth-app set` records both. Existing secret destination pins are never widened silently; without that
+permission the broker sends no request and leaves manual guidance.
+
+Terminal per-connection results travel with the existing `StoreRemoved` confirmation and stay in the pool's existing
+removal tombstone for replay. They hold no account name or credential. The gateway temporarily keeps them with
+present and former store confirmations, under the same epoch locks; the outside note reduces them to service counts.
+The seal clears these temporary connection references, and a later replay cannot add them back. An inventory too large
+for the existing frame limit omits optional outcomes and is unknown; it never holds up destruction confirmation. A returned store
+before the seal requires a fresh confirmation, and stale or missing results cannot establish that access ended.
+
+The terminal result is `ended`, `not ended` or `not known`. Only the service's affirmative confirmation gives `ended`;
+an error or a lost answer never does. Replaying a request is allowed only because this endpoint names the independent
+old token and cannot affect a newer authorization. A new sign-in therefore neither stops this ending nor waits for
+app/account locks; there is no post-sign-in probe or broad-revocation warning for it. No fingerprints or ownership
+registry are needed: proven broker issuance for this connection, without a refresh pair, is the eligibility test.
+
+The deletion record and app response follow [37 Access not ended at services](37-managed-workspaces.md).
+Individual disconnect controls and whole-authorization ending remain later work.
+
+#### Later: ending a whole authorization
+
+The following broader machinery protects other uses and newer authorizations when a request can end more than one
+token. It is not required by the independent-token step above. App ownership and authority must be established before
+such requests are enabled; a broker setting cannot waive another person's protection.
+
 Google's [OAuth policies](https://developers.google.com/identity/protocols/oauth2/policies) ask apps to revoke tokens
-they no longer need and then to delete them. So kelso gets a step for it, for each service that offers one.
+they no longer need and then delete them; that does not authorize ending other clients' access.
 
 - **Out of use at once.** After a removal or a deletion no call, watch or renewal for one can use the credential. If
   the service can't be reached or fails, the broker keeps it, sealed, **for ending the authorization and nothing
@@ -649,7 +716,7 @@ they no longer need and then to delete them. So kelso gets a step for it, for ea
   while another live connection uses the same project and account; at Slack, the same app and account. kelso can't
   know of clients outside the host's list, and says so when an app is added.
 
-### What the person sees
+### What the person sees for a whole authorization (later)
 
 The page, the API and the record show the state as it is:
 

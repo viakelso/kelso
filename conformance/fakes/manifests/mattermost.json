@@ -42,6 +42,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "On your Mattermost server open Profile, Security, Personal Access Tokens and revoke the token.",
+    "page": "https://docs.mattermost.com/developer/personal-access-tokens"
+  },
   "fence": {
     "default": [
       "https://{config.host}/api/v4/"
@@ -989,7 +993,7 @@
     }
   ],
   "title": "Mattermost",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "watches": {
     "mattermost.post.account_changed": {
       "cadence": {

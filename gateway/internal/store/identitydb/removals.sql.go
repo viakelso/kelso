@@ -7,6 +7,7 @@ package identitydb
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -39,7 +40,7 @@ func (q *Queries) EndWorkspaceGrants(ctx context.Context, now time.Time, workspa
 }
 
 const getWorkspaceRemoval = `-- name: GetWorkspaceRemoval :one
-SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials, unsigned_in, unsigned_at, unsigned_by, unsigned_why, unsigned_from, scheduled_left, scheduled_items FROM workspace_removals WHERE workspace_id = $1
+SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials, unsigned_in, unsigned_at, unsigned_by, unsigned_why, unsigned_from, scheduled_left, scheduled_items, service_access FROM workspace_removals WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error) {
@@ -76,6 +77,7 @@ func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (
 		&i.UnsignedFrom,
 		&i.ScheduledLeft,
 		&i.ScheduledItems,
+		&i.ServiceAccess,
 	)
 	return i, err
 }
@@ -211,6 +213,45 @@ func (q *Queries) ManagedRestored(ctx context.Context, workspaceID string, gener
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const removalAccessProofs = `-- name: RemovalAccessProofs :many
+SELECT coalesce(s.broker_id,'')::text AS broker_id, s.service_endings,
+       coalesce(s.settled_at IS NULL AND s.gone_epoch=p.epoch, false)::boolean AS confirmed
+FROM pool_stores s JOIN broker_pools p ON p.id=s.pool_id
+WHERE s.workspace_id = $1 AND s.app_id<>'' AND s.enrolment_id IS NOT NULL
+UNION ALL
+SELECT coalesce(s.broker_id,'')::text AS broker_id, s.service_endings,
+       coalesce(s.settled_at IS NULL AND s.gone_epoch=p.epoch, false)::boolean AS confirmed
+FROM former_pool_stores s JOIN broker_pools p ON p.id=s.pool_id
+WHERE s.workspace_id = $1 AND s.app_id<>''
+`
+
+type RemovalAccessProofsRow struct {
+	BrokerID       string
+	ServiceEndings json.RawMessage
+	Confirmed      bool
+}
+
+// NoteOutside already holds the store rows and pool epochs through the outside note.
+func (q *Queries) RemovalAccessProofs(ctx context.Context, workspaceID string) ([]RemovalAccessProofsRow, error) {
+	rows, err := q.db.Query(ctx, removalAccessProofs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovalAccessProofsRow{}
+	for rows.Next() {
+		var i RemovalAccessProofsRow
+		if err := rows.Scan(&i.BrokerID, &i.ServiceEndings, &i.Confirmed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removalClosedAt = `-- name: RemovalClosedAt :one

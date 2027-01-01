@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,9 +51,11 @@ type rig struct {
 	join *tunnel.Joined
 	gate poolcases.PoolGateway
 
-	open func(context.Context, *Opened) (Runner, error) // nil: idle
-	keys func(Backend) Backend
-	now  func() time.Time
+	open      func(context.Context, *Opened) (Runner, error) // nil: idle
+	keys      func(Backend) Backend
+	now       func() time.Time
+	http      *http.Client
+	endingFor *time.Duration
 }
 
 func newRig(t *testing.T) *rig {
@@ -168,7 +171,7 @@ func (r *rig) start() *peer {
 		open = func(context.Context, *Opened) (Runner, error) { return idle{}, nil }
 	}
 	p, err := New(Config{Dir: r.dir, Identity: r.id, Gateway: &tunnel.Gateway{URL: r.gate.URL, GID: r.gate.Identity, RootCAs: r.gate.RootCAs},
-		Certificates: certs.ForPool(), Keys: keys, Register: reg, Open: open, Now: r.now})
+		Certificates: certs.ForPool(), Keys: keys, Register: reg, Open: open, Now: r.now, HTTP: r.http, EndingFor: r.endingFor})
 	if err != nil {
 		r.t.Fatal(err)
 	}

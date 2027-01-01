@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -36,7 +37,7 @@ func sealRace(t *testing.T, former bool) (*testkit.DB, *store.Identity, *brokerp
 	must(t, st.CloseWorkspace(ctx, a, 1, 0, 0))
 	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}))
-	must(t, idn.NoteOutside(ctx, a, 1, false, nil, func(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil }))
+	must(t, idn.NoteOutside(ctx, a, 1, false, nil, nil, func(string, json.RawMessage) (store.HomeEntry, error) { return store.HomeEntry{}, nil }))
 	return db, idn, brokerpools.New(idn), fix, a
 }
 
