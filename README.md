@@ -1,5 +1,99 @@
 # kelso
 
+Run kelso, connect an account, and give your agent a login of its own. kelso is an open-source gateway between agents
+and the services they use: it keeps service credentials in a separate broker and checks each call against your permissions.
+
+## Run it
+
+**No release is published yet.** Build from source using one of the two blocks below. You need Git, Go (any version
+from 1.21; the toolchain fetches Go 1.27.5), Node 22+ and pnpm (`corepack enable`). These local releases are unsigned,
+so the installer needs `--insecure-skip-verify`. [Contributing](CONTRIBUTING.md) explains the development setup.
+
+### Docker Compose
+
+You need Docker with its Compose plugin. The registry below stays on this computer; `make dist` puts the local images
+there so the installer can use them.
+
+```sh
+git clone https://github.com/viakelso/kelso
+cd kelso
+docker run -d --name kelso-registry -p 127.0.0.1:5000:5000 registry:2
+make build
+KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)" make dist
+export PATH="$PWD/dist/bin:$PATH"
+sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
+```
+
+### Binaries with systemd
+
+On Linux, first prepare your own Postgres, its roles and the two system users as
+[the binary deployment guide](deploy/README.md#modes) describes. Export `KELSO_DATABASE_URL` and
+`KELSO_MIGRATE_DATABASE_URL` to those database connections, then run:
+
+```sh
+git clone https://github.com/viakelso/kelso
+cd kelso
+make build
+make dist
+export PATH="$PWD/dist/bin:$PATH"
+sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
+```
+
+At a terminal the installer asks who will open kelso: only this computer, or others too. It keeps the chosen address;
+changing it today takes a fresh installation. `--origin` gives that address without the question. Passkeys belong to
+that address. Without a certificate of your own the installer makes a local CA: trust it in your browser first
+([how to trust it](deploy/README.md#trusting-the-local-ca)). Passkeys cannot work through a certificate error.
+
+Open the printed address, enrol with the code it gives, and keep the recovery key that Home offers once. The installer
+starts the broker on the same host and approves it after you enrol. Its final lines give the address and the CLI login
+command, including the gateway identity. [Deployment](deploy/README.md) covers the install folder and host commands.
+
+## Connect one account
+
+Open **Connections → New connection**, choose a service and follow its guide. For GitHub you can paste a token instead
+of setting up an OAuth app. Give the connection a label, such as `work-github`; commands use that label, rather than the
+service's name. [Setup guides](docs/setup/README.md) list the service-specific instructions.
+
+On Home, choose what agents may do. **Full access** allows calls within the connected accounts' access and the broker's
+limits. **Ask for changes** asks before changes and messages; with these settings the owner decides. Approvers decide
+only where a policy rule names them. [Permission settings](docs/design/30-agent-permissions.md) explains the choices.
+
+For your CLI, copy the complete login line from the installer's end or **Connect a CLI or agent**. The default local-CA
+install needs `--tls-binding-only`; for example, the line has this shape (use your printed identity):
+
+```sh
+kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:... --tls-binding-only
+kelso connections list
+```
+
+Returned service text may be wrapped in `⟦untrusted:…⟧`, including your own comment when read back. The markers
+identify service content and keep its words distinct from kelso's instructions.
+[Content filtering](docs/design/10-content-pipeline.md) explains what is removed or marked.
+
+## Connect an agent
+
+Create a login in a separate directory, then add its MCP server to Claude Code or codex. Keep `kelso` on PATH in the
+shell that starts the client. Replace `work-github` with your connection's label from `kelso connections list`.
+
+```sh
+kelso agent token my-agent --connections work-github --out "$HOME/.config/kelso-agent"
+
+# Claude Code
+claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp
+
+# codex
+codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- kelso mcp
+```
+
+The login stays in that directory. **Connect a CLI or agent** can also make a login file: import it where the agent
+runs, delete the file, and use the same imported directory in `KELSO_CONFIG_DIR`. An API-only login uses `kelso call`.
+
+`KELSO_CONFIG_DIR` selects this agent's login. Run the agent as another OS user or in a sandbox if it must not read your
+own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
+[codex's MCP guide](https://developers.openai.com/codex/mcp/) describe their client settings.
+
+## How it works
+
 **kelso is an open-source gateway between AI agents (and the apps that act for people) and the services they use**:
 GitHub, GitLab, Atlassian (Jira and Confluence), Slack, Google, Linear, Notion, Telegram, Mattermost, any MCP server
 and raw HTTP.
@@ -50,57 +144,12 @@ The [changelog](CHANGELOG.md) has the details. Not there yet (see [the roadmap](
 [gateway's limits](gateway/cmd/kelso-gateway/README.md#limits)): independent witnesses for the audit log, pseudonyms,
 MCP servers in a sandbox, custom APIs, webhooks, and more than one gateway instance.
 
-## Try it from source
-
-You need Go (any version from 1.21; the `toolchain` lines fetch Go 1.27.5), Node 22+ with pnpm (`corepack enable`)
-and, for the default install, Docker with the compose plugin. Everything runs locally; nothing is downloaded from a
-kelso release site.
-
-```sh
-make build          # dist/bin/{kelso-gateway,kelso-broker,kelso} for this machine, the web admin embedded
-make dist           # dist/release: a local, unsigned release for linux and darwin, with SHA256SUMS
-```
-
-`deploy/install.sh` installs a release and verifies its two signatures first (a Sigstore bundle from the release
-workflow and an offline maintainer's SSH signature: [signing.md](scripts/release/signing.md)). No release is
-published yet, so point it at the one `make dist` wrote. That one is unsigned, so the installer needs
-`--insecure-skip-verify`:
-
-```sh
-# binaries and systemd units, with your own Postgres (deploy/README.md: roles, two system users as root)
-KELSO_DATABASE_URL=… KELSO_MIGRATE_DATABASE_URL=… \
-  sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
-
-# Docker Compose: the images must be in a registry you run, so build them into it
-KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)" make dist
-sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
-```
-
-At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address
-(`--origin` says it without the question). It prints an enrol code for `<origin>/enrol`, each value to copy on a line of
-its own. After you enrol, it approves the broker that it started on the same host, and ends with the address to open and
-the CLI's sign-in line. The admin's Home then asks you to save the gateway's recovery key: it is made in your browser and
-shown once, to copy or download ([ADR-0045](docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). Add your first
-connection in the browser, under Connections. Without a certificate of your own the installer makes a local CA that can
-sign only server certificates for the origin's host and names under it: trust that CA in your browser first
-([deploy/README.md](deploy/README.md#trusting-the-local-ca)); passkeys don't work on a certificate error.
-
-Then, from your machine:
-
-```sh
-kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:…   # the whole line is at the installer's end;
-                                        # with its local CA it also has --tls-binding-only
-kelso connections list
-kelso login --admin                     # 15 minutes at the top level, for admin changes
-                                        # (--remote when the browser is on another machine, e.g. over SSH)
-kelso policy apply policy.yaml          # test, push and activate a policy (passkey step-up when it widens)
-kelso agent token my-agent --connections github --out ~/.config/kelso-agent   # a login of its own; confirm the link once
-KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp   # the agent's MCP server, as the agent
-```
-
 ## Documentation
 
-- [Design index](docs/design/README.md): start here
+- [Setup guides](docs/setup/README.md)
+- [Permission settings](docs/design/30-agent-permissions.md)
+- [Development stack with fake services](conformance/cmd/kelso-dev/README.md): a test environment, not an installation
+- [Design index](docs/design/README.md)
 - [Vision and scope](docs/design/01-vision-and-scope.md)
 - [Architecture and components](docs/design/02-architecture.md)
 - [Deployment modes and multi-broker topology](docs/design/03-deployment-and-topology.md)
