@@ -29,6 +29,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/manifest"
@@ -49,17 +50,20 @@ const (
 // world is a broker without a tunnel: the real store, state, outbound, OAuth manager, leak scan and executor, with
 // the services played by conformance/fakes.
 type world struct {
-	t        *testing.T
-	ctx      context.Context
-	env      *fakes.Env
-	st       *store.Store
-	state    *state.State
-	out      *outbound.Outbound
-	oauth    *oauth.Manager
-	exec     *verify.Executor
-	gk       cose.Ed25519Signer
-	brokerID string
-	brokerPK ed25519.PublicKey
+	t            *testing.T
+	ctx          context.Context
+	env          *fakes.Env
+	st           *store.Store
+	state        *state.State
+	out          *outbound.Outbound
+	oauth        *oauth.Manager
+	exec         *verify.Executor
+	gk           cose.Ed25519Signer
+	brokerID     string
+	brokerPK     ed25519.PublicKey
+	brokerSigner cose.Ed25519Signer
+	storeOptions store.Options
+	limits       *store.Limits
 }
 
 // manifests are the fakes' test manifests; the google one asks for the authorize parameters the real one does.
@@ -131,6 +135,10 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 // newWorldHost is newWorldStore for a workspace that the app managingApp manages, whose host keeps the OAuth apps that host makes
 // with the keys of the pool.
 func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, host func(keywrap.KeyWrapper) oauth.HostApps, opts ...option) *world {
+	return newWorldHostSealing(t, ms, now, managed, host, nil, opts...)
+}
+
+func newWorldHostSealing(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, host func(keywrap.KeyWrapper) oauth.HostApps, sealing hpke.Opener, opts ...option) *world {
 	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
@@ -171,8 +179,9 @@ func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, manag
 	idPub, idPriv, _ := ed25519.GenerateKey(rand.Reader)
 	brk := grant.BrokerID(idPub)
 	idSigner := cose.Ed25519Signer{Kid: brk, Priv: idPriv}
+	limits := storetest.Limits(t, st, kr)
 	s, err := state.New(ctx, state.Config{Store: st, Manifests: ms, Workspace: workspace, BrokerID: brk,
-		Now: now, Prober: out, Signer: idSigner, Limits: storetest.Limits(t, st, kr)})
+		Now: now, Prober: out, Sealing: sealing, Signer: idSigner, Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +208,7 @@ func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, manag
 		t.Fatal(err)
 	}
 	return &world{t: t, ctx: ctx, env: env, st: st, state: s, out: out, oauth: om, exec: ex, gk: gk, brokerID: brk,
-		brokerPK: idPub}
+		brokerPK: idPub, brokerSigner: idSigner, storeOptions: so, limits: limits}
 }
 
 var wide = brokerlocal.Ceiling{Access: brokerlocal.AccessReadWrite, Ops: []string{"*"}, Raw: brokerlocal.TierAllow,

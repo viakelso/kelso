@@ -10,7 +10,8 @@ import (
 
 type stagingExecutor struct{ tunnel.Executor }
 
-func (stagingExecutor) StagingProtocol() uint32 { return 1 }
+func (stagingExecutor) StagingProtocol() uint32       { return 1 }
+func (stagingExecutor) SealedStagingProtocol() uint32 { return 1 }
 
 // Even a staging-capable executor cannot advertise staged orders on a store that takes no managed orders.
 func TestHelloStagingRequiresBothStoreAndHandler(t *testing.T) {
@@ -22,13 +23,17 @@ func TestHelloStagingRequiresBothStoreAndHandler(t *testing.T) {
 					c.Exec = stagingExecutor{c.Exec}
 				}
 			})
-			got := gw.Session(t).Hello.GetStagingProtocol()
+			hello := gw.Session(t).Hello
+			got := hello.GetStagingProtocol()
 			var want uint32
 			if managed && handler {
 				want = 1
 			}
 			if got != want {
 				t.Fatalf("managed=%v handler=%v: staging protocol %d, want %d", managed, handler, got, want)
+			}
+			if sealed := hello.GetSealedStagingProtocol(); sealed != want {
+				t.Fatalf("managed=%v handler=%v: sealed staging protocol %d, want %d", managed, handler, sealed, want)
 			}
 		}
 	}

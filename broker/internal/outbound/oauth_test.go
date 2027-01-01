@@ -315,7 +315,7 @@ func (w *world) credentialFor(t *testing.T, con, root string, a *brokerv1.Creden
 	now := uint64(time.Now().Unix())
 	g := grant.Grant{V: 1, Kid: w.gk.Kid, Iss: "https://kelso.example.org", Aud: w.brokerID, Wsp: workspace, Gid: gid,
 		Iat: now, Exp: now + 60, Call: "call_c", Con: con,
-		Act:   grant.Action{K: grant.ActionCredential, Op: a.GetOp(), Slot: cmp.Or(a.GetSlot(), "default"), Change: a.GetChangeId(), SH: sh, Consumer: consumer},
+		Act:   grant.Action{K: grant.ActionCredential, Op: a.GetOp(), Slot: cmp.Or(a.GetSlot(), "default"), Change: a.GetChangeId(), SH: sh, Consumer: consumer, Gen: a.GetGeneration()},
 		Cls:   grant.Class{Kind: "write", Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: root, Leaf: root, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}

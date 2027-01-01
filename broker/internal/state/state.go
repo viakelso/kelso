@@ -135,9 +135,10 @@ type Account struct {
 
 // ProbeRequest is one identity probe: a request inside the connection's fence, sent with the new credential.
 type ProbeRequest struct {
-	Record   brokerlocal.ConnectionRecord
-	Manifest manifest.Manifest
-	Slot     string
+	StagedInput bool
+	Record      brokerlocal.ConnectionRecord
+	Manifest    manifest.Manifest
+	Slot        string
 	// Credential is the one to try, with its kind, its scopes and the servers it may go to. A new one isn't stored yet.
 	Credential store.Credential
 	// Stream is set when Slot is a socket-mode stream's own slot (SocketSlot): an app-level token, which names no
@@ -226,10 +227,11 @@ type State struct {
 	signIns   func() (*brokerv1.SignInOffers, error)
 	poolLists func() ([]store.ListChange, error) // Config.HostListChanges
 
-	mu         sync.Mutex // serialises changes (but no network call) and guards the fields below
-	pending    map[string]pendingCredential
-	numbers    map[string]entryNumber // the open ones, and those of entries that wait for their grant (numbers.go)
-	numbersMax int                    // numbersInAll, less in tests
+	mu            sync.Mutex // serialises changes (but no network call) and guards the fields below
+	pending       map[string]pendingCredential
+	numbers       map[string]entryNumber // the open ones, and those of entries that wait for their grant (numbers.go)
+	stagedNumbers map[string]stagedNumber
+	numbersMax    int // numbersInAll, less in tests
 	// numbersGiven counts them all.
 	numbersGiven uint64
 	outcomes     []*brokerv1.ChangeOutcome
