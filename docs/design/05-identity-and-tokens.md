@@ -420,8 +420,8 @@ one:
 **Who looks after them.** An owner or admin, with `admin:users` and `admin:connections`, on the Team page, with `kelso team agent` or
 with the API (`/v1/admin/agents`). Nobody else sees them there. Each of these takes a confirmation that names the agent and what it gets or loses:
 
-- **Making one:** a name, the agent's key, its scopes, when its login ends, and the shared connections: named ones, each with a limit if
-  wanted (`may`), or every shared one. Naming none is refused, so no agent gets everything because somebody forgot to choose. The login
+- **Making one:** a name, the agent's key, its scopes, when its login ends, and the shared connections: some, each by its id and
+  with a limit if wanted (`may`), or every shared one. Naming none is refused, so no agent gets everything because somebody forgot to choose. The login
   is shown once, as for a person's agent.
 - **Changing its connections** replaces the choice. It holds from the next use on, for logins that exist too.
 - **A new key,** as for [a person's agent](#resetting-an-agents-credentials): what it has stops at once, and a code gives a new key to

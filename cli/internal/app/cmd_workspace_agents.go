@@ -125,6 +125,41 @@ func (inv *invocation) given() (api.WorkspaceAgentChoice, error) {
 	return c, nil
 }
 
+// byID has each named connection by its id: a name may lead to another one by the time the confirmation is given.
+func byID(ctx context.Context, s *session, c api.WorkspaceAgentChoice) (api.WorkspaceAgentChoice, error) {
+	if c.Connections == nil {
+		return c, nil
+	}
+	idOf := map[string]string{}
+	for _, name := range *c.Connections {
+		if connectionIDOK(name) {
+			idOf[name] = name
+			continue
+		}
+		r, err := s.api().GetConnectionWithResponse(ctx, name)
+		if err := check(r, err, http.StatusOK); err != nil {
+			return c, err
+		}
+		idOf[name] = r.JSON200.Id
+	}
+	out := api.WorkspaceAgentChoice{Connections: &[]string{}}
+	for _, name := range *c.Connections {
+		*out.Connections = append(*out.Connections, idOf[name])
+	}
+	if c.May != nil {
+		may := api.ConnectionRights{}
+		for name, rights := range *c.May {
+			id, ok := idOf[name]
+			if !ok {
+				return c, clierr.Usage("--read-only names " + name + ", which isn't in --connections")
+			}
+			may[id] = rights
+		}
+		out.May = &may
+	}
+	return out, nil
+}
+
 func runWorkspaceAgentList(ctx context.Context, inv *invocation) error {
 	s, err := inv.open()
 	if err != nil {
@@ -193,6 +228,9 @@ func runWorkspaceAgentAdd(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	defer unlock()
+	if c, err = byID(ctx, n.s, c); err != nil {
+		return err
+	}
 	body := api.WorkspaceAgentCreate{Name: inv.str("name"), Jkt: n.key.Thumbprint(), Connections: c.Connections, EveryShared: c.EveryShared, May: c.May}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		body.Ops = &v
@@ -268,6 +306,9 @@ func runWorkspaceAgentConnections(ctx context.Context, inv *invocation) error {
 	}
 	s, id, err := inv.workspaceAgent(ctx)
 	if err != nil {
+		return err
+	}
+	if c, err = byID(ctx, s, c); err != nil {
 		return err
 	}
 	inv.noteRoleRules(ctx, s, c)

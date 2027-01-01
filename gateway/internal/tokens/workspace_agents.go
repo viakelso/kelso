@@ -16,7 +16,9 @@ import (
 var (
 	errManagedHasNone = kelso.New(problem.Conflict, "an app manages this workspace, and only its people's agents work there")
 	errNoChoice       = kelso.New(problem.InvalidInput, "connections: name at least one shared connection, or choose every shared one")
-	errBothChoices    = kelso.New(problem.InvalidInput, "connections: name some or choose every shared one, not both")
+	errNotByID        = kelso.New(problem.InvalidInput, "connections: a change names each connection by its id (con_…), not by its name; "+
+		"GET /v1/connections/{name} shows it")
+	errBothChoices = kelso.New(problem.InvalidInput, "connections: name some or choose every shared one, not both")
 )
 
 // workspaceAgentRights are what somebody needs to have agents of the workspace.
@@ -69,17 +71,23 @@ func chosen(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, c core.C
 	if err := checkConnections(c.Connections); err != nil {
 		return nil, kelso.New(problem.InvalidInput, err.Error())
 	}
+	// A name may lead to another connection by the time the confirmation is given.
+	for _, ref := range slices.AppendSeq(slices.Clone(c.Connections), maps.Keys(c.May)) {
+		if ids.Check(ids.PrefixConnection, ref) != nil {
+			return nil, errNotByID
+		}
+	}
 	rows, err := q.SharedConnectionsOf(ctx, string(wsp), c.Connections)
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
 	out, idOf := map[string][]string{}, map[string]string{}
 	for _, ref := range c.Connections {
-		i := slices.IndexFunc(rows, func(r store.SharedConnectionsOfRow) bool { return r.ID == ref || r.Label == ref })
+		i := slices.IndexFunc(rows, func(r store.SharedConnectionsOfRow) bool { return r.ID == ref })
 		if i < 0 { // the same words for a personal one: nobody learns from here that it exists
 			return nil, kelso.New(problem.InvalidInput, "connections: one of them is no shared connection of this workspace")
 		}
-		out[rows[i].ID], idOf[ref], idOf[rows[i].ID] = nil, rows[i].ID, rows[i].ID
+		out[ref], idOf[ref] = nil, ref
 	}
 	may, err := mayByID(c.May, idOf)
 	if err != nil {

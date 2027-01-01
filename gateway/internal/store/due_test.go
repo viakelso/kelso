@@ -27,6 +27,7 @@ var notDue = map[string]string{
 	"account_sessions.absolute_expires_at":      "identity side, of no workspace; authn refuses it",
 	"account_sessions.idle_expires_at":          "identity side, of no workspace; authn refuses it",
 	"agent_actor_jtis.expires_at":               "a used token's id; the token's own exp refuses it later; pruned with the next one",
+	"agent_ends_told.told_end":                  "as token_families.told_end, for each owner and admin",
 	"agent_key_codes.expires_at":                "refused when redeemed; the next one takes its place",
 	"approval_statements.exp":                   "refused when a grant is used",
 	"authorization_codes.expires_at":            "refused when redeemed",

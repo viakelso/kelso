@@ -1547,8 +1547,8 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
-	// The shared connections that refs (ids or labels) name. A label can be that of somebody's personal connection too, which is left out.
-	SharedConnectionsOf(ctx context.Context, workspaceID string, refs []string) ([]SharedConnectionsOfRow, error)
+	// The shared connections among ids.
+	SharedConnectionsOf(ctx context.Context, workspaceID string, ids []string) ([]SharedConnectionsOfRow, error)
 	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string) error
 	SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error
 	SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error)

@@ -167,7 +167,7 @@ func (q *Queries) SetEveryShared(ctx context.Context, everyShared bool, workspac
 
 const sharedConnectionsOf = `-- name: SharedConnectionsOf :many
 SELECT id, label FROM connections
-WHERE workspace_id = $1 AND scope = 'shared' AND status <> 'removed' AND (id = ANY($2::text[]) OR label = ANY($2::text[]))
+WHERE workspace_id = $1 AND scope = 'shared' AND status <> 'removed' AND id = ANY($2::text[])
 ORDER BY id
 `
 
@@ -176,9 +176,9 @@ type SharedConnectionsOfRow struct {
 	Label string
 }
 
-// The shared connections that refs (ids or labels) name. A label can be that of somebody's personal connection too, which is left out.
-func (q *Queries) SharedConnectionsOf(ctx context.Context, workspaceID string, refs []string) ([]SharedConnectionsOfRow, error) {
-	rows, err := q.db.Query(ctx, sharedConnectionsOf, workspaceID, refs)
+// The shared connections among ids.
+func (q *Queries) SharedConnectionsOf(ctx context.Context, workspaceID string, ids []string) ([]SharedConnectionsOfRow, error) {
+	rows, err := q.db.Query(ctx, sharedConnectionsOf, workspaceID, ids)
 	if err != nil {
 		return nil, err
 	}

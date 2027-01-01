@@ -10,19 +10,21 @@ import (
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
 
-// Making an agent of the workspace asks for exactly what was typed, stores its login where --out says, and changes nothing of the
+// Making an agent of the workspace asks for exactly what was typed, with each connection by its id, stores its login where --out says, and changes nothing of the
 // person's own sign-in.
 func TestWorkspaceAgentAdd(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
 	h.g.Team.AgentRules = []gen.AgentRule{{Rule: "guests", Outcome: "deny", Connections: []string{"github", "jira"}, Agents: []string{}},
 		{Rule: "emails", Outcome: "mask", Data: true, Connections: []string{"jira"}, Agents: []string{}}}
+	github, jira := "con_"+strings.Repeat("g", 26), "con_"+strings.Repeat("j", 26)
+	h.g.Connections = []gen.Connection{{Id: github, Label: "github"}, {Id: jira, Label: "jira"}}
 	out := filepath.Join(t.TempDir(), "nightly")
 	r := h.run("team", "agent", "add", "--name", "nightly", "--connections", "github, jira", "--read-only", "jira", "--until-ended", "--out", out)
 	if r.code != 0 || len(h.g.Team.AgentsDid) != 1 {
 		t.Fatalf("%d %s, did %v", r.code, r.err, h.g.Team.AgentsDid)
 	}
-	for _, want := range []string{`"name":"nightly"`, `"connections":["github","jira"]`, `"may":{"jira":["read"]}`, `"until_ended":true`} {
+	for _, want := range []string{`"name":"nightly"`, `"connections":["` + github + `","` + jira + `"]`, `"may":{"` + jira + `":["read"]}`, `"until_ended":true`} {
 		if !strings.Contains(h.g.Team.AgentsDid[0], want) {
 			t.Errorf("without %s: %s", want, h.g.Team.AgentsDid[0])
 		}
@@ -52,6 +54,7 @@ func TestWorkspaceAgentChoice(t *testing.T) {
 	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", CreatedAt: at, EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{}}}
 	for name, flags := range map[string][]string{
 		"none": nil, "empty": {"--connections", " ,"}, "all with a limit": {"--connections", "all-shared", "--read-only", "jira"},
+		"a limit on another": {"--connections", "con_" + strings.Repeat("g", 26), "--read-only", "jira"},
 	} {
 		if r := h.run(append([]string{"team", "agent", "connections", "nightly"}, flags...)...); r.code != 2 || len(h.g.Team.AgentsDid) != 0 {
 			t.Errorf("%s: %d %s, did %v", name, r.code, r.err, h.g.Team.AgentsDid)

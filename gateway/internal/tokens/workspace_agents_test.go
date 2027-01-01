@@ -33,7 +33,7 @@ func TestMakeAWorkspaceAgent(t *testing.T) {
 	e := setup(t)
 	given, other := e.connection("given"), e.connection("other")
 	e.connection("mail", e.owner)
-	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{"given"}})
+	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{given}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestWorkspaceAgentNeedsAChoice(t *testing.T) {
 	words := map[string]string{}
 	for name, c := range map[string]core.ConnectionChoice{
 		"nothing": {}, "an empty list": {Connections: []string{}}, "both": {EveryShared: true, Connections: []string{con}},
-		"personal": {Connections: []string{personal}}, "its label": {Connections: []string{"mail"}}, "unknown": {Connections: []string{"nope"}},
+		"personal": {Connections: []string{personal}}, "a name": {Connections: []string{"given"}}, "unknown": {Connections: []string{ids.New(ids.PrefixConnection)}},
 		"removed": {Connections: []string{gone}}, "one good, one not": {Connections: []string{con, personal}},
 	} {
 		_, _, err := e.makeWorkspaceAgent("nightly", c)
@@ -107,7 +107,7 @@ func TestWorkspaceAgentNeedsAChoice(t *testing.T) {
 func TestWorkspaceAgentMay(t *testing.T) {
 	e := setup(t)
 	con, other := e.connection("given"), e.connection("other")
-	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{"given", "other"}})
+	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{con, other}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +121,8 @@ func TestWorkspaceAgentMay(t *testing.T) {
 	if left(tok, k, con) != "" {
 		t.Fatal("limited before anybody said so")
 	}
-	v, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{"given", other},
-		May: map[string][]string{"given": {"read"}}})
+	v, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{con, other},
+		May: map[string][]string{con: {"read"}}})
 	if err != nil || len(v.Given) != 2 || !slices.Equal(v.Given[0].May, []string{"read"}) || v.Given[1].May != nil {
 		t.Fatalf("%+v, %v", v, err)
 	}
@@ -132,14 +132,15 @@ func TestWorkspaceAgentMay(t *testing.T) {
 	if _, err := e.exchange(tok, h, hk, exch{scope: "ops:read", constraints: `{"connections":["given"],"may":{"given":["read","write"]}}`}); err == nil {
 		t.Error("a helper asks for more than the agent may")
 	}
-	if _, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{"given"}}); err != nil || left(tok, k, con) != "" {
+	if _, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{con}}); err != nil || left(tok, k, con) != "" {
 		t.Errorf("the limit stays: %v", err)
 	}
 	for name, c := range map[string]core.ConnectionChoice{
-		"every one":                {EveryShared: true, May: map[string][]string{"given": {"read"}}},
-		"one that isn't named":     {Connections: []string{"given"}, May: map[string][]string{"other": {"read"}}},
-		"nothing":                  {Connections: []string{"given"}, May: map[string][]string{"given": {}}},
-		"something without a name": {Connections: []string{"given"}, May: map[string][]string{"given": {"read", "all"}}},
+		"every one":                {EveryShared: true, May: map[string][]string{con: {"read"}}},
+		"one that isn't named":     {Connections: []string{con}, May: map[string][]string{other: {"read"}}},
+		"one by its name":          {Connections: []string{con}, May: map[string][]string{"given": {"read"}}},
+		"nothing":                  {Connections: []string{con}, May: map[string][]string{con: {}}},
+		"something without a name": {Connections: []string{con}, May: map[string][]string{con: {"read", "all"}}},
 	} {
 		if _, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, c); code(err) != problem.InvalidInput {
 			t.Errorf("%s: %v", name, err)

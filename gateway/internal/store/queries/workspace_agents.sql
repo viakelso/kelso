@@ -12,9 +12,9 @@ WHERE workspace_id = @workspace_id AND parent_id = @workspace_id AND owner_user_
 ORDER BY name, id;
 
 -- name: SharedConnectionsOf :many
--- The shared connections that refs (ids or labels) name. A label can be that of somebody's personal connection too, which is left out.
+-- The shared connections among ids.
 SELECT id, label FROM connections
-WHERE workspace_id = @workspace_id AND scope = 'shared' AND status <> 'removed' AND (id = ANY(@refs::text[]) OR label = ANY(@refs::text[]))
+WHERE workspace_id = @workspace_id AND scope = 'shared' AND status <> 'removed' AND id = ANY(@ids::text[])
 ORDER BY id;
 
 -- name: WorkspaceAgentConnections :many

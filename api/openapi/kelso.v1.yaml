@@ -8109,11 +8109,11 @@ components:
           type: array
           minItems: 1
           maxItems: 64
-          description: The shared connections it may use, by id or label.
+          description: The shared connections it may use, each by its id.
           items: { type: string, maxLength: 63 }
         may:
           description: >-
-            What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no
+            What it may do on some of these connections, each by an id named in `connections`; on the others there is no
             limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared:
@@ -8129,11 +8129,11 @@ components:
           type: array
           minItems: 1
           maxItems: 64
-          description: The shared connections it may use, by id or label. Either these or every_shared has to be there.
+          description: The shared connections it may use, each by its id. Either these or every_shared has to be there.
           items: { type: string, maxLength: 63 }
         may:
           description: >-
-            What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no
+            What it may do on some of these connections, each by an id named in `connections`; on the others there is no
             limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
