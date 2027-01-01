@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -559,6 +561,72 @@ func TestSealedBearerTokensDoNotInheritTelegramPathRestrictions(t *testing.T) {
 	a := w.action(t, "cse_bearer_alphabet")
 	begin := stagedResult(t, w.stagingCall(a), "begun")
 	stagedResult(t, w.stagingCall(sealInput(t, w.hostWorld, w.key, a, begin, secret)), "staged")
+}
+
+func TestServerTokenBlanksAndControlsAreRefusedWithoutSpendingATry(t *testing.T) {
+	for _, connector := range []string{"mattermost", "gitlab"} {
+		t.Run(connector, func(t *testing.T) {
+			w := stagedServerWorld(t, connector, nil)
+			a := w.action(t, "cse_token_blanks")
+			begin := stagedResult(t, w.stagingCall(a), "begun")
+			for b := range byte(0x80) {
+				if b > 0x20 && b != 0x7f {
+					continue
+				}
+				t.Run(strconv.Itoa(int(b)), func(t *testing.T) {
+					for _, secret := range []string{string(b) + w.token, w.token + string(b), w.token[:8] + string(b) + w.token[8:]} {
+						submit := sealInput(t, w.hostWorld, w.key, a, begin, secret)
+						_, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+						if grant.RefusalCode(err) != "input_invalid" {
+							t.Fatal("token with a blank or control byte was not refused as input_invalid")
+						}
+						if len(w.env.Requests(w.host)) != 0 {
+							t.Fatal("invalid token reached the service")
+						}
+					}
+				})
+			}
+			again := stagedResult(t, w.stagingCall(a), "begun")
+			if !proto.Equal(begin, again) || again.Input.TriesLeft != 5 {
+				t.Fatal("invalid token spent a try or changed its number")
+			}
+			stagedResult(t, w.stagingCall(sealInput(t, w.hostWorld, w.key, a, again, w.token)), "staged")
+		})
+	}
+}
+
+func TestServerTokenEchoNeverReachesStagingMetadata(t *testing.T) {
+	for _, connector := range []string{"mattermost", "gitlab"} {
+		for _, padded := range []bool{false, true} {
+			t.Run(connector+"/padded="+strconv.FormatBool(padded), func(t *testing.T) {
+				w := stagedServerWorld(t, connector, nil)
+				var id any = fakes.MattermostUserID
+				if connector == "gitlab" {
+					id = fakes.GitLabUserID
+				}
+				body, err := json.Marshal(map[string]any{"id": id, "username": w.token})
+				must(t, err)
+				w.env.Inject(w.host, fakes.Fault{Status: 200, Body: string(body)})
+				a := w.action(t, "cse_token_echo")
+				begin := stagedResult(t, w.stagingCall(a), "begun")
+				secret := w.token
+				if padded {
+					secret += " "
+				}
+				got := w.stagingCall(sealInput(t, w.hostWorld, w.key, a, begin, secret))
+				if canary.Contains([]byte(got.String())) {
+					t.Fatal("the staging answer contains the echoed token")
+				}
+				if padded {
+					if got.Refusal != "input_invalid" || len(w.env.Requests(w.host)) != 0 {
+						t.Fatal("padded token reached the service or was not refused")
+					}
+				} else if stagedResult(t, got, "staged").Account.Label != "" {
+					t.Fatal("echoed token was retained as the account label")
+				}
+			})
+		}
+	}
 }
 
 func TestGitLabSealedEntryCannotTakeTheDefaultOAuthAuthorization(t *testing.T) {

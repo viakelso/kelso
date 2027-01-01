@@ -244,7 +244,7 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 		invalid = !manifest.PathSecretOK(plain)
 	} else if rec.Connector != "mail" {
 		for _, b := range plain {
-			invalid = invalid || b < 0x20 || b == 0x7f
+			invalid = invalid || b <= 0x20 || b == 0x7f
 		}
 	}
 	if invalid {

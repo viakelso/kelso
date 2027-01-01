@@ -1047,6 +1047,9 @@ offer needs a public rule or at least one listed HTTPS/443 origin; actual destin
 Configuration and its fence stay private until activation. Correcting a server/token uses a new try within the
 same thirty minutes and five service-reaching tries; preparing again after restart renews an unspent number.
 No protocol field or ordinary credential-entry fallback is added.
+The Connect page trims surrounding whitespace and line endings from a pasted token before encrypting it, so
+incidental paste padding does not cause an input error; the broker refuses every token byte at or below `0x20`,
+or `0x7f`, before claiming a try.
 
 Mattermost probes `GET /api/v4/users/me`, learning the service user id and bounded username, with the manifest's
 bot/admin facts. A personal access token has that account's rights, not selectable scopes: the form explains this
