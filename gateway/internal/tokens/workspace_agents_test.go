@@ -65,8 +65,8 @@ func TestMakeAWorkspaceAgent(t *testing.T) {
 		!v.EveryShared || len(v.Given) != 0 || !sees(given) || !sees(e.connection("later")) {
 		t.Fatalf("every shared one: %+v, %v", v, err)
 	}
-	e.exec(`INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, consumer, created_at, updated_at)
-		SELECT $1, $2, 'slack.draft.renew', i, '{}', now(), now(), 'call_x', ARRAY[c], 'kelso', now(), now() FROM (VALUES ('Q1', $3), ('Q2', $4)) v (i, c)`,
+	e.exec(`INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, consumer, created_at)
+		SELECT $1, $2, 'slack.draft.renew', i, '{}', now(), now(), 'call_x', ARRAY[c], 'kelso', now() FROM (VALUES ('Q1', $3), ('Q2', $4)) v (i, c)`,
 		string(e.wsp), given, string(l.Agent.ID), string(e.owner))
 	list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin())
 	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Drafts != 1 || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {

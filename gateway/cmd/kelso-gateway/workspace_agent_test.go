@@ -32,7 +32,7 @@ var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 		listConnectors listConnections getConnection callOp callHTTP callGraphQL listMCPTools callMCPTool callOpAny getIdempotencyKey
 		requestContentRelease listApprovals getApproval waitApproval cancelApproval getSetupMode explainPolicy fetchFile createStage
 		listWatchKinds listWatches createWatch getWatch updateWatch deleteWatch pauseWatch resumeWatch listSubscriptions createSubscription
-		getSubscription updateSubscription deleteSubscription listSubscriptionEvents ackSubscription streamSubscription`,
+		getSubscription updateSubscription deleteSubscription listSubscriptionEvents listDeadLetters ackSubscription streamSubscription`,
 	personal: `stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
 		listSignedInDevices revokeSignedInDevice stateDeviceWithoutAgent withdrawDeviceWithoutAgent listAccessBundles createAccessBundle
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed

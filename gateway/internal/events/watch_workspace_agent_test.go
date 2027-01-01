@@ -10,13 +10,14 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // workspaceAgent is an agent of the workspace with a login of its own.
 func (w *world) workspaceAgent() core.Principal {
 	w.t.Helper()
 	id := ids.New(ids.PrefixAgent)
-	if _, err := w.db.Admin.Exec(w.ctx, `INSERT INTO agents (workspace_id, id, parent_id, name, jkt, every_shared) VALUES ($1, $2, $1, $2, $2, true)`,
+	if err := storetest.Exec(w.t, w.db, `INSERT INTO agents (workspace_id, id, parent_id, name, jkt, every_shared) VALUES ($1, $2, $1, $2, $2, true)`,
 		string(w.wsp), id); err != nil {
 		w.t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestWatchesOfAnAgentOfTheWorkspace(t *testing.T) {
 	if st, r := w.status(agent, wt.ID); st != core.WatchActive {
 		t.Fatalf("the watch: %s %s", st, r)
 	}
-	if _, err := w.db.Admin.Exec(w.ctx, `UPDATE agents SET status = 'revoked' WHERE id = $1`, string(agent.ID)); err != nil {
+	if err := storetest.Exec(w.t, w.db, `UPDATE agents SET status = 'revoked' WHERE id = $1`, string(agent.ID)); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := w.watches.Enforce(w.ctx, w.wsp); err != nil || n != 1 {
