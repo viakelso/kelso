@@ -150,7 +150,7 @@ test("an agent login is limited on one connection, and the confirmation and the 
 
 // An older gateway ignores a limit it doesn't know, and makes a login that may do everything.
 for (const removable of [true, false]) {
-  test(`a login made without the limit that was chosen is not given out${removable ? "" : ", and an agent that can't be removed is named"}`, async ({ signedIn: page }) => {
+  test(`a login made without the limit that was chosen is not given out${removable ? "" : ", and an agent that can't be removed is named"}`, async ({ signedIn: page, violations }) => {
     const removed: string[] = [];
     let login = "";
     await page.route("**/v1/agents/*/login", async (r) => {
@@ -182,6 +182,8 @@ for (const removable of [true, false]) {
     else await expect(error).toContainText("The agent “Dropped bot” couldn't be removed again and has that login: remove it on Devices.");
     await go(page, "/devices");
     await expect(page.getByTestId("signed-in").filter({ hasText: "Dropped bot" })).toHaveCount(removable ? 0 : 1);
+    // The refused removal, which Chromium logs for each try.
+    if (!removable) expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
   });
 }
 
