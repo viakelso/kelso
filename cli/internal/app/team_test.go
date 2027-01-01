@@ -214,6 +214,11 @@ func TestConnectionMembers(t *testing.T) {
 	if sr := h.g.StepUpRequests[len(h.g.StepUpRequests)-1]; sr.Params == nil || (*sr.Params)["connection"] != sharedID {
 		t.Fatalf("the step-up binds %v", sr.Params)
 	}
+	// An agent of the workspace joins the list, and the people on it stay.
+	if r := h.run("connections", "members", "github-org", "--agents", "agt_wwwwwwwwwwwwwwwwwwwwwwwwww", "--json"); r.code != 0 ||
+		h.g.Team.SteppedUp["/v1/admin/connections/{connection}/members"] != 2 || len(h.g.Team.Members[sharedID].Users) != 3 || h.g.Team.Members[sharedID].Agents == nil {
+		t.Fatalf("an agent: %d %s %+v", r.code, r.err, h.g.Team.Members[sharedID])
+	}
 	// The id works as well as the label.
 	if r := h.run("connections", "members", sharedID, "--everyone", "--json"); r.code != 0 || !h.g.Team.Members[sharedID].Everyone {
 		t.Fatalf("everyone: %d %s", r.code, r.err)

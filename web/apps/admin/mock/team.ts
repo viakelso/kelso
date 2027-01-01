@@ -83,6 +83,9 @@ export class TeamWorld {
   users = new Map<string, S["TeamUser"]>();
   invites = new Map<string, StoredInvite>();
   members = new Map<string, S["ConnectionMembers"]>();
+  /** The workspace's own agents, and the rules about roles that also hold for them. */
+  agents = new Map<string, S["WorkspaceAgent"]>();
+  roleRules: S["AgentRule"][] = [];
   policies = new Map<string, { entry: S["PersonalPolicy"]; version: number }>();
   offers = new Set<string>();
   /** The two-person rule as stored; unset means off, and undecided from two active owners or admins. */
@@ -113,6 +116,8 @@ export class TeamWorld {
     done.inv.accepted_at = iso(now - 2 * 86400e3);
     done.inv.accepted_by = bobID;
     this.members = new Map();
+    this.agents = new Map();
+    this.roleRules = [];
     this.policies = new Map([[bobMailID, { entry: { shortcut: "approve-writes", rules: [] }, version: 1 }]]);
     this.offers = new Set();
     this.twoPerson = "on";
@@ -151,6 +156,11 @@ export class TeamWorld {
   /** The scope a create gets that names none (admin.defaultScope): personal in a workspace of one. */
   defaultScope(): "shared" | "personal" {
     return [...this.users.values()].filter((u) => u.status === "active").length === 1 ? "personal" : "shared";
+  }
+
+  /** others: somebody else is active in the workspace (Me.with_others). */
+  others(user: string): boolean {
+    return [...this.users.values()].some((u) => u.id !== user && u.status === "active");
   }
 
   scopes(user: string): string[] {
@@ -463,15 +473,70 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     if (x.scope === "personal") throw new MockError(403, "personal_connection");
     const b = B<S["ConnectionMembers"]>(c);
     if (typeof b.everyone !== "boolean" || !Array.isArray(b.users)) throw invalid("body");
-    if (!b.everyone && !b.users.length) throw invalid("users: at least one, or everyone");
+    if (!b.everyone && !b.users.length && !b.agents?.length) throw invalid("users: at least one, or everyone");
     if (b.users.some((u) => tw.users.get(u)?.status !== "active")) throw invalid("users: active members only");
-    const old = tw.members.get(x.id) ?? { everyone: true, users: [] };
-    const widens = (b.everyone && !old.everyone) || (!old.everyone && b.users.some((u) => !old.users.includes(u)));
+    const old: S["ConnectionMembers"] = tw.members.get(x.id) ?? { everyone: true, users: [] };
+    const agents = b.everyone ? [] : (b.agents ?? old.agents ?? []);
+    const widens = (b.everyone && !old.everyone) || (!old.everyone && (b.users.some((u) => !old.users.includes(u)) || agents.some((a) => !old.agents?.includes(a))));
     const stepped = await stepUpCheck(d, c, "PUT", "/v1/admin/connections/{connection}/members");
     if (widens && !stepped) throw new MockError(401, "step_up_required");
-    const next = { everyone: b.everyone, users: b.everyone ? [] : [...b.users] };
+    const next = { everyone: b.everyone, users: b.everyone ? [] : [...b.users], ...(agents.length ? { agents } : {}) };
     tw.members.set(x.id, next);
     return next;
+  });
+
+  // Agents of the workspace: an owner's or admin's, shared connections only, each change confirmed.
+  const agent = (c: Ctx) => {
+    manager(c);
+    const a = tw.agents.get(c.params.agent ?? "");
+    if (!a) throw new MockError(404, "not_found", "agent");
+    return a;
+  };
+  const given = (b: S["WorkspaceAgentChoice"], agentID: string): Pick<S["WorkspaceAgent"], "every_shared" | "connections"> => {
+    if (b.every_shared ? b.connections || b.may : !b.connections?.length) throw invalid("connections or every_shared");
+    return {
+      every_shared: !!b.every_shared,
+      connections: (b.connections ?? []).map((ref) => {
+        const x = d.connections.get(ref) ?? [...d.connections.values()].find((y) => y.label === ref);
+        if (!x || x.scope !== "shared" || x.status === "removed") throw invalid("connections: shared ones only");
+        const list = tw.members.get(x.id);
+        const may = b.may?.[ref];
+        return { id: x.id, label: x.label, connector: x.connector, usable: x.status === "active" && (!list || list.everyone || !!list.agents?.includes(agentID)), ...(may ? { may } : {}) };
+      }),
+    };
+  };
+  route("GET", "/v1/admin/agents", {}, (c) => {
+    manager(c);
+    return { items: [...tw.agents.values()] } satisfies S["WorkspaceAgentList"];
+  });
+  route("POST", "/v1/admin/agents", { stepUp: true, status: 201 }, (c) => {
+    const v = manager(c);
+    const b = B<S["WorkspaceAgentCreate"]>(c);
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.name) || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw invalid("name or jkt");
+    const scopes = b.scopes ?? ["approvals:wait", "catalog:read", "ops:read", "ops:write"];
+    if (scopes.some((x) => x.startsWith("admin:") || x === "approvals:decide" || x.startsWith("events:"))) throw invalid("scopes");
+    const id = "agt_" + b32(26);
+    const at = iso(Date.now());
+    const access: S["AccessEnd"] = b.until_ended ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: !b.ttl, soon: false, until_ended: false };
+    tw.agents.set(id, { id, name: b.name, created_at: at, responsible: v.id, ...given(b, id), scopes, access });
+    return { agent: { id, name: b.name, parent: mockWorkspace, jkt: b.jkt, created_at: at }, scopes, session: "wss_" + b32(26), until_ended: !!b.until_ended, refresh_tokens: { "/v1": "kelso_rt_" + b64url.encode(rnd(24)), "/mcp": "kelso_rt_" + b64url.encode(rnd(24)) } } satisfies S["AgentLogin"];
+  });
+  route("PUT", "/v1/admin/agents/{agent}/connections", { stepUp: true }, (c) => Object.assign(agent(c), given(B<S["WorkspaceAgentChoice"]>(c), c.params.agent!)));
+  route("POST", "/v1/admin/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
+    agent(c).awaits_key = true;
+    return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
+  });
+  route("DELETE", "/v1/admin/agents/{agent}", { stepUp: true, status: 204 }, (c) => {
+    tw.agents.delete(agent(c).id);
+    return new Response(null, { status: 204 });
+  });
+  // A draft has the rule when its text speaks of roles; otherwise the rules are those that the test set.
+  route("POST", "/v1/admin/agents/rules", {}, (c) => {
+    manager(c);
+    const b = B<S["AgentRulesQuery"]>(c);
+    const names = [...tw.agents.values()].map((a) => a.name);
+    const rules = tw.roleRules.filter((r) => b.source === undefined || b.source.includes(r.rule));
+    return { rules: rules.map((r) => ({ ...r, agents: b.connections || b.every_shared ? [] : names })).filter((r) => b.connections || b.every_shared || r.agents.length) } satisfies S["AgentRules"];
   });
   const personal = (c: Ctx) => {
     const v = viewer(c);
@@ -538,10 +603,16 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; roleRule?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
+  if (b.agent) {
+    const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
+    const id = "agt_" + "nightly".repeat(4).slice(0, 26);
+    tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read"], access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+  }
+  if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: "deny", data: false, connections: ["work-github"], agents: [] }];
   if (b.onlyBobs) tw.members.set(b.onlyBobs, { everyone: false, users: [bobID] });
   if (b.onlyOwners) tw.members.set(b.onlyOwners, { everyone: false, users: [ownerID] });
   if (b.allPersonal) for (const c of d.connections.values()) Object.assign(c, { scope: "personal", owner: ownerID });

@@ -39,7 +39,7 @@ const en = {
   tooLong: (max: number) => `At most ${spanText(max)}: that is what whoever runs this kelso allows`,
   effects: "What this does",
   reaches: "Stops within 7 days",
-  told: "Its person is told.",
+  told: "Its person is told, and the owners and admins for an agent of the workspace.",
   helps: {
     idle: "Using it keeps it.",
     age: "Using it doesn't help: its person has to connect it again.",

@@ -8566,6 +8566,8 @@ export interface components {
             /** @description Every member of the workspace may use it (the default). */
             everyone: boolean;
             users: string[];
+            /** @description The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off. */
+            agents?: string[];
         };
         PersonalPolicy: {
             /** @description Here it sets the four permissions alone. Marked, unknown, tool_definitions and sensitive say how far they reach; they go with a shortcut, and what is left out is the connection's as the workspace has it. All of full access is follow, allow, any and mark. */

@@ -55,6 +55,12 @@ export const routes = {
   getAgentLimits: ["GET", "/v1/agents/{agent}/limits"],
   putAgentLimits: ["PUT", "/v1/agents/{agent}/limits"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
+  listWorkspaceAgents: ["GET", "/v1/admin/agents"],
+  createWorkspaceAgent: ["POST", "/v1/admin/agents"],
+  previewAgentRules: ["POST", "/v1/admin/agents/rules"],
+  setWorkspaceAgentConnections: ["PUT", "/v1/admin/agents/{agent}/connections"],
+  resetWorkspaceAgentKey: ["POST", "/v1/admin/agents/{agent}/reset"],
+  endWorkspaceAgent: ["DELETE", "/v1/admin/agents/{agent}"],
   listCLIDownloads: ["GET", "/v1/downloads/cli"],
   getDeviceAuthorization: ["GET", "/v1/device-authorizations/{user_code}"],
   decideDeviceAuthorization: ["POST", "/v1/device-authorizations/{user_code}/decision"],
@@ -370,6 +376,16 @@ export class Api {
   putAgentLimits = (agent: string, l: Schemas["AgentLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
     this.op<Schemas["AgentLimitsView"]>("putAgentLimits", { params: { agent }, body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
+  /** listWorkspaceAgents are the agents that belong to the workspace, for an owner or admin. Each change of one is a step-up. */
+  listWorkspaceAgents = () => this.data<Schemas["WorkspaceAgentList"]>("listWorkspaceAgents");
+  createWorkspaceAgent = (b: Schemas["WorkspaceAgentCreate"], stepUp: StepUpSigner) => this.data<Schemas["AgentLogin"]>("createWorkspaceAgent", { body: j(b), stepUp });
+  setWorkspaceAgentConnections = (agent: string, b: Schemas["WorkspaceAgentChoice"], stepUp: StepUpSigner) =>
+    this.data<Schemas["WorkspaceAgent"]>("setWorkspaceAgentConnections", { params: { agent }, body: j(b), stepUp });
+  resetWorkspaceAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetWorkspaceAgentKey", { params: { agent }, stepUp });
+  endWorkspaceAgent = (agent: string, stepUp: StepUpSigner) => this.data<undefined>("endWorkspaceAgent", { params: { agent }, stepUp });
+  /** previewAgentRules names the rules about roles that also hold for such agents: for a choice of connections, or for the agents there
+   * are, under a draft or the active policy. */
+  previewAgentRules = (q: Schemas["AgentRulesQuery"]) => this.data<Schemas["AgentRules"]>("previewAgentRules", { body: j(q) });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
 
   // Consent (the /oauth2/authorize interaction)

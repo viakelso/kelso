@@ -6305,7 +6305,7 @@ paths:
       x-kelso-cli: kelso connections members
       x-kelso-step-up:
         summary: "Change who may use {connection}"
-        fields: [users, everyone]
+        fields: [users, agents, everyone]
       parameters:
         - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -12399,6 +12399,12 @@ components:
       properties:
         everyone: { type: boolean, description: Every member of the workspace may use it (the default). }
         users: { type: array, items: { type: string } }
+        agents:
+          type: array
+          items: { type: string }
+          description: >-
+            The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those
+            that are listed stay; an empty list takes them off.
     PersonalPolicy:
       type: object
       properties:

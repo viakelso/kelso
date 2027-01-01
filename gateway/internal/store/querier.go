@@ -1220,6 +1220,8 @@ type Querier interface {
 	MarkAuditOutboxDelivered(ctx context.Context, workspaceID string, outboxID int64, now time.Time) (int64, error)
 	// The highest version ever recorded for a purpose (0 when none): a backend version at or below it is stale.
 	MaxWorkspaceKeyVersion(ctx context.Context, workspaceID string, purpose string) (int32, error)
+	// The ids among @ids of active agents that belong to the workspace itself.
+	MemberActiveAgents(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	// The ids among @ids of users that are active members of the workspace.
 	MemberActiveUsers(ctx context.Context, workspaceID string, ids []string) ([]string, error)
 	MemberAddConnectionMember(ctx context.Context, workspaceID string, iD string, connectionID string, principalID *string) error
@@ -1241,8 +1243,8 @@ type Querier interface {
 	// What else of the user's stops: watches, and of them the active ones, the drafts kelso keeps with their personal connections, their
 	// requests that wait for a decision (MemberWaitingRequests), and the open invites they made.
 	MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error)
-	// The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
-	// name).
+	// The members of a connection: users (principal_id, with the user's status), agents of the workspace (principal_id, with the
+	// agent's status) and roles (role_id, with the role's name).
 	MemberListConnectionMembers(ctx context.Context, workspaceID string, connectionID string) ([]MemberListConnectionMembersRow, error)
 	// The user's agents that can still work, by the time of their last use, the latest first; 0: never used.
 	MemberLivingAgents(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAgentsRow, error)

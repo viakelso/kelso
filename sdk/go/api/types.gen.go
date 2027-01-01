@@ -7129,6 +7129,9 @@ type ConnectionLock struct {
 
 // ConnectionMembers defines model for ConnectionMembers.
 type ConnectionMembers struct {
+	// Agents The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off.
+	Agents *[]string `json:"agents,omitempty"`
+
 	// Everyone Every member of the workspace may use it (the default).
 	Everyone bool     `json:"everyone"`
 	Users    []string `json:"users"`

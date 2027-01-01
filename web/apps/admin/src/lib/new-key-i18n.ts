@@ -13,8 +13,9 @@ const en = {
   stopsList: [
     "Its key and all its logins, with whatever holds a copy of them, and what it lent to helpers",
     "What it is doing now, and its requests that wait for an approval",
-    "Its watches, until you let each go on: whoever had the old key may have made some",
   ],
+  /** Not for an agent of the workspace, which has none. */
+  stopsWatches: "Its watches, until you let each go on: whoever had the old key may have made some",
   stays: "Stays as it is",
   staysList: ["The agent, its connections and what it may do", "When its access ends", "What it has read, and so what it is asked for"],
   waits: "The agent waits for its new key. A new code ends the one before; nothing else changes.",

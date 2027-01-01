@@ -297,6 +297,11 @@ func (g *Gateway) PutConnectionMembers(_ context.Context, req gen.PutConnectionM
 	for _, u := range req.Body.Users {
 		widens = widens || (!old.Everyone && !slices.Contains(old.Users, u))
 	}
+	if req.Body.Agents != nil {
+		for _, a := range *req.Body.Agents {
+			widens = widens || (!old.Everyone && (old.Agents == nil || !slices.Contains(*old.Agents, a)))
+		}
+	}
 	if !g.stepped(req.Params.KelsoStepUp, widens, kelso.StepUpRequest{Method: "PUT", Route: "/v1/admin/connections/{connection}/members",
 		Params: map[string]string{"connection": req.Connection}, Body: bodyMap(req.Body)}) {
 		return gen.PutConnectionMembersdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
@@ -305,6 +310,9 @@ func (g *Gateway) PutConnectionMembers(_ context.Context, req gen.PutConnectionM
 	defer g.mu.Unlock()
 	if g.Team.Members == nil {
 		g.Team.Members = map[string]gen.ConnectionMembers{}
+	}
+	if req.Body.Agents == nil && !req.Body.Everyone {
+		req.Body.Agents = old.Agents
 	}
 	g.Team.Members[req.Connection] = *req.Body
 	return gen.PutConnectionMembers200JSONResponse(*req.Body), nil

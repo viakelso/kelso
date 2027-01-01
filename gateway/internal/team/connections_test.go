@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/team"
 )
 
 func TestConnectionMembers(t *testing.T) {
@@ -27,14 +28,14 @@ func TestConnectionMembers(t *testing.T) {
 	// everyone -> [bob] narrows: no step-up asked.
 	asked := 0
 	stepUp := func(context.Context) error { asked++; return nil }
-	if m, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{bob}, stepUp); err != nil || asked != 0 {
+	if m, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{bob}, nil, stepUp); err != nil || asked != 0 {
 		t.Fatalf("narrow: %+v %v (step-ups %d)", m, err, asked)
 	}
 	// [bob] -> [bob, carol] widens: a step-up.
-	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{bob, carol}, stepUp); err != nil || asked != 1 {
+	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{bob, carol}, nil, stepUp); err != nil || asked != 1 {
 		t.Fatalf("widen: %v (step-ups %d)", err, asked)
 	}
-	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, true, nil, nil); code(err) != problem.StepUpRequired {
+	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, true, nil, nil, nil); code(err) != problem.StepUpRequired {
 		t.Fatalf("widen to everyone without a step-up: %v", err)
 	}
 	// Members come back in id order.
@@ -43,17 +44,73 @@ func TestConnectionMembers(t *testing.T) {
 	if m, err = e.svc.Members(ctx, e.as(admin), shared); err != nil || m.Everyone || !slices.Equal(m.Users, want) {
 		t.Fatalf("members = %+v %v", m, err)
 	}
-	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}, stepUp); code(err) != problem.InvalidInput {
+	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, []core.UserID{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil, stepUp); code(err) != problem.InvalidInput {
 		t.Fatalf("an unknown user: %v", err)
 	}
-	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, nil, stepUp); code(err) != problem.InvalidInput {
+	if _, err = e.svc.SetMembers(ctx, e.as(admin), shared, false, nil, nil, stepUp); code(err) != problem.InvalidInput {
 		t.Fatalf("nobody: %v", err)
 	}
-	if _, err = e.svc.SetMembers(ctx, e.as(bob), shared, true, nil, stepUp); code(err) != problem.LevelRequired {
+	if _, err = e.svc.SetMembers(ctx, e.as(bob), shared, true, nil, nil, stepUp); code(err) != problem.LevelRequired {
 		t.Fatalf("a member sets members: %v", err)
 	}
 	if n := len(e.events("connection.members_changed")); n != 2 {
 		t.Fatalf("connection.members_changed entries = %d", n)
+	}
+}
+
+// A list can name agents of the workspace beside the people or alone. Naming one is a widening, a change that says nothing of agents
+// keeps them, and a person's agent or an ended one can't be named. An ended one that was listed never turns the list into none.
+func TestConnectionMembersThatAreAgents(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	bob, _ := e.member("bob", "member")
+	group, brk := e.broker()
+	shared := e.connection(group, brk, "shared", "")
+	agent := e.workspaceAgent(false, shared)
+	id := core.AgentID(agent.ID)
+	m := team.NewMembership(e.st)
+	sees := func(when string, want bool) {
+		t.Helper()
+		if got, err := m.Visible(ctx, agent, shared); err != nil || got != want {
+			t.Errorf("%s: the agent sees it: %v (%v), want %v", when, got, err, want)
+		}
+	}
+	stepUp := func(context.Context) error { return nil }
+	set := func(users []core.UserID, agents []core.AgentID, up func(context.Context) error) (team.Members, error) {
+		return e.svc.SetMembers(ctx, e.as(e.owner), shared, false, users, agents, up)
+	}
+	sees("without a list", true)
+	if _, err := set([]core.UserID{bob}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	sees("a list of people", false)
+	if _, err := set([]core.UserID{bob}, []core.AgentID{id}, nil); code(err) != problem.StepUpRequired {
+		t.Fatalf("naming it without a step-up: %v", err)
+	}
+	if _, err := set([]core.UserID{bob}, []core.AgentID{id}, stepUp); err != nil {
+		t.Fatal(err)
+	}
+	sees("named", true)
+	if got, err := set([]core.UserID{e.owner}, nil, stepUp); err != nil || !slices.Equal(got.Agents, []core.AgentID{id}) {
+		t.Fatalf("a change of the people: %+v %v", got, err)
+	}
+	sees("after a change of the people", true)
+	if _, err := set(nil, []core.AgentID{id}, nil); err != nil {
+		t.Fatalf("the agent alone: %v", err)
+	}
+	if got, err := e.svc.Members(ctx, e.as(e.owner), shared); err != nil || got.Everyone || len(got.Users) != 0 || !slices.Equal(got.Agents, []core.AgentID{id}) {
+		t.Fatalf("members: %+v %v", got, err)
+	}
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ($1, 'agt_bobsbobsbobsbobsbobsbobsbo', $2, $2, 'bobs', 'bobs')`, string(e.wsp), string(bob))
+	if _, err := set([]core.UserID{bob}, []core.AgentID{"agt_bobsbobsbobsbobsbobsbobsbo"}, stepUp); code(err) != problem.InvalidInput {
+		t.Fatalf("a person's agent: %v", err)
+	}
+	e.exec(`UPDATE agents SET status = 'revoked' WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(id))
+	if got, err := e.svc.Members(ctx, e.as(e.owner), shared); err != nil || got.Everyone || len(got.Agents) != 0 {
+		t.Fatalf("after its end: %+v %v", got, err)
+	}
+	if _, err := set(nil, []core.AgentID{id}, stepUp); code(err) != problem.InvalidInput {
+		t.Fatalf("an ended one: %v", err)
 	}
 }
 
@@ -70,7 +127,7 @@ func TestPersonalConnectionMembersAndScope(t *testing.T) {
 	ok := func(context.Context) error { return nil }
 
 	for _, who := range []core.UserID{admin, e.owner} {
-		if _, err := e.svc.SetMembers(ctx, e.as(who), personal, false, []core.UserID{admin, bob}, ok); code(err) != problem.PersonalConnection {
+		if _, err := e.svc.SetMembers(ctx, e.as(who), personal, false, []core.UserID{admin, bob}, nil, ok); code(err) != problem.PersonalConnection {
 			t.Fatalf("%s adds members to a personal connection: %v", who, err)
 		}
 	}
@@ -115,7 +172,7 @@ func TestConnectionMembersByLabel(t *testing.T) {
 	if m, err := e.svc.Members(ctx, e.as(admin), label); err != nil || !m.Everyone {
 		t.Fatalf("members by label = %+v %v", m, err)
 	}
-	if _, err := e.svc.SetMembers(ctx, e.as(admin), label, false, []core.UserID{bob}, nil); err != nil {
+	if _, err := e.svc.SetMembers(ctx, e.as(admin), label, false, []core.UserID{bob}, nil, nil); err != nil {
 		t.Fatalf("set by label: %v", err)
 	}
 	if m, err := e.svc.Members(ctx, e.as(admin), shared); err != nil || m.Everyone || !slices.Equal(m.Users, []core.UserID{bob}) {
