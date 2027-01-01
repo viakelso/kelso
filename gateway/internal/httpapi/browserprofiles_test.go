@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/browsers"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -87,6 +89,10 @@ func TestBrowserProfileRoutesRequireAPerson(t *testing.T) {
 	}{
 		{"GET", "/v1/browser-profiles", nil}, {"GET", "/v1/browser-profiles/shop", nil},
 		{"GET", "/v1/browser-profiles/shop/uncertain", nil},
+		{"GET", "/v1/browser-profiles/shop/sign-in", nil},
+		{"POST", "/v1/browser-profiles/shop/sign-in", map[string]any{}},
+		{"POST", "/v1/browser-profiles/shop/sign-in/viewer", nil},
+		{"POST", "/v1/browser-profiles/shop/sign-in/end", nil},
 		{"POST", "/v1/browser-profiles", map[string]any{"label": "shop"}},
 		{"POST", "/v1/browser-profiles/shop/settings", map[string]any{"paused": true}},
 		{"DELETE", "/v1/browser-profiles/shop", nil},
@@ -169,6 +175,52 @@ func TestBrowserProfileReleaseReviewHasNoPersonalSettings(t *testing.T) {
 		}
 		if !strings.Contains(string(r.body), "run_one") {
 			t.Fatal("review omitted the run")
+		}
+	}
+}
+
+func (b *profileAdmin) BeginSignIn(ctx context.Context, _ core.Principal, ref string, length time.Duration, clean bool) (browsers.PersonSession, error) {
+	if !core.SteppedUp(ctx) {
+		return browsers.PersonSession{}, kelso.New(problem.StepUpRequired, "")
+	}
+	if ref != b.v.ID || !clean || length != 20*time.Minute {
+		return browsers.PersonSession{}, kelso.New(problem.InvalidInput, "session")
+	}
+	b.changes++
+	return browsers.PersonSession{Profile: ref, Session: "brs_person", State: "waiting"}, nil
+}
+func (b *profileAdmin) SignInSession(context.Context, core.Principal, string) (browsers.PersonSession, error) {
+	return browsers.PersonSession{Profile: b.v.ID, Session: "brs_person", State: "person"}, nil
+}
+func (b *profileAdmin) EndSignIn(context.Context, core.Principal, string) (browsers.PersonSession, error) {
+	b.changes++
+	return browsers.PersonSession{Profile: b.v.ID, Session: "brs_person", State: "ending"}, nil
+}
+func (b *profileAdmin) OpenSignInViewer(context.Context, core.Principal, string) (browsers.ViewerGrant, error) {
+	b.changes++
+	return browsers.ViewerGrant{Viewer: "brv_person", Address: "https://gateway.example/browser-view/brv_person#" + canary.New("viewer"), ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+// Only the destructive start needs a bound passkey; status, reopening and ending neither ask again nor claim a saved profile early.
+func TestBrowserProfileSignInRoutesBindTheStartAndKeepSaveUnconfirmed(t *testing.T) {
+	b := &profileAdmin{v: browsers.ProfileView{ID: "con_one", Label: "shop", Scope: "personal", CanManage: true}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Profiles = b })
+	p := w.principal(core.ScopeAdminPersonalConnections)
+	path := "/v1/browser-profiles/shop/sign-in"
+	body := map[string]any{"length_s": 1200}
+	if r := w.send(p, "POST", path, body); r.code != http.StatusUnauthorized || b.changes != 0 {
+		t.Fatalf("start without touch: %d %s", r.code, r.body)
+	}
+	if r := w.send(p, "POST", path, body, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || b.changes != 1 {
+		t.Fatalf("start: %d %s", r.code, r.body)
+	}
+	for _, tc := range []struct{ method, suffix string }{{"GET", ""}, {"POST", "/viewer"}, {"POST", "/end"}} {
+		r := w.send(p, tc.method, path+tc.suffix, nil)
+		if r.code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.suffix, r.code, r.body)
+		}
+		if tc.suffix == "/end" && !strings.Contains(string(r.body), `"saved":false`) {
+			t.Fatalf("unconfirmed save: %s", r.body)
 		}
 	}
 }

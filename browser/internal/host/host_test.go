@@ -48,6 +48,7 @@ type machine struct {
 	fail        error                              // of the next start
 	starting    chan struct{}                      // if set, a start says here that it has begun, and waits until it is closed
 	stopping    chan struct{}                      // if set, a stop waits for it
+	saveFails   bool                               // a clean stop ends without a confirmed profile write
 	hung        bool                               // a stop fails, and the browser stays until gone
 	cdp         *fakeCDP                           // what every browser answers at its CDP door; nil: nothing
 	journal     func(*journal.Session) cdp.Journal // set before boot; nil: the session's own
@@ -61,6 +62,7 @@ type browser struct {
 	done    chan struct{}
 	mu      sync.Mutex
 	until   time.Duration
+	saved   bool
 }
 
 func newMachine(t *testing.T, c *clock.Fake) *machine {
@@ -145,9 +147,20 @@ func (b *browser) Keeper() (name, password string) {
 }
 func (b *browser) Done() <-chan struct{} { return b.done }
 
+func (b *browser) Saved() bool {
+	select {
+	case <-b.done:
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.saved
+	default:
+		return false
+	}
+}
+
 func (b *browser) Stop(context.Context) error {
 	b.m.mu.Lock()
-	wait, hung := b.m.stopping, b.m.hung
+	wait, hung, saveFails := b.m.stopping, b.m.hung, b.m.saveFails
 	b.m.mu.Unlock()
 	if hung {
 		return errors.New("it takes too long")
@@ -155,6 +168,9 @@ func (b *browser) Stop(context.Context) error {
 	if wait != nil {
 		<-wait
 	}
+	b.mu.Lock()
+	b.saved = !saveFails
+	b.mu.Unlock()
 	b.gone()
 	return nil
 }
@@ -1118,5 +1134,30 @@ func TestShortGrantsKeepTheQuestionsOfALease(t *testing.T) {
 			t.Errorf("asked again within the same second")
 		}
 	default:
+	}
+}
+
+// A stopped browser is saved only when its backend confirms the profile write, and the proof names that session.
+func TestStoppedProfileReportsOnlyAConfirmedSave(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprint(fails), func(t *testing.T) {
+			w := newWire(t, func(m *machine) { m.saveFails = fails })
+			w.runs("p", 1, "a")
+			w.tell(want("p", 2, ""))
+			r := w.next("stopped profile", func(f *v1.HostFrame) bool { return f.GetReached() != nil }).GetReached()
+			saved := "a"
+			if fails {
+				saved = ""
+			}
+			if r.GetNumber() != 2 || r.GetFailure() != 0 || r.GetSavedSessionId() != saved {
+				t.Fatalf("unconfirmed or wrong save: %v", r)
+			}
+			w.runs("p", 3, "b")
+			w.tell(want("p", 3, "b"))
+			r = w.next("running profile", func(f *v1.HostFrame) bool { return f.GetReached() != nil }).GetReached()
+			if r.GetSavedSessionId() != "" {
+				t.Fatalf("a running session reported an old save: %v", r)
+			}
+		})
 	}
 }

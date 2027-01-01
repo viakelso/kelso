@@ -55,6 +55,8 @@ type Browser interface {
 	Keeper() (name, password string)
 	// Done is closed when the browser is certainly gone, whatever ended it.
 	Done() <-chan struct{}
+	// Saved reports a confirmed graceful profile write, only after Done. An end alone proves no save.
+	Saved() bool
 	// Stop cuts the browser's way out, lets it write its profile for a moment and ends it. It returns nil once the
 	// browser is certainly gone. After an error the end goes on: Done tells when it is over.
 	Stop(ctx context.Context) error

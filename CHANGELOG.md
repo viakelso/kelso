@@ -47,6 +47,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
+  to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
+  paste and coalesces pointer movement.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first

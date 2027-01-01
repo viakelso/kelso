@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/browsers"
@@ -13,6 +14,10 @@ import (
 
 // BrowserProfiles manages profile metadata; browser content never passes through these routes.
 type BrowserProfiles interface {
+	BeginSignIn(context.Context, core.Principal, string, time.Duration, bool) (browsers.PersonSession, error)
+	SignInSession(context.Context, core.Principal, string) (browsers.PersonSession, error)
+	OpenSignInViewer(context.Context, core.Principal, string) (browsers.ViewerGrant, error)
+	EndSignIn(context.Context, core.Principal, string) (browsers.PersonSession, error)
 	Profiles(context.Context, core.Principal) ([]browsers.ProfileView, error)
 	ProfileWorkers(context.Context, core.Principal) ([]browsers.ProfileWorker, error)
 	GetProfile(context.Context, core.Principal, string) (browsers.ProfileView, error)
@@ -215,4 +220,72 @@ func profileSharedScope(ctx context.Context, b BrowserProfiles, p core.Principal
 		return "", kelso.New(problem.InsufficientScope, "shared connection management")
 	}
 	return v.ID, nil
+}
+
+func genPersonSession(v browsers.PersonSession) gen.BrowserPersonSession {
+	out := gen.BrowserPersonSession{Profile: v.Profile, Session: nonEmpty(v.Session), State: nonEmpty(v.State), Saved: v.Saved, Busy: v.Busy}
+	if !v.EndsAt.IsZero() {
+		out.EndsAt = &v.EndsAt
+	}
+	return out
+}
+
+func (s *Server) GetBrowserProfileSignIn(ctx context.Context, r gen.GetBrowserProfileSignInRequestObject) (gen.GetBrowserProfileSignInResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	v, err := b.SignInSession(ctx, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetBrowserProfileSignIn200JSONResponse(genPersonSession(v)), nil
+}
+func (s *Server) BeginBrowserProfileSignIn(ctx context.Context, r gen.BeginBrowserProfileSignInRequestObject) (gen.BeginBrowserProfileSignInResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, true, r.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	id, err := profileSharedScope(ctx, b, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	var length time.Duration
+	if r.Body.LengthS != nil {
+		length = time.Duration(*r.Body.LengthS) * time.Second
+	}
+	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean == nil || *r.Body.Clean)
+	if err != nil {
+		return nil, err
+	}
+	return gen.BeginBrowserProfileSignIn200JSONResponse(genPersonSession(v)), nil
+}
+func (s *Server) OpenBrowserProfileViewer(ctx context.Context, r gen.OpenBrowserProfileViewerRequestObject) (gen.OpenBrowserProfileViewerResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := profileChangeScope(p); err != nil {
+		return nil, err
+	}
+	id, err := profileSharedScope(ctx, b, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	v, err := b.OpenSignInViewer(ctx, p, id)
+	if err != nil {
+		return nil, err
+	}
+	return gen.OpenBrowserProfileViewer200JSONResponse{Viewer: v.Viewer, Address: v.Address, ExpiresAt: v.ExpiresAt}, nil
+}
+func (s *Server) EndBrowserProfileSignIn(ctx context.Context, r gen.EndBrowserProfileSignInRequestObject) (gen.EndBrowserProfileSignInResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	v, err := b.EndSignIn(ctx, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return gen.EndBrowserProfileSignIn200JSONResponse(genPersonSession(v)), nil
 }

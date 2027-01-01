@@ -743,6 +743,55 @@ func (c *Client) DeleteBrowserProfile(ctx context.Context, profile string, param
 	return c.Client.Do(req)
 }
 
+// BeginBrowserProfileSignInWithBody Start an exclusive sign-in session on an own worker (person and step-up).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+func (c *Client) BeginBrowserProfileSignInWithBody(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginBrowserProfileSignInRequestWithBody(c.Server, profile, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BeginBrowserProfileSignIn Start an exclusive sign-in session on an own worker (person and step-up).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+func (c *Client) BeginBrowserProfileSignIn(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, body BeginBrowserProfileSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBeginBrowserProfileSignInRequest(c.Server, profile, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EndBrowserProfileSignIn End your sign-in session and ask the worker to save the profile.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/end (the `EndBrowserProfileSignIn` operationId).
+func (c *Client) EndBrowserProfileSignIn(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndBrowserProfileSignInRequest(c.Server, profile)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // InviteRegisterOptionsWithBody Start creating an account by invite with its first passkey.
 //
 // Checks the invite without spending it and answers creation options for the new account (29 Invitations,
@@ -2283,6 +2332,40 @@ func NewUpdateBrowserProfileRequestWithBody(server string, profile string, param
 			req.Header.Set("Kelso-Step-Up", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewEndBrowserProfileSignInRequest constructs an http.Request for the EndBrowserProfileSignIn method
+func NewEndBrowserProfileSignInRequest(server string, profile string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/sign-in/end"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -4119,6 +4202,31 @@ type UpdateBrowserProfileResponse struct {
 	JSON200 *BrowserProfile
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r BeginBrowserProfileSignInResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type EndBrowserProfileSignInResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserPersonSession
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OpenBrowserProfileViewerResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type GetBrowserProfileUncertainResponse struct {

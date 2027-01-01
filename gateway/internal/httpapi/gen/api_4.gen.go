@@ -1387,6 +1387,19 @@ type GetConsistencyProofParams struct {
 	To   int `form:"to" json:"to"`
 }
 
+// BeginBrowserProfileSignInJSONBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
+type BeginBrowserProfileSignInJSONBody struct {
+	// Clean Start empty instead of keeping the existing sign-ins.
+	Clean   *bool `json:"clean,omitempty"`
+	LengthS *int  `json:"length_s,omitempty"`
+}
+
+// BeginBrowserProfileSignInParams defines parameters for BeginBrowserProfileSignIn.
+type BeginBrowserProfileSignInParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONBody struct {
 	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.

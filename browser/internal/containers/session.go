@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -45,6 +46,7 @@ type session struct {
 	stopOnce sync.Once
 	stop     chan struct{} // closed when the session shall end
 	done     chan struct{} // closed when it is gone
+	saved    atomic.Bool
 }
 
 // process is one `docker run -i`.
@@ -52,6 +54,7 @@ type process struct {
 	in    io.WriteCloser
 	gone  chan struct{}
 	fault *tail // the end of what it wrote, for the error when a start fails
+	exit  error // written before gone closes
 }
 
 // Start implements backend.Backend.
@@ -220,7 +223,7 @@ func (s *session) run(args []string, out io.WriteCloser) (*process, error) {
 		return nil, err
 	}
 	go func() {
-		_ = cmd.Wait()
+		p.exit = cmd.Wait()
 		if out != nil {
 			_ = out.Close()
 		}
@@ -257,7 +260,7 @@ func (s *session) keep(profile string, started bool) {
 	case <-s.stop:
 		if started {
 			_ = s.proxy.in.Close() // the way out goes first
-			s.write()
+			s.saved.Store(s.write())
 		}
 	case <-s.lease.Done():
 	case <-s.proxy.over():
@@ -299,24 +302,42 @@ func (s *session) removed() bool {
 }
 
 // write lets Chromium close by itself, which writes the profile.
-func (s *session) write() {
+func (s *session) write() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), s.b.writeTime())
 	defer cancel()
 	url, err := s.debugger(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: s.client(backend.CDP)}) //nolint:bodyclose // the library closes it
 	if err != nil {
-		return
+		return false
 	}
 	defer func() { _ = c.CloseNow() }()
 	if wsjson.Write(ctx, c, map[string]any{"id": 1, "method": "Browser.close"}) != nil {
-		return
+		return false
+	}
+	c.SetReadLimit(1 << 20)
+	for {
+		var answer struct {
+			ID    int             `json:"id"`
+			Error json.RawMessage `json:"error"`
+		}
+		if wsjson.Read(ctx, c, &answer) != nil {
+			return false
+		}
+		if answer.ID == 1 {
+			if len(answer.Error) != 0 {
+				return false
+			}
+			break
+		}
 	}
 	select {
 	case <-s.browser.gone:
+		return s.browser.exit == nil
 	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -373,6 +394,16 @@ func (s *session) Keeper() (string, string) { return keeper, s.password }
 
 // Done implements backend.Browser.
 func (s *session) Done() <-chan struct{} { return s.done }
+
+// Saved implements backend.Browser.
+func (s *session) Saved() bool {
+	select {
+	case <-s.done:
+		return s.saved.Load()
+	default:
+		return false
+	}
+}
 
 // Stop implements backend.Browser.
 func (s *session) Stop(ctx context.Context) error {

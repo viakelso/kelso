@@ -81,6 +81,7 @@ const (
 
 	PrefixBrowserHost    Prefix = "brh_" // a machine that runs browsers (38)
 	PrefixBrowserSession Prefix = "brs_" // one use of a browser profile (38)
+	PrefixBrowserViewer  Prefix = "brv_" // one live picture and input grant (38)
 	PrefixBrowserRun     Prefix = "brr_" // a browser that runs at a provider, or may (38)
 )
 
