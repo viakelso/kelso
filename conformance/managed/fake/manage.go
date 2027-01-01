@@ -110,7 +110,11 @@ func (g *Gateway) view(w *workspace) map[string]any {
 		}
 		if w.State == "deleted" {
 			m["rows_removed_at"] = stamp(w.RowsGone)
-			m["backups_until"] = stamp(w.RowsGone.Add(backupDays * 24 * time.Hour))
+			last := w.RowsGone
+			if w.LogUntil.After(last) {
+				last = w.LogUntil
+			}
+			m["backups_until"] = stamp(last.Add(backupDays * 24 * time.Hour))
 		}
 	}
 	return m
@@ -263,6 +267,7 @@ func (g *Gateway) remove(w *workspace, by string, atOnce bool) {
 	if w.State != "deleting" {
 		g.endWork(w, "")
 		w.Before, w.State, w.DeletedBy, w.GraceUntil = w.State, "deleting", by, g.now().Add(7*24*time.Hour)
+		w.LogUntil = w.GraceUntil
 	}
 	if atOnce {
 		w.GraceUntil = g.now()

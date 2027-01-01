@@ -28,7 +28,10 @@ BEGIN
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
     BEGIN
       IF jsonb_typeof(items) IS DISTINCT FROM 'array' OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(items) e WHERE jsonb_typeof(e) <> 'object' OR e - 'connection' - 'acts_at' <> '{}' OR NOT e ? 'connection') THEN
+        SELECT 1 FROM jsonb_array_elements(items) e WHERE CASE WHEN jsonb_typeof(e) <> 'object' THEN true ELSE
+          e - 'connection' - 'acts_at' <> '{}' OR jsonb_typeof(e -> 'connection') IS DISTINCT FROM 'string'
+          OR coalesce(jsonb_typeof(e -> 'acts_at'), 'null') NOT IN ('string', 'null')
+          OR e ->> 'acts_at' !~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$' END) THEN
         RAISE EXCEPTION 'kelso_removal_scheduled: bad arguments' USING ERRCODE = 'invalid_parameter_value';
       END IF;
       UPDATE %1$I.workspace_removals x SET scheduled_left = n, scheduled_items = items

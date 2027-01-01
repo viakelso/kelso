@@ -880,7 +880,7 @@ type MCPToolClassKind string
 // ManagedWorkspaceDeletedBy In deleting and deleted.
 type ManagedWorkspaceDeletedBy string
 
-// ManagedWorkspaceAnswerCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+// ManagedWorkspaceAnswerCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
 type ManagedWorkspaceAnswerCredentials string
 
 // ManagingAppKeySet defines model for ManagingAppKey.Set.

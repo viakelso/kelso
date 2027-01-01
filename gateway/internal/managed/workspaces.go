@@ -54,6 +54,7 @@ type Workspace struct {
 	DeletedBy       string
 	RestorableUntil *time.Time // while it is in deletion and can be restored
 	RowsRemoved     *time.Time // once it is deleted
+	LogStays        time.Time  // once it is deleted: until when its audit log is kept, which can be after the rows went
 	// Of a deletion, once it is known: what became of the credentials (destroyed, not_confirmed or none), when everybody who held
 	// some had said that they are gone, and what services still act on by themselves.
 	Credentials     string

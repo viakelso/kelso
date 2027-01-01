@@ -545,20 +545,21 @@ func (q *Queries) ManagedChanges(ctx context.Context) ([]ManagedChangesRow, erro
 }
 
 const managedRemovals = `-- name: ManagedRemovals :many
-SELECT workspace_id, rows_removed_at, credentials, credentials_destroyed_at, scheduled_left, scheduled_items FROM workspace_removals
+SELECT workspace_id, rows_removed_at, log_after, credentials, credentials_destroyed_at, scheduled_left, scheduled_items FROM workspace_removals
 WHERE workspace_id = ANY($1::text[]) AND state <> 'open'
 `
 
 type ManagedRemovalsRow struct {
 	WorkspaceID            string
 	RowsRemovedAt          *time.Time
+	LogAfter               time.Time
 	Credentials            *string
 	CredentialsDestroyedAt *time.Time
 	ScheduledLeft          *int32
 	ScheduledItems         json.RawMessage
 }
 
-// What the records of the deletions of these workspaces say so far.
+// What the records of the deletions of these workspaces say so far. log_after is until when the audit log stays at least.
 func (q *Queries) ManagedRemovals(ctx context.Context, workspaces []string) ([]ManagedRemovalsRow, error) {
 	rows, err := q.db.Query(ctx, managedRemovals, workspaces)
 	if err != nil {
@@ -571,6 +572,7 @@ func (q *Queries) ManagedRemovals(ctx context.Context, workspaces []string) ([]M
 		if err := rows.Scan(
 			&i.WorkspaceID,
 			&i.RowsRemovedAt,
+			&i.LogAfter,
 			&i.Credentials,
 			&i.CredentialsDestroyedAt,
 			&i.ScheduledLeft,

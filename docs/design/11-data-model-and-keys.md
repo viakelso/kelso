@@ -382,7 +382,9 @@ can't, so a pool's store doesn't open with it.
        seal waits for them.
     3. **Drafts:** what kelso keeps at services is ended there, with the credentials that made it. What can't be ended, because
        its broker is away for instance, is tried for 24 hours after the grace period. Then it is given up. The home
-       workspace's log names it with its connection, its id and the time it acts, because the workspace's own log goes.
+       workspace's log names it with its connection, its id and the time it acts, because the workspace's own log goes. The record
+       of the deletion, which is kept for good, has how many of a managed workspace's scheduled items go out, and the connection and
+       time of the first 100, for its app ([37](37-managed-workspaces.md#lifecycle)).
     4. **Browsers:** the deletion waits until no [browser at a provider](38-browser-sessions.md#ending) runs or may still run,
        by the rule of the seal, and then stops the connections that were left for them. Without the provider's key nothing
        could end such a browser, so this wait has no limit; an operator can say that a browser is gone.

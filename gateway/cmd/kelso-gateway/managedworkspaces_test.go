@@ -346,8 +346,10 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	}
 	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET credentials = 'destroyed', credentials_destroyed_at = now() WHERE workspace_id = $1`, wsp)
 	storetest.SetManaged(t, home.db, wsp, "state = 'deleted', external_id = NULL, restorable_until = NULL")
+	// Without a grace period the rows are gone long before the audit log, which backups have too.
+	logStays, _ := fix.Scalar(`SELECT log_after FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, wsp).(time.Time)
 	for _, w := range []workspace{order(del, "", http.StatusOK), order(http.MethodGet, "", http.StatusOK)} {
-		if w.State != "deleted" || w.External != "" || w.DeletedBy != "by_app" || w.RowsRemoved.IsZero() || !w.Until.Equal(w.RowsRemoved.Add(30*24*time.Hour)) {
+		if w.State != "deleted" || w.External != "" || w.DeletedBy != "by_app" || w.RowsRemoved.IsZero() || logStays.Sub(w.RowsRemoved) < 6*24*time.Hour || !w.Until.Equal(logStays.Add(30*24*time.Hour)) {
 			t.Errorf("the proof: %+v", w)
 		}
 		if w.Credentials != "destroyed" || w.Gone == nil || w.BackupDays == nil || *w.BackupDays != 30 {
@@ -356,6 +358,10 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 		if w.Left == nil || w.Left.Count != 2 || len(w.Left.Items) != 2 || w.Left.Items[0]["connection"] != con || w.Left.Items[0]["acts_at"] != "2030-01-02T03:04:05Z" || len(w.Left.Items[1]) != 1 {
 			t.Errorf("what may still go out: %+v", w.Left)
 		}
+	}
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET log_after = rows_removed_at - interval '1 hour' WHERE workspace_id = $1`, wsp)
+	if w := order(http.MethodGet, "", http.StatusOK); !w.Until.Equal(w.RowsRemoved.Add(30 * 24 * time.Hour)) {
+		t.Errorf("when the rows go last: %+v", w)
 	}
 	refused(post, "/restore", http.StatusForbidden, "workspace_deleted", "history")
 

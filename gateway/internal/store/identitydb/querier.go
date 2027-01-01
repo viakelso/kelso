@@ -200,7 +200,7 @@ type Querier interface {
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
 	// never the other way round: only the operator then restores it. What the row says of an earlier deletion counts for nothing.
 	ManagedDeleting(ctx context.Context, workspaceID string, generation int64) (int64, error)
-	// What the records of the deletions of these workspaces say so far.
+	// What the records of the deletions of these workspaces say so far. log_after is until when the audit log stays at least.
 	ManagedRemovals(ctx context.Context, workspaces []string) ([]ManagedRemovalsRow, error)
 	ManagedRestored(ctx context.Context, workspaceID string, generation int64) (int64, error)
 	// An app's workspaces that still have rows, by id, after a cursor.

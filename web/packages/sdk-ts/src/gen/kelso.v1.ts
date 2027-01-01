@@ -8658,7 +8658,7 @@ export interface components {
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
             /**
-             * @description In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any.
+             * @description In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
              * @enum {string}
              */
             credentials?: "destroyed" | "not_confirmed" | "none";
@@ -8668,12 +8668,12 @@ export interface components {
             backup_days?: components["schemas"]["BackupDays"];
             /** @description In deleted. */
             rows_removed_at?: components["schemas"]["Time"];
-            /** @description In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing. */
+            /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];
-            /** @description In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent when nothing is, and until the deletion got that far. */
+            /** @description In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out. */
             scheduled_left?: components["schemas"]["ScheduledLeft"];
         };
         ManagedWorkspacePage: components["schemas"]["PageInfo"] & {

@@ -215,7 +215,11 @@ func (s *Server) managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 		out.CredentialsDestroyedAt, out.BackupDays = w.CredentialsGone, s.cfg.BackupDays
 	}
 	if w.RowsRemoved != nil && s.cfg.BackupDays != nil {
-		until := w.RowsRemoved.Add(time.Duration(*s.cfg.BackupDays) * 24 * time.Hour)
+		last := *w.RowsRemoved // a backup made until then can have something of it
+		if w.LogStays.After(last) {
+			last = w.LogStays
+		}
+		until := last.Add(time.Duration(*s.cfg.BackupDays) * 24 * time.Hour)
 		out.BackupsUntil = &until
 	}
 	return out

@@ -12545,11 +12545,12 @@ components:
             In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some
             said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for
             example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at
-            the service. none: there never were any.
+            the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a
+            backup later.
         credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "With credentials destroyed: when the last of them were gone." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
-        backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }
+        backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing." }
     ManagedWorkspaceAnswer:
       allOf:
         - $ref: "#/components/schemas/ManagedWorkspace"
@@ -12557,7 +12558,7 @@ components:
           required: [history]
           properties:
             history: { $ref: "#/components/schemas/HistoryId" }
-            scheduled_left: { $ref: "#/components/schemas/ScheduledLeft", description: "In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent when nothing is, and until the deletion got that far." }
+            scheduled_left: { $ref: "#/components/schemas/ScheduledLeft", description: "In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out." }
     ManagedWorkspacePage:
       allOf:
         - $ref: "#/components/schemas/PageInfo"

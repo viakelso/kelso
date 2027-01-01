@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -924,6 +925,41 @@ func TestProfilesAloneAreCredentialsToo(t *testing.T) {
 	w.round(week-time.Hour, week)
 	if got := w.credentials(a); got != "destroyed/true/0/0" {
 		t.Errorf("the record and the home log say %s", got)
+	}
+}
+
+// The record outlives the workspace, so the database itself takes nothing of a scheduled item but its connection and time, only for the
+// deletion that runs, and nothing once its step "drafts" is done.
+func TestTheRecordTakesOnlyConnectionAndTime(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	record := func(gen, n int, items string) error {
+		return storetest.TryAdmin(t, w.db, fmt.Sprintf(`SELECT %s('%s', %d, %d, '%s')`, w.fix.Ident("kelso_removal_scheduled"), a, gen, n, items))
+	}
+	says := func() string {
+		s, _ := w.fix.Scalar(`SELECT concat_ws(' ', scheduled_left, scheduled_items) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, string(a)).(string)
+		return s
+	}
+	gen := w.fix.Count(`SELECT generation FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, string(a))
+	for _, items := range []string{`{}`, `null`, `["con_a"]`, `[{}]`, `[{"acts_at": null}]`, `[{"connection": "con_a", "item": "Q1"}]`, `[{"connection": {"text": "hello"}}]`, `[{"connection": null}]`,
+		`[{"connection": "con_a", "acts_at": "hello"}]`, `[{"connection": "con_a", "acts_at": 5}]`, `[{"connection": "con_a", "acts_at": "now"}]`,
+		`[{"connection": "con_a"}, {"connection": "con_a", "text": "hello"}]`} {
+		if err := record(gen, 1, items); err == nil || !strings.Contains(err.Error(), "bad arguments") {
+			t.Errorf("%s: %v", items, err)
+		}
+	}
+	if err := record(gen+1, 1, `[{"connection": "con_a"}]`); err != nil || says() != "" {
+		t.Errorf("for another deletion: %v, the record says %s", err, says())
+	}
+	const good = `[{"connection": "con_a", "acts_at": "2030-01-02T03:04:05.123456Z"}, {"connection": "con_a", "acts_at": null}, {"connection": "con_b"}]`
+	if err := record(gen, 3, good); err != nil || !strings.HasPrefix(says(), "3 ") {
+		t.Errorf("%v, the record says %s", err, says())
+	}
+	was := says()
+	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET drafts_in = generation WHERE workspace_id = $1`, string(a))
+	if err := record(gen, 1, `[{"connection": "con_late"}]`); err != nil || says() != was {
+		t.Errorf("after the step: %v, the record says %s", err, says())
 	}
 }
 

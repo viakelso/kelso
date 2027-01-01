@@ -1692,14 +1692,16 @@ allow is refused with that state's code:
   Whether the app, its key and `grace=none` still stand is asked again in the transaction that records a deletion or a restore.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data
-  (`backups_until`, counted from the removal of the rows, which go last).
+  (`backups_until`). That is counted from the removal of the rows, or from the end of the audit log if that is later: the log
+  stays for 7 days after the deletion began, also without a grace period.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's
   `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
   is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
   kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
 - **What services still do by themselves.** A scheduled draft that couldn't be deleted goes out at its time, when nobody can look into
   the workspace any more. So the same record says how many there are, and of the first 100 the connection and the time
-  (`scheduled_left`), for the product to tell its user. It says nothing of what they are.
+  (`scheduled_left`), for the product to tell its user. It says nothing of what they are. The record is kept for good, and these
+  ids and times with it.
 - **What the product keeps** is kelso's id, with every deletion it ordered, and it deletes and repeats a deletion by that id
   only. The answer is the proof, and a newer workspace with the same `external_id` isn't touched. A deletion that searches
   by `external_id` each time would delete the workspace of a customer who has come back. After a

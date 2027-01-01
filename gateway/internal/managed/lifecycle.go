@@ -180,7 +180,7 @@ func removed(ctx context.Context, q *identitydb.Queries, list ...*Workspace) err
 	for _, r := range rows {
 		w := at[r.WorkspaceID]
 		if w.State == "deleted" {
-			w.RowsRemoved = r.RowsRemovedAt
+			w.RowsRemoved, w.LogStays = r.RowsRemovedAt, r.LogAfter
 		}
 		if r.Credentials != nil {
 			w.Credentials, w.CredentialsGone = *r.Credentials, r.CredentialsDestroyedAt
