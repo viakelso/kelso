@@ -296,7 +296,7 @@ func lockLogin(ctx context.Context, out config.Store) (func(), error) {
 	unlock, err := out.LockLogin(ctx)
 	if errors.Is(err, config.ErrLoginBusy) {
 		return nil, clierr.New("conflict", clierr.ExitOther, "another command is putting a login into "+output.Clean(out.Dir)+" right now",
-			"wait until it is done, or choose another directory")
+			"wait until it is done, and look at what it did")
 	}
 	if err != nil {
 		return nil, configError(err)
