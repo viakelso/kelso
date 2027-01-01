@@ -78,11 +78,13 @@ This will be the first public release. **There is no upgrade path from an instal
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
   used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google has such a limit.
-- Mail, conversations and labels at Google can be read through Google's Gmail MCP server too, with an OAuth app marked for AI
+- Mail, conversations, labels and calendars at Google can be read through Google's MCP servers too, with an OAuth app marked for AI
   agents and a sign-in of its own; no call takes that way yet. Message summaries and `google.message.get` say with
   `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
-  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment is absent where Google
-  doesn't give it. A conversation of which Google gives fewer messages than it counts isn't `complete`.
+  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment and `access` of a calendar are absent
+  where Google doesn't give them. A list of events made that way holds the occurrences of a series and states the time it covers
+  (`range`). A conversation of which Google gives fewer messages than it counts isn't `complete`. The tool paths stop when a
+  definition removes or changes the type of a field the operation uses.
 - The cursor of a page that came by a service's API is refused (`cursor_invalid`) in a call that goes by its MCP server, and the
   other way round: the read begins again.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a

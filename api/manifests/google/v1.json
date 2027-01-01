@@ -161,6 +161,7 @@
     "mcp": [
       "https://drivemcp.googleapis.com/mcp/v1",
       "https://gmailmcp.googleapis.com/mcp/v1",
+      "https://calendarmcp.googleapis.com/mcp/v1",
       "https://openidconnect.googleapis.com/v1/userinfo"
     ],
     "oauth": [
@@ -207,6 +208,16 @@
       "id": "gmail",
       "tools": "filtered",
       "url": "https://gmailmcp.googleapis.com/mcp/v1"
+    },
+    {
+      "client": "own",
+      "daily": {
+        "calls": 5000,
+        "time_zone": "America/Los_Angeles",
+        "url": "https://developers.google.com/workspace/guides/quota-usage-tiers"
+      },
+      "id": "calendar",
+      "url": "https://calendarmcp.googleapis.com/mcp/v1"
     }
   ],
   "ops": [
@@ -300,15 +311,20 @@
             "name": "gmail/search_threads",
             "returns": {
               "nextPageToken": "string",
+              "omittedContent.omittedReasonCounts[*].omittedCount": "integer",
               "threads[*].id": "string",
               "threads[*].messageCount": "integer",
+              "threads[*].messages[*].addressDisplayNames[*].displayName": "string",
+              "threads[*].messages[*].addressDisplayNames[*].emailAddress": "string",
+              "threads[*].messages[*].ccRecipients[*]": "string",
               "threads[*].messages[*].date": "string",
               "threads[*].messages[*].id": "string",
-              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].internalDate": "string",
+              "threads[*].messages[*].labelIds[*]": "string",
               "threads[*].messages[*].sender": "string",
               "threads[*].messages[*].snippet": "string",
               "threads[*].messages[*].subject": "string",
-              "threads[*].messages[*].toRecipients": "array"
+              "threads[*].messages[*].toRecipients[*]": "string"
             }
           }
         },
@@ -425,15 +441,20 @@
             "name": "gmail/search_threads",
             "returns": {
               "nextPageToken": "string",
+              "omittedContent.omittedReasonCounts[*].omittedCount": "integer",
               "threads[*].id": "string",
               "threads[*].messageCount": "integer",
+              "threads[*].messages[*].addressDisplayNames[*].displayName": "string",
+              "threads[*].messages[*].addressDisplayNames[*].emailAddress": "string",
+              "threads[*].messages[*].ccRecipients[*]": "string",
               "threads[*].messages[*].date": "string",
               "threads[*].messages[*].id": "string",
-              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].internalDate": "string",
+              "threads[*].messages[*].labelIds[*]": "string",
               "threads[*].messages[*].sender": "string",
               "threads[*].messages[*].snippet": "string",
               "threads[*].messages[*].subject": "string",
-              "threads[*].messages[*].toRecipients": "array"
+              "threads[*].messages[*].toRecipients[*]": "string"
             }
           }
         }
@@ -536,19 +557,24 @@
             },
             "name": "gmail/get_message",
             "returns": {
+              "addressDisplayNames[*].displayName": "string",
+              "addressDisplayNames[*].emailAddress": "string",
               "attachments[*].filename": "string",
+              "attachments[*].mimeType": "string",
               "attachments[*].partId": "string",
+              "ccRecipients[*]": "string",
               "date": "string",
               "htmlBody": "string",
               "id": "string",
-              "labelIds": "array",
+              "internalDate": "string",
+              "labelIds[*]": "string",
               "plaintextBody": "string",
               "raw": "string",
               "sender": "string",
               "snippet": "string",
               "subject": "string",
               "threadId": "string",
-              "toRecipients": "array"
+              "toRecipients[*]": "string"
             }
           }
         }
@@ -736,13 +762,18 @@
             "name": "gmail/get_thread",
             "returns": {
               "id": "string",
+              "messageCount": "integer",
+              "messages[*].addressDisplayNames[*].displayName": "string",
+              "messages[*].addressDisplayNames[*].emailAddress": "string",
+              "messages[*].ccRecipients[*]": "string",
               "messages[*].date": "string",
               "messages[*].id": "string",
-              "messages[*].labelIds": "array",
+              "messages[*].internalDate": "string",
+              "messages[*].labelIds[*]": "string",
               "messages[*].sender": "string",
               "messages[*].snippet": "string",
               "messages[*].subject": "string",
-              "messages[*].toRecipients": "array"
+              "messages[*].toRecipients[*]": "string"
             }
           }
         }
@@ -892,6 +923,21 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/users/me/calendarList"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/list_calendars",
+            "returns": {
+              "calendars[*].id": "string",
+              "calendars[*].summary": "string",
+              "calendars[*].timeZone": "string",
+              "nextPageToken": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -943,6 +989,43 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/calendars/{calendar}/events"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/list_events",
+            "returns": {
+              "events[*].attendees[*].displayName": "string",
+              "events[*].attendees[*].email": "string",
+              "events[*].attendees[*].optionalAttendee": "boolean",
+              "events[*].attendees[*].responseStatus": "string",
+              "events[*].attendees[*].self": "boolean",
+              "events[*].conferenceData.videoEntryPoint.uri": "string",
+              "events[*].created": "string",
+              "events[*].description": "string",
+              "events[*].end.date": "string",
+              "events[*].end.dateTime": "string",
+              "events[*].end.timeZone": "string",
+              "events[*].htmlLink": "string",
+              "events[*].id": "string",
+              "events[*].location": "string",
+              "events[*].organizer.displayName": "string",
+              "events[*].organizer.email": "string",
+              "events[*].organizer.self": "boolean",
+              "events[*].recurrence[*]": "string",
+              "events[*].recurringEventId": "string",
+              "events[*].start.date": "string",
+              "events[*].start.dateTime": "string",
+              "events[*].start.timeZone": "string",
+              "events[*].status": "string",
+              "events[*].summary": "string",
+              "events[*].updated": "string",
+              "nextPageToken": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -992,6 +1075,42 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "GET",
           "path": "/calendars/{calendar}/events/{event}"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "calendar/get_event",
+            "returns": {
+              "attendees[*].displayName": "string",
+              "attendees[*].email": "string",
+              "attendees[*].optionalAttendee": "boolean",
+              "attendees[*].responseStatus": "string",
+              "attendees[*].self": "boolean",
+              "conferenceData.videoEntryPoint.uri": "string",
+              "created": "string",
+              "description": "string",
+              "end.date": "string",
+              "end.dateTime": "string",
+              "end.timeZone": "string",
+              "htmlLink": "string",
+              "id": "string",
+              "location": "string",
+              "organizer.displayName": "string",
+              "organizer.email": "string",
+              "organizer.self": "boolean",
+              "recurrence[*]": "string",
+              "recurringEventId": "string",
+              "start.date": "string",
+              "start.dateTime": "string",
+              "start.timeZone": "string",
+              "status": "string",
+              "summary": "string",
+              "updated": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1221,9 +1340,19 @@
             },
             "name": "drive/get_file_metadata",
             "returns": {
+              "createdTime": "string",
+              "fileSize": "string",
               "id": "string",
               "mimeType": "string",
-              "title": "string"
+              "modifiedTime": "string",
+              "owner": "string",
+              "parentId": "string",
+              "shortcutDetails.targetFileId": "string",
+              "shortcutDetails.targetMimeType": "string",
+              "starred": "boolean",
+              "title": "string",
+              "trashed": "boolean",
+              "viewUrl": "string"
             }
           }
         }
@@ -2055,6 +2184,13 @@
       "rps": 5,
       "sources_at_cap": 50
     },
+    "calendar_tools": {
+      "assumption": "Google states no limit for each minute; kelso assumes the one of the Gmail server",
+      "burst": 15,
+      "poll_share": 0.5,
+      "rps": 0.25,
+      "sources_at_cap": 1
+    },
     "drive": {
       "assumption": "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar",
       "rps": 5
@@ -2229,7 +2365,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {
