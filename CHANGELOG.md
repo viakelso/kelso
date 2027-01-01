@@ -323,6 +323,10 @@ This will be the first public release. **There is no upgrade path from an instal
   still take names, look them up and send the id; `kelso connections create --group` takes a group's name too. Reading and
   calling go on with names. Update the CLI together with the gateway.
 - In a policy condition `connection.label` is gone; use `connection.id`.
+- A policy rule, a data rule and a condition can name whose the caller is with `principal.of`: `person`, or `workspace` for an
+  agent that belongs to the workspace and has no person behind it. Nothing makes such an agent yet. It has no role: a rule about
+  roles that refuses or asks will hold for it, and one that allows won't. Add `of: person` to a rule that is meant for people
+  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)).
 
 ### People and apps
 

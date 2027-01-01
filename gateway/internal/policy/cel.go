@@ -88,6 +88,7 @@ type (
 		ClientID string   `cel:"client_id"`
 		DPoP     bool     `cel:"dpop"`
 		App      string   `cel:"app"`
+		Of       string   `cel:"of"`
 	}
 	celSession struct {
 		ID          string   `cel:"id"`
@@ -299,7 +300,7 @@ func compileWhen(src string, restrictive, exactOps bool, targetCheck targetCheck
 			return nil, err
 		}
 	}
-	prg, err := env.Program(a, cel.CostLimit(CostLimitPerExpression))
+	prg, err := env.Program(a, cel.CostLimit(CostLimitPerExpression), cel.EvalOptions(cel.OptPartialEval))
 	if err != nil {
 		return nil, err
 	}
@@ -462,8 +463,13 @@ func (p *celProgram) eval(act *celActivation, budget uint64) (whenResult, uint64
 
 // celActivation holds the variables of one descriptor, built once per decision.
 type celActivation struct {
-	vars map[string]any
+	vars any
 }
+
+// rolesUnknown marks principal.roles as unknown instead of empty: an agent of the workspace has no role, and an empty list would
+// let it past a rule such as !("admin" in principal.roles) as well as past "member" in principal.roles. A condition whose outcome
+// depends on the roles then can't be evaluated and fails closed by the rule's outcome.
+var rolesUnknown = cel.AttributePattern("principal").QualString("roles")
 
 func newActivation(d *core.Descriptor) *celActivation {
 	c := d.Connection
@@ -486,6 +492,7 @@ func newActivation(d *core.Descriptor) *celActivation {
 			ID: string(d.Principal.ID), Kind: string(d.Principal.Kind), Level: string(d.Principal.Level),
 			Roles: nonNil(d.Principal.Roles), Chain: chainStrings(d.Principal.Chain), Root: string(d.Principal.Root()),
 			ClientID: d.Principal.ClientID, DPoP: d.Principal.DPoP, App: d.Principal.App,
+			Of: d.Principal.Of(),
 		},
 		"session": celSession{
 			ID: string(d.Session.ID), Taint: string(d.Session.Taint), ConfMax: d.Session.ConfMax,
@@ -512,6 +519,12 @@ func newActivation(d *core.Descriptor) *celActivation {
 		vars["now"] = time.Unix(0, 0).UTC()
 	}
 	vars[hiddenTargets] = vars["targets"]
+	if d.Principal.Of() == core.OfWorkspace {
+		// PartialVars fails only for a value that is no activation, and a map is one.
+		if partial, err := cel.PartialVars(vars, rolesUnknown); err == nil {
+			return &celActivation{vars: partial}
+		}
+	}
 	return &celActivation{vars: vars}
 }
 

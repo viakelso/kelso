@@ -274,7 +274,7 @@ DataRule:
                                       #   X-Auto-Response-Suppress), subject keywords, code near keywords, auth links
     detector: secret | otp | auth_link | email | phone | card | iban | national_id | person | address | org | {regex, name}
     min_score: number
-    principal: { kinds, roles, apps }
+    principal: { kinds, roles, apps, of }
   action: drop | mask | hash | pseudonymize | withhold | keep | flag
   unit: span | field | item           # default: span for detectors, field for paths, item for item classes
   marker: full | kind                 # 'kind' hides counts and partial values; there is no silent mode

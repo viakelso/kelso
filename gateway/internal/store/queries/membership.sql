@@ -2,20 +2,22 @@
 -- query filters by workspace_id explicitly.
 
 -- name: MemberVisibility :many
--- What Membership.Visible needs about one connection for one user: its scope and owner, whether it lists members at all
--- (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
--- holds workspace-wide), and whether the user is an active member of the workspace.
+-- What Membership.Visible needs about one connection for the root of a chain, a user or an agent of the workspace: its scope and
+-- owner, whether it lists members at all (none: every member of the workspace may use it), whether the root is one of them (by
+-- itself, or by a role that the user holds workspace-wide), whether a user is an active member of the workspace, and whether an
+-- agent of the workspace was given the connection.
 SELECT c.scope, c.owner_user_id,
        EXISTS (SELECT 1 FROM connection_members m
                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)::bool AS listed,
        EXISTS (SELECT 1 FROM connection_members m
                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
-                 AND (m.principal_id = @user_id::text
+                 AND (m.principal_id = @root::text
                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
-                                       WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
+                                       WHERE b.workspace_id = c.workspace_id AND b.user_id = @root::text
                                          AND b.scope = 'workspace')))::bool AS member,
        EXISTS (SELECT 1 FROM users u
-               WHERE u.workspace_id = c.workspace_id AND u.id = @user_id::text AND u.status = 'active')::bool AS active
+               WHERE u.workspace_id = c.workspace_id AND u.id = @root::text AND u.status = 'active')::bool AS active,
+       (@root::text LIKE 'agt\_%' AND kelso_agent_has(c.workspace_id, @root::text, c.id))::bool AS given
 FROM connections c
 WHERE c.workspace_id = @workspace_id AND c.id = @connection_id;
 
@@ -66,7 +68,7 @@ WHERE tf.workspace_id = @workspace_id AND tf.id IN (
 RETURNING id;
 
 -- name: MemberRevokeAgents :execrows
-UPDATE agents SET status = 'revoked' WHERE workspace_id = @workspace_id AND owner_user_id = @user_id AND status = 'active';
+UPDATE agents SET status = 'revoked' WHERE workspace_id = @workspace_id AND owner_user_id = @user_id::text AND status = 'active';
 
 -- name: MemberRevokeDevices :execrows
 UPDATE devices SET status = 'revoked' WHERE workspace_id = @workspace_id AND user_id = @user_id AND status = 'active';

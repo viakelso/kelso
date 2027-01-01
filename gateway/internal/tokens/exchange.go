@@ -222,7 +222,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 			}
 			return oauthInternal(err)
 		}
-		if agent.Status != "active" || !hmacEqual(agent.Jkt, actor.jkt) || agent.OwnerUserID != string(l.root) ||
+		if agent.Status != "active" || !hmacEqual(agent.Jkt, actor.jkt) || !belongsTo(agent, l.root) ||
 			!slices.Contains(l.chain, core.PrincipalID(agent.ParentID)) || slices.Contains(l.chain, core.PrincipalID(agent.ID)) {
 			return oauthErr("invalid_request", "actor_token")
 		}
@@ -503,7 +503,7 @@ type sessionReq struct {
 	subject   *lineage // the minting lineage; nil when a root family is minted
 	minter    ids.PrincipalKind
 	newFamily string
-	root      core.UserID
+	root      core.PrincipalID
 	session   string // "", "new" or a ws_ id
 	taint     string // "", none, base, high
 	taintFrom string // with session "child": space-separated references
@@ -686,7 +686,7 @@ func (s *Service) joinSession(ctx context.Context, q *store.Queries, r sessionRe
 }
 
 // inLineage reports whether a session was created by a family of the lineage or by the root user's web session.
-func (s *Service) inLineage(ws store.WorkSession, l *lineage, root core.UserID) bool {
+func (s *Service) inLineage(ws store.WorkSession, l *lineage, root core.PrincipalID) bool {
 	if ws.RootPrincipalID != string(root) {
 		return false
 	}

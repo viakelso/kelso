@@ -196,6 +196,7 @@ type PrincipalMatch struct {
 	Level List `yaml:"level" json:"level,omitempty"`
 	Roles List `yaml:"roles" json:"roles,omitempty"`
 	App   List `yaml:"app" json:"app,omitempty"`
+	Of    List `yaml:"of" json:"of,omitempty"` // whose the caller is: person, workspace
 }
 
 // SessionMatch matches the work session.
@@ -759,6 +760,9 @@ func (m *Match) normalise(path string) error {
 		if p.App, err = normList(path+".principal.app", p.App, nil); err != nil {
 			return err
 		}
+		if p.Of, err = normList(path+".principal.of", p.Of, principalOwners); err != nil {
+			return err
+		}
 	}
 	if s := m.Session; s != nil {
 		if s.Taint, err = normList(path+".session.taint", s.Taint, validTaints); err != nil {
@@ -799,6 +803,9 @@ func (m *Match) normalise(path string) error {
 
 // fieldRe is a target or argument field name: an identifier, optionally dotted for nested arguments.
 var fieldRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,7}$`)
+
+// principalOwners are the values of principal.of.
+var principalOwners = []string{core.OfPerson, core.OfWorkspace}
 
 func principalKinds() []string {
 	return []string{string(ids.KindUser), string(ids.KindDevice), string(ids.KindAgent), string(ids.KindApp), string(ids.KindService)}

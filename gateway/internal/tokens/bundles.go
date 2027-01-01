@@ -195,14 +195,14 @@ func bundleConnections(ctx context.Context, q *store.Queries, p core.Principal, 
 			added = append(added, ref)
 		}
 	}
-	found, _, err := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, added, nil)
+	found, _, err := connectionIDs(ctx, q, p.Workspace, core.PrincipalID(user), p.Constraints.Connections, added, nil)
 	if err != nil {
 		// Which one it is, by its place in the whole list.
 		for i, ref := range in {
 			if !slices.Contains(added, ref) {
 				continue
 			}
-			if _, _, one := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, []string{ref}, nil); one != nil && errors.Is(one, ErrConstraintsFormat) {
+			if _, _, one := connectionIDs(ctx, q, p.Workspace, core.PrincipalID(user), p.Constraints.Connections, []string{ref}, nil); one != nil && errors.Is(one, ErrConstraintsFormat) {
 				return nil, kelso.New(problem.InvalidInput, "connections: entry "+strconv.Itoa(i+1)+" names no connection you can use")
 			}
 		}

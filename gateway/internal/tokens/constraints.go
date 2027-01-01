@@ -86,10 +86,10 @@ func checkConnections(in []string) error {
 }
 
 // connectionIDs turns the connections of a request, named by id or label, into ids: what is stored and compared is always
-// the id, which a rename keeps and which never names another connection. Each has to be one that user can use now and
+// the id, which a rename keeps and which never names another connection. Each has to be one that root can use now and
 // that the parent's list (nil: no limit) holds. The two refusals are the same, so that a limited token doesn't learn which
 // other names exist. may, what the login may do on some of them (core.Constraints.May), is turned into ids with them.
-func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID, parent, in []string,
+func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, root core.PrincipalID, parent, in []string,
 	may map[string][]string) ([]string, map[string][]string, error) {
 	if in == nil {
 		if len(may) > 0 {
@@ -100,7 +100,7 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 	if err := checkConnections(in); err != nil {
 		return nil, nil, err
 	}
-	rows, err := q.ListUsableConnections(ctx, string(wsp), false, in, string(user))
+	rows, err := q.ListUsableConnections(ctx, string(wsp), false, in, string(root))
 	if err != nil {
 		return nil, nil, kelso.Wrap(problem.Internal, err, "")
 	}

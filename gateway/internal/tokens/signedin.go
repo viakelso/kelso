@@ -327,7 +327,7 @@ func (s *Service) RevokeSignedIn(ctx context.Context, p core.Principal, id core.
 			targets = append(targets, t...)
 		default:
 			a, err := q.GetAgent(ctx, string(p.Workspace), string(id))
-			if err != nil || a.OwnerUserID != user || a.Status != "active" {
+			if err != nil || deref(a.OwnerUserID) != user || a.Status != "active" {
 				if err != nil && !store.IsNotFound(err) {
 					return kelso.Wrap(problem.Internal, err, "")
 				}
@@ -445,8 +445,8 @@ func (s *Service) signOutAgent(ctx context.Context, q *store.Queries, wsp core.W
 	if _, err := q.RevokeAgent(ctx, string(wsp), a.ID); err != nil {
 		return kelso.Wrap(problem.Internal, err, "")
 	}
-	return s.appendAudit(ctx, q, wsp, "agent.deleted", map[string]any{"agent": a.ID, "by": a.ID, "user": a.OwnerUserID,
-		"reason": "signed out by holder"})
+	return s.appendAudit(ctx, q, wsp, "agent.deleted", withOwner("user", a, map[string]any{"agent": a.ID, "by": a.ID,
+		"reason": "signed out by holder"}))
 }
 
 // retireSignedOut signs device d out, its agents with it, revokes every family they hold with their subtrees, and
@@ -587,7 +587,7 @@ func (s *Service) sweepDevice(ctx context.Context, wsp core.WorkspaceID, device 
 type agentLogin struct {
 	agent       store.Agent
 	by          string
-	root        core.UserID
+	root        core.PrincipalID
 	scopes      []string
 	cons        constraintSet
 	connections []store.ListUsableConnectionsRow // those of cons, in label order; nil: every one the user can use
@@ -641,11 +641,11 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 		return l, kelso.Wrap(problem.Internal, err, "")
 	}
 	// Only one that the caller registered: of another one it doesn't know who holds the key.
-	if a.OwnerUserID != string(c.root) || a.ParentID != string(p.ID) || a.AppID != nil || a.Status != "active" {
+	if !belongsTo(a, c.root) || a.ParentID != string(p.ID) || a.AppID != nil || a.Status != "active" {
 		return l, errNotFound("agent")
 	}
 	if !c.web {
-		taken, err := q.HasOwnAgentNamed(ctx, string(p.Workspace), a.OwnerUserID, a.Name, a.ID)
+		taken, err := q.HasOwnAgentNamed(ctx, string(p.Workspace), deref(a.OwnerUserID), a.Name, a.ID)
 		if err != nil {
 			return l, kelso.Wrap(problem.Internal, err, "")
 		}
@@ -827,7 +827,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			return kelso.New(problem.Conflict, "the agent waits for a new key: bind it with the code first")
 		}
 		root, scopes, resources := l.root, l.scopes, l.resources
-		if a.ParentID != a.OwnerUserID { // else it would end with the CLI's login, as what is lent does
+		if a.ParentID != deref(a.OwnerUserID) { // else it would end with the CLI's login, as what is lent does
 			n, err := q.AgentToOwner(ctx, string(p.Workspace), a.ID, a.ParentID)
 			switch {
 			case store.IsUniqueViolation(err):
@@ -837,7 +837,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			case n == 0:
 				return errNotFound("agent")
 			}
-			a.ParentID = a.OwnerUserID
+			a.ParentID = deref(a.OwnerUserID)
 		}
 		at, err := q.DatabaseClock(ctx, string(p.Workspace))
 		if err != nil {

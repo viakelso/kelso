@@ -85,7 +85,7 @@ type Agent struct {
 	WorkspaceID     string
 	ID              string
 	ParentID        string
-	OwnerUserID     string
+	OwnerUserID     *string
 	Name            string
 	Jkt             string
 	Status          string
@@ -93,6 +93,8 @@ type Agent struct {
 	LastSeenAt      *time.Time
 	LastSeenAddress string
 	AppID           *string
+	Responsible     *string
+	EveryShared     bool
 }
 
 type AgentActorJti struct {
@@ -106,6 +108,13 @@ type AgentBundle struct {
 	WorkspaceID string
 	AgentID     string
 	BundleID    string
+}
+
+type AgentConnection struct {
+	WorkspaceID  string
+	AgentID      string
+	ConnectionID string
+	CreatedAt    time.Time
 }
 
 type AgentKeyCode struct {

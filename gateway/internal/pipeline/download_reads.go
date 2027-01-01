@@ -37,7 +37,7 @@ func (p *Pipeline) RefuseFilteredItem(ctx context.Context, pr core.Principal, co
 	if err != nil {
 		return err
 	}
-	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App}
+	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App, Of: pr.Of()}
 	_, sc := p.cfg.Filter.FilterResponse(core.WithScreening(ctx, pr.Workspace), fc, op, fm, out)
 	for _, f := range sc.Fields {
 		if f.Item == "" {

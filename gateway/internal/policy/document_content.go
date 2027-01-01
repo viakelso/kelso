@@ -60,6 +60,7 @@ type DataPrincipalMatch struct {
 	Kinds List `yaml:"kinds" json:"kinds,omitempty"`
 	Roles List `yaml:"roles" json:"roles,omitempty"`
 	Apps  List `yaml:"apps" json:"apps,omitempty"`
+	Of    List `yaml:"of" json:"of,omitempty"`
 }
 
 // DataAction is a data rule's action. Resolution per finding: the most restrictive wins, in the order of

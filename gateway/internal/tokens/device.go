@@ -246,7 +246,7 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 			return err
 		}
 		m, err = s.createFamily(ctx, q, fresh, familySpec{
-			wsp: wsp, id: famID, principal: core.PrincipalID(devID), root: user, level: core.LevelStandard,
+			wsp: wsp, id: famID, principal: core.PrincipalID(devID), root: core.PrincipalID(user), level: core.LevelStandard,
 			scopes: scopes, jkt: jkt, clientID: c.ID, aud: s.issuer + "/v1", refreshable: true, grant: "device_code",
 		})
 		return err

@@ -58,6 +58,7 @@ type ContentFixturePrincipal struct {
 	Kind  string `yaml:"kind"`
 	Roles List   `yaml:"roles"`
 	App   string `yaml:"app"`
+	Of    string `yaml:"of"` // whose the caller is: person (also when empty), or workspace
 }
 
 // ScreenContent screens an op output on a connection with p's content configuration, as pipeline.ScreenItems does
@@ -126,7 +127,7 @@ func (f *ContentFixture) run(p *Policy) (passed bool, message string) {
 		if pr.Kind != "" {
 			op.PrincipalKind = pr.Kind
 		}
-		op.Roles, op.App = slices.Clone([]string(pr.Roles)), pr.App
+		op.Roles, op.App, op.Of = slices.Clone([]string(pr.Roles)), pr.App, pr.Of
 	}
 	fm := p.fieldMaps.FieldMap(f.Op)
 	if f.OpVersion != 0 {
