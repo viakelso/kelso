@@ -147,6 +147,7 @@ var errDefinitionChanged = errors.New("tool definition changed")
 // step 13.
 func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, srv *manifest.MCP, ck *checked, frame *brokerv1.ExecResult, t0 time.Time) Result {
 	maxb := e.responseLimit(ck)
+	remaining := e.MaxResponse() // recovery shares the action's allowance, including refused replies
 	var injected [][]byte
 	defer func() {
 		for _, s := range injected {
@@ -174,6 +175,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	}
 	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
+		if remaining <= 0 {
+			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge}
+		}
+		limit := min(maxb, remaining)
 		method := http.MethodPost
 		if r.Method != "" {
 			method = r.Method
@@ -181,7 +186,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		do := func() (*Response, error) {
 			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
-				MaxResponseBytes: maxb, Protocol: true, Inject: srv.Header, Variants: variants,
+				MaxResponseBytes: limit, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
@@ -219,13 +224,16 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if err != nil {
 			return nil, err
 		}
-		if resp.Truncated || int64(len(resp.Body)) > maxb {
+		if resp.Truncated || int64(len(resp.Body)) > limit {
+			remaining = 0
 			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
 		}
-		body, code := decodeBody(resp.Header, resp.Body, maxb, ck.m.Manifest.Limits != nil && ck.m.Manifest.Limits.Decompress)
+		body, code := decodeBody(resp.Header, resp.Body, limit, ck.m.Manifest.Limits != nil && ck.m.Manifest.Limits.Decompress)
 		if code != "" {
+			remaining = 0
 			return nil, &OutboundError{Code: code, Sent: true}
 		}
+		remaining -= int64(len(body))
 		return &mcpclient.Response{Status: resp.Status, Header: resp.Header, Body: body}, nil
 	}
 	out, err := e.runRemoteMCP(ctx, transport, c, ck, srv.URL)

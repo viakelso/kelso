@@ -91,12 +91,8 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 					Supported []string `json:"supported"`
 				} `json:"data"`
 			}
-			if json.Unmarshal(m.Error, &data) == nil {
-				for _, version := range data.Data.Supported {
-					if slices.Contains(supported, version) {
-						return Info{}, false, nil
-					}
-				}
+			if json.Unmarshal(m.Error, &data) == nil && supportsLegacy(data.Data.Supported) {
+				return Info{}, false, nil
 			}
 			return Info{}, true, unsupported
 		}
@@ -116,10 +112,8 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 		return Info{}, false, nil
 	}
 	if !slices.Contains(res.Versions, StatelessVersion) {
-		for _, version := range res.Versions {
-			if slices.Contains(supported, version) {
-				return Info{}, false, nil
-			}
+		if supportsLegacy(res.Versions) {
+			return Info{}, false, nil
 		}
 		return Info{}, true, unsupported
 	}
@@ -132,15 +126,31 @@ func clearModernProbe(response *Response, id int) bool {
 		return false
 	}
 	if message.Error != nil {
-		var value struct {
-			Code int `json:"code"`
+		failure := rpcFailure("server/discover refused", message.Error, response.Status)
+		if failure.Code == codeUnsupportedVersion {
+			var data struct {
+				Data struct {
+					Supported []string `json:"supported"`
+				} `json:"data"`
+			}
+			return json.Unmarshal(message.Error, &data) != nil || !supportsLegacy(data.Data.Supported)
 		}
-		return json.Unmarshal(message.Error, &value) == nil && (value.Code == -32020 || value.Code == -32021 || value.Code == codeUnsupportedVersion)
+		return failure.Code == -32020 || failure.Code == -32021
 	}
+
 	var result struct {
 		Versions []string `json:"supportedVersions"`
 	}
-	return json.Unmarshal(message.Result, &result) == nil && len(result.Versions) > 0
+	return json.Unmarshal(message.Result, &result) == nil && len(result.Versions) > 0 && (slices.Contains(result.Versions, StatelessVersion) || !supportsLegacy(result.Versions))
+}
+
+func supportsLegacy(versions []string) bool {
+	for _, version := range versions {
+		if slices.Contains(supported, version) {
+			return true
+		}
+	}
+	return false
 }
 
 // meta is the _meta of a stateless request. Ordinary callers declare no answering capability.

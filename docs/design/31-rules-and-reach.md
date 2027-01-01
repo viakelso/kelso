@@ -502,7 +502,8 @@ out which once for each connection's server endpoint and remembers the answer:
   is a miss, and a failed cache write never fails the action. Changing the endpoint invalidates that binding;
   deleting the connection removes it. Concurrent negotiations need no broker-wide lock.
 - **Repair a refused version before dispatch.** If the pre-call handshake or tool listing refuses the remembered
-  version or era, forget it and learn again once in the same action. Tool definitions are checked after recovery.
+  version or era, forget it and learn again once in the same action. Both attempts share the action's response budget,
+  including refused answers; an exhausted allowance stops before another request. Tool definitions are checked after recovery.
   Nothing has been carried out at this point. Once `tools/call` has been sent, its refusal or unreadable result
   never causes a new negotiation or another tool dispatch.
 - **Without a session** every request names its version, the client and what it can do in `_meta`, and repeats version,

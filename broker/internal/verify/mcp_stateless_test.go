@@ -2,6 +2,7 @@ package verify_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -272,5 +273,59 @@ func TestRemoteMCPPreflightRecoveryIsBounded(t *testing.T) {
 	expectStatus(t, result, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError)
 	if listings != 2 || result.Frame.GetCallsSent() != 0 || w.env.GitHubMCP.CallCount(fakes.MCPToolWrite) != 0 {
 		t.Fatalf("preflight retry: %d listings, %d tool calls", listings, result.Frame.GetCallsSent())
+	}
+}
+
+// A refused cached-era listing consumes the same action's response budget. Recovery gets only what remains, and
+// an exhausted allowance must never become an unlimited zero-budget session that can dispatch the write.
+func TestRemoteMCPRecoveryKeepsTheResponseBudget(t *testing.T) {
+	const limit = 1 << 20
+	for _, firstSize := range []int{limit - 792, limit} {
+		t.Run(fmt.Sprint(firstSize), func(t *testing.T) {
+			w := newMCPWorld(t, nil)
+			w.harness.exec.SetMaxResponse(limit)
+			con := w.cons["allow"]
+			if err := w.st.PutMCPProtocol(con, fakes.ServiceGitHub, mcpURL, "2026-07-28"); err != nil {
+				t.Fatal(err)
+			}
+			next := w.out.answer
+			first := true
+			consumed := int64(0)
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				if c.MaxResponseBytes > limit-consumed {
+					t.Errorf("response allowance reset: %d bytes left, request allowed %d", limit-consumed, c.MaxResponseBytes)
+				}
+				var request struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				_ = json.Unmarshal(c.Body, &request)
+				if first && request.Method == "tools/list" {
+					first = false
+					prefix := `{"jsonrpc":"2.0","id":` + string(request.ID) + `,"error":{"code":-32022,"message":"`
+					suffix := `"}}`
+					body := []byte(prefix + strings.Repeat("x", firstSize-len(prefix)-len(suffix)) + suffix)
+					consumed += int64(len(body))
+					return &verify.Response{Status: 400, Header: map[string][]string{"Content-Type": {"application/json"}}, Body: body}, nil
+				}
+				response, err := next(c, secret)
+				if response != nil {
+					if int64(len(response.Body)) > c.MaxResponseBytes {
+						response.Body = response.Body[:c.MaxResponseBytes]
+						response.Truncated = true
+					}
+					consumed += int64(len(response.Body))
+				}
+				return response, err
+			}
+			result := w.exec(con, fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"synthetic"}`)
+			expectStatus(t, result, brokerv1.ExecResult_REFUSED, grant.RefusalResponseTooLarge)
+			if result.Frame.GetCallsSent() != 0 || w.env.GitHubMCP.CallCount(fakes.MCPToolWrite) != 0 {
+				t.Fatal("recovery dispatched a write after its allowance ran out")
+			}
+			if consumed > limit {
+				t.Fatalf("consumed %d response bytes, limit %d", consumed, limit)
+			}
+		})
 	}
 }

@@ -156,3 +156,26 @@ func TestClearModernProbeRepliesDoNotFallBack(t *testing.T) {
 		})
 	}
 }
+
+// A supported legacy version list means initialize can work, even if discovery itself used an unexpected status.
+func TestLegacyVersionListFallsBackAtAnyProbeStatus(t *testing.T) {
+	for _, code := range []int{200, 202, 400, 405, 500} {
+		for _, asError := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/error=%t", code, asError), func(t *testing.T) {
+				srv := newServer(t)
+				body := `{"jsonrpc":"2.0","id":ID,"result":{"supportedVersions":["2025-11-25"]}}`
+				if asError {
+					body = `{"jsonrpc":"2.0","id":ID,"error":{"code":-32022,"message":"unsupported","data":{"supported":["2025-11-25"]}}}`
+				}
+				srv.answers["server/discover"] = status(code, body)
+				_, info, err := Open(t.Context(), srv.do, Options{})
+				if err != nil || info.ProtocolVersion != "2025-06-18" {
+					t.Fatalf("legacy list blocked initialize: %q, %v", info.ProtocolVersion, err)
+				}
+				if !slices.Equal(srv.methods(), []string{"server/discover", "initialize", "notifications/initialized"}) {
+					t.Fatalf("methods %v", srv.methods())
+				}
+			})
+		}
+	}
+}
