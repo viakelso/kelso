@@ -150,15 +150,13 @@ fence:
     - https://www.googleapis.com/upload/drive/v3/
     # 1.8.0: Gmail's media upload path, for mail with an attachment.
     - https://gmail.googleapis.com/upload/gmail/v1/
-    # 1.22.0: Google's MCP server for Drive, for a connection without the sign-in below.
-    - https://drivemcp.googleapis.com/mcp/v1
   oauth:
     - https://oauth2.googleapis.com/token
   mcp:
     - https://drivemcp.googleapis.com/mcp/v1
     - https://openidconnect.googleapis.com/v1/userinfo
 # Google's own MCP servers (31 Operations through a tool). They take a sign-in made with an OAuth app that is marked for AI
-# agents at Google, so it has a slot of its own.
+# agents at Google, so it has a slot of its own. Without it a call there is refused: the connection's own sign-in never goes there.
 mcp:
   - id: drive
     url: https://drivemcp.googleapis.com/mcp/v1
@@ -740,6 +738,10 @@ ops:
     routes:
       - { method: GET, path: "/files/{file}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
       - { method: GET, path: "/files/{file}/export", base: "https://www.googleapis.com/drive/v3/" }
+      # Only raw requests go to these. A revision is the file's content too (alt=media), and a comment quotes the place it is about.
+      - { method: GET, path: "/files/{file}/revisions/{revision}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
+      - { method: GET, path: "/files/{file}/comments", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
+      - { method: GET, path: "/files/{file}/comments/{comment}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
       - tool:
           name: drive/read_file_content
           returns: { title: string, fileContent: string }

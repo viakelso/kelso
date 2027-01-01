@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"net/url"
 	"slices"
 	"testing"
 
@@ -95,6 +96,42 @@ func TestRawRequestOnALongReadsRouteByName(t *testing.T) {
 		d.Principal.Constraints.Ops = c.ops
 		if got := decide(coversPolicy(t, ix, c.src), d); got.Outcome != c.want {
 			t.Errorf("GET %s with a token for %v: %+v, want %s", c.path, c.ops, got, c.want)
+		}
+	}
+}
+
+// Who may see a file's details in Drive and make unknown reads, but not read a file's text, gets its content by no raw request:
+// not of a revision, not as a comment's quote, and not with another spelling of the path or of the parameters.
+func TestRawRequestsForAFilesContent(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "google" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := coversPolicy(t, ix, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n"+
+		"rules: [ { id: r, match: { op: { id: [google.drive.file.text.get] } }, outcome: deny } ]\n")
+	const file = "/drive/v3/files/f1"
+	for path, want := range map[string]core.Outcome{
+		file: core.OutcomeDeny, "/drive/v3/Files/f1": core.OutcomeDeny,
+		file + "/export":       core.OutcomeDeny,
+		file + "/revisions/r1": core.OutcomeDeny, file + "/REVISIONS/r1": core.OutcomeDeny,
+		file + "/comments": core.OutcomeDeny, file + "/comments/c1": core.OutcomeDeny,
+		"/drive/v3/files": core.OutcomeAllow, file + "/revisions": core.OutcomeAllow, "/drive/v3/about": core.OutcomeAllow,
+	} {
+		for _, query := range []url.Values{nil, {"alt": {"media"}}, {"ALT": {"MEDIA"}}, {"$alt": {"media"}, "acknowledgeAbuse": {"true"}}} {
+			call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: path, Query: query})
+			if err != nil {
+				t.Errorf("GET %s %v: %v", path, query, err)
+				continue
+			}
+			d := desc(op("", "read", 1))
+			d.Connection.Connector = "google"
+			d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+			if got := decide(details, d); got.Outcome != want {
+				t.Errorf("GET %s %v: %+v, want %s", path, query, got, want)
+			}
 		}
 	}
 }

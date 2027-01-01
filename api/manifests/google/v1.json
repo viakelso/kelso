@@ -156,8 +156,7 @@
       "https://www.googleapis.com/calendar/v3/",
       "https://www.googleapis.com/drive/v3/",
       "https://www.googleapis.com/upload/drive/v3/",
-      "https://gmail.googleapis.com/upload/gmail/v1/",
-      "https://drivemcp.googleapis.com/mcp/v1"
+      "https://gmail.googleapis.com/upload/gmail/v1/"
     ],
     "mcp": [
       "https://drivemcp.googleapis.com/mcp/v1",
@@ -1027,6 +1026,33 @@
           "base": "https://www.googleapis.com/drive/v3/",
           "method": "GET",
           "path": "/files/{file}/export"
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/revisions/{revision}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/comments",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/comments/{comment}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
         },
         {
           "rate_group": "drive_tools",

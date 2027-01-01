@@ -67,8 +67,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
   used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google's Drive server has such a limit.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
-  document (`google.drive.file.text.get`). Raw requests to a file, its content and the file list now count as these operations; before,
-  they counted as unknown reads. The same can be read through Google's Drive MCP server, with an OAuth app marked for AI agents and a
+  document (`google.drive.file.text.get`). Raw requests to a file, its content, its revisions, its comments and the file list now count as these
+  operations; before, they counted as unknown reads. The three operations can also go through Google's Drive MCP server, with an OAuth app marked for AI agents and a
   sign-in of its own; no call takes that way yet.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.

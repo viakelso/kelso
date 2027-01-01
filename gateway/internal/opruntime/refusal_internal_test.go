@@ -45,12 +45,20 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		!strings.Contains(ke.Detail, "kelso connections credential") {
 		t.Fatalf("empty slot: %#v", err)
 	}
-	err = emptySlot(err, "notion", "mcp")
+	err = emptySlot(err, "notion", "mcp", false)
 	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalCredentialMissing ||
 		!strings.Contains(ke.Detail, "the mcp credential slot of connection notion is empty") ||
 		!strings.Contains(ke.Detail, "kelso connections credential notion --slot mcp") ||
 		!strings.Contains(ke.Detail, "kelso connections oauth notion --slot mcp") {
 		t.Fatalf("mcp empty slot: %#v", err)
+	}
+	// Where that sign-in has an OAuth app of its own, the app comes first, and an old connection may lack both places.
+	own := emptySlot(refusalOf(&brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing}), "work", "mcp", true)
+	for _, want := range []string{"connection work has no sign-in for the service's MCP servers", "kelso connections credential work --slot mcp_app",
+		"kelso connections oauth work --slot mcp)", "kelso connections refresh work"} {
+		if !errors.As(own, &ke) || ke.Refusal != grant.RefusalCredentialMissing || !strings.Contains(ke.Detail, want) {
+			t.Errorf("an app of its own: %#v, want %q", own, want)
+		}
 	}
 	// A credential entered for another server: the broker's detail names the servers, in every kind of call.
 	const servers = "the credential in slot default was entered for https://a.example.org; the connection would now send it to https://b.example.org; enter it again"
@@ -80,7 +88,7 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		}
 	}
 	other := &kelso.Error{Code: problem.Transient}
-	if got := emptySlot(other, "notion", "mcp"); !errors.Is(got, other) || got.Error() != other.Error() {
+	if got := emptySlot(other, "notion", "mcp", true); !errors.Is(got, other) || got.Error() != other.Error() {
 		t.Fatal("another error changed")
 	}
 }

@@ -397,15 +397,15 @@ accepts, a `header` when the credential goes there in another form, and, for a s
 - `client`: by default the sign-in registers a client at the server's authorization server. `app` uses the client in the
   connection's `app` slot instead, the owner's own OAuth app, for a server that registers none (Slack's). The secret is
   read from that slot for every exchange and refresh and never copied, so changing it needs no new sign-in.
-  `own` is for a service that wants another OAuth app for its MCP servers than for its API. The servers are on the default
+  `own` is for a service that wants another OAuth app for its MCP servers than for its API. The servers name no
   slot, the fence has the slot `mcp`, and the second app goes in the slot `mcp_app`, set like the first
   ([06](06-broker-protocol-and-grants.md#oauth-apps-and-callback-routing)). The sign-in is one of the connector's own OAuth
   variants with that app; no metadata of the server is read. When it is entered it is probed like the connection's own and
   must be the same account, so the fence of `mcp` holds the identity probe too. A renewal isn't probed again, as in every
-  slot. While the slot `mcp` is filled, the MCP servers get it and nothing else does; while it is empty, they get the
-  connection's own. Which one is decided by an action's first request, also for an operation that a tool carries out. Later
-  requests never change to the other sign-in; if theirs is gone, they fail. Failing to end the session doesn't change a finished
-  action. All servers of the connector share it. Google's server for Drive is such a one
+  slot. The MCP servers get this sign-in and nothing else does, and they never get the connection's own: without it a call is
+  refused before anything is sent (`credential_missing`), also one for an operation that a tool carries out, and the refusal says
+  which sign-in is missing and how to add it. If it goes during a session, the next request fails; failing to end the session
+  doesn't change a finished action. All servers of the connector share it. Google's server for Drive is such a one
   ([09](09-connectors.md#google-reading-by-its-mcp-servers)).
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses

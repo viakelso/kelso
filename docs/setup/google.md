@@ -171,6 +171,8 @@ second app to the same connection:
    Another account is refused (`account_mismatch`). A connection made before google 1.22.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
+Until you have signed in there, calls of Google's MCP servers are refused. kelso never uses the first sign-in for them.
+
 Google counts 5,000 calls a day for each project, and the connection's health shows about how many are used.
 
 ## The OAuth client and its redirect URI

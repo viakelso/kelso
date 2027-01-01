@@ -298,7 +298,8 @@ runs no connector code, so a watch kind is data only:
   refuses a route without it, and a covered read that no route returns;
 - `raw_reads` also on a route of another read where a raw request can return more than the op does: it names the op and the other
   reads of the connector. Google Drive answers a file's details and, with `alt=media`, its content on one path, so a raw
-  request there counts as both, and whoever may have only the details can't fetch the content. The refusal names the operations,
+  request there counts as both, and whoever may have only the details can't fetch the content. So do a request for a revision
+  of a file, which has its content too, and one for its comments, which quote it. The refusal names the operations,
   so that the caller can call the one it may;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
@@ -820,7 +821,8 @@ first. A name and a text are free text of whoever may edit the file.
 Since manifest 1.22.0 the three operations that read Drive have a second way: the tools of Google's Drive MCP server
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
 Google lets only an OAuth app that is marked for AI agents in there, so it has an app (slot `mcp_app`) and a sign-in (slot `mcp`)
-of its own. Input and output are the same both ways, with these differences:
+of its own. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the connection's own
+sign-in never goes to these servers. Input and output are the same both ways, with these differences:
 
 - **The text is the one Google makes of a file for AI agents** (`text_from: converted`), also of a PDF and other types whose text the
   API doesn't give. It can differ from the file a little, and of a spreadsheet it is a description. A text of 300,000 characters came

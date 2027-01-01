@@ -2,6 +2,8 @@ package google_test
 
 import (
 	"encoding/json"
+	"slices"
+	"testing"
 
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/connectors/conformance"
@@ -41,4 +43,18 @@ func (e *env) byAPI(op kit.AnyOp, input string) any {
 		e.t.Fatal(err)
 	}
 	return out
+}
+
+// The connection's own sign-in belongs to an app that Google doesn't want at its MCP servers: they take the other one, and the first
+// one's fence doesn't reach them.
+func TestMCPServersTakeTheirOwnSignIn(t *testing.T) {
+	m := loadManifest(t)
+	for _, s := range m.MCP {
+		if slot := s.CredentialSlot(); slot != "mcp" {
+			t.Errorf("%s takes slot %s", s.ID, slot)
+		}
+		if slices.Contains(m.Fence["default"], s.URL) {
+			t.Errorf("the connection's own sign-in may go to %s", s.URL)
+		}
+	}
 }

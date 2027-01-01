@@ -443,6 +443,11 @@ func TestRawGoogle(t *testing.T) {
 		{"GET", "/drive/v3/files", manifest.ByOp, manifest.KindRead, "", "https://www.googleapis.com/drive/v3/files"},
 		{"GET", "/drive/v3/files/f1", manifest.ByOp, manifest.KindRead, "", ""},
 		{"GET", "/drive/v3/files/f1/export", manifest.ByOp, manifest.KindRead, "", ""},
+		{"GET", "/drive/v3/files/f1/revisions/r1", manifest.ByOp, manifest.KindRead, "", ""},
+		// Only details, and a download that answers with a job that leads to a link: an unknown write.
+		{"GET", "/drive/v3/files/f1/revisions", manifest.ByDefault, manifest.KindRead, "", ""},
+		{"GET", "/drive/v3/changes", manifest.ByDefault, manifest.KindRead, "", ""},
+		{"POST", "/drive/v3/files/f1/download", manifest.ByDefault, manifest.KindWrite, "", ""},
 		{"DELETE", "/drive/v3/files/f1", manifest.ByPattern, manifest.KindWrite, "google.write.drive_delete", ""},
 		{"POST", "/upload/drive/v3/files", manifest.ByPattern, manifest.KindWrite, "google.write.drive_upload", "https://www.googleapis.com/upload/drive/v3/files"},
 		{"POST", "/drive/v3/files/f1/permissions", manifest.ByDefault, manifest.KindWrite, "", ""},
@@ -454,10 +459,16 @@ func TestRawGoogle(t *testing.T) {
 		allowed []string
 		want    bool
 	}{{"/drive/v3/files/f1", []string{details}, false}, {"/drive/v3/files/f1", []string{text}, false}, {"/drive/v3/files/f1", []string{details, text}, true},
-		{"/drive/v3/files/f1/export", []string{details}, false}, {"/drive/v3/files/f1/export", []string{text}, true}} {
-		got, err := r.Classify("GET", c.path)
-		if err != nil || got.RawAllowed(func(op string) bool { return slices.Contains(c.allowed, op) }) != c.want {
-			t.Errorf("GET %s with %q allowed: not %v (%v)", c.path, c.allowed, c.want, err)
+		{"/drive/v3/files/f1/export", []string{details}, false}, {"/drive/v3/files/f1/export", []string{text}, true},
+		// The content of a revision, and a comment's quote of the file; and the same paths spelt another way.
+		{"/drive/v3/files/f1/revisions/r1", []string{details}, false}, {"/drive/v3/files/f1/revisions/r1", []string{details, text}, true},
+		{"/drive/v3/files/f1/comments", []string{details}, false}, {"/drive/v3/files/f1/comments/c1", []string{details}, false},
+		{"/drive/v3/FILES/f1/Revisions/r1", []string{details}, false}} {
+		for _, method := range []string{"GET", "HEAD"} {
+			got, err := r.Classify(method, c.path)
+			if err != nil || !got.Known || got.RawAllowed(func(op string) bool { return slices.Contains(c.allowed, op) }) != c.want {
+				t.Errorf("%s %s with %q allowed: not %v (known %v, %v)", method, c.path, c.allowed, c.want, got.Known, err)
+			}
 		}
 	}
 	checkRefused(t, r, b, append([]rawRefusal{
@@ -469,6 +480,12 @@ func TestRawGoogle(t *testing.T) {
 		// Each API on its own host: a path names its base.
 		{"GET", "/users/me/messages", manifest.ErrOutsideRaw},
 		{"GET", "/youtube/v3/channels", manifest.ErrOutsideRaw},
+		// Other ways to a file in Drive: the old version, the address for large downloads, several requests in one.
+		{"GET", "/drive/v2/files/f1", manifest.ErrOutsideRaw},
+		{"GET", "/download/drive/v3/files/f1", manifest.ErrOutsideRaw},
+		{"POST", "/batch/drive/v3", manifest.ErrOutsideRaw},
+		{"GET", "/drive/v3/files/f1/revision%73/r1", manifest.ErrBadPath},
+		{"GET", "/drive/v3/files/f1%2Frevisions/r1", manifest.ErrBadPath},
 		{"GET", "/oauth2/v2/userinfo", manifest.ErrOutsideRaw},
 	}, escapes...), []string{
 		"https://www.googleapis.com/gmail/v1/users/me/messages", // Gmail under the other base's host
