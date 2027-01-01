@@ -303,6 +303,12 @@ The operator limits all of this with the app's ceiling, its cap on the pool host
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
 gateway's host.
 
+**Whoever has the gateway's host can have a changed audit log count as the true one** (`admin audit-pin --adopt`), or
+let a deletion go on without a signed log. They have the keys that seal the pin, so the command gives them no new
+power. It verifies the log by itself and records the decision first, but the name in it is what they typed. Somebody
+who can only write to the database can do neither. What still proves a change is a checkpoint that a client or an
+export kept.
+
 **A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done, about 15
 days in the worst case. This holds for every workspace, not only for a managed one. During these days it is as with a
 suspended workspace: kelso refuses every call, but the refusal is the gateway's. Whoever controls the gateway can still use

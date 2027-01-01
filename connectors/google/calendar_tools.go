@@ -38,6 +38,7 @@ type toolEvent struct {
 
 func (e *toolEvent) api() *gcalEvent {
 	out := e.gcalEvent
+	out.ETag = "" // the tool has no event version
 	out.HangoutLink = e.Conference.Video.URI
 	for _, a := range e.Attendees {
 		p := a.gcalPerson
@@ -76,7 +77,11 @@ func eventsByTool(ctx kit.Ctx, cal string, in EventListIn, sz eventSizes) (Event
 		if t, err := time.Parse(time.RFC3339, r.From); err == nil && t.After(from) {
 			from = t
 		}
-		r.To = from.UTC().AddDate(1, 0, 0).Truncate(time.Second).Format(time.RFC3339)
+		end := from.UTC().AddDate(1, 0, 0)
+		if end.Year() > 9999 {
+			return EventPage{}, invalidInput("input.time_min: too late for the default one-year range; name time_max")
+		}
+		r.To = end.Truncate(time.Second).Format(time.RFC3339)
 	}
 	args := map[string]any{"calendarId": cal, "startTime": r.From, "endTime": r.To, "orderBy": "startTime", "eventType": toolEventTypes,
 		"pageSize": kit.Limit(in.Limit, defaultEventPage, maxToolEventPage)}
@@ -124,6 +129,7 @@ func calendarsByTool(ctx kit.Ctx, page kit.PageInput) (raw gcalCalendars, err er
 	own := strings.TrimSpace(ctx.Connection().Account)
 	for i := range found.Calendars {
 		c := &found.Calendars[i]
+		c.AccessRole = "" // the tool has no access role
 		c.Primary = own != "" && strings.EqualFold(c.ID, own)
 	}
 	return gcalCalendars{Items: found.Calendars, NextPageToken: found.Next}, nil

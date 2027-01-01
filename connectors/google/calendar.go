@@ -114,16 +114,16 @@ type EventTime struct {
 type Person struct {
 	Email string `json:"email,omitempty" doc:"Mail address (lower case)."`
 	Name  string `json:"name,omitempty" doc:"Display name; not proof of identity."`
-	Self  bool   `json:"self,omitempty" doc:"This is the connection's own account."`
+	Self  bool   `json:"self,omitempty" doc:"True when Google identifies this as the connection's own account. Absence does not establish that it is another account."`
 }
 
 // Attendee is one invited person and their answer.
 type Attendee struct {
 	Email    string `json:"email,omitempty" doc:"Mail address (lower case)."`
 	Name     string `json:"name,omitempty" doc:"Display name; not proof of identity."`
-	Self     bool   `json:"self,omitempty" doc:"This is the connection's own account."`
+	Self     bool   `json:"self,omitempty" doc:"True when Google identifies this as the connection's own account. Absence does not establish that it is another account."`
 	Response string `json:"response" doc:"needs_action, accepted, declined or tentative."`
-	Optional bool   `json:"optional,omitempty" doc:"Attendance is optional."`
+	Optional bool   `json:"optional,omitempty" doc:"True when Google says attendance is optional. Absence does not establish that attendance is required."`
 }
 
 // Event is a calendar entry as the calendar event ops return it.

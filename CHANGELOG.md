@@ -78,7 +78,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
   `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment and `access` of a calendar are absent
   where Google doesn't give them. A list of events made that way holds the occurrences of a series and states the time it covers
-  (`range`). A conversation of which Google gives fewer messages than it counts isn't `complete`.
+  (`range`). A conversation of which Google gives fewer messages than it counts isn't `complete`. The tool paths stop when a
+  definition removes or changes the type of a field the operation uses.
 - The cursor of a page that came by a service's API is refused (`cursor_invalid`) in a call that goes by its MCP server, and the
   other way round: the read begins again.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
@@ -581,6 +582,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- When the gateway signs no more checkpoints of an audit log, for example after a restore of the database alone,
+  `kelso-gateway admin audit-pin` says why. With `--adopt --by NAME` you take the log as it is for the true one: kelso
+  verifies it by itself first, and writes your decision into it.
 - A sign-in that fails because the broker can't reach the service says so (`endpoint_unreachable`): which server, how the
   connection failed, and that it is the network of the broker's host. The broker logs the same line. Before, it was
   `upstream_error` and a text about the OAuth app's settings.

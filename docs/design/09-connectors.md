@@ -858,6 +858,9 @@ Google lets only an OAuth app that is marked for AI agents in there, so the serv
 connection's own sign-in never goes to these servers. Input and output are the same both ways. Google's tools give less than its API in
 places, and the answer says so.
 
+Every tool route declares the fields its projection reads, including optional fields and list elements. A field removed from the
+schema, or a changed type, stops that tool call with `definition_changed` before the tool runs.
+
 Drive:
 
 - **The text is the one Google makes of a file for AI agents** (`text_from: converted`), also of a PDF and other types whose text the
@@ -889,11 +892,12 @@ Mail:
 Calendars:
 
 - **There is no `etag`**, no `access` of a listed calendar and no deleted event.
+- **An absent field is unknown.** In particular, omitted `self` or `optional` does not mean another account or required attendance.
 - **A list has the occurrences of a series, never the series** (`occurrences: true`), and at most
   250 events a page.
 - **A list always covers a stated time.** Google's tool covers seven days when it is told no end, and doesn't say so; so kelso
   always names both ends and states them in `range`. Without a `time_max` the list ends a year from now, or from a later `time_min`, and isn't `complete`
-  (`service_cap`), since an endless series has no last occurrence.
+  (`service_cap`), since an endless series has no last occurrence. A start too late for a representable default end is refused before a call; name `time_max` for a bounded range.
 
 **Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
 doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools`, `gmail_tools`

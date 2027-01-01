@@ -5,7 +5,7 @@
 SELECT r.workspace_id, r.generation, r.state, r.asked_by, r.closed_at, r.rows_after, r.log_after, r.final_at, r.outside_at,
        r.log_kept_at, r.keys_destroyed_at, r.rows_removed_at, coalesce(r.stopped_in = r.generation, false)::boolean AS stopped,
        coalesce(r.settled_in = r.generation, false)::boolean AS settled, coalesce(r.drafts_in = r.generation, false)::boolean AS drafts,
-       clock_timestamp()::timestamptz AS now
+       coalesce(r.unsigned_in = r.generation, false)::boolean AS unsigned, clock_timestamp()::timestamptz AS now
 FROM workspace_removals r
 WHERE r.state <> 'open' AND r.log_removed_at IS NULL OR r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation
 ORDER BY r.closed_at, r.workspace_id;
