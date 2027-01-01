@@ -40,6 +40,10 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: kelso-fake-managed serve|check [flags]")
 	}
+	if args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprintln(os.Stderr, "usage: kelso-fake-managed serve|check [flags]\n\nserve  Start the fake gateway\ncheck  Check a product against the fake\n\nUse serve --help or check --help for their flags.")
+		return nil
+	}
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := f.String("dir", "", "the directory of info.json and ca.pem (it must exist)")
 	switch args[0] {
@@ -48,6 +52,9 @@ func run(ctx context.Context, args []string) error {
 		control := f.String("control", "127.0.0.1:4931", "the control address, loopback only, without authentication")
 		back := f.String("return-url", "", "the product's return address")
 		if err := f.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		if *dir == "" || *back == "" {
@@ -65,6 +72,9 @@ func run(ctx context.Context, args []string) error {
 		product := f.String("product", "", "the address of the product's test routes")
 		changes := f.String("ceiling", "", `what the app's ceiling has instead of the default, such as {"permissions": {"outward": "allow"}}`)
 		if err := f.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		limits, err := managed.ProductCeiling(*changes)
