@@ -476,7 +476,12 @@ func (q *Queries) BrowserHostInsert(ctx context.Context, arg BrowserHostInsertPa
 }
 
 const browserHostList = `-- name: BrowserHostList :many
-SELECT h.workspace_id, h.id, h.name, h.status, h.events_stored, h.connection, h.created_at, h.key_id, h.identity_pub, h.scope, h.owner_user_id, h.join_token_id, h.join_gid, h.sas, h.version, h.registered_from, h.cert_not_after, h.approved_by, h.approved_at, h.withdrawn_by, h.withdrawn_at, h.profiles_deleted_at, h.last_connection, t.local_machine FROM browser_hosts h
+SELECT h.workspace_id, h.id, h.name, h.status, h.events_stored, h.connection, h.created_at, h.key_id, h.identity_pub, h.scope, h.owner_user_id, h.join_token_id, h.join_gid, h.sas, h.version, h.registered_from, h.cert_not_after, h.approved_by, h.approved_at, h.withdrawn_by, h.withdrawn_at, h.profiles_deleted_at, h.last_connection, t.local_machine,
+  (SELECT count(*) FROM browser_sessions s JOIN connections c
+   ON c.workspace_id = s.workspace_id AND c.id = s.connection_id
+   WHERE c.workspace_id = h.workspace_id AND c.browser_host_id = h.id
+     AND s.person_id IS NOT NULL AND s.state <> 'ended') AS person_sign_ins
+FROM browser_hosts h
   LEFT JOIN broker_join_tokens t ON t.workspace_id = h.workspace_id AND t.id = h.join_token_id
 WHERE h.workspace_id = $1 AND ($2::text IS NULL OR h.id = $2)
   AND ($3::text IS NULL OR h.scope = 'personal' AND h.owner_user_id = $3)
@@ -493,8 +498,9 @@ type BrowserHostListParams struct {
 }
 
 type BrowserHostListRow struct {
-	BrowserHost  BrowserHost
-	LocalMachine *string
+	BrowserHost   BrowserHost
+	LocalMachine  *string
+	PersonSignIns int64
 }
 
 // Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
@@ -539,6 +545,7 @@ func (q *Queries) BrowserHostList(ctx context.Context, arg BrowserHostListParams
 			&i.BrowserHost.ProfilesDeletedAt,
 			&i.BrowserHost.LastConnection,
 			&i.LocalMachine,
+			&i.PersonSignIns,
 		); err != nil {
 			return nil, err
 		}

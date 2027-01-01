@@ -12006,6 +12006,11 @@ components:
           type: string
           description: The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
         machine: { type: string, description: The machine that the local token of its last registration named. }
+        person_sign_ins:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named. Absence means unknown, not zero.
         last_connection:
           type: integer
           format: int64

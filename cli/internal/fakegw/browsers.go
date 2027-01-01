@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"net/http"
 	"time"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
@@ -68,6 +70,13 @@ func (g *Gateway) GetBrowserHost(_ context.Context, req gen.GetBrowserHostReques
 	if g.BrowserHostConnection != nil {
 		h.LastConnection = g.BrowserHostConnection(req.Host)
 	}
+	if g.BrowserHostSignIns != nil {
+		count := g.BrowserHostSignIns(req.Host)
+		h.PersonSignIns = &count
+	}
+	if g.OmitBrowserHostSignIns {
+		return hostWithoutSignInCount(h), nil
+	}
 	return gen.GetBrowserHost200JSONResponse(h), nil
 }
 
@@ -89,3 +98,14 @@ func (g *Gateway) GiveUpBrowserHost(_ context.Context, req gen.GiveUpBrowserHost
 
 // BrowserHostGID is the gateway identity that its browser hosts' join tokens name, as a worker's gateway.json keeps it.
 func (g *Gateway) BrowserHostGID() []byte { return g.joinTokenGID() }
+
+// Dropping the observation after encoding exercises wire presence even when the fixture defaults to zero.
+type hostWithoutSignInCount gen.BrowserHost
+
+func (h hostWithoutSignInCount) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+	body := bodyMap(h)
+	delete(body, "person_sign_ins")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	return json.NewEncoder(w).Encode(body)
+}

@@ -12,7 +12,7 @@ type Profile = Schemas["BrowserProfile"];
 
 export function BrowserProfiles() {
   const { api, me } = useSession();
-  const { navigate } = useRouter();
+  const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
   const profiles = useLoad(() => api.listBrowserProfiles(), [api]);
   const [label, setLabel] = useState("");
@@ -20,7 +20,7 @@ export function BrowserProfiles() {
   const [shared, setShared] = useState(false);
   const mayShare = mayRead(me?.scopes, "sharedConnections") && me?.roles.some((r) => r === "owner" || r === "admin") && profiles.data?.workers.some((w) => w.scope === "shared");
   const workers = (profiles.data?.workers ?? []).filter((w) => !shared || w.scope === "shared");
-  const chosen = workers.find((h) => h.id === worker) ?? (workers.length === 1 ? workers[0] : undefined);
+  const chosen = workers.find((h) => h.id === (worker || loc.query.get("worker"))) ?? (workers.length === 1 ? workers[0] : undefined);
   const create = useAction(async () => {
     if (!chosen) throw new Error("Choose a worker");
     const body = { label, shared, worker: chosen.id };
@@ -65,7 +65,7 @@ export function BrowserProfiles() {
           ) : null}
           {workers.length > 1 ? (
             <Field label="Worker" htmlFor="profile-worker">
-              <Select id="profile-worker" value={worker} onChange={(e) => setWorker(e.target.value)}>
+              <Select id="profile-worker" value={chosen?.id ?? ""} onChange={(e) => setWorker(e.target.value)}>
                 <option value="">Choose a worker</option>
                 {workers.map((h) => <option key={h.id} value={h.id}>{h.name} · {h.scope}</option>)}
               </Select>
@@ -73,7 +73,7 @@ export function BrowserProfiles() {
           ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : <Command label="Set up a worker on a machine you control:" command="kelso browser setup" />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
           <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
-          <Button disabled={create.busy || !label.trim() || workers.length === 0 || workers.length > 1 && !worker} onClick={() => void create.run()}>Create profile</Button>
+          <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>Create profile</Button>
         </CardContent>
       </Card>
     </Page>
