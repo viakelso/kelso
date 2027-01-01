@@ -567,11 +567,16 @@ limits = { ? tmo: uint, ? maxb: uint, ? redir: uint }   ; timeout ms, max respon
 
 A service-question response or retained-result lookup carries `McpCall.reply`, whose exact JCS hash is `act.reply`.
 The ordinary arguments and their hash stay unchanged. `Hello.service_questions = 1` and
-`Welcome.service_questions = 1` negotiate the complete stateless person-answering path; absent or unknown values
+`Welcome.service_questions = 1` negotiate the complete person-answering path; absent or unknown values
 leave it disabled. Welcome also carries the bounded post-termination retention in seconds. No opaque server state
 is carried to the gateway. The broker binds its local continuation to this requester, consumer, endpoint, definition
 and actual sign-in, and commits dispatch before sending one response. A lookup can retrieve a retained known result
 or an unknown outcome, never cause another tool dispatch. See [08](08-approvals.md#the-services-own-question).
+
+`McpCall.can_ask` says that the gateway can hold this call for a person; without it the broker advertises no elicitation
+on a live session. It isn't in the grant: it lets the service ask, and only a signed `act.reply` answers. When a live
+question ends, `Health.service_question_end` names its continuation and a fixed reason, once and best effort. The gateway
+takes broker and run from the tunnel ([08](08-approvals.md#a-question-on-a-live-session)).
 
 
 ### Request hash

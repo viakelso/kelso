@@ -486,11 +486,16 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
 - **A question the client cannot preserve.** Confirmation parsing bounds size, question and choice counts, rejects
   ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
   state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
-  broker advertises confirmation support only after negotiating the complete person-facing protocol with
-  the gateway. Live sessions retain their original bounded response stream and accept one bound protocol response;
-  their loss or a broker restart never repeats the original tool. Held socket counts and deadlines are bounded, and
-  unsupported forms are refused clearly
+  broker advertises confirmation support only after negotiating the complete person-facing protocol with the gateway; on
+  a live session also only for a call the gateway can hold. Unsupported forms are refused clearly
   ([ADR-0068](../adr/0068-service-confirmations.md)).
+- **A service that keeps its call open.** A live question holds a stream to the service for as long as a person thinks. So
+  their number is bounded per connection and per broker store, one service can't take every place, and a waiting stream
+  buffers little. The answer goes once, to the request that asked, on its own session. A service that cancels, ends or
+  floods its stream, or a broker restart, ends the question without an answer, and the call is unknown, never repeated.
+  The notice of such an end carries an id and a fixed reason; the authenticated tunnel supplies broker and run, so a
+  broker can end only its own questions, and a lost notice doesn't let a late answer through
+  ([08](08-approvals.md#a-question-on-a-live-session)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
@@ -890,7 +895,3 @@ can retain the unused credential for another window. An error or lost answer nev
 services name their manual page, without revealing other uses of the app. Standalone brokers receive no such order.
 See [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service) for this step's scope and the separate
 rules that apply to whole-authorization ending later.
-
-Live-question end notices contain only a continuation id and a fixed reason. The authenticated tunnel supplies the
-existing ordered broker run, so an earlier run or another question cannot close a newer approval. A lost notice
-cannot permit a late response: the broker also closes its original stream, and deadline and answer checks remain.

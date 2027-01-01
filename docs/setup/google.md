@@ -275,7 +275,6 @@ The page shows that documented coverage; Google's policies may still require ano
 refused without starting a replacement call. Pending questions and results survive a gateway restart within their
 retention, but an outcome the broker did not record remains unknown and must not be repeated automatically.
 
-This path supports stateless finite-choice confirmations and finite-choice questions on MCP 2025-06-18 and 2025-11-25
-live sessions. A live session cannot be recreated after a broker restart; its action remains unknown. Data-entry forms, URL interactions,
+This path supports finite-choice confirmations. Data-entry forms, URL interactions,
 file transfers, keeper callbacks and pre-decision lookups are explicitly unsupported. See
 [service approvals](../design/08-approvals.md#the-services-own-question) for retention, limits and result access.

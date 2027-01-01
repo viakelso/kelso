@@ -34,10 +34,11 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
    receives kelso's approval, then the service's. The second page explains that the first was already given. Never
    probe a service for a preview before policy allows the call: a service that has no question may execute at once.
 2. **Implement stateless confirmation first.** Do not advertise elicitation until the complete person-answering
-   path is present. Live-session questions retain the original bounded response stream in the final part. A response names the server
-   request on that session; a lost session cannot be reconstructed by calling the tool again. Waiting questions end
-   through one best-effort health notice or the existing broker-run transition, with deadline and answer fallbacks;
-   no separate epoch or active-session snapshot is introduced.
+   path is present, and on a live session only for a call the gateway can hold. A live session's question keeps the
+   original bounded response stream open, in the final part. A response names the server request on that session; a lost
+   session cannot be reconstructed by calling the tool again. A question the service no longer waits for ends through one
+   best-effort health notice or with the next broker run the gateway sees, else at its deadline or at the answer. There is
+   no list of open sessions to compare and no epoch besides the broker run.
    A server that asks nothing follows its ordinary call path, without an extra approval or discovery request.
 3. **Remember the newest mutually supported protocol with the connection.** Learn it once for a server's endpoint.
    Probe a new endpoint with `server/discover` before selecting a legacy handshake: `initialize` selects legacy
@@ -78,7 +79,8 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
 10. **Make pending work and results durable.** A gateway restart restores pending questions. A stateless broker
     restores an unsent continuation. A live session cannot generally be recreated after a broker restart: without
     actual server-supported resumption, it is interrupted and its outcome may be unknown. Never start the original
-    tool again to repair a lost session or result. Reuse approval wait/notification and normal content-delivery
+    tool again to repair a lost session or result. An answer refused on the way leaves a live call unknown too: the
+   service had begun it. Reuse approval wait/notification and normal content-delivery
     checks. Keep terminal results sealed with the workspace key and readable only by the requesting agent.
 11. **Bound retention and removal.** Questions and results have named size limits. After the call ends, the default
     retention is 24 hours, adjustable by the operator. This does not extend an open question's service deadline.
