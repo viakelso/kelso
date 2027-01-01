@@ -28,6 +28,15 @@ func (o Operator) Left(ctx context.Context) (left []store.BrowserRunsLeftRow, er
 	return left, err
 }
 
+// WorkersLeft are kelso's own workers that keep the workspace from being sealed.
+func (o Operator) WorkersLeft(ctx context.Context) (left []store.BrowserHostsLeftRow, err error) {
+	err = o.s.tx(ctx, func(q *store.Queries) (err error) {
+		left, err = q.BrowserHostsLeft(ctx, string(o.s.cfg.Workspace))
+		return err
+	})
+	return left, err
+}
+
 // SayGone is Service.SayGone.
 func (o Operator) SayGone(ctx context.Context, run string) error {
 	return o.s.SayGone(ctx, run, "operator")
