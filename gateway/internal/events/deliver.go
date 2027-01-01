@@ -56,6 +56,7 @@ func connectionEventAllowed(ctx context.Context, q *store.Queries, p core.Princi
 
 // item is one delivered event with its position and cursor.
 type item struct {
+	id     string
 	pos    uint64
 	cursor string
 	body   json.RawMessage
@@ -226,6 +227,10 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 // has no longer than AccessTimeout, and not past the time for which what was prepared since begun is good: then it ends with
 // errOutdated, and the events are to be prepared again. For a reader that is asked for its access again (rd) it ends with the
 // token too, since that check came before the wait for the rows.
+//
+// That time doesn't cut off the commit: whether the count stands would be unknown then, and the event, prepared again, would be
+// counted twice. So the commit has AccessTimeout more, and a count that it made too late is taken back, as best it can: another
+// reader that comes in between still sees it, and at the very last delivery may end the event.
 func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.SubscriptionID, items []item, epoch int64,
 	begun time.Time, rd *reader) ([]item, error) {
 	pos := make([]int64, len(items))
@@ -245,19 +250,52 @@ func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.Subsc
 	}
 	hctx, cancel := context.WithTimeout(ctx, most)
 	defer cancel()
+	tctx, end := context.WithTimeout(ctx, most+s.cfg.AccessTimeout)
+	defer end()
+	inTime := context.AfterFunc(hctx, end)
 	var out []int64
-	err := s.tx(hctx, wsp, func(q *store.Queries) (err error) {
-		out, err = q.EventHandOut(hctx, store.EventHandOutParams{WorkspaceID: string(wsp), SubscriptionID: string(id),
+	err := s.tx(tctx, wsp, func(q *store.Queries) (err error) {
+		out, err = q.EventHandOut(tctx, store.EventHandOutParams{WorkspaceID: string(wsp), SubscriptionID: string(id),
 			Positions: pos, Epoch: epoch, Max: int32(s.lim.MaxDeliveries)}) //nolint:gosec // a small limit
-		return err
+		if err != nil {
+			return err
+		}
+		if !inTime() {
+			return context.DeadlineExceeded
+		}
+		return nil // from here on hctx ends nothing
 	})
+	tooLate := hctx.Err() != nil && ctx.Err() == nil
 	switch {
-	case err != nil && hctx.Err() != nil && ctx.Err() == nil:
+	case err != nil && tooLate:
 		return nil, late // not wrapped: a caller takes an expired deadline for its own
 	case err != nil:
 		return nil, err
 	}
-	return slices.DeleteFunc(items, func(it item) bool { return !slices.Contains(out, int64(it.pos)) }), nil //nolint:gosec // as above
+	items = slices.DeleteFunc(items, func(it item) bool { return !slices.Contains(out, int64(it.pos)) }) //nolint:gosec // as above
+	if tooLate {
+		s.takeBack(ctx, wsp, id, items)
+		return nil, late
+	}
+	return items, nil
+}
+
+// takeBack undoes the count of items, which didn't go out. If it fails they stay used up, as when the gateway dies before sending.
+func (s *Queue) takeBack(ctx context.Context, wsp core.WorkspaceID, id core.SubscriptionID, items []item) {
+	if len(items) == 0 {
+		return
+	}
+	evs := make([]string, len(items))
+	for i, it := range items {
+		evs[i] = it.id
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.AccessTimeout)
+	defer cancel()
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		return q.EventTakeBack(ctx, string(wsp), evs, string(id))
+	}); err != nil {
+		s.cfg.Log.WarnContext(ctx, "events: a delivery that didn't go out stays counted", "subscription", string(id), "err", err.Error())
+	}
 }
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
@@ -371,7 +409,7 @@ scanLoop:
 			t := core.Taint(e.Taint)
 			*raise = maxTaintOf(*raise, t)
 			byTaint[t] = append(byTaint[t], core.Ref(e.EventID))
-			*items = append(*items, item{pos: uint64(e.Position), cursor: ck.format(uint64(e.Position), epoch), //nolint:gosec // >= 1
+			*items = append(*items, item{id: e.EventID, pos: uint64(e.Position), cursor: ck.format(uint64(e.Position), epoch), //nolint:gosec // >= 1
 				body: json.RawMessage(body)})
 		}
 		if len(page) < want {

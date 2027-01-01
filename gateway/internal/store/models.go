@@ -1751,6 +1751,7 @@ type WorkspaceRemoval struct {
 	SettledIn              *int64
 	DraftsIn               *int64
 	ReopenedIn             *int64
+	Credentials            *string
 }
 
 type WriteMark struct {

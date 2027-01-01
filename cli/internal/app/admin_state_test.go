@@ -89,19 +89,23 @@ func withCeiling(g *fakegw.Gateway) {
 	g.Connections[0].StoredCeiling = &c
 }
 
-// draftsLeft is an answer in which two drafts were deleted and three are left, two of them named.
+// draftsLeft is an answer in which two drafts were deleted and five are left, four of them named.
 func draftsLeft(first time.Time) *gen.ConnectionDrafts {
 	deleted, id, channel := 2, "Q0KELSO0001", "C0KELSO0001"
-	return &gen.ConnectionDrafts{Waiting: 3, Deleted: &deleted, FirstPostsAt: &first, Left: &[]gen.DraftLeft{
+	return &gen.ConnectionDrafts{Waiting: 5, Deleted: &deleted, FirstPostsAt: &first, Left: &[]gen.DraftLeft{
 		{Connection: conID, Id: &id, Channel: &channel, PostsAt: &first, Code: "credential_refused"},
-		{Connection: conID, PostsAt: &first, Code: "timeout", Retrying: true}}}
+		{Connection: conID, PostsAt: &first, Code: "timeout", Retrying: true},
+		{Connection: conID, PostsAt: &first, Code: "workspace_deleting", Retrying: true},
+		{Connection: conID, PostsAt: &first, Code: "workspace_suspended", Retrying: true}}}
 }
 
 func wantDraftsLeft(t *testing.T, stderr string) {
 	t.Helper()
-	for _, want := range []string{"Deleted at the service: 2 drafts", "not deleted at the service: 3 drafts",
+	for _, want := range []string{"Deleted at the service: 2 drafts", "not deleted at the service: 5 drafts",
 		"draft Q0KELSO0001 in C0KELSO0001 posts at 2031-03-04T05:06:07Z (credential_refused): delete it at the service",
-		"draft (id unknown) posts at 2031-03-04T05:06:07Z (timeout): kelso goes on trying to delete it", "and 1 more"} {
+		"draft (id unknown) posts at 2031-03-04T05:06:07Z (timeout): kelso goes on trying to delete it",
+		"(workspace_deleting): kelso deletes it once the workspace's deletion is final, or after a restore",
+		"(workspace_suspended): kelso deletes it once the workspace may be used again", "and 1 more"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("%q isn't in %s", want, stderr)
 		}

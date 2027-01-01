@@ -33,6 +33,7 @@ export interface LoginFile {
   session?: string;
   scopes: string[];
   connections?: string[];
+  may?: Schemas["ConnectionRights"];
   expires_at?: string;
 }
 
@@ -48,6 +49,7 @@ export function loginFile(gateway: string, identity: string | undefined, key: Ag
     ...(l.session ? { session: l.session } : {}),
     scopes: l.scopes,
     ...(l.connections ? { connections: l.connections } : {}),
+    ...(l.may ? { may: l.may } : {}),
     ...(l.expires_at ? { expires_at: l.expires_at } : {}),
   };
 }

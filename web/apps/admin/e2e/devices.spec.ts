@@ -107,6 +107,116 @@ test("an agent login for picked connections asks, says and lists them by name", 
   await expect(page.getByTestId("signed-in").filter({ hasText: "Picky bot" })).toContainText("Connectionswork-github");
 });
 
+// What the person chose beside a connection has to be what is sent, asked and listed; the connection without a choice has no limit.
+test("an agent login is limited on one connection, and the confirmation and the list say so", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Half bot");
+  await page.getByRole("radio", { name: /^All connections you can use/ }).check();
+  await expect(page.getByTestId("agent-exactly")).toBeHidden();
+  await page.getByRole("button", { name: "Limit what it may do on some of them" }).click();
+  await expect(page.getByTestId("agent-exactly")).toContainText(/exactly these \d+ connections\. Ones you add later aren't included/);
+  await expect(page.getByRole("combobox", { name: /^What it may do on / }).first()).toBeFocused();
+  const limit = page.getByRole("combobox", { name: "What it may do on work-github" });
+  await expect(limit).toHaveValue("everything");
+  await limit.selectOption("choose");
+  const ticks = page.getByRole("group", { name: "What it may do on work-github" });
+  await expect(ticks.getByRole("checkbox", { name: "Reads" })).toBeDisabled();
+  await expect(ticks.getByRole("checkbox", { name: "Risky actions" })).not.toBeChecked();
+  await expect(ticks.getByRole("checkbox", { name: "Writes other people see" })).toHaveAccessibleDescription("post, comment, send");
+  await expect(ticks).toContainText("delete, can't be undone, money or access");
+  await axe(page, "a login with a limit on one connection");
+  await limit.selectOption("read");
+  const all = page.getByRole("radio", { name: /^All connections you can use/ });
+  await all.check();
+  await expect(page.getByTestId("agent-limits-off")).toBeVisible();
+  await page.getByRole("radio", { name: "Only these" }).check();
+  await expect(page.getByTestId("agent-limits-off")).toBeHidden();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toContainText("work-github (only reads)");
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("work-github: only reads");
+  expect(stepUps.at(-1)?.summary.match(/only reads/g)).toHaveLength(1);
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(Object.values(sent.may)).toEqual([["read"]]);
+  expect(sent.connections).toContain(Object.keys(sent.may)[0]);
+  expect(sent.scopes).toContain("ops:write");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  // The next agent starts from nothing: a connection that stays ticked without its limit would be wider than what was chosen.
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).not.toBeChecked();
+  await go(page, "/devices");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Half bot" })).toContainText("work-github (only reads)");
+});
+
+// An older gateway ignores a limit it doesn't know, and makes a login that may do everything.
+for (const removable of [true, false]) {
+  test(`a login made without the limit that was chosen is not given out${removable ? "" : ", and an agent that can't be removed is named"}`, async ({ signedIn: page, violations }) => {
+    const removed: string[] = [];
+    let login = "";
+    await page.route("**/v1/agents/*/login", async (r) => {
+      const answer = await r.fetch();
+      if (answer.status() !== 201) return r.fulfill({ response: answer });
+      const { may, ...json } = (await answer.json()) as { may?: object; agent: { id: string } };
+      expect(may).toBeDefined();
+      login = json.agent.id;
+      return r.fulfill({ response: answer, json });
+    });
+    await page.route("**/v1/agents/*", (r) => {
+      if (r.request().method() !== "DELETE") return r.fallback();
+      removed.push(new URL(r.request().url()).pathname);
+      return removable ? r.fallback() : r.fulfill({ status: 503, contentType: "application/problem+json", json: { type: "about:blank", title: "transient", status: 503, code: "transient" } });
+    });
+    await go(page, "/connect");
+    await page.getByLabel("Agent name").fill("Dropped bot");
+    await page.getByRole("checkbox", { name: "work-github", exact: true }).check();
+    await page.getByRole("combobox", { name: "What it may do on work-github" }).selectOption("read");
+    await page.getByRole("button", { name: "Create login with passkey" }).click();
+    await confirmStepUp(page, "Give an agent a login");
+    const error = page.getByRole("alert").filter({ hasText: "doesn't know limits for single connections" });
+    await expect(error).toBeVisible();
+    await expect(page.getByTestId("agent-login")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Download kelso-agent-/ })).toHaveCount(0);
+    expect(login).not.toBe("");
+    expect(new Set(removed)).toEqual(new Set([`/v1/agents/${login}`]));
+    if (removable) await expect(error).not.toContainText("couldn't be removed");
+    else await expect(error).toContainText("The agent “Dropped bot” couldn't be removed again and has that login: remove it on Devices.");
+    await go(page, "/devices");
+    await expect(page.getByTestId("signed-in").filter({ hasText: "Dropped bot" })).toHaveCount(removable ? 0 : 1);
+    // The refused removal, which Chromium logs for each try.
+    if (!removable) expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
+  });
+}
+
+test("an agent that may only read gets no right to change things, on all connections too", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Reader bot");
+  await page.getByRole("radio", { name: /^All connections you can use/ }).check();
+  await page.getByRole("radio", { name: "only read" }).check();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toBeVisible();
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("It may: only read");
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(sent.scopes).not.toContain("ops:write");
+  expect(sent.scopes).toContain("ops:read");
+  expect(sent.may).toBeUndefined();
+  expect(sent.connections).toBeUndefined();
+});
+
+test("an agent that can't even read isn't confirmed as one that only reads", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Waiting bot");
+  await page.getByRole("radio", { name: /^All connections you can use/ }).check();
+  await page.getByRole("radio", { name: "only read" }).check();
+  await page.getByRole("checkbox", { name: /^Read through connections/ }).uncheck();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toBeVisible();
+  const { stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("It may: neither read nor change anything");
+});
+
 test("the code entry on devices opens the confirm page", async ({ signedIn: page }) => {
   await go(page, "/devices");
   await page.getByLabel("Code").fill("wdjb-mjht");
@@ -139,10 +249,10 @@ test("devices shows when this browser's session ends and what a copied profile c
 
 test("raw calls without the right to change things are named as reading only", async ({ signedIn: page }) => {
   await go(page, "/connect");
-  const note = page.getByText("Reading only: without");
+  const note = page.getByText("Reading only: raw calls");
   await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).check();
   await expect(note).toBeHidden();
-  await page.getByRole("checkbox", { name: /^Change things through connections/ }).uncheck();
+  await page.getByRole("radio", { name: "only read" }).check();
   await expect(note).toBeVisible();
   await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).uncheck();
   await expect(note).toBeHidden();

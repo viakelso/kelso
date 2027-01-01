@@ -418,7 +418,7 @@ names that Devices shows. Without a list the login reaches every connection the
 user can use, now and later; an empty list is refused, as it can't mean that. A login whose list lost all its entries in
 the update that changed names to ids reaches nothing, and Devices says so. `token.family_created` records the ids.
 
-**What a login may do on one of its connections.** `may`, beside `connections`, names for some of them the only
+<a id="limits-on-one-connection"></a>**What a login may do on one of its connections.** `may`, beside `connections`, names for some of them the only
 [categories](30-agent-permissions.md#categories) of actions that may be done there:
 `{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}` is a login that reads on one account and does on the
 other what its person may.
@@ -437,6 +437,14 @@ other what its person may.
   an account doesn't avoid the narrower one: `may` takes no part in choosing the account.
 - `read` has to be among the categories today: most changes find their target with a read of the caller's own. `may`
   without a list, or for a connection outside it, is refused.
+
+A person gives it on the page that makes an agent's login, beside each connection, or with
+`kelso agent token --connections slack-a:read,slack-b:read+write`; what they confirm names each connection that has a limit. Both look
+for the limit in the gateway's answer: one that doesn't know limits made a login without them, so it isn't given out and the agent is
+removed. An agent
+that may only read **everywhere** needs no list: it gets its login without `ops:write` ("only read" on the page, `--read-only` in the
+CLI), which holds on connections added later too. A limit for single connections needs the list, so the login is `fixed`
+([below](#what-a-login-reaches)), and the page says how many connections that are.
 
 It is stored in the connection's entry of the list, `{"id":"con_…","may":["read"]}`, and an entry without a limit stays the
 plain id. A gateway that doesn't know the form can't read the entry and refuses the login (`invalid_grant`); it never works

@@ -645,6 +645,106 @@ func TestAStreamsBufferIsNoDelivery(t *testing.T) {
 	})
 }
 
+// The time for which a prepared event is good can end while its delivery is being committed. The count then stands though nothing
+// went out; the event has to come all the same, counted once, even if that was its last delivery.
+func TestACountThatCommitsTooLateIsTakenBack(t *testing.T) {
+	const recheck = 300 * time.Millisecond
+	for name, read := range map[string]func(w *world, sub core.SubscriptionID) ([]string, error){
+		"stream": func(w *world, sub core.SubscriptionID) ([]string, error) {
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = s.Close() }()
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			d, err := s.Next(ctx)
+			return rawStrings([]json.RawMessage{d.Event}), err
+		},
+		"long-poll": func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, 10*time.Second)
+			return rawStrings(p.Events), err
+		},
+	} {
+		for _, most := range []int{1, events.MaxDeliveries} {
+			t.Run(fmt.Sprintf("%s, limit of %d", name, most), func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, func(cfg *events.QueueConfig) {
+					cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, 20*time.Second, most
+				})
+				sub := w.create(w.appX, core.SubscriptionRequest{})
+				ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+				w.enqueue(sub.ID, ev)
+				storetest.SlowHandOut(t, w.db, 2*recheck)
+				got, err := read(w, sub.ID)
+				if id := fmtIDs(ev)[0]; err != nil || len(got) != 1 || !strings.Contains(got[0], id) {
+					t.Errorf("got %v, %v, want %s", got, err, id)
+				}
+				if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 1 {
+					t.Errorf("%d deliveries are counted, want 1", n)
+				}
+			})
+		}
+	}
+}
+
+// The same for a token that expires meanwhile: its reader gets nothing, and uses up nothing.
+func TestATokenThatExpiresDuringTheCommitGetsNothing(t *testing.T) {
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Clock, cfg.Recheck, cfg.AccessTimeout = core.SystemClock{}, 10*time.Minute, time.Minute
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, ev)
+	storetest.SlowHandOut(t, w.db, 3*time.Second)
+	p := w.appX
+	p.TokenExpiresAt = time.Now().Add(2 * time.Second)
+	s, err := w.q.Stream(w.ctx, p, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if d, err := s.Next(w.ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+		t.Errorf("%s, %v", d.Event, err)
+	}
+	if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 0 {
+		t.Errorf("%d deliveries are counted, want none", n)
+	}
+}
+
+// Another reader may hold the event back and release it, which moves it to the end of the queue, before the count is taken back.
+func TestACountIsTakenBackAfterAMove(t *testing.T) {
+	w := newWorld(t, nil)
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	src := newSource()
+	moved, stays := w.event(src, "1", "v1", "a", core.TaintNone), w.event(newSource(), "2", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, moved, stays)
+	wsp, id := string(w.wsp), string(sub.ID)
+	w.tx(func(q *store.Queries) error {
+		out, err := q.EventHandOut(w.ctx, store.EventHandOutParams{WorkspaceID: wsp, SubscriptionID: id, Positions: []int64{1, 2}, Max: events.MaxDeliveries})
+		if err != nil || len(out) != 2 {
+			return fmt.Errorf("%d counted, %w", len(out), err)
+		}
+		if err := q.EventHold(w.ctx, wsp, id, []int64{1}); err != nil {
+			return err
+		}
+		first, err := q.SubReserve(w.ctx, 1, wsp, id)
+		if err != nil {
+			return err
+		}
+		if err := q.EventRelease(w.ctx, first, wsp, id, []string{string(src)}); err != nil {
+			return err
+		}
+		return q.EventTakeBack(w.ctx, wsp, []string{string(moved.ID)}, id)
+	})
+	if n := w.sdb.Deliveries(w.wsp, string(moved.ID)); n != 0 {
+		t.Errorf("%d deliveries of the event that moved are counted, want none", n)
+	}
+	if n := w.sdb.Deliveries(w.wsp, string(stays.ID)); n != 1 {
+		t.Errorf("%d deliveries of the other are counted, want 1", n)
+	}
+}
+
 // One reader has only prepared an event when another asks for it: the other gets it, and nothing is lost. With one delivery
 // allowed the first reader then has nothing to answer, whether it still could or not.
 func TestTwoReadersPrepareTheLastDelivery(t *testing.T) {

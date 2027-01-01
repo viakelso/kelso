@@ -8,6 +8,7 @@ package storetest
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -144,4 +145,40 @@ func RefuseHandOut(t testing.TB, db *testkit.DB) (restore func()) {
 	run(`CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`)
 	run(`CREATE TRIGGER test_refuse BEFORE UPDATE OF deliveries ON event_queue FOR EACH ROW EXECUTE FUNCTION test_refuse()`)
 	return func() { run(`DROP TRIGGER test_refuse ON event_queue`) }
+}
+
+// SlowHandOut makes the first commit that counts a delivery of a queued event take this long. It succeeds even if its client gives
+// up meanwhile, as when the client's cancel comes too late.
+func SlowHandOut(t testing.TB, db *testkit.DB, by time.Duration) {
+	t.Helper()
+	for _, sql := range []string{
+		`CREATE SEQUENCE test_slow`,
+		`GRANT USAGE ON SEQUENCE test_slow TO PUBLIC`,
+		`CREATE FUNCTION test_slow() RETURNS trigger LANGUAGE plpgsql AS $$
+			DECLARE til timestamptz := clock_timestamp() + make_interval(secs => TG_ARGV[0]::float8);
+			BEGIN
+				IF NEW.deliveries > OLD.deliveries AND nextval('test_slow') = 1 THEN
+					WHILE clock_timestamp() < til LOOP
+						BEGIN
+							PERFORM pg_sleep(0.01);
+						EXCEPTION WHEN query_canceled THEN NULL;
+						END;
+					END LOOP;
+				END IF;
+				RETURN NULL;
+			END $$`,
+		fmt.Sprintf(`CREATE CONSTRAINT TRIGGER test_slow AFTER UPDATE ON event_queue DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW EXECUTE FUNCTION test_slow('%f')`, by.Seconds()),
+	} {
+		if _, err := db.Admin.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Deliveries is how many deliveries of a queued event are counted, or -1 when it isn't queued. It waits for a count under way.
+func (d *DB) Deliveries(wsp ids.WorkspaceID, event string) int {
+	d.t.Helper()
+	return d.count(wsp, `SELECT coalesce((SELECT deliveries FROM event_queue WHERE workspace_id = $1 AND event_id = $2 FOR UPDATE), -1)`,
+		string(wsp), event)
 }

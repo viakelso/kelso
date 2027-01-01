@@ -173,10 +173,12 @@ func EscapeJSON(b []byte) []byte {
 }
 
 // Column is one table column: a header and a dot path into each row. Else is the path of a row that has nothing at Path.
+// Whole keeps a long cell whole, for a last column whose end matters.
 type Column struct {
 	Header string
 	Path   string
 	Else   string
+	Whole  bool
 }
 
 func (c Column) of(row map[string]any) string {
@@ -239,7 +241,10 @@ func table(w io.Writer, rows []any, cols []Column) error {
 		m, _ := r.(map[string]any)
 		line := make([]string, len(cols))
 		for i, c := range cols {
-			line[i] = truncate(Clean(c.of(m)), 60)
+			line[i] = Clean(c.of(m))
+			if !c.Whole {
+				line[i] = truncate(line[i], 60)
+			}
 		}
 		cells = append(cells, line)
 	}

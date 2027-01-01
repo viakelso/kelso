@@ -134,6 +134,7 @@ const opTitles: Record<string, string> = {
   "github.file.download": "Download a repository file",
   "slack.channel.list": "List channels",
   "slack.channel.get": "Get a channel",
+  "slack.link.resolve": "Find what a link (URL) points to",
   "slack.message.list": "List messages of a channel or thread",
   "slack.message.post": "Post a message",
   "google.message.list": "List mail",
@@ -257,7 +258,7 @@ export class World {
   groups: S["BrokerGroup"][] = [];
   // The workspace's connection settings (chat actors, person_token_shared).
   sharedPersonAccounts = false;
-  draftsTried = false; // kelso goes on trying to delete what a removal leaves (/__mock/connection)
+  draftsTried = ""; // kelso goes on trying to delete what a removal leaves (/__mock/connection)
   /** The workspace's limit settings it has set (absent: the default), and each limit's use. */
   limits: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
   limitUsed: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
@@ -1639,7 +1640,7 @@ export function handlers(w: World) {
   route("POST", "/v1/agents/{agent}/login", { stepUp: true, status: 201 }, (c) => {
     const a = w.agents.get(c.params.agent!);
     if (!a) throw new MockError(404, "not_found");
-    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
+    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
     const m = /^(\d+)(m|h)$/.exec(b.ttl ?? "");
     const ms = m ? Number(m[1]) * (m[2] === "h" ? 3600e3 : 60e3) : 0;
     if (b.ttl !== undefined && (ms < 60e3 || ms > 720 * 3600e3)) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
@@ -1650,7 +1651,8 @@ export function handlers(w: World) {
       if (!x || x.status === "removed") throw new MockError(400, "invalid_input", `connections: entry ${i + 1} names no connection you can use`);
       return x;
     });
-    const reach = picked ? { connections: picked.map((x) => x.id) } : {};
+    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.includes("read"))) throw new MockError(400, "invalid_input", "may: refused");
+    const reach = { ...(picked ? { connections: picked.map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
@@ -1755,7 +1757,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: string };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1779,7 +1781,7 @@ export function handlers(w: World) {
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;
       if (b.owner_name) x.owner_name = b.owner_name;
       if (b.drafts) x.drafts = b.drafts;
-      if (b.drafts_tried) w.draftsTried = true;
+      if (b.drafts_tried) w.draftsTried = b.drafts_tried;
       // Deleted on the broker's host: the gateway names no command for it.
       if (b.deleted_at_broker) {
         x.deleted_at_broker = true;

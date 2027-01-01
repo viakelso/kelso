@@ -59,25 +59,13 @@ const (
 	linkBadPath = "the link's path has empty parts, dots or characters that a browser changes before it opens the link; give the address that the browser shows"
 )
 
-// browserMoves reports whether a browser asks for another path than the one written: it resolves dots and takes a backslash for
-// a slash and leaves tabs and line breaks out. An empty part is none of GitHub's own addresses.
-func browserMoves(seg string) bool {
-	dots := strings.ReplaceAll(strings.ToLower(seg), "%2e", ".")
-	return dots == "" || dots == "." || dots == ".." || strings.ContainsAny(seg, "\\\t\r\n")
-}
-
 // parseLink reads a link that LinkIn's pattern let through. A name that isn't a repository's is refused as a target.
 func parseLink(link string) linkTarget {
-	link = strings.TrimSpace(link)
-	if s, ok := strings.CutPrefix(link, "<"); ok {
-		link = strings.TrimSuffix(s, ">")
-	}
-	_, rest, _ := strings.Cut(link, "github.com/")
+	_, rest, _ := strings.Cut(kit.PastedLink(link), "github.com/")
 	rest, fragment, _ := strings.Cut(rest, "#")
 	fragment, _, _ = strings.Cut(fragment, ":~:") // a marked text, which Chrome adds
 	rest, _, _ = strings.Cut(rest, "?")
 	seg := strings.Split(strings.TrimSuffix(rest, "/"), "/")
-	moved := slices.ContainsFunc(seg, browserMoves)
 	for len(seg) < 4 {
 		seg = append(seg, "")
 	}
@@ -85,7 +73,7 @@ func parseLink(link string) linkTarget {
 	switch {
 	case slices.Contains(notOwners, t.Owner):
 		t.unfit = linkNoRepo
-	case moved:
+	case kit.LinkPathMoves(rest):
 		t.unfit = linkBadPath
 	}
 	if t.unfit != "" {

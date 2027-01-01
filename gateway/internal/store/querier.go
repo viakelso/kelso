@@ -129,6 +129,7 @@ type Querier interface {
 	// Newest first, strictly after the (created_at, id) cursor; pass a far-future time and '' for the first page.
 	// An empty status list means every status; an empty filter (connection, op, requester) matches every row; op
 	// matches an op id at any version or one op@version; since is inclusive (pass the zero time for none).
+	// An open approval whose expiry is over at now counts as expired (the zero time: as it is stored).
 	ApprovalList(ctx context.Context, arg ApprovalListParams) ([]Approval, error)
 	// The newest consumed statement of an approval: executing needs it unexpired.
 	ApprovalLiveStatement(ctx context.Context, workspaceID string, approvalID string) ([]ApprovalStatement, error)
@@ -765,6 +766,9 @@ type Querier interface {
 	EventRelease(ctx context.Context, first int64, workspaceID string, subscriptionID string, sources []string) error
 	// Events queued on one subscription and their plaintext bytes (the per-subscription caps).
 	EventStats(ctx context.Context, workspaceID string, subscriptionID string) (EventStatsRow, error)
+	// Undoes what EventHandOut counted for @events, by their ids: another reader may have moved them since. The subscription's row
+	// comes first here too.
+	EventTakeBack(ctx context.Context, workspaceID string, events []string, subscriptionID string) error
 	EventWorkspaceBytes(ctx context.Context, workspaceID string) (int64, error)
 	// The waiting events of a watch that goes on with another source, since its old one went while it was paused. Not while
 	// another watch of the subscription has the old one.
@@ -1367,6 +1371,11 @@ type Querier interface {
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
 	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
 	RemovalBrowsers(ctx context.Context, workspaceID string) ([]RemovalBrowsersRow, error)
+	// What people have of the workspace on machines of their own, where kelso can have nothing destroyed. brokers: whether one joined that
+	// isn't a pool's store (those have an enrolment in place of a join token). browser_host: a host with profiles that nobody said is gone
+	// for good, and profiles how many. given_up: profiles whose host is gone. connections: those that a broker had, also removed ones,
+	// but not those that never became one.
+	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.

@@ -1,0 +1,27 @@
+{
+  "args": {
+    "link": "https://other.slack.com/archives/C0KELSOGEN"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the link is of another Slack workspace than this connection"
+  },
+  "input": {
+    "link": "https://other.slack.com/archives/C0KELSOGEN"
+  },
+  "op": "slack.link.resolve@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    }
+  ],
+  "summary": "Find what a link into C0KELSOGEN points to",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

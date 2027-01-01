@@ -12,9 +12,9 @@ import { useState } from "react";
 import { connPageText } from "../lib/connections-i18n";
 import type { Lang } from "../lib/connstate";
 import { describe } from "../lib/errors";
-import { fullReach, reachFields, strictReach, text as permText, type Shortcut } from "../lib/permissions";
+import { categories, fullReach, reachFields, strictReach, text as permText, type Shortcut } from "../lib/permissions";
 import { presets } from "../lib/presets";
-import { reachedText, useHolders } from "../lib/reached";
+import { changes, reachedText, useHolders } from "../lib/reached";
 import { Link } from "../lib/router";
 import { useConfirmWords } from "../lib/confirm-words";
 import { useSession } from "../lib/session";
@@ -79,7 +79,7 @@ export function KeptNotice({ c, lang = "en", onFollowed }: { c: Pick<Schemas["Co
   const entry = useLoad(() => api.getPersonalPolicy(c.id), [api, c.id]);
   const k = entry.data?.data.kept;
   const follow = useAction(async () => {
-    await api.followWorkspacePolicy(c.id, k?.kept.length ? stepUp({ title: t.stepUp(c.label), lines: [{ label: t.stepUpLabel, value: t.stepUpValue }, { label: words.label, value: reachedText(permText[lang], holders, new Map([[c.id, "any"]]), false) ?? words.unread }] }) : undefined);
+    await api.followWorkspacePolicy(c.id, k?.kept.length ? stepUp({ title: t.stepUp(c.label), lines: [{ label: t.stepUpLabel, value: t.stepUpValue }, { label: words.label, value: reachedText(permText[lang], holders, new Map([[c.id, categories]]), false) ?? words.unread }] }) : undefined);
     entry.reload();
     onFollowed();
   });
@@ -198,7 +198,7 @@ function PolicyForm({ id, label, saved, etag }: { id: string; label: string; sav
     const kept = { marked: base.entry.marked, unknown: base.entry.unknown, tool_definitions: base.entry.tool_definitions, sensitive: base.entry.sensitive };
     const reach = !next ? {} : next === base.entry.shortcut && !rest ? kept : next === "full-access" ? fullReach : strictReach;
     const body: Policy = { ...(next ? { shortcut: next } : {}), ...reach, rules: base.entry.rules ?? [] };
-    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : []), { label: t.reached.label, value: reachedText(t, holders, new Map([[id, base.entry.shortcut && next && next !== "full-access" ? "write" : "any"]]), false) ?? t.reached.unread }] });
+    const signer = () => stepUp({ title: `Change your permissions for ${label}`, lines: [{ label: "What agents may do", value: `${name(base.entry.shortcut)} → ${name(next)}` }, ...(next === "full-access" ? reachFields.map((f) => ({ label: t.reach[f].name, value: t.reachValue[body[f] ?? strictReach[f]] })) : []), { label: t.reached.label, value: reachedText(t, holders, new Map([[id, base.entry.shortcut && next && next !== "full-access" ? changes : categories]]), false) ?? t.reached.unread }] });
     // The shortcuts all let agents read, so between two of them only writes get freer, unless the rest opens too.
     // The gateway decides what widens (against the effective policy); the page's guess only saves a refused try.
     const put = (withStepUp: boolean) => api.putPersonalPolicy(id, body, base.etag, withStepUp ? signer() : undefined);

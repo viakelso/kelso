@@ -95,8 +95,8 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 		if ok, err := s.MayKeep(t.Context(), wsp); ok != keep || err != nil {
 			t.Errorf("%s: renewing %v %v", when, ok, err)
 		}
-		if _, ok, err := s.MayEnd(t.Context(), wsp); ok != end || err != nil {
-			t.Errorf("%s: ending %v %v", when, ok, err)
+		if _, waits, err := s.MayEnd(t.Context(), wsp); (waits == nil) != end || err != nil {
+			t.Errorf("%s: ending waits for %v, %v", when, waits, err)
 		}
 	}
 	other := storetest.NewWorkspace(t, w.db, w.st, "another", nil).ID
@@ -125,8 +125,8 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	if err := w.idn.BeginRemoval(t.Context(), w.run, 1, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := s.MayEnd(t.Context(), w.run); ok || kelso.CodeOf(err) != problem.CheckUnavailable {
-		t.Errorf("a lost app: ending %v %v", ok, err)
+	if _, _, err := s.MayEnd(t.Context(), w.run); kelso.CodeOf(err) != problem.CheckUnavailable {
+		t.Errorf("a lost app: ending %v", err)
 	}
 }
 
@@ -154,9 +154,9 @@ func TestMayUse(t *testing.T) {
 	}
 	end := func(when string, wsp core.WorkspaceID, want bool, code problem.Code) {
 		t.Helper()
-		_, ok, err := core.InUse(s.MayEnd).Now(t.Context(), wsp)
-		if ok != want || (err != nil) != (code != "") || err != nil && kelso.CodeOf(err) != code {
-			t.Errorf("ending drafts, %s: %v %v", when, ok, err)
+		_, waits, err := s.MayEnd(t.Context(), wsp)
+		if ok := waits == nil && err == nil; ok != want || (err != nil) != (code != "") || err != nil && kelso.CodeOf(err) != code {
+			t.Errorf("ending drafts, %s: %v %v", when, waits, err)
 		}
 	}
 	may("active", w.run, true, "")

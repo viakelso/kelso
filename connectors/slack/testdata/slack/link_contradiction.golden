@@ -1,0 +1,21 @@
+{
+  "args": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOGEN/p1768469460000200?thread_ts=1768469400.000100&cid=C0KELSOFIN"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the parts of the link don't fit together"
+  },
+  "input": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOGEN/p1768469460000200?thread_ts=1768469400.000100&cid=C0KELSOFIN"
+  },
+  "op": "slack.link.resolve@1",
+  "requests": [],
+  "summary": "Find what a link into C0KELSOGEN points to",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

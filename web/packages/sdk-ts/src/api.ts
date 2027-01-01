@@ -350,7 +350,7 @@ export class Api {
   /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). */
   updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"]) => this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body) });
   deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
-  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
+  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
   resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });

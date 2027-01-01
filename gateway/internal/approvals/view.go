@@ -24,6 +24,9 @@ const (
 	DefaultListLimit = 50
 	MaxListLimit     = 100
 	MaxWait          = 60 * time.Second
+
+	// listExpiry is how long a list waits for what is due to be ended. The sweep has more time.
+	listExpiry = 2 * time.Second
 )
 
 // load reads one approval and its decisions; an approval past its expiry is expired first (in its own
@@ -298,9 +301,8 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 	if len(f.Op) > 200 || len(f.Requester) > 200 {
 		return nil, "", invalid("filter")
 	}
-	if _, err := s.sweepExpired(ctx, wsp, new(jobs.Rows)); err != nil {
-		return nil, "", err
-	}
+	s.expireForList(ctx, wsp)
+	now := s.now()
 	grant := s.clientGrant(ctx, p)
 	type seen struct {
 		rec     record
@@ -314,7 +316,7 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 		for {
 			rows, err := q.ApprovalList(ctx, store.ApprovalListParams{
 				WorkspaceID: string(wsp), BeforeCreated: before, BeforeID: beforeID, Statuses: nonNil(sts), Lim: MaxListLimit,
-				ConnectionID: string(f.Connection), Op: f.Op, Requester: string(f.Requester), Since: f.Since,
+				ConnectionID: string(f.Connection), Op: f.Op, Requester: string(f.Requester), Since: f.Since, Now: now,
 			})
 			if err != nil {
 				return internal("list", err)
@@ -324,6 +326,9 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 				rec, err := decodeRecord(r)
 				if err != nil {
 					return internal("decode", err)
+				}
+				if rec.due(now) { // it couldn't be ended
+					rec.row.Status = string(core.ApprovalExpired)
 				}
 				if v, d := see(p, rec, grant); v {
 					page = append(page, seen{rec, d})
@@ -374,6 +379,16 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 		out = []core.ApprovalView{}
 	}
 	return out, next, nil
+}
+
+// expireForList ends what is due. What can't be ended keeps nobody from the rest: it is listed as expired all the same, and the
+// sweep goes on trying.
+func (s *Service) expireForList(ctx context.Context, wsp core.WorkspaceID) {
+	ctx, cancel := context.WithTimeout(ctx, listExpiry)
+	defer cancel()
+	if _, err := s.sweepExpired(ctx, wsp, new(jobs.Rows)); err != nil {
+		s.cfg.Log.WarnContext(ctx, "approvals that are over couldn't be ended; the list shows them as expired", "workspace", string(wsp), "err", err)
+	}
 }
 
 // farFuture is the cursor of the first page.
