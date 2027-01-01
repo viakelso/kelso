@@ -8,7 +8,7 @@
 // are listed one by one. The list refreshes in the background without moving: new requests wait behind "Show new", and the
 // history tab filters decided requests by status, connection, op, requester and day.
 
-import { Alert, ApprovalPreview, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, FileCard, inconsistencies, Input, PlainText, ScreeningMarkers, Select, StatementFields, Textarea } from "@kelso/ui";
+import { Alert, ApprovalPreview, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, FileCard, inconsistencies, Input, PlainText, ScreeningMarkers, Select, StatementFields, Textarea, WithheldNote } from "@kelso/ui";
 import { ApiError, type Schemas, statement, webauthn } from "@kelso/sdk-ts";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
@@ -231,6 +231,7 @@ function Labels({ a }: { a: Approval }) {
 /** PreviewBody is the write's masked, display-escaped content: before and after, the text, and the risk notes. */
 function PreviewBody({ a }: { a: Approval }) {
   const pv = a.preview;
+  if (a.withheld) return <WithheldNote withheld={a.withheld} />;
   if (!pv) return <p className="text-sm text-muted-foreground">The connector gives no preview for this operation.</p>;
   const box = "max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-xs";
   return (

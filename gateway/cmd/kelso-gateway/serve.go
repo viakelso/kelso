@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/confirm"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/content"
 	"viakelso.com/kelso/gateway/internal/contentcfg"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -861,6 +862,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
 		RawConnections: cat, RawClassifier: rt, Patterns: engine, // Raw requests
 		MCPServers: rt, Pins: engine, // vendor MCP tools
+		Consents:     consents.New(st.WithWorkspace),
 		MaxResponse:  int64(f.maxResponseMiB) << 20, //nolint:gosec // G115: checked by CheckMaxResponse
 		Stages:       g.files.Stages,                // UP
 		Activity:     pipeline.StoreActivity{},      // connection health: each call's outcome on its connection
@@ -990,6 +992,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		UpstreamInvite:   an.UpstreamInvite, // joining by invite through the provider
 		PersonalPolicies: pstore,
 		AuditMembers:     members,
+		Consents:         consents.New(st.WithWorkspace),
 		TwoPerson:        tp,
 		AccessLimits:     limiter,
 

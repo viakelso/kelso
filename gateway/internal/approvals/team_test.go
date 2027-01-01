@@ -302,6 +302,7 @@ func TestTeamPersonalConnectionProperty(t *testing.T) {
 		c.spec, c.by = spec, bobAgent
 		req := w.holdRequest(c)
 		req.Descriptor.Connection = core.ConnectionRef{ID: pcon, Label: "bob-github", Connector: "github", Scope: "personal", Owner: bobID}
+		req.Origin = core.CameBy(pcon, req.Descriptor.Principal.Consumer())
 		dh, err := grant.DescriptorHash(string(w.wsp), string(pcon), c.op+"@1", req.Input)
 		if err != nil {
 			rt.Fatal(err)
@@ -372,6 +373,7 @@ func TestTeamPersonalOwnerApprovalRuns(t *testing.T) {
 		Family: core.FamilyID(ids.New(ids.PrefixFamily)), Session: core.SessionID(ids.New(ids.PrefixSession))}
 	req := w.holdRequest(c)
 	req.Descriptor.Connection = core.ConnectionRef{ID: pcon, Label: "bob-github", Connector: "github", Scope: "personal", Owner: bobID}
+	req.Origin = core.CameBy(pcon, req.Descriptor.Principal.Consumer())
 	dh, err := grant.DescriptorHash(string(w.wsp), string(pcon), c.op+"@1", req.Input)
 	if err != nil {
 		t.Fatal(err)

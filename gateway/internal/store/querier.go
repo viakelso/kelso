@@ -655,6 +655,16 @@ type Querier interface {
 	// The connections whose last stop a broker confirmed in an earlier run than @run, at a later place than the one its store
 	// started that run from: the store was restored from before the stop. One that is active here was enabled since.
 	ConnectionsStopLost(ctx context.Context, workspaceID string, brokerID string, run int64, started int64) ([]string, error)
+	// What the report no longer names: @slots are "<connection> <slot>". Only of connections that the broker still has (@held) and that
+	// aren't removed: with the record a broker forgets who withdrew, and that is nobody's new consent.
+	ConsentsDropOthers(ctx context.Context, workspaceID string, brokerID string, held []string, slots []string) error
+	ConsentsOf(ctx context.Context, workspaceID string, connections []string) ([]ConsentsOfRow, error)
+	// Only for a connection of the broker that says so.
+	ConsentsPut(ctx context.Context, arg ConsentsPutParams) error
+	// The consents of the connections' credentials, as their brokers last reported them (40 Where it is decided). Every query runs
+	// inside store.WithWorkspace and also filters by @workspace_id.
+	// Takes the place of a broker's report, if it is later than the last one's. The caller holds the broker's row.
+	ConsentsReported(ctx context.Context, workspaceID string, brokerID string, run int64, number int64) ([]string, error)
 	// approved → consumed, once, recording the family issued for it.
 	ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDeviceAuthorizationParams) (DeviceAuthorization, error)
 	ConsumeEnrolCode(ctx context.Context, now time.Time, workspaceID string, secretHash []byte) (EnrolCode, error)

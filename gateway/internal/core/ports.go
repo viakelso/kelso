@@ -748,6 +748,10 @@ type HoldRequest struct {
 	Locks []string
 	// LongRead: the approval holds for the pages that follow too (ApprovalService.CoversPage).
 	LongRead bool
+	// Origin is what the preview's content came by. Hold refuses a request that doesn't state it.
+	Origin Origin
+	// Scopes are the op's (manifest.Op.Scopes), none for a raw request or an MCP tool: what the call will need.
+	Scopes []string
 }
 
 // LongReadLasts is how long after its decision the approval of a long read covers further pages (39).
@@ -827,6 +831,10 @@ type Approval struct {
 	// held (08 Record, context), as the record keeps them; empty for a record without them.
 	Taint   Taint  `json:"taint,omitempty"`
 	ConfMax string `json:"conf_max,omitempty"`
+	// Withheld says that the preview, the file and the result aren't shown, and why.
+	Withheld *Withheld `json:"withheld,omitempty"`
+	// Origin is what the preview's content and the call's answer came by. Not part of the approval's view.
+	Origin Origin `json:"-"`
 	// DH is the descriptor hash of the held call, which its execution runs under. Not part of the approval's view.
 	DH [32]byte `json:"-"`
 	// Use is for what use the requester is as the call runs (05 The use of a caller): set for an internal op's execution only.
@@ -1060,6 +1068,8 @@ type AuditRecord struct {
 	// Redacted: Entry and Content are what this reader may see of the committed parts, and both salts are withheld
 	// (audit.Scoped).
 	Redacted bool `json:"redacted,omitempty"`
+	// Withheld says why Content is left out of a redacted record, if it is because of for whom it came (audit.Withholding).
+	Withheld *Withheld `json:"withheld,omitempty"`
 	// Inclusion proves the entry in the tree of a checkpoint, when the response names one (approval evidence).
 	Inclusion *AuditProof `json:"inclusion,omitempty"`
 }
@@ -1212,6 +1222,7 @@ type ExecRequest struct {
 	Broker    BrokerID
 	Exec      *brokerv1.ExecRequest // exec_id, grant, action
 	Body      []byte
+	Slots     []string // of an MCP action: the credential slots that the broker can use for it
 }
 
 // ExecResult is the broker's answer.

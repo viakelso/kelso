@@ -103,7 +103,7 @@ VALUES ('%[1]s', '%[3]s', 'github', 'github', 1, '%[2]s', 'active', 'tunnel');
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := g.approve.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
+		if _, err := g.approve.Hold(ctx, core.HoldRequest{Origin: core.CameBy(core.ConnectionID(con), p.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
 			Descriptor: core.Descriptor{Workspace: wsp, Tier: core.TierOp, Action: core.ActionCall, Principal: p, Now: time.Now(),
 				Connection: core.ConnectionRef{ID: core.ConnectionID(con), Label: "github", Connector: "github", Scope: "shared"},
 				Op:         &core.OpRef{ID: "github.issue.comment.create", Version: 1, Kind: "write", Risk: 3}},

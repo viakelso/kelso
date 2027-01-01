@@ -754,6 +754,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalCategories defines model for Approval.Categories.

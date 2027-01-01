@@ -209,7 +209,7 @@ func TestIntakeEventTypes(t *testing.T) {
 func TestIntakeScreensItems(t *testing.T) {
 	f := newFed(t)
 	taints := &countingTaints{Taints: &fakes.Taints{Clock: f.clock}}
-	pl, err := pipeline.New(pipeline.Config{Catalog: f.cat, Runtime: &fakes.OpRuntime{}, Policy: f.policy,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: f.cat, Runtime: &fakes.OpRuntime{}, Policy: f.policy,
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), Audit: f.audit, Tx: f.st.WithWorkspace,
 		Clock: f.clock, Taints: taints})
 	if err != nil {

@@ -42,6 +42,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/callstart"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -100,7 +101,7 @@ type FilterConfigs interface {
 // WithheldStore seals withheld values (screen.FilteredOutput.Withheld) for later release, in the caller's
 // transaction. Values outside a work session can't be released and are dropped by the caller.
 type WithheldStore interface {
-	Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner,
+	Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner, origin core.Origin,
 		values []screen.WithheldValue) error
 }
 
@@ -201,6 +202,10 @@ type Config struct {
 	// for the connection's health view; StoreActivity implements it. Nil records nothing.
 	Activity ActivityRecorder
 
+	// Consents refuses a kept result whose consumer withdrew from the credential it came by, and a call that the broker would
+	// refuse, before anybody is asked to approve it (40 Where it is decided). Required.
+	Consents consents.Loader
+
 	// Starts records each call before its first request leaves, so that one whose gateway ends has its entry all the same.
 	// The gateway always sets it; nil records nothing.
 	Starts *callstart.Records
@@ -212,8 +217,8 @@ type Pipeline struct{ cfg Config }
 // New returns a Pipeline.
 func New(cfg Config) (*Pipeline, error) {
 	if cfg.Catalog == nil || cfg.Runtime == nil || cfg.Policy == nil || cfg.Approvals == nil || cfg.Filter == nil ||
-		cfg.Audit == nil || cfg.Tx == nil {
-		return nil, errors.New("pipeline: Catalog, Runtime, Policy, Approvals, Filter, Audit and Tx are required")
+		cfg.Audit == nil || cfg.Tx == nil || cfg.Consents == nil {
+		return nil, errors.New("pipeline: Catalog, Runtime, Policy, Approvals, Filter, Audit, Tx and Consents are required")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
@@ -229,7 +234,7 @@ func New(cfg Config) (*Pipeline, error) {
 	}
 	p := &Pipeline{cfg: cfg}
 	if cfg.Results != nil {
-		cfg.Results.may = p.mayHave
+		cfg.Results.may, cfg.Results.kept = p.mayHave, cfg.Consents.Kept
 	}
 	return p, nil
 }
@@ -329,6 +334,9 @@ type run struct {
 	again     func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)
 	taken     bool                                                              // another gateway took the call for lost and has recorded its end
 	browser   *core.BrowserCall                                                 // the gateway's own call at a browser provider (browser.go)
+	used      core.UsedSlots                                                    // by which credentials the service answered (origin)
+	by        []string                                                          // the slots that count while it hasn't
+	internal  *core.Origin                                                      // of an approved op of kelso's own, which calls no service
 }
 
 // end runs fn, which appends the entry of the call's end, and in the same transaction what ends with the call; resp and
@@ -417,7 +425,7 @@ func (r *run) enter(s Step) {
 func (p *Pipeline) Call(ctx context.Context, req CallRequest) (CallResponse, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal, input: req.Input,
 		joint: req.Ending}
-	ctx = core.WithCall(ctx, r.call) // the op runtime's declared reads carry the call id
+	ctx = r.with(ctx)
 	resp, err := r.call1to6(ctx, req)
 	if err != nil {
 		if r.decided && r.decision.Outcome == core.OutcomeDeny {
@@ -567,6 +575,9 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{DryRun: req.DryRun})
 	r.decided = true
+	if err := r.usable(ctx); err != nil {
+		return nil, err
+	}
 	if r.def.LongRead {
 		if r.read = opruntime.ReadApproval(r.input); r.read != "" && needsApproval(r.decision) {
 			if r.decision, r.covered, err = r.coversPage(ctx, desc, r.decision, false); err != nil {
@@ -610,6 +621,41 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	}
 	r.emit(ctx, Event{Type: "approval.requested", Approval: a.ID})
 	return &CallResponse{Call: r.call, Status: StatusApprovalRequired, Decision: r.decision, DH: r.dh, Approval: &a}, nil
+}
+
+// with is ctx for the run's requests: the op runtime's declared reads carry the call id, and every answer tells its slot.
+func (r *run) with(ctx context.Context) context.Context {
+	return core.WithUsedSlots(core.WithCall(ctx, r.call), &r.used)
+}
+
+// origin is what the run has by now came by: its answer, and what its reads showed. Before the service answered anything that
+// is what the caller said for the credential that the call would use.
+func (r *run) origin() core.Origin {
+	if r.internal != nil {
+		return *r.internal
+	}
+	slots := r.used.List()
+	if len(slots) == 0 {
+		slots = r.by
+	}
+	if len(slots) == 0 {
+		slots = r.desc.Slots
+	}
+	return core.CameBy(r.def.Connection.ID, r.pr.Consumer(), slots...)
+}
+
+// usable refuses a call that the policy doesn't deny if its caller may not use the connection's credential. The policy comes
+// first, so that a caller without access learns nothing more.
+func (r *run) usable(ctx context.Context) error {
+	if r.decision.Outcome == core.OutcomeDeny {
+		return nil
+	}
+	slot, err := r.p.cfg.Consents.ToCome(ctx, r.pr.Workspace, core.SlotUse{Connection: r.def.Connection.ID, Consumer: r.pr.Consumer(),
+		Slots: r.desc.Slots, Scopes: r.def.Scopes})
+	if slot != "" {
+		r.by = []string{slot}
+	}
+	return err
 }
 
 // dryRunChecks applies to a dry run the op's own input checks that the real call would apply before it is held or
@@ -792,6 +838,7 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 		h.Preview = r.maskPreview(ctx, h.Preview) // the notes quote the file's name
 		h.Descriptor = r.maskStage(ctx, h.Descriptor)
 	}
+	h.Origin, h.Scopes = r.origin(), r.def.Scopes
 	a, err := p.cfg.Approvals.Hold(ctx, h)
 	if err != nil {
 		return core.Approval{}, err
@@ -1097,7 +1144,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	record := func(ctx context.Context, q *store.Queries) error {
 		if len(scr.Withheld) > 0 && p.cfg.Withheld != nil && r.pr.Session != "" {
 			if err := p.cfg.Withheld.Put(ctx, q, r.pr.Workspace, core.WithheldOwner{Session: r.pr.Session, Call: r.call, Connection: r.def.Connection.ID,
-				Way: res.Way}, scr.Withheld); err != nil {
+				Way: res.Way}, r.origin(), scr.Withheld); err != nil {
 				return err
 			}
 		}
@@ -1185,9 +1232,11 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	if r.pr.ClientID != "" {
 		f["client_id"] = r.pr.ClientID
 	}
-	if c := r.pr.Consumer(); c != "" {
-		f["consumer"] = c
+	o := r.origin()
+	if o.Consumer == "" {
+		o.Consumer = r.pr.Consumer()
 	}
+	audit.AddOrigin(f, o)
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector

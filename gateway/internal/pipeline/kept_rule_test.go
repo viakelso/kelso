@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
@@ -85,6 +86,18 @@ func TestAKeptResultFollowsAProvidersRule(t *testing.T) {
 			device := stated // of the same person: it goes by who reads, not by who called
 			device.ID, device.Kind, device.Chain = "dev_b", ids.KindDevice, core.Chain{IDs: []core.PrincipalID{w.user, "dev_b"}}
 			whole("their device without an agent", look(device))
+			// With the consent withdrawn as well, that is the reason: what the rule asks for wouldn't help.
+			w.agreed(appuse.SlotEntry{Workspace: true, Withdrawn: true})
+			withdrawn := look(agent)
+			w.consents = nil
+			if c.read {
+				if kelso.CodeOf(withdrawn.Err) != problem.UseNotPermitted || withdrawn.Response.Output != nil || strings.Contains(withdrawn.Err.Error(), "GitHub's rule") {
+					t.Errorf("withdrawn under the rule: %v, %s", withdrawn.Err, withdrawn.Response.Output)
+				}
+			} else if sc := withdrawn.Response.Screening; withdrawn.Err != nil || withdrawn.Response.Status != pipeline.StatusOK || sc == nil ||
+				string(withdrawn.Response.Output) == string(done.Output) || !strings.Contains(sc.Note, "withdrew") || strings.Contains(sc.Note, "GitHub's rule") {
+				t.Errorf("withdrawn under the rule: %v, %+v, %+v", withdrawn.Err, withdrawn.Response, sc)
+			}
 			got := look(agent)
 			if !c.api {
 				whole("by the tool", got)
@@ -116,7 +129,7 @@ func TestAKeptResultFollowsAProvidersRule(t *testing.T) {
 // wayKept is a withheld store that keeps only the way each value came.
 type wayKept struct{ ways []string }
 
-func (k *wayKept) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, vs []screen.WithheldValue) error {
+func (k *wayKept) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, _ core.Origin, vs []screen.WithheldValue) error {
 	for range vs {
 		k.ways = append(k.ways, owner.Way)
 	}

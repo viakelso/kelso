@@ -47,6 +47,15 @@ func (s *State) Permit(c store.Credential, whom, scopes []string) error {
 // before. What it needs of the credential is kept until that is replaced, because it is asked for every streamed event. An
 // empty slot refuses only whom a withdrawal is for: deleting the credential doesn't end one.
 func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error {
+	c, err := s.slotCredential(ctx, con, slot)
+	if err != nil {
+		return err
+	}
+	return s.Permit(c, whom, scopes)
+}
+
+// slotCredential is the credential of a slot without its secret, one that only names the slot if it has none.
+func (s *State) slotCredential(ctx context.Context, con, slot string) (store.Credential, error) {
 	var fp [32]byte
 	var ok bool
 	if err := s.st.View(func(tx *store.Tx) error {
@@ -54,10 +63,10 @@ func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes [
 		fp, ok = m.Fingerprint, there
 		return err
 	}); err != nil {
-		return refuse(grant.RefusalStoreUnavailable, "")
+		return store.Credential{}, refuse(grant.RefusalStoreUnavailable, "")
 	}
 	if !ok {
-		return s.Permit(store.Credential{Connection: con, Slot: slot}, whom, scopes)
+		return store.Credential{Connection: con, Slot: slot}, nil
 	}
 	key := con + "\x00" + slot
 	s.useMu.Lock()
@@ -66,7 +75,7 @@ func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes [
 	if !kept || c.Fingerprint != fp {
 		var err error
 		if c, err = s.st.Credential(ctx, con, slot); err != nil {
-			return refuse(grant.RefusalStoreUnavailable, "")
+			return store.Credential{}, refuse(grant.RefusalStoreUnavailable, "")
 		}
 		c.Secret.Clear()
 		c.Secret = store.Secret{}
@@ -74,5 +83,5 @@ func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes [
 		s.uses[key] = c
 		s.useMu.Unlock()
 	}
-	return s.Permit(c, whom, scopes)
+	return c, nil
 }

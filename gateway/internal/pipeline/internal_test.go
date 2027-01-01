@@ -13,13 +13,13 @@ import (
 	"viakelso.com/kelso/gateway/internal/pipeline"
 )
 
-// holdInternal holds and approves an internal op and returns its approval id.
-func holdInternal(t *testing.T, w *world, op string) core.ApprovalID {
+// holdInternal holds and approves an internal op, of what cameBy says or of no service, and returns its approval id.
+func holdInternal(t *testing.T, w *world, op string, cameBy ...core.Origin) core.ApprovalID {
 	t.Helper()
 	ctx := context.Background()
 	d := core.Descriptor{Workspace: w.wsp, Tier: core.TierOp, Action: core.ActionRelease, Principal: w.principal(),
 		Connection: w.conn.Ref, Op: &core.OpRef{ID: op, Version: 1, Kind: "write"}}
-	a, err := w.approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d,
+	a, err := w.approvals.Hold(ctx, core.HoldRequest{Origin: append(cameBy, core.OfNoService())[0], Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d,
 		Decision: core.Decision{Outcome: core.OutcomeAsk}, Input: []byte(`{"withheld":"w_x"}`)})
 	if err != nil {
 		t.Fatal(err)

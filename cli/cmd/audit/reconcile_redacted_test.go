@@ -215,3 +215,58 @@ func TestWithheldStatement(t *testing.T) {
 		t.Errorf("verify-approval: %v", err)
 	}
 }
+
+// What the gateway withholds from everybody is listed with its reason, also on a connection whose entries the user may read,
+// and the result stays incomplete: only the broker's host knows whether the reason is true. An entry that is redacted without
+// one is a finding there as before, also beside one that has it.
+func TestReconcileWithheldForEverybody(t *testing.T) {
+	open := map[string]audit.Connection{"con_open": {Label: "team", Readable: true}}
+	run := func(why func(e map[string]any) *tlog.Withheld) audit.ReconcileResult {
+		w := newV2World(t)
+		w.call(grant.ReceiptV2, "github.issue.get@1", "con_open", "github.issue.get@1", "con_open")
+		w.poll("open", true, w.now()+1, true)
+		w.l.Append(map[string]any{"event": "other"})
+		w.l.Checkpoint()
+		srv := audittest.NewServer(w.l)
+		redact := redactFor(func(_ uint64, e map[string]any) bool { return on("con_open")(e) })
+		srv.Edit = func(seq uint64, wire map[string]any) {
+			if redact(seq, wire); wire["redacted"] == true {
+				if r := why(wire["entry"].(map[string]any)); r != nil {
+					wire["withheld"] = r
+				}
+			}
+		}
+		res, err := audit.Reconcile(t.Context(), srv.Source(), pinned(t, w.l), &config.AuditState{}, w.b.bytes(), audit.ReconcileOptions{
+			Broker: w.b.id, PageSize: 7, Grace: -1, Connections: func(context.Context) (map[string]audit.Connection, error) { return open, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	says := func(res audit.ReconcileResult) bool {
+		return slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "kelso-broker consent list") })
+	}
+	res := run(func(map[string]any) *tlog.Withheld {
+		return &tlog.Withheld{Reason: "not_authorized_for_consumer", Detail: "x"}
+	})
+	if res.Status != audit.ReconcileIncomplete || res.Withheld != 2 || len(res.Findings) != 0 || !says(res) {
+		t.Errorf("withheld from everybody: %+v", res)
+	}
+	for _, r := range res.WithheldReceipts {
+		if r.Reason != "not_authorized_for_consumer" || r.Label != "team" {
+			t.Errorf("listed as %+v", r)
+		}
+	}
+	if res := run(func(map[string]any) *tlog.Withheld { return &tlog.Withheld{Detail: "a reason from later"} }); len(res.Findings) != 0 || !says(res) {
+		t.Errorf("without a reason that is known: %+v", res)
+	}
+	res = run(func(e map[string]any) *tlog.Withheld {
+		if e["event"] == "call.completed" {
+			return &tlog.Withheld{Reason: "not_authorized_for_consumer"}
+		}
+		return nil
+	})
+	if res.Status != audit.ReconcileMismatch || len(res.Findings) != 1 || res.Findings[0].Source != "open" {
+		t.Errorf("polls redacted without a reason: %+v", res)
+	}
+}

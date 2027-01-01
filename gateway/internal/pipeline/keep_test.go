@@ -181,7 +181,7 @@ func TestKeptDrafts(t *testing.T) {
 	}
 	kept := &keeps{items: map[string]store.KeptPutParams{}}
 	used := 0
-	p, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, FieldMaps: w.cat, Audit: w.audit, Results: w.results, Keeps: kept,
 		Used: func(context.Context, core.Principal) { used++ },
 		Tx:   func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})

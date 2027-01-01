@@ -147,6 +147,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   one instance is supported) → screening. A new broker works with the gateway one release behind, and brokers carry
   their own manifests ([06](06-broker-protocol-and-grants.md)). A release that needs another order says so in the
   [changelog](../../CHANGELOG.md) (e.g. gateways first when a write's lookups move to declared reads).
+  A broker set back to a release before it reports consents can't tell the gateway that somebody [agreed
+  again](40-oauth-app-use.md#where-it-is-decided) after a withdrawal: update the broker, and the gateway permits it.
   The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
   the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
   doesn't check broker versions.

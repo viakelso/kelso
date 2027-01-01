@@ -7,6 +7,8 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/evidence"
 )
 
@@ -44,6 +46,55 @@ func TestUpstreamApprovalIsDecidedAtTheCallback(t *testing.T) {
 	if err != nil || len(set) != 1 || set[0].Upstream == nil || set[0].Upstream.Sub != "owner" ||
 		set[0].Upstream.CID != sts.ChallengeID || set[0].Upstream.Who != string(w.ownerID) {
 		t.Fatalf("evidence %+v %v", set, err)
+	}
+}
+
+// A consent withdrawn after the statement was made stops the yes that comes back from the provider, and the passkey after it.
+// Nothing is decided, and the approval can be confirmed once they agreed again.
+func TestAWithdrawalBeforeTheProvidersYesCounts(t *testing.T) {
+	for name, floor := range map[string]bool{"at the callback": false, "at the passkey after it": true} {
+		t.Run(name, func(t *testing.T) {
+			var w *world
+			var key *webauthntest.Key
+			hold := func() core.Approval { return w.hold("ship it") }
+			if floor {
+				w, key = floorWorld(t)
+				hold = func() core.Approval { return w.holdFloor("delete it") }
+			} else {
+				w = newWorld(t, opts{})
+				w.setMethod(core.ConfirmUpstream, false)
+			}
+			withdrawn := func(v bool) {
+				storetest.SetConsents(t, w.db, string(w.wsp), string(w.con), "default", storetest.Consents(v, "app_planner"))
+			}
+			withdrawn(false)
+			a := hold()
+			confirm := func(meanwhile func()) error {
+				sts := w.statement(a.ID)
+				if !floor {
+					meanwhile()
+					return w.upstreamHalf(w.owner, sts.ChallengeID, "owner")
+				}
+				if err := w.upstreamHalf(w.owner, sts.ChallengeID, "owner"); err != nil {
+					t.Fatal(err)
+				}
+				meanwhile()
+				return w.passkeyHalf(w.owner, key, sts.ChallengeID, sts.Challenge[:])
+			}
+			code(t, confirm(func() { withdrawn(true) }), problem.UseNotPermitted)
+			if st := w.status(a.ID); st != core.ApprovalPending || len(w.ran) != 0 {
+				t.Fatalf("after the withdrawal: %s, ran %v", st, w.ran)
+			}
+			for _, e := range w.audit.Entries() {
+				if e.Event == audit.EventApprovalDecided {
+					t.Errorf("recorded: %+v", e)
+				}
+			}
+			withdrawn(false)
+			if err := confirm(func() {}); err != nil || w.status(a.ID) != core.ApprovalApproved {
+				t.Errorf("after they agreed again: %v, %s", err, w.status(a.ID))
+			}
+		})
 	}
 }
 

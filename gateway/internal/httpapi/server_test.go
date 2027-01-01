@@ -687,7 +687,7 @@ func TestAWaitedResultNeedsTheAccessToTheEnd(t *testing.T) {
 		cfg.Approvals, results = &endingAccess{ApprovalService: cfg.Approvals}, cfg.Results
 	})
 	const op, value = "kelso.content.release", "the value"
-	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, Audit: w.audit, Results: results,
 		Tx: func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
 		InternalOps: core.InternalOps{op + "@1": fakes.InternalOp(func(core.Approval) ([]byte, error) {
@@ -697,7 +697,7 @@ func TestAWaitedResultNeedsTheAccessToTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	me := w.principal()
-	a, err := w.approvals.Hold(t.Context(), core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte{1},
+	a, err := w.approvals.Hold(t.Context(), core.HoldRequest{Origin: core.OfNoService(), Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte{1},
 		Descriptor: core.Descriptor{Workspace: w.wsp, Tier: core.TierOp, Action: core.ActionRelease, Principal: me,
 			Op: &core.OpRef{ID: op, Version: 1, Kind: "read"}}, Input: json.RawMessage(`{}`)})
 	if err != nil {
@@ -1070,16 +1070,22 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	}
 }
 
-// Without a way to tell whose connection an entry is on, the log can't be redacted, so the API isn't served.
-func TestNewNeedsAuditMembers(t *testing.T) {
+// Without a way to tell whose connection an entry is on, or for whom its content came, the log can't be redacted, so the API isn't
+// served.
+func TestNewNeedsWhatRedactsTheLog(t *testing.T) {
 	var cfg httpapi.Config
 	newWorld(t, func(c *httpapi.Config) { cfg = *c })
 	if _, err := httpapi.New(cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.AuditMembers = nil
-	if _, err := httpapi.New(cfg); err == nil || !strings.Contains(err.Error(), "AuditMembers") {
-		t.Fatalf("a server without AuditMembers: %v", err)
+	for name, without := range map[string]func(*httpapi.Config){
+		"AuditMembers": func(c *httpapi.Config) { c.AuditMembers = nil }, "Consents": func(c *httpapi.Config) { c.Consents = nil },
+	} {
+		c := cfg
+		without(&c)
+		if _, err := httpapi.New(c); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("a server without %s: %v", name, err)
+		}
 	}
 }
 

@@ -1434,6 +1434,15 @@ type WatchKind struct {
 	Subject *WatchKindSubject `json:"subject,omitempty"`
 }
 
+// Withheld Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+type Withheld struct {
+	// Detail What is the matter, and who can change it. Never content.
+	Detail string `json:"detail"`
+
+	// Reason Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+	Reason *string `json:"reason,omitempty"`
+}
+
 // WorkspaceSettingsUpdate The settings to change; absent ones stay.
 type WorkspaceSettingsUpdate struct {
 	// Limits The limits to change (WorkspaceSettings.limits); absent ones stay, 0 puts one back to its default.
