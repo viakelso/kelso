@@ -156,7 +156,7 @@ describe("invites", () => {
 
 describe("why a request asks", () => {
   it("names the covered action and the rule", () => {
-    expect(askedAs({ rules: ["ask-messages"], decided_as: ["slack.message.list"] })).toBe("This also does what slack.message.list does. Asked by: ask-messages");
+    expect(askedAs({ rules: ["ask-messages"], decided_as: ["slack.message.list"] })).toBe("This counts as slack.message.list too. Asked by: ask-messages");
   });
 });
 

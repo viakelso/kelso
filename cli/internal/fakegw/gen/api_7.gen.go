@@ -688,7 +688,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.

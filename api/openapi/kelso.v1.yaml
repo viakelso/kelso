@@ -9211,7 +9211,7 @@ components:
         decided_as:
           type: array
           items: { type: string }
-          description: The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+          description: The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
         approvers: { $ref: "#/components/schemas/JSONObject" }
         descriptor_hash: { $ref: "#/components/schemas/Hash" }
     CallResult:
@@ -9462,7 +9462,7 @@ components:
         decided_as:
           type: array
           description: >-
-            The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+            The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
           items: { type: string }
         quorum: { type: integer }
         status: { $ref: "#/components/schemas/ApprovalStatus" }
@@ -10422,7 +10422,7 @@ components:
         decided_as:
           type: array
           items: { type: string }
-          description: The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+          description: The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
         matched:
           type: array
           items:

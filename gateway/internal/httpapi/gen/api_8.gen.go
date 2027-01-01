@@ -787,7 +787,7 @@ type CLIDownloadOs string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
