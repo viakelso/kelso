@@ -60,6 +60,7 @@ type gatewayProfile struct {
 	current  *session
 	queue    []*session
 	leaseEnd time.Time
+	unsure   bool // a browser may run that the gateway doesn't know of
 }
 
 type session struct {
@@ -182,6 +183,7 @@ func (g *FakeGateway) hello(h *v1.Hello) {
 	}
 	for id, p := range g.profiles {
 		have := on[id]
+		none := have.GetPresence() == v1.Presence_PRESENCE_NONE
 		switch s := p.current; {
 		case have.GetNumber() > p.want.GetNumber() && g.wrong != staysBehind:
 			// Restored from a backup. The approvals of those that wait may be used up.
@@ -190,10 +192,16 @@ func (g *FakeGateway) hello(h *v1.Hello) {
 			}
 			p.queue = nil
 			g.stop(p, have.GetNumber())
-		case s != nil && s.started && have.GetSessionId() != s.id:
-			g.finish(p) // it had a browser and has none now
-		case p.want.GetRunning() != nil && have.GetNumber() == p.want.GetNumber() && have.GetSessionId() == "":
-			g.finish(p) // the same, but the host's word that it ran got lost
+		case none && (s != nil && s.state == Ending || p.unsure):
+			g.finish(p)
+		case s != nil && s.state != Ending && s.started && have.GetSessionId() != s.id, // it had a browser and has none now
+			// The same, but the host's word that it ran got lost.
+			p.want.GetRunning() != nil && have.GetNumber() == p.want.GetNumber() && have.GetSessionId() == "":
+			if none {
+				g.finish(p)
+			} else {
+				g.end(s)
+			}
 		case have.GetNumber() == p.want.GetNumber() && g.wrong == trustsEqualNumber:
 			g.reached(p, 0)
 		default:
@@ -322,7 +330,7 @@ func (g *FakeGateway) reached(p *gatewayProfile, failure v1.Failure) {
 	switch {
 	case failure == v1.Failure_FAILURE_CONFLICT:
 		g.stop(p, p.want.GetNumber()) // two contents for one number: whatever ran, nothing goes on
-	case p.current == nil:
+	case p.current == nil && !p.unsure:
 	case run == nil && failure == 0:
 		g.finish(p)
 	case failure != 0:
@@ -335,11 +343,11 @@ func (g *FakeGateway) reached(p *gatewayProfile, failure v1.Failure) {
 }
 
 // stop is for a host that has something else than the gateway knows of. It ends the current session with a state above
-// the host's number. The host may have a lease that the gateway doesn't remember.
+// the host's number. The host may have a browser that the gateway doesn't remember.
 func (g *FakeGateway) stop(p *gatewayProfile, above uint64) {
+	p.unsure = true
 	if p.current != nil {
 		p.current.state = Ending
-		p.leaseEnd = g.clock.Now().Add(Lease)
 	}
 	p.want = &v1.Want{ProfileId: p.want.GetProfileId(), Number: above}
 	g.change(p, nil)
@@ -361,7 +369,10 @@ func (g *FakeGateway) end(s *session) {
 
 // finish is called when the browser of the current session is certainly gone.
 func (g *FakeGateway) finish(p *gatewayProfile) {
-	p.current.state, p.current, p.leaseEnd = Ended, nil, time.Time{}
+	if p.current != nil {
+		p.current.state = Ended
+	}
+	p.current, p.leaseEnd, p.unsure = nil, time.Time{}, false
 	if len(p.queue) > 0 {
 		g.next(p)
 	} else if p.want.GetRunning() != nil {
@@ -374,13 +385,17 @@ func (g *FakeGateway) next(p *gatewayProfile) {
 	g.change(p, forAgent(p.current.id))
 }
 
-// Tick implements Gateway: a lease that has run out ends a session without the host's word.
+// Tick implements Gateway: a lease that has run out ends access without the host's word. The profile waits for that word.
 func (g *FakeGateway) Tick() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, p := range g.profiles {
 		if p.current != nil && !p.leaseEnd.IsZero() && !g.clock.Now().Before(p.leaseEnd) {
-			g.finish(p)
+			if g.wrong == freesAfterLease {
+				g.finish(p)
+			} else {
+				g.end(p.current)
+			}
 		}
 	}
 }
@@ -394,7 +409,7 @@ func (g *FakeGateway) Open(profile string) string {
 	g.sessions[s.id] = s
 	p := g.profiles[profile]
 	p.queue = append(p.queue, s)
-	if p.current == nil {
+	if p.current == nil && !p.unsure {
 		g.next(p)
 	}
 	return s.id
@@ -515,7 +530,7 @@ func (g *FakeGateway) Backup() (restore func()) {
 	}
 	profiles := map[string]*gatewayProfile{}
 	for id, p := range g.profiles {
-		c := &gatewayProfile{want: p.want, leaseEnd: p.leaseEnd}
+		c := &gatewayProfile{want: p.want, leaseEnd: p.leaseEnd, unsure: p.unsure}
 		if p.current != nil {
 			c.current = sessions[p.current.id]
 		}

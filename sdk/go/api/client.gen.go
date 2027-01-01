@@ -1596,6 +1596,30 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
 	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -1629,6 +1653,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -6296,6 +6332,50 @@ func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
+// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
 // A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -6340,6 +6420,28 @@ func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, par
 // Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 func (c *Client) CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateAgentLoginRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *Client) ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetAgentKeyRequest(c.Server, agent, params)
 	if err != nil {
 		return nil, err
 	}
@@ -15181,6 +15283,68 @@ func NewDeleteAgentRequest(server string, agent string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewBindAgentKeyRequest calls the generic BindAgentKey builder with application/json body
+func NewBindAgentKeyRequest(server string, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBindAgentKeyRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewBindAgentKeyRequestWithBody constructs an http.Request for the BindAgentKey method, with any body, and a specified content type
+func NewBindAgentKeyRequestWithBody(server string, agent string, params *BindAgentKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/key"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.DPoP != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "DPoP", *params.DPoP, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("DPoP", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewCreateAgentLoginRequest calls the generic CreateAgentLogin builder with application/json body
 func NewCreateAgentLoginRequest(server string, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -15224,6 +15388,55 @@ func NewCreateAgentLoginRequestWithBody(server string, agent string, params *Cre
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResetAgentKeyRequest constructs an http.Request for the ResetAgentKey method
+func NewResetAgentKeyRequest(server string, agent string, params *ResetAgentKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/reset"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -22376,6 +22589,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*DeleteAgentResponse, error)
 
+	// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
+	// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
 	// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
 	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -22409,6 +22646,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error)
+
+	// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error)
 
 	// ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -29529,6 +29780,58 @@ func (r DeleteAgentResponse) ContentType() string {
 	return ""
 }
 
+type BindAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Logins []AgentLogin `json:"logins"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BindAgentKeyResponse) GetJSON200() *struct {
+	Logins []AgentLogin `json:"logins"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BindAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BindAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BindAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BindAgentKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateAgentLoginResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -29571,6 +29874,54 @@ func (r CreateAgentLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateAgentLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentKeyCode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ResetAgentKeyResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResetAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetAgentKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37802,6 +38153,42 @@ func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent
 	return ParseDeleteAgentResponse(rsp)
 }
 
+// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKeyWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
+// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKey(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
 // CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
 // A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -37846,6 +38233,26 @@ func (c *ClientWithResponses) CreateAgentLoginWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseCreateAgentLoginResponse(rsp)
+}
+
+// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *ClientWithResponses) ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error) {
+	rsp, err := c.ResetAgentKey(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetAgentKeyResponse(rsp)
 }
 
 // ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
@@ -44378,6 +44785,41 @@ func ParseDeleteAgentResponse(rsp *http.Response) (*DeleteAgentResponse, error) 
 	return response, nil
 }
 
+// ParseBindAgentKeyResponse parses an HTTP response from a BindAgentKeyWithResponse call
+func ParseBindAgentKeyResponse(rsp *http.Response) (*BindAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BindAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Logins []AgentLogin `json:"logins"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateAgentLoginResponse parses an HTTP response from a CreateAgentLoginWithResponse call
 func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -44394,6 +44836,39 @@ func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest AgentLogin
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetAgentKeyResponse parses an HTTP response from a ResetAgentKeyWithResponse call
+func ParseResetAgentKeyResponse(rsp *http.Response) (*ResetAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

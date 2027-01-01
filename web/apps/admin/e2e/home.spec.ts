@@ -220,7 +220,7 @@ test("home: what ended says why and how to go on, until it is dismissed", async 
   await go(page, "/");
   const ended = page.getByTestId("ended");
   await expect(ended.getByRole("listitem").filter({ hasText: "quarterly" })).toContainText("not used for a while");
-  await expect(ended.getByRole("listitem").filter({ hasText: "one-job" })).toContainText("the longest time this gateway allows");
+  await expect(ended.getByRole("listitem").filter({ hasText: "one-job" })).toContainText("the longest time this gateway or your workspace allows");
   await expect(ended.getByRole("listitem").filter({ hasText: "third" })).toContainText("Connect the app again");
   await expect(ended.getByText("fourth")).toBeHidden();
   await ended.getByText("1 more").click();
@@ -257,7 +257,7 @@ test("home: an end that comes near while the page is open is named, with what to
           level: "standard",
           scopes: ["ops:read"],
           families: 1,
-          access: { ends_at: new Date(Date.now() + 600e3).toISOString(), unless_used: false, soon: true, until_ended: false },
+          access: { ends_at: new Date(Date.now() + 600e3).toISOString(), unless_used: false, soon: true, until_ended: false, limited_by: "operator" },
         },
       ],
     },

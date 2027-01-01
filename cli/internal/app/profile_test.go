@@ -32,6 +32,8 @@ type profiles struct {
 	tty  bool
 	// browser, when set, runs as the browser a sign-in opens (stdout then reads as a terminal).
 	browser func()
+	// said, when set, gets each piece of standard error when it is written.
+	said func(string)
 }
 
 func newProfiles(t *testing.T) *profiles {
@@ -78,8 +80,14 @@ func (p *profiles) runIn(stdin string, args ...string) result {
 	if p.browser != nil {
 		openURL = func(string) error { p.browser(); return nil }
 	}
+	stderr := writerFunc(func(b []byte) (int, error) {
+		if p.said != nil {
+			p.said(string(b))
+		}
+		return errb.Write(b)
+	})
 	code := Run(context.Background(), Env{
-		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, StdinTTY: p.tty,
+		Args: args, Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: stderr, StdinTTY: p.tty,
 		StdoutTTY: p.browser != nil, OpenURL: openURL,
 		Getenv: func(k string) string { return env[k] },
 		Environ: func() []string {
@@ -437,7 +445,7 @@ func TestChildProfileSessions(t *testing.T) {
 	p.fails(p.term("", "profile", "init", "acme-ro"), "profile_not_allowed", 2)
 	p.cwd = p.home
 	p.config(strings.ReplaceAll(childConfig, "%GW%", p.g.URL()))
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	m := p.meta("acme-ro")
 	ws := m.Child.Session.WSID
 	if len(p.g.Sessions) != 1 || ws != p.g.Sessions[0].Id || m.Child.Session.ParentLoginID != p.meta("default").LoginID ||
@@ -528,14 +536,14 @@ func TestChildProfileSessions(t *testing.T) {
 func TestChildConnectionsPinned(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	p.g.Connections = []gen.Connection{connection("con_other", "github-acme", "github"), connection("con_acme", "github-acme-old", "github")}
 	p.dropChildTokens()
 	r := p.fails(p.run("whoami", "--profile", "acme-ro"), "child_connections_changed", 4)
 	if !strings.Contains(r.err, "con_acme → con_other") {
 		t.Fatal(r.err)
 	}
-	p.ok(p.term("", "profile", "init", "acme-ro"))
+	p.ok(p.term("", "profile", "init", "acme-ro", "--lent"))
 	if p.meta("acme-ro").Child.Connections["github-acme"] != "con_other" {
 		t.Fatal(p.meta("acme-ro").Child)
 	}

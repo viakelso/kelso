@@ -46,7 +46,7 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        (kelso_family_end(f, w, true) <= clock_timestamp())::boolean AS access_ended,
        coalesce(kelso_fixed_end(f, w) <= clock_timestamp(), false)::boolean AS past_ceiling,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS access_end,
-       coalesce(f.counts_for, '')::text AS counts_for,
+       coalesce(f.counts_for, '')::text AS counts_for, f.awaits_key,
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
@@ -308,6 +308,15 @@ SELECT * FROM work_sessions WHERE workspace_id = @workspace_id AND id = @id FOR 
 -- Records that a session goes on in another one, once, and never for a closed session.
 UPDATE work_sessions SET continued_by = @continued_by::text
 WHERE workspace_id = @workspace_id AND id = @id AND continued_by IS NULL AND closed_at IS NULL;
+
+-- name: SessionWentOnIn :one
+-- Whether the session now is one that the session held went on in, with none closed from there on.
+WITH RECURSIVE s AS (
+  SELECT h.id, h.closed_at, h.continued_by FROM work_sessions h WHERE h.workspace_id = @workspace_id AND h.id = @held
+  UNION ALL
+  SELECT w.id, w.closed_at, w.continued_by FROM s JOIN work_sessions w ON w.workspace_id = @workspace_id AND w.id = s.continued_by
+)
+SELECT (EXISTS (SELECT 1 FROM s WHERE s.id = @now::text) AND NOT EXISTS (SELECT 1 FROM s WHERE s.closed_at IS NOT NULL))::boolean AS went_on;
 
 -- name: MoveFamilySession :execrows
 UPDATE token_families SET wsid = @wsid::text
@@ -725,3 +734,65 @@ WHERE c.workspace_id = @workspace_id AND (c.status <> 'removed' OR @removed::boo
                                                         WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
                                                           AND b.scope = 'workspace'))) END)
 ORDER BY c.label, c.id;
+
+-- name: LockAgent :one
+-- An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
+SELECT * FROM agents WHERE workspace_id = @workspace_id AND id = @id FOR NO KEY UPDATE;
+
+-- name: AgentAwaitsKey :one
+SELECT EXISTS (SELECT 1 FROM token_families
+  WHERE workspace_id = @workspace_id AND principal_id = @agent_id AND awaits_key AND revoked_at IS NULL)::boolean AS awaits;
+
+-- name: ListAgentAccessFamilies :many
+-- The living families of an agent's own accesses, the accesses first, each kind by the last use or the newest: what a reset lets go
+-- on, and what a new key is bound to. What was lent to the agent isn't its own.
+SELECT f.id, f.parent_family_id, f.wsid, f.resource, f.not_after, f.idle_lifted, f.awaits_key FROM token_families f
+JOIN token_families a ON a.workspace_id = f.workspace_id AND a.id = f.counts_for
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND f.principal_id = @agent_id AND a.principal_id = f.principal_id
+  AND f.refreshable AND f.revoked_at IS NULL AND a.revoked_at IS NULL
+  AND kelso_family_end(f, w, true) > clock_timestamp() AND kelso_family_end(a, w, true) > clock_timestamp()
+  AND NOT kelso_session_closed(f.workspace_id, f.wsid)
+ORDER BY f.depth, f.last_used_at DESC NULLS LAST, f.created_at DESC, f.id;
+
+-- name: FollowFamily :execrows
+-- The family @id goes on for @was, as it is, and waits for a key. It keeps the key of the one before until then: without one it would
+-- be a family of bearer tokens.
+INSERT INTO token_families (
+  workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
+  dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid,
+  idle_lifted, told_end, held_since, told_idle_s, told_count, awaits_key)
+SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
+  constraints_version, wsid, dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable,
+  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, true
+FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
+
+-- name: FollowUse :exec
+-- A reset is no use of the access: its last one stays what it was (a new family counts as used when it is made).
+UPDATE token_families n SET last_used_at = o.last_used_at, use_lag_s = o.use_lag_s
+FROM token_families o
+WHERE n.workspace_id = @workspace_id AND n.id = @id::text AND o.workspace_id = n.workspace_id AND o.id = @was::text;
+
+-- name: BindFamilyKey :execrows
+UPDATE token_families SET dpop_jkt = @jkt::text, awaits_key = false, renewed_at = clock_timestamp()
+WHERE workspace_id = @workspace_id AND id = @id AND awaits_key AND revoked_at IS NULL;
+
+-- name: SetAgentKey :exec
+UPDATE agents SET jkt = @jkt WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: PutAgentKeyCode :one
+INSERT INTO agent_key_codes (workspace_id, agent_id, code_hash, expires_at)
+VALUES (@workspace_id, @agent_id, @code_hash, clock_timestamp() + make_interval(secs => @ttl_s::integer))
+ON CONFLICT (workspace_id, agent_id) DO UPDATE SET code_hash = excluded.code_hash, attempts = 0, expires_at = excluded.expires_at
+RETURNING expires_at;
+
+-- name: LockAgentKeyCode :one
+SELECT code_hash, attempts, (expires_at > clock_timestamp())::boolean AS in_time FROM agent_key_codes
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id
+FOR UPDATE;
+
+-- name: MissAgentKeyCode :exec
+UPDATE agent_key_codes SET attempts = attempts + 1 WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
+-- name: DropAgentKeyCode :exec
+DELETE FROM agent_key_codes WHERE workspace_id = @workspace_id AND agent_id = @agent_id;

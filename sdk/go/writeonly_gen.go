@@ -5,6 +5,7 @@ package kelso
 // writeOnlyPaths are the write-only paths of each operation's JSON request body, by "METHOD /route": the properties its schema marks writeOnly, by position, with "*" for an array's items. A step-up binds the values at these paths by digest, and no other value.
 var writeOnlyPaths = map[string][][]string{
 	"POST /v1/admin/identity-providers":                                    {{"client_key"}, {"client_secret"}, {"events_secret"}},
+	"POST /v1/agents/{agent}/key":                                          {{"code"}},
 	"POST /v1/auth/enrol/options":                                          {{"enrol_code"}},
 	"POST /v1/auth/upstream/begin":                                         {{"enrol_code"}},
 	"POST /v1/invites/accept":                                              {{"token"}},

@@ -649,8 +649,8 @@ the person and not a device, so signing out the device or signing in again doesn
   [ADR-0027](../adr/0027-confirmations-without-passkeys.md) allows. If nobody confirms, the command removes the agent it
   registered, fails and names both ways, so no agent is lent by accident and then stops after hours. An
   app's agents are always lent. A lent agent ends with the access it hangs on, and its session keeps its limits.
-- A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` offers
-  its own access first too, and with it the child needs no person each week.
+- A [child profile](24-agent-interface.md#soft-and-hard-limits-per-folder) can be either. `kelso profile init` gives
+  it its own access too, unless told to lend, and with it the child needs no person each week.
 
 What ends what:
 
@@ -859,10 +859,10 @@ of the workspace beside them: a limit that each person can lift protects nothing
 - **What they protect against.** The time without use ends what nobody works with any more, also an access that its
   person chose to keep until they end it. The time in all ends every access, so it is the one that also stops whoever
   stole a login and uses it.
-- **Who sets and lifts them.** An admin with `admin:policy`, in the API (`/v1/admin/settings/access-limits`). A
-  shorter time needs no confirmation with a passkey; a longer one, or none, does. A person can't lift a limit for one
-  of their accesses. A time longer than whoever runs kelso allows is refused, and if they become stricter later, the
-  shortest holds.
+- **Who sets and lifts them.** An admin with `admin:policy`, on the web admin's permissions page or in the API
+  (`/v1/admin/settings/access-limits`). A shorter time needs no confirmation with a passkey; a longer one, or none,
+  does. A person can't lift a limit for one of their accesses. A time longer than whoever runs kelso allows is
+  refused, and if they become stricter later, the shortest holds; the other time can still be changed.
 - **A shorter time ends nothing without a word.** An access that it would end within 7 days goes on for those 7 days,
   or until the end it had if that is sooner, so no access gets longer by it, not even by several changes. Its person
   gets the notice at once, however short the limit is and however little time it had left, and again when before the
@@ -871,6 +871,7 @@ of the workspace beside them: a limit that each person can lift protects nothing
   by no use; the person has to give the access again.
 - **Before it is saved,** a preview says whom it reaches in those 7 days: the admin's own accesses by name, those of
   other members as a number for each member. Which agents others have is for them to see.
+  The page also says that a short time without use ends the access of agents that rest over a weekend.
 - **A longer time brings nothing back:** what has ended under the old one is marked first, in the same transaction.
 - **Whose limit it is** stands with each access (`limited_by`): the person's own choice, whoever runs kelso, or the
   workspace. Of an access that has ended only the reason is stored, not whose limit it was.
@@ -880,8 +881,8 @@ of the workspace beside them: a limit that each person can lift protects nothing
   other ends. The notice reaches a person only on the page, in the CLI or through a channel that they set up. A login
   that was only lent ends with the one it was lent from.
 
-*Not yet:* a card for them on the web admin's permissions page, and a second person for a longer time where the
-[two-person rule](14-team-mode.md) is on. Until then the admin's passkey alone lifts a limit.
+*Not yet:* a second person for a longer time where the [two-person rule](14-team-mode.md) is on. Until then the
+admin's passkey alone lifts a limit.
 
 Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
 shortens them.
@@ -916,9 +917,9 @@ What holds for [an app's session](#an-apps-session-goes-on) holds for an agent's
 the next session, with the old one's taint, confidentiality mark and length. It doesn't hold for a lent agent, whose
 limits stay, or for a session that somebody closed.
 
-**Built:** that, for the agent logins from the web admin, which are the accesses that agents have today. Not yet: the
-confirmation for a clean session, and the approval that survives the change. Until then a waiting approval is refused once
-the session went on, as an app's is, and the agent asks again.
+**Built:** that, for the agent logins from the web admin, which are the accesses that agents have today, and the approval
+that survives the change, for these and for an app's access. Not yet: the confirmation for a clean session. No call raises or
+reads the confidentiality mark yet, and there are no pseudonyms, so an approval has nothing to ask of either.
 
 - **Only a person starts a clean session,** on the page or with `kelso session new`, from their own sign-in and never
   with the agent's token. Neither time, nor a new token, nor a helper gives one. Where the [protection against
@@ -936,42 +937,56 @@ the session went on, as an app's is, and the agent asks again.
    today when the session hasn't changed, and with the confidentiality mark of now, where today it takes the one from
    when the call was held. That they have risen is no reason of its own to refuse;
 3. everything its input refers to still exists. Pseudonyms and withheld items stay with their old session, so a request
-   that needs one fails and names it. Nothing is put together anew.
+   that needs one fails and names it (`session_went_on`). So does one of kelso's own operations, which act on what belongs
+   to one session. Nothing is put together anew.
 
 **If the session has run out and nobody has renewed yet, running the approval starts the next one,** as a renewal would
 and with the same marks. An agent that sleeps over a weekend renews nothing, and its approval still runs on Monday. A
 closed session, or one of a lent agent, still starts no next one. A managed workspace keeps [its own
-rule](37-managed-workspaces.md) for sessions and what waits in them.
+rule](37-managed-workspaces.md#which-work-session-a-token-has) for sessions and what waits in them.
+
+**What an approval covers goes on with it:** the same request [joins](08-approvals.md#state-machine) the one that waits, and the pages
+that follow a [long read](39-long-reads.md#one-approval-for-a-whole-read) need no other, also from the next session. A request that
+is decided under a taint that has risen since asks for itself.
 
 Otherwise it fails as today, nothing is sent, and the reason is given.
 
 ### Resetting an agent's credentials
 
-*A step of its own, after the rest.* Until it is built, the person ends the access, which stops everything begun under
-it for good, and authorizes the agent anew. To kelso that is a new agent, which sets up its watches again.
+**Built:** the reset, the code and the new key, in the API. **Not built yet:** the button and the list in the web admin, the
+command that enters the code, and the person's yes to a paused watch. Until then the agent deletes such a watch and makes a new one.
 
-For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, with a
-[confirmation](#confirmations) that names the agent. It covers all accesses of this agent. An admin can end the accesses
-but not reset them: whoever redeems the code acts for that person, also on their personal connections.
+For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the web or after
+`kelso login --admin`, with a [confirmation](#confirmations) that names the agent and says what stops at once and what stays.
+It covers all accesses of this agent; one that only has what a CLI lent it is refused. An admin can end the accesses but not
+reset them: whoever redeems the code acts for that person, also on their personal connections.
 
-1. **At the confirmation,** in one transaction: the [number](#the-live-check) of each access goes up, and all access
-   tokens, refresh tokens and lent helpers of the agent end. Waiting approvals, held calls and file links of these
-   accesses end too. Its watches and deliveries are paused. The accesses stay, with their limits, chosen end, last use,
-   taint and confidentiality mark, and wait for a key. **Waiting for a key is a state of its own,** in which every
-   request is refused. An empty key would mean a bearer family, which needs no proof. The person gets a code: 8
-   characters, single use, good for 10 minutes, stored as a hash.
-2. **The agent's machine** makes a new key and redeems the code with a proof by that key. The accesses are bound to it,
-   and get new tokens for the same resources in the same line of sessions.
-3. **The page lists what the agent had set up,** watches and deliveries, with the time each was made. Whoever had the
-   old key may have made some of them. They go on when the person says so, under the new number, and not before: nobody
-   [takes them over](#the-live-check).
+1. **At the confirmation** (`POST /v1/agents/{agent}/reset`), in one transaction: every token family of the agent is revoked, with
+   its access tokens, refresh tokens and lent helpers, as when its accesses are ended. In the place of each access comes one that
+   **goes on for it,** with the same limits, chosen end, age and last use, in the same line of sessions and so with the same
+   taint and confidentiality mark. It **waits for a key:** no token names it, none is given for it, and every check refuses it
+   (`token_families.awaits_key`). The person gets a code: 8 characters, single use, good for 10 minutes, stored as a hash. After
+   five wrong ones it is over.
+2. **The agent's machine** makes a new key and redeems the code with a proof by that key (`POST /v1/agents/{agent}/key`). The
+   accesses are bound to it, and get new tokens for the same resources in the same line of sessions. The old key is refused.
+3. **What was begun under the old key** belongs to a family that is revoked, so the checks that ask whether an access lives refuse
+   it for good, also when the agent has a new key long since: a running call before its next order, a stream, a held approval, a
+   file link. No check has to know of resets.
+4. **The page lists what the agent had set up,** its watches, with the time each was made. Whoever had the old key may have made
+   some of them. The reset marks them all in its transaction (`watches.before_reset`), also those whose login had ended before,
+   and they pause with the reason `reset`. They go on when the person says so, and not before: nobody
+   [takes them over](#the-live-check), and the agent can't resume or change them. Whatever writes that a watch goes on asks for the
+   mark in that same statement, since the reset may come after the watch was chosen.
 
 - **Why the key in the agent's record isn't enough:** each token family has a key of its own, and that is the one a
   request is checked against. Changing only the record would leave the old tokens working.
-- A code that ran out changes nothing: the person asks for another one. The clock goes on meanwhile, and a reset is no
-  use.
+- A code that ran out changes nothing: the person asks for another one, with another touch, and the one before
+  is over then. The clock goes on meanwhile, and a reset is no use.
+- A reset begun by mistake can't be undone, since the old key is gone by then: the same machine makes a new key and enters the
+  code. The agent stays the same one.
 - Of two resets at once, one waits for the other, and only the last code works. A renewal with the old key that arrives
-  late gets `invalid_grant`, also within the 30 seconds in which a lost answer is repeated.
+  late gets `invalid_grant`, also within the 30 seconds in which a lost answer is repeated. It doesn't count as a stolen token
+  of the access that goes on, whose family is another one.
 - An agent that waits for a key counts as living: the background work that removes agents without a living family leaves
   it alone.
 - Audit: `agent.credentials_reset` and `agent.key_bound`, with the thumbprints.
@@ -983,20 +998,18 @@ for an approval when it runs; watches, file links, approvals and streams know th
 polls of events, file links and an approval that runs read [the policy's version](#the-policys-version) from the database
 each time; a file link needs its access; the check before each signed order, and of an approved call's kept result; a watch
 has the rights of its access of now, follows [the policy's version](#the-policys-version), and goes to another access when
-its own ends. **Not built yet:** the reset's number.
+its own ends.
 
 One function answers what an access may do **now**: it lives, its person is active, the roles, the consent, the limits
 of the whole chain, and the policy that is active. If the [policy's version](#the-policys-version) or these rights
 changed since a decision, the same request is decided again. Every artefact that outlives its request stores the access
 it came from. A stored copy of the rights decides nothing.
 
-**Each access has a number that a reset raises.** Everything that is begun or waits carries the number it began under: a
-running call, a stream, an approval, a watch, a file link, an uploaded file. The check refuses an older one, also when
-the access has a new key long since. Without it, an operation begun with the stolen key would go on as soon as the
-person has redeemed the code. It is the mechanism with which a [managed
-workspace](37-managed-workspaces.md#the-ceiling-and-the-stop) refuses what began before a stop, not a second one: the
-check gives one number, in which stops and resets both count, and compares it in one place. It comes with [the
-reset](#resetting-an-agents-credentials).
+**What was begun under an agent's old key stays over** once the agent has a new one. Everything that is begun or waits stores the
+family it began under: a running call, a stream, an approval, a watch, a file link. [The
+reset](#resetting-an-agents-credentials) revokes that family, and the access goes on in another one. Without that, an operation
+begun with the stolen key would go on as soon as the person has redeemed the code. In a [managed
+workspace](37-managed-workspaces.md#the-ceiling-and-the-stop) a stop does the same with a number, since there the families live on.
 
 A call from the web admin has no access and is checked against its web session in the same way, and a call in a managed
 workspace also against [what holds there](37-managed-workspaces.md).
@@ -1068,7 +1081,7 @@ out nothing.
 
 - **A watch and its access.** A subscription belongs to a person and a client, and several accesses may use it: two
   machines with the CLI, two servers of an app. When the access of a watch ends, any living access of the same owner
-  that uses the subscription takes the watch over. It is decided anew under that access's rights and carries its number.
+  that uses the subscription takes the watch over. It is decided anew under that access's rights.
   If one has used it last, that happens in the same round; else the watch is paused until one does. What the policy
   doesn't allow the new one stays paused, and a reset hands nothing over.
 - **A file link needs the same access and the same chain,** and the same key as today. The holder's `/v1` and `/mcp`
@@ -1103,7 +1116,7 @@ Done once, in the migration, and not again at a later start:
 |---|---|
 | a stricter limit that applies by itself after 7 days | the command that shows the number and applies it |
 | shortening long lines of sessions | walking along them |
-| [the reset](#resetting-an-agents-credentials) and the number it raises, a step of its own | ending the access and authorizing the agent anew |
+| the web admin's part of [the reset](#resetting-an-agents-credentials) and its command | the API; or ending the access and authorizing the agent anew |
 
 ### Tests that the build has to bring
 

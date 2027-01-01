@@ -4364,6 +4364,7 @@ const (
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
 	WatchPausedReasonStopped       WatchPausedReason = "stopped"
@@ -4380,6 +4381,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonMembership:
 		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonReset:
 		return true
 	case WatchPausedReasonRevoked:
 		return true
@@ -4745,6 +4748,13 @@ type Agent struct {
 	Jkt       string `json:"jkt"`
 	Name      string `json:"name"`
 	Parent    string `json:"parent"`
+}
+
+// AgentKeyCode defines model for AgentKeyCode.
+type AgentKeyCode struct {
+	// Code Shown once, as XXXX-XXXX.
+	Code      string `json:"code"`
+	ExpiresAt Time   `json:"expires_at"`
 }
 
 // AgentLogin defines model for AgentLogin.
@@ -9829,7 +9839,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
@@ -9839,7 +9849,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.
@@ -10693,6 +10703,16 @@ type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// BindAgentKeyJSONBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONBody struct {
+	Code string `json:"code"`
+}
+
+// BindAgentKeyParams defines parameters for BindAgentKey.
+type BindAgentKeyParams struct {
+	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -10720,6 +10740,12 @@ type CreateAgentLoginParams struct {
 
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
+
+// ResetAgentKeyParams defines parameters for ResetAgentKey.
+type ResetAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -11301,6 +11327,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
+
+// BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody

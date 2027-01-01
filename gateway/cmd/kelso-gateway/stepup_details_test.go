@@ -110,6 +110,10 @@ func (f agentLoginsFunc) AgentLoginStepUpDetails(_ context.Context, _ core.Princ
 	return f(a, r)
 }
 
+func (f agentLoginsFunc) AgentResetStepUpDetails(_ context.Context, _ core.Principal, a core.AgentID) ([]string, error) {
+	return []string{"a new key for " + string(a)}, nil
+}
+
 // The confirmation of an agent's login says what the token service says of the same request that the route carries out.
 func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 	var agent core.AgentID
@@ -129,5 +133,10 @@ func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 	agent = ""
 	if _, err := ask(`{"ttl":"soon"}`); err == nil || agent != "" {
 		t.Errorf("a body that the route refuses: %v", err)
+	}
+	lines, err = details(context.Background(), core.Principal{Workspace: "wsp_test", ID: "usr_test"}, core.StepUpRequest{Method: "POST",
+		Route: "/v1/agents/{agent}/reset", Params: map[string]string{"agent": "agt_x"}})
+	if err != nil || !slices.Equal(lines, []string{"a new key for agt_x"}) {
+		t.Errorf("for a new key: %q, %v", lines, err)
 	}
 }

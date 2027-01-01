@@ -133,6 +133,16 @@ type ChildMeta struct {
 	// Connections maps each connection as config.toml wrote it to the id it resolved to at the first mint.
 	Connections map[string]string `json:"connections"`
 	Session     *SessionMeta      `json:"session,omitempty"`
+	// Own is set when the child has a login of its own, which a person confirmed, instead of a part of its parent's.
+	Own *OwnLogin `json:"own,omitempty"`
+}
+
+// OwnLogin is what a person confirmed for a child's own login, besides ChildMeta.Connections.
+type OwnLogin struct {
+	Agent      string   `json:"agent"`
+	Ops        []string `json:"ops,omitempty"` // as config.toml had them
+	TTL        string   `json:"ttl,omitempty"`
+	UntilEnded bool     `json:"until_ended,omitempty"`
 }
 
 // SessionMeta is a child profile's own work session.

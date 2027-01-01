@@ -28,6 +28,7 @@ const (
 	CodeAccount     = "account_changed"  // another account or server is behind the connection of a long read since it was held (39)
 	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
 	CodeStopped     = core.StoppedSince  // the app or the workspace was stopped after the request was held (37)
+	CodeSession     = "session_went_on"  // what the request is about stayed with the session it was held in (05)
 	CodeNarrowed    = core.NarrowedSince // the app's ceiling was lowered after the request was held (37)
 	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
 	sweepBatch      = 100                // approvals expired per sweep round
@@ -353,8 +354,14 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			return d, core.Decision{}, refuseRun(CodeDescriptor, "re-decision: the requester's chain changed",
 				kelso.New(problem.Unauthenticated, "requester"))
 		}
+		if stayed := rec.stayed(p.Session); stayed != "" && running == nil {
+			return d, core.Decision{}, refuseRun(CodeSession, "re-decision: "+stayed, kelso.New(problem.Conflict, stayed))
+		}
 		p.Chain.Hash = rec.chain().Hash
 		d.Principal = p
+		if d.Session.ID != "" && p.Session != "" {
+			d.Session.ID = p.Session // it runs, and what it reads counts, in the session of now
+		}
 	} else {
 		roles, err := s.userRequester(ctx, rec, now)
 		if err != nil {
@@ -444,6 +451,19 @@ func (r record) outdated(now core.Principal) (code, what string) {
 		return CodeNarrowed, reasonNarrowed
 	}
 	return "", ""
+}
+
+// stayed says, when the request was held in another session than now, what it is about that didn't go on with the session: kelso's
+// own operations act on what belongs to one. It says what to do instead. "" is nothing.
+func (r record) stayed(now core.SessionID) string {
+	if r.row.SessionID == nil || *r.row.SessionID == string(now) || !strings.HasPrefix(r.row.Op, core.InternalOpPrefix) {
+		return ""
+	}
+	what, next := "what "+r.row.Op+" was asked for", "make a new request in the present session"
+	if id := r.bind["withheld_id"]; id != "" {
+		what, next = "the withheld item "+id, "read it again in the present session, then make a new request"
+	}
+	return what + " stayed with the work session it belongs to, and the agent works in a later one: " + next
 }
 
 // userRequester re-validates a requester without a token family: the user is active and the web session the

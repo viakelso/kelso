@@ -314,7 +314,7 @@ describe("watch status", () => {
     expect(sourceState({ status: "active", source_status: "active" })).toBeUndefined();
     expect(sourceState({ status: "paused", source_status: "failing" })).toBeUndefined();
     expect(reasonText("something_new")).toBe("the broker reported a problem (something_new)");
-    expect(Object.keys(pausedText).sort()).toEqual(["connection", "consent", "membership", "policy", "revoked", "source_failing", "stopped", "user"]);
+    expect(Object.keys(pausedText).sort()).toEqual(["connection", "consent", "membership", "policy", "reset", "revoked", "source_failing", "stopped", "user"]);
   });
   it("worst picks failing over degraded and ignores paused watches", () => {
     const w = (id: string, status: "active" | "paused", source_status?: "active" | "degraded" | "failing") => ({ id, status, source_status, connection: "c", kind: "k", events: [], subscription: "s", owner: "u", created_at: "" });
