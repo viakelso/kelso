@@ -161,6 +161,19 @@ func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
 	return changed, err
 }
 
+// BeginHostList has to succeed before anybody uses the store. It writes the number of the list with which the store begins, once:
+// a store without a number counts as new, and the changes before its first note as older than it.
+func (s *State) BeginHostList() error {
+	if s.poolLists == nil {
+		return nil
+	}
+	begun := false
+	if err := s.st.View(func(tx *store.Tx) error { begun = tx.Meta(metaHostListNoted) != nil; return nil }); err != nil || begun {
+		return err
+	}
+	return s.NoteHostList()
+}
+
 // NoteHostList writes the changes of the pool's list that this store hasn't noted into its change log, one after the other, as
 // SetHostList does for a broker's own. The list counts without it. A store that wasn't in use, or couldn't write, catches up the
 // next time. One that missed more than the pool keeps has an entry with the code changes_missing in their place.

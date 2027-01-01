@@ -247,7 +247,8 @@ command counts those as well. The list belongs to one broker, so a host with sev
 
 **A broker pool has one list for all its stores** (`kelso-broker pool host-list`). It always counts as hosted. A store reads it
 whenever it needs it and takes none of its own, so a change counts in every store at once; each writes every change into its own
-change log, in order. One that isn't in use, or couldn't write, catches up when it is opened or the list is applied again. The pool
+change log, in order. One that isn't in use, or couldn't write, catches up when it is opened or the list is applied again. A new store isn't
+used before it has written down with which list it begins. The pool
 keeps the last 100 changes for that; a store that missed more has an entry with the code `changes_missing` in their place. The
 command asks the stores in use whose sign-ins the change concerns, and says how many it couldn't ask. It waits 15 seconds for them
 in all. If somebody else changes the list while it asks, it asks once more, and then gives up without a change.

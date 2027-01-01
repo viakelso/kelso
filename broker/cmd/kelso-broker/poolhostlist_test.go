@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
@@ -166,6 +171,64 @@ func TestAStoreThatHangsNotesEveryChangeLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the store that hung has every change", func() bool { return notes(stuck) == 4 })
+}
+
+// A store that can't write down with which list it begins isn't used. Otherwise it would take the changes until its next note for
+// older than itself.
+func TestAStoreThatCantNoteItsFirstListStaysClosed(t *testing.T) {
+	f, h := newPool(t)
+	damage := func(key, value []byte) (was []byte) {
+		t.Helper()
+		db, err := bolt.Open(filepath.Join(h.dir, registerFile), 0o600, &bolt.Options{Timeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(db.Update(func(tx *bolt.Tx) error {
+			b := tx.Bucket([]byte("host_lists"))
+			was = bytes.Clone(b.Get(key))
+			return b.Put(key, value)
+		}), db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return was
+	}
+	workspace, managing := f.Want(t, true)
+	h.ok("pool", "managing-app", "allow", managing)
+	apply := func(list string) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "list.json")
+		if err := os.WriteFile(file, []byte(list), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.ok("pool", "host-list", "apply", "--file", file)
+	}
+	planner := `{"products":[{"id":"planner","managing_app":"` + managing + `"}]}`
+	apply(planner)
+	first := binary.BigEndian.AppendUint64(nil, 1)
+	good := damage(first, []byte{0xff})
+	h.start(t)
+	eventually(t, "the store says why it isn't used", func() bool {
+		return slices.ContainsFunc(h.status().Stores, func(s pool.Status) bool {
+			return s.Workspace == workspace && strings.Contains(s.Trouble, "host's list")
+		})
+	})
+	if h.inUse(workspace) != nil {
+		t.Error("the store is in use")
+	}
+	h.stop(t)
+	damage(first, good)
+	h.start(t)
+	h.tunnelOf(t, workspace)
+	apply(`{"products":[]}`)
+	apply(planner)
+	log, err := h.inUse(workspace).state.ChangeLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log = slices.DeleteFunc(log, func(e brokerlocal.ChangeLogEntry) bool { return e.ID != brokerlocal.HostListID })
+	if len(log) != 3 {
+		t.Errorf("%d entries, want the list it began with and both changes", len(log))
+	}
 }
 
 // What the command says is about the list that it replaced. One that came in between is looked at too, and when there is always

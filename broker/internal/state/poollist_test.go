@@ -170,3 +170,22 @@ func TestAStoreFromBeforeTheListNotesItsFirstChange(t *testing.T) {
 		t.Errorf("logged %+v, want both changes", log)
 	}
 }
+
+// Without the number it begins with a store isn't used, or the changes until its next note would be lost. Later a note that fails
+// stops nothing.
+func TestAStoreBeginsWithANumberOfTheList(t *testing.T) {
+	p := newPoolList()
+	e, _ := newPoolEnv(t, "app_manager", p.in)
+	p.broken = errors.New("no register")
+	if err := e.st.BeginHostList(); err == nil {
+		t.Error("a store without a number may be used")
+	}
+	p.broken = nil
+	if err := e.st.BeginHostList(); err != nil {
+		t.Fatal(err)
+	}
+	p.broken = errors.New("no register")
+	if err := e.st.BeginHostList(); err != nil {
+		t.Errorf("a store that has a number isn't used: %v", err)
+	}
+}

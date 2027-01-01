@@ -306,6 +306,9 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 	if err := a.wire(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.state.BeginHostList(); err != nil {
+		return nil, fmt.Errorf("change log: the host's list with which the store begins: %w", err)
+	}
 	h.mu.Lock()
 	h.apps[o.Workspace] = a
 	now := *h.cfg
