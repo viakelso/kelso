@@ -41,8 +41,8 @@ func newStateless(t *testing.T) *server {
 	return s
 }
 
-// A fresh endpoint is probed without sessions first. Authentication, outage and recognized modern errors do not
-// trigger a legacy handshake; an ordinary legacy refusal does.
+// A fresh endpoint is probed without sessions first. Access/rate refusals, transport failures and recognized modern
+// errors stand; other answered probes let the legacy handshake speak for itself.
 func TestVersionPerServer(t *testing.T) {
 	refused := `{"jsonrpc":"2.0","id":ID,"error":{"code":-32601,"message":"no such method"}}`
 	for name, tc := range map[string]struct {
@@ -52,10 +52,10 @@ func TestVersionPerServer(t *testing.T) {
 		status               int
 	}{
 		"needs a sign-in":          {discover: status(401, ``), reason: "server/discover answered", status: 401},
-		"down":                     {discover: status(503, ``), reason: "server/discover answered", status: 503},
+		"down":                     {initialize: status(503, ``), discover: status(503, ``), initializeSent: true, reason: "initialize answered", status: 503},
 		"old, refuses":             {status(400, ``), status(400, ``), true, "initialize answered", 400},
 		"old, refuses in JSON-RPC": {status(200, refused), status(200, refused), true, "initialize refused", 0},
-		"not an MCP server":        {discover: status(200, `<html>`), reason: "answer is not a JSON-RPC message"},
+		"not an MCP server":        {initialize: status(404, ``), discover: status(200, `<html>`), initializeSent: true, reason: "initialize answered", status: 404},
 		"only later versions":      {discover: result(`{"resultType":"complete","supportedVersions":["2099-01-01"]}`), reason: "protocol version not supported"},
 		"refuses the version":      {discover: status(400, `{"jsonrpc":"2.0","id":ID,"error":{"code":-32022,"message":"no","data":{"supported":["2099-01-01"]}}}`), reason: "protocol version not supported"},
 	} {

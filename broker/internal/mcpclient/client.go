@@ -156,7 +156,7 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 		if modern {
 			return s, info, err
 		}
-		if err != nil && !VersionRejected(err) {
+		if err != nil {
 			return nil, Info{}, err
 		}
 		s.version, s.stateless = "", false

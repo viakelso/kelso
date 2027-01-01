@@ -492,8 +492,9 @@ out which once for each connection's server endpoint and remembers the answer:
 - **Learn the newest common version.** Probe a new endpoint with `server/discover`, using 2026-07-28 metadata.
   A server that lists that version is used without a session. A legacy-only refusal falls back to `initialize`,
   offering 2025-11-25 and, for a server that rejects an unfamiliar offer, 2025-06-18. A remembered older legacy
-  revision remains a final compatibility offer. Authentication errors, outages and recognized modern errors do not
-  select a legacy handshake. An `initialize` selects legacy semantics even at a server that speaks both families;
+  revision remains a final compatibility offer. Any answered probe without a clear modern response falls back to
+  `initialize`, except 401, 403 or 429; a missing answer also stops without a second request. An `initialize` selects
+  legacy semantics even at a server that speaks both families;
   discovery first therefore avoids hiding its stateless protocol and questions.
 - **The remembered version is a hint.** A cached stateless server needs neither initialize nor discovery again.
   A legacy server still initializes each action's session, offering the newest legacy revision; its hint expires

@@ -60,30 +60,48 @@ func initializeRejected(m *message, err error) bool {
 func (s *Session) discover(ctx context.Context) (info Info, known bool, err error) {
 	s.version, s.stateless = StatelessVersion, true
 	unsupported := &Error{Sent: true, Reason: "protocol version not supported"}
+	// Only an actual response can identify an older server. A transport failure, or a reply requiring access or
+	// rate recovery, stands without another request. Retain the response locally to recognize modern protocol words
+	// even when an endpoint uses an unexpected HTTP status.
+	transport := s.t
+	var response *Response
+	s.t = func(ctx context.Context, request Request) (*Response, error) {
+		reply, err := transport(ctx, request)
+		if err == nil {
+			response = reply
+		}
+		return reply, err
+	}
+	defer func() { s.t = transport }()
 	m, _, err := s.request(ctx, "server/discover", map[string]any{}, false)
 	if err != nil {
-		return Info{}, false, err
+		if response == nil || response.Status == http.StatusUnauthorized || response.Status == http.StatusForbidden || response.Status == http.StatusTooManyRequests || s.Budget > 0 && s.used > s.Budget {
+			return Info{}, false, err
+		}
+		if clearModernProbe(response, s.next) {
+			return Info{}, true, err
+		}
+		return Info{}, false, nil
 	}
 	if m.Error != nil {
-		var e struct {
-			Code int `json:"code"`
-			Data struct {
-				Supported []string `json:"supported"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(m.Error, &e) != nil {
-			return Info{}, true, &Error{Sent: true, Reason: "server/discover error"}
-		}
-		if e.Code == codeUnsupportedVersion {
-			for _, version := range e.Data.Supported {
-				if slices.Contains(supported, version) {
-					return Info{}, false, nil
+		failure := rpcFailure("server/discover refused", m.Error, m.status)
+		if failure.Code == codeUnsupportedVersion {
+			var data struct {
+				Data struct {
+					Supported []string `json:"supported"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(m.Error, &data) == nil {
+				for _, version := range data.Data.Supported {
+					if slices.Contains(supported, version) {
+						return Info{}, false, nil
+					}
 				}
 			}
 			return Info{}, true, unsupported
 		}
-		if e.Code == -32020 || e.Code == -32021 {
-			return Info{}, true, rpcFailure("server/discover refused", m.Error, m.status)
+		if failure.Code == -32020 || failure.Code == -32021 {
+			return Info{}, true, failure
 		}
 		return Info{}, false, nil
 	}
@@ -95,7 +113,7 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 		} `json:"_meta"`
 	}
 	if json.Unmarshal(m.Result, &res) != nil || len(res.Versions) == 0 {
-		return Info{}, false, &Error{Sent: true, Reason: "server/discover answer"}
+		return Info{}, false, nil
 	}
 	if !slices.Contains(res.Versions, StatelessVersion) {
 		for _, version := range res.Versions {
@@ -106,6 +124,23 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 		return Info{}, true, unsupported
 	}
 	return Info{ProtocolVersion: StatelessVersion, ServerName: res.Meta[metaPrefix+"serverInfo"].Name}, true, nil
+}
+
+func clearModernProbe(response *Response, id int) bool {
+	message, err := answer(response, id)
+	if err != nil {
+		return false
+	}
+	if message.Error != nil {
+		var value struct {
+			Code int `json:"code"`
+		}
+		return json.Unmarshal(message.Error, &value) == nil && (value.Code == -32020 || value.Code == -32021 || value.Code == codeUnsupportedVersion)
+	}
+	var result struct {
+		Versions []string `json:"supportedVersions"`
+	}
+	return json.Unmarshal(message.Result, &result) == nil && len(result.Versions) > 0
 }
 
 // meta is the _meta of a stateless request. Ordinary callers declare no answering capability.

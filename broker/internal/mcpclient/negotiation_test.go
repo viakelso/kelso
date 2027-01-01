@@ -1,7 +1,11 @@
 package mcpclient
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -82,5 +86,73 @@ func TestVersionRefusalKeepsItsHTTPStatus(t *testing.T) {
 	_, err = sess.ListTools(t.Context())
 	if !VersionRejected(err) {
 		t.Fatalf("lost HTTP version/era refusal: %v", err)
+	}
+}
+
+// Unknown-method replies vary widely among legacy servers. None of these answered probes may break a handshake
+// that already worked; only the handshake's own answer determines whether the legacy connection succeeds.
+func TestLegacyProbeRepliesFallBackToAWorkingInitialize(t *testing.T) {
+	for _, code := range []int{200, 202, 400, 404, 405, 406, 415, 422, 500, 501, 503} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			srv := newServer(t)
+			srv.answers["server/discover"] = func(json.RawMessage, json.RawMessage) *Response {
+				return &Response{Status: code, Header: map[string][]string{"Content-Type": {"text/html"}}, Body: []byte("<html>unknown request</html>")}
+			}
+			_, info, err := Open(t.Context(), srv.do, Options{})
+			if err != nil || info.ProtocolVersion != "2025-06-18" {
+				t.Fatalf("answered probe blocked initialize: %q, %v", info.ProtocolVersion, err)
+			}
+			if !slices.Equal(srv.methods(), []string{"server/discover", "initialize", "notifications/initialized"}) {
+				t.Fatalf("methods %v", srv.methods())
+			}
+		})
+	}
+	for name, body := range map[string]string{"not RPC": `{"legacy":true}`, "invalid RPC error": `{"jsonrpc":"2.0","id":ID,"error":"unknown"}`, "empty": ``, "unknown RPC error": `{"jsonrpc":"2.0","id":ID,"error":{"code":-32601,"message":"unknown"}}`} {
+		t.Run(name, func(t *testing.T) {
+			srv := newServer(t)
+			srv.answers["server/discover"] = status(200, body)
+			_, info, err := Open(t.Context(), srv.do, Options{})
+			if err != nil || info.ProtocolVersion != "2025-06-18" {
+				t.Fatalf("unrecognized JSON blocked initialize: %q, %v", info.ProtocolVersion, err)
+			}
+		})
+	}
+}
+
+// Authentication/permission/rate refusals and a missing response are not an invitation to send another request.
+func TestProbeDoesNotFallBackWithoutPermissionOrAnAnswer(t *testing.T) {
+	for _, code := range []int{401, 403, 429} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			srv := newServer(t)
+			srv.answers["server/discover"] = status(code, ``)
+			if _, _, err := Open(t.Context(), srv.do, Options{}); err == nil {
+				t.Fatal("ignored refusal")
+			}
+			if !slices.Equal(srv.methods(), []string{"server/discover"}) {
+				t.Fatalf("methods %v", srv.methods())
+			}
+		})
+	}
+	calls := 0
+	noAnswer := errors.New("no response")
+	_, _, err := Open(t.Context(), func(context.Context, Request) (*Response, error) { calls++; return nil, noAnswer }, Options{})
+	if !errors.Is(err, noAnswer) || calls != 1 {
+		t.Fatalf("no answer: %d attempts, %v", calls, err)
+	}
+}
+
+// A recognizable modern response must not be used to select legacy semantics, even on an unexpected HTTP status.
+func TestClearModernProbeRepliesDoNotFallBack(t *testing.T) {
+	for _, code := range []int{200, 400, 500} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			srv := newServer(t)
+			srv.answers["server/discover"] = status(code, `{"jsonrpc":"2.0","id":ID,"error":{"code":-32022,"message":"unsupported","data":{"supported":["2099-01-01"]}}}`)
+			if _, _, err := Open(t.Context(), srv.do, Options{}); err == nil {
+				t.Fatal("ignored modern refusal")
+			}
+			if !slices.Equal(srv.methods(), []string{"server/discover"}) {
+				t.Fatalf("methods %v", srv.methods())
+			}
+		})
 	}
 }
