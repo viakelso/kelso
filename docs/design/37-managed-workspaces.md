@@ -1613,6 +1613,10 @@ allow is refused with that state's code:
   | an approved call that hasn't begun | never runs, also not after resuming | never runs, also not after a restore |
   | tokens and sign-ins | rest, and work again after resuming | end for good |
 
+- **The operator** lists, suspends, resumes, deletes and restores every app's workspaces on the gateway's host with
+  `kelso-gateway admin managed-workspaces`, also those of a stopped app. No route does that. What the operator ordered
+  only the operator takes back; they can also take back the app's own deletion during its grace period. An operator's
+  deletion doesn't count for the app's hourly limit.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.
 - **Deleting** is the product's right as long as it manages the workspace. This is when what goes:

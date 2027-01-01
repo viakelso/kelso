@@ -26,6 +26,11 @@ FROM (SELECT @workspace_id::text AS id) asked
 LEFT JOIN workspace_removals r ON r.workspace_id = asked.id
 LEFT JOIN managed_workspaces w ON w.workspace_id = asked.id;
 
+-- name: RemovalOrderAlone :exec
+-- Two orders for one workspace, a deletion or a restore, come after each other. It is a lock of its own, always taken before the
+-- record's: that one must be the first thing its transaction does with the database's rows.
+SELECT pg_advisory_xact_lock(hashtextextended('kelso_removal_order:' || @workspace_id::text, 0));
+
 -- name: RestoredFromOperator :one
 -- Whether the deletion that a restore at this generation has just lifted was the operator's.
 SELECT coalesce(r.operators_in + 1 = @generation OR r.asked_by <> w.app_id, false)::boolean AS by_operator

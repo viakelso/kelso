@@ -107,6 +107,17 @@ UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, change
 -- name: ResumeManagedByApp :one
 UPDATE managed_workspaces SET suspended_by_app = false, changed_at = @now WHERE workspace_id = @workspace_id RETURNING *;
 
+-- name: AnyManagedWorkspace :one
+-- For the operator alone: whichever app runs it.
+SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id FOR UPDATE;
+
+-- name: SuspendManagedByOperator :one
+-- As SuspendManagedByApp.
+UPDATE managed_workspaces SET suspended_by_operator = true, stops = stops + 1, changed_at = @now WHERE workspace_id = @workspace_id RETURNING *;
+
+-- name: ResumeManagedByOperator :one
+UPDATE managed_workspaces SET suspended_by_operator = false, changed_at = @now WHERE workspace_id = @workspace_id RETURNING *;
+
 -- name: RowsRemovedAt :many
 -- When the rows of deleted workspaces were removed, of those that are.
 SELECT workspace_id, rows_removed_at::timestamptz AS at FROM workspace_removals
