@@ -26,6 +26,10 @@ type Backend interface {
 	Start(ctx context.Context, spec Spec) (Browser, error)
 	// DeleteProfile deletes everything that is stored for a profile. One that has nothing is no error.
 	DeleteProfile(ctx context.Context, profile string) error
+	// DeleteAll deletes what is stored for every profile of this host, also for one that the host doesn't know any more,
+	// and what is left of its browsers. No browser may run. It returns the profiles whose data it deleted, and an error
+	// unless nothing is left.
+	DeleteAll(ctx context.Context) ([]string, error)
 	// Sandbox reports whether browsers run with Chromium's own sandbox. Without it, a page that breaks into Chromium has
 	// only the walls around the whole browser before it.
 	Sandbox() bool

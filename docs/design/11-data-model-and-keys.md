@@ -390,8 +390,9 @@ can't, so a pool's store doesn't open with it.
        after the deletion began.
     6. **What people keep themselves:** a broker that people run takes no order to destroy, because a gateway that was taken over
        could use one, so nothing waits for it and whoever runs it deletes the credentials there. Browser profiles on a
-       [browser host](38-browser-sessions.md) of the workspace's own can't be deleted from here yet: the deletion stops and names
-       the host, until it is recorded that the host is gone for good.
+       [browser host](38-browser-sessions.md) of the workspace's own hold the deletion up, and it names the host, until it is
+       recorded that the host is gone for good. Such a host takes the order to delete them and confirms it
+       ([38, annex](38-browser-host.md#setting-up), The end of a workspace); the deletion doesn't give it yet.
        The record then says of the credentials what kelso knows: `destroyed`, with the time, when pools confirmed all of them;
        `not_confirmed`, without a time, when somebody else had some, when the operator settled a store or gave up a pool that had
        one, or when a browser host is gone with its profiles; `none` when nobody had any. The home workspace's log has an entry

@@ -65,8 +65,14 @@ type Host struct {
 	stuck context.Context // ends when the memory takes no change any more, with memory.ErrStuck
 	jam   context.CancelCauseFunc
 
-	turn  sync.Mutex // held while a frame is handled, also while the disk is written. Taken before mu
-	order sync.Mutex // held from numbering an event until it is on its way, so that none overtakes another. Before mu
+	turn   sync.Mutex // held while a frame is handled, also while the disk is written. Taken before mu
+	ending sync.Mutex // held while the profiles of the workspace are deleted (deleteProfiles). Taken before mu
+	// frozen guards deleting. A change of the memory or the journal holds it for reading while it is written (write),
+	// never together with mu, so that a lease ends on time while the disk is slow.
+	frozen   sync.RWMutex
+	deleting bool       // from the start of deleteProfiles to its answer: nothing is written, or a record would be left
+	cleared  func()     // for tests: called by deleteProfiles once the memory is cleared; nil: nothing
+	order    sync.Mutex // held from numbering an event until it is on its way, so that none overtakes another. Before mu
 
 	mu       sync.Mutex // never held while anything is waited for: a lease must end on time whatever hangs
 	profiles map[string]*profile
@@ -75,6 +81,7 @@ type Host struct {
 	held     []*v1.Want                         // what wants a session while the gateway hasn't confirmed the memory yet, in its order
 	reported time.Duration                      // when the gateway was last asked for that
 	stopping bool                               // Stop was called: nothing starts any more
+	closing  int                                // the end of the workspace is under way: nothing starts meanwhile
 	limits   *v1.Limits                         // the gateway's, from its Settings; nil: none yet
 	journal  func(*journal.Session) cdp.Journal // for tests; nil: the session's journal itself
 	viewers  map[string]*viewer
@@ -226,6 +233,20 @@ func (h *Host) Stop(ctx context.Context) error {
 	}
 }
 
+// errDeleting refuses a change while the profiles of the workspace are deleted.
+var errDeleting = errors.New("host: the profiles of the workspace are being deleted")
+
+// write does a change of the memory or the journal, unless the profiles of the workspace are being deleted: then it writes
+// nothing and returns errDeleting. The caller doesn't hold mu.
+func (h *Host) write(do func() error) error {
+	h.frozen.RLock()
+	defer h.frozen.RUnlock()
+	if h.deleting {
+		return errDeleting
+	}
+	return do()
+}
+
 // kept looks at what the memory says to a change. Once it is stuck, only opening it again helps, so the process has to end.
 func (h *Host) kept(err error) error {
 	if errors.Is(err, memory.ErrStuck) {
@@ -335,14 +356,26 @@ func (h *Host) want(w *v1.Want) error {
 
 	var failure v1.Failure
 	start := w.GetRunning() != nil && !goesOn
-	if start && h.cfg.Memory.Started(session) {
-		start, failure = false, v1.Failure_FAILURE_GONE
-	}
-	err := h.kept(h.cfg.Memory.Set(w, start))
-	if errors.Is(err, memory.ErrLost) || errors.Is(err, memory.ErrFull) && start {
-		h.cfg.Log.Error("no session can start", "error", err)
-		start, failure = false, v1.Failure_FAILURE_START
-		err = h.kept(h.cfg.Memory.Set(w, false))
+	err := h.write(func() error {
+		if start && h.cfg.Memory.Started(session) {
+			start, failure = false, v1.Failure_FAILURE_GONE
+		}
+		err := h.kept(h.cfg.Memory.Set(w, start))
+		if errors.Is(err, memory.ErrLost) || errors.Is(err, memory.ErrFull) && start {
+			h.cfg.Log.Error("no session can start", "error", err)
+			start, failure = false, v1.Failure_FAILURE_START
+			err = h.kept(h.cfg.Memory.Set(w, false))
+		}
+		return err
+	})
+	if errors.Is(err, errDeleting) { // its browser has ended above, and nothing is written down
+		if w.GetRunning() != nil {
+			failure = v1.Failure_FAILURE_GONE
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reached(id, w.GetNumber(), failure)
+		return nil
 	}
 	if errors.Is(err, memory.ErrUnconfirmed) { // it goes on with the gateway's word, in confirmed
 		h.mu.Lock()
@@ -410,7 +443,10 @@ func (h *Host) report(events ...*v1.Event) {
 // confirmed is the gateway's word on how many events it has. What has waited for it goes on, or is refused if the memory
 // is an old copy.
 func (h *Host) confirmed(n uint64) error {
-	err := h.kept(h.cfg.Memory.Confirm(n))
+	err := h.kept(h.write(func() error { return h.cfg.Memory.Confirm(n) }))
+	if errors.Is(err, errDeleting) {
+		return nil // the host asks again when the deletion is over
+	}
 	if err != nil {
 		h.cfg.Log.Error("events that the gateway has", "error", err)
 	}
@@ -479,7 +515,7 @@ func (h *Host) step(p *profile) bool {
 			p.run = nil
 		}
 	case r == nil && p.next != nil:
-		if h.stopping {
+		if h.stopping || h.closing > 0 {
 			h.lose(p, v1.Failure_FAILURE_GONE)
 			return true
 		}
@@ -525,10 +561,14 @@ func (h *Host) step(p *profile) bool {
 		p.owed = false
 		if failure != 0 {
 			wait(func() {
-				if m, _ := h.cfg.Memory.Profile(id); m.Failure != failure && m.Want.GetNumber() == number {
-					if err := h.kept(h.cfg.Memory.Fail(id, number, failure)); err != nil {
-						h.cfg.Log.Error("how a session went isn't written down", "error", err) // after a restart it is gone anyway
+				err := h.write(func() error {
+					if m, _ := h.cfg.Memory.Profile(id); m.Failure != failure && m.Want.GetNumber() == number {
+						return h.kept(h.cfg.Memory.Fail(id, number, failure))
 					}
+					return nil
+				})
+				if err != nil && !errors.Is(err, errDeleting) {
+					h.cfg.Log.Error("how a session went isn't written down", "error", err) // after a restart it is gone anyway
 				}
 			})
 			if p.owed || p.want.GetNumber() != number {
@@ -560,7 +600,11 @@ func (h *Host) running() (n int) {
 // start returns when the browser runs, or when what was started of it is gone. That it has to end meanwhile doesn't cut
 // this short: the backend would come back before it is gone.
 func (h *Host) start(r *run, w *v1.Running, until time.Duration) (backend.Browser, *journal.Session, error) {
-	lines, err := h.cfg.Journal.Start(r.session)
+	var lines *journal.Session
+	err := h.write(func() (err error) {
+		lines, err = h.cfg.Journal.Start(r.session)
+		return err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -712,7 +756,10 @@ func (h *Host) Report(e *v1.Event) error {
 	defer h.order.Unlock()
 	e = proto.CloneOf(e)
 	e.Time = timestamppb.New(h.cfg.Clock.Now())
-	e, err := h.cfg.Memory.Add(e)
+	err := h.write(func() (err error) {
+		e, err = h.cfg.Memory.Add(e)
+		return err
+	})
 	if h.kept(err) != nil {
 		return err
 	}
