@@ -53,6 +53,25 @@ func SeedBrowserRun(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID, root stri
 	return id
 }
 
+// SeedBrowserWorkers makes three of kelso's own workers: brh_lost with the profiles "shop" and "bank" and brh_other with "mail", of
+// which nobody can tell whether a browser runs there, and brh_idle with "news", which has none.
+func SeedBrowserWorkers(t testing.TB, db *testkit.DB, wsp ids.WorkspaceID) {
+	t.Helper()
+	for _, sql := range []string{
+		`INSERT INTO browser_hosts (workspace_id, id, name) VALUES ($1, 'brh_lost', 'den'), ($1, 'brh_other', 'attic'), ($1, 'brh_idle', 'cellar')`,
+		`INSERT INTO connections (workspace_id, id, label, connector, connector_major, browser_host_id, status, origin) VALUES
+			($1, 'con_a', 'shop', 'browser', 1, 'brh_lost', 'active', 'tunnel'), ($1, 'con_b', 'bank', 'browser', 1, 'brh_lost', 'active', 'tunnel'),
+			($1, 'con_c', 'mail', 'browser', 1, 'brh_other', 'active', 'tunnel'), ($1, 'con_d', 'news', 'browser', 1, 'brh_idle', 'active', 'tunnel')`,
+		`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes, uncertain_since) VALUES
+			($1, 'con_a', '{a.example}', 0, now()), ($1, 'con_b', '{b.example}', 0, now()), ($1, 'con_c', '{c.example}', 0, now()),
+			($1, 'con_d', '{d.example}', 0, NULL)`,
+	} {
+		if _, err := db.Admin.Exec(t.Context(), sql, string(wsp)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Rows is how many rows a table has, in all workspaces.
 func Rows(t testing.TB, db *testkit.DB, table string) (n int) {
 	t.Helper()
