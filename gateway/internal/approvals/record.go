@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/connectors/kit"
@@ -139,10 +140,16 @@ func (r record) chain() core.Chain {
 // subject is the approval as eligibility sees it.
 func (r record) subject() Subject {
 	return Subject{
-		Workspace: r.workspace(), Requester: r.chain(), Connection: r.connection(),
+		Workspace: r.workspace(), Requester: r.chain(), Connection: r.connection(), Needs: r.needs(),
 		Owner: r.ctx.ConnectionOwner, Op: r.row.Op, Spec: r.spec, Floor: r.ctx.Floor || r.spec.HumanOnly,
 		App: r.ctx.App, Joiners: r.joiners(),
 	}
+}
+
+// needs are the action categories that the approval's caller needs on its connection.
+func (r record) needs() []string {
+	op, _, _ := strings.Cut(r.row.Op, "@")
+	return core.LimitCategories(&core.Descriptor{Action: core.Action(r.row.Action), Op: &core.OpRef{ID: op}}, r.ctx.Categories)
 }
 
 func (r record) joiners() []core.Chain {

@@ -347,12 +347,14 @@ type TokenFamily struct {
 	Level       Level       `json:"level"`
 	Scopes      []string    `json:"scopes"`
 	Constraints Constraints `json:"constraints"`
-	Session     SessionID   `json:"session,omitempty"`
-	ClientID    string      `json:"client_id,omitempty"`
-	DPoP        bool        `json:"dpop"`
-	CreatedAt   time.Time   `json:"created_at"`
-	ExpiresAt   time.Time   `json:"expires_at,omitzero"` // zero: never
-	RevokedAt   *time.Time  `json:"revoked_at,omitempty"`
+	// LimitsUnreadable: this gateway can't read the limits stored for it and refuses it. Constraints then allow nothing.
+	LimitsUnreadable bool       `json:"limits_unreadable,omitempty"`
+	Session          SessionID  `json:"session,omitempty"`
+	ClientID         string     `json:"client_id,omitempty"`
+	DPoP             bool       `json:"dpop"`
+	CreatedAt        time.Time  `json:"created_at"`
+	ExpiresAt        time.Time  `json:"expires_at,omitzero"` // zero: never
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 }
 
 // AgentRecord is the API view of an agent principal.
@@ -515,10 +517,11 @@ type SignedInDevice struct {
 	LastAddress      string
 	Level            Level
 	Scopes           []string
-	Connections      []string          // ids; nil: not limited, empty: it reaches none
-	ConnectionLabels map[string]string // the present labels of Connections, by id, of those the user can use
-	Reach            string            // ReachFixed or ReachAll
-	Bundles          []Named           // agents: the access bundles they were authorized from
+	Connections      []string            // ids; nil: not limited, empty: it reaches none
+	May              map[string][]string // as Constraints.May, its families together
+	ConnectionLabels map[string]string   // the present labels of Connections, by id, of those the user can use
+	Reach            string              // ReachFixed or ReachAll
+	Bundles          []Named             // agents: the access bundles they were authorized from
 	ExpiresAt        *time.Time
 	Families         int
 	Access           *AccessEnd // nil: it holds none of its own, but was lent one
@@ -526,16 +529,20 @@ type SignedInDevice struct {
 	WithoutAgentAt *time.Time
 	// Stopped: somebody closed the work session of all its families, so none of them works or is renewed again.
 	Stopped bool
+	// LimitsUnreadable: this gateway can't read the limits stored for one of its families, or for one that family was lent from,
+	// and refuses that family. Connections and May are about the others.
+	LimitsUnreadable bool
 }
 
 // AgentLoginRequest is what a web user asks for an agent's login.
 type AgentLoginRequest struct {
-	Connections []string      // ids or labels; nil: every connection the user can use
-	TTL         time.Duration // 0: no chosen end
-	UntilEnded  bool          // as KeepUntilEnded
-	Ops         []string      // globs of the ops the agent may call; nil: all
-	Scopes      []string      // nil: the default agent scopes within the user's roles
-	Resources   []string      // "api", "mcp"; nil: both
+	Connections []string            // ids or labels; nil: every connection the user can use
+	May         map[string][]string // as Constraints.May, by a name or id in Connections
+	TTL         time.Duration       // 0: no chosen end
+	UntilEnded  bool                // as KeepUntilEnded
+	Ops         []string            // globs of the ops the agent may call; nil: all
+	Scopes      []string            // nil: the default agent scopes within the user's roles
+	Resources   []string            // "api", "mcp"; nil: both
 	StepUp      *StepUpAssertion
 }
 
@@ -544,6 +551,7 @@ type AgentLogin struct {
 	Agent         AgentRecord
 	Scopes        []string
 	Connections   []string
+	May           map[string][]string
 	Session       SessionID
 	ExpiresAt     *time.Time // the chosen end, nil for none
 	UntilEnded    bool       // asked for, or the person keeps another login of this agent already

@@ -32,7 +32,7 @@ type AgentExchange struct {
 	// Scope, when set, is the space-separated scopes, a subset of the subject's. Agents never get admin:* or
 	// approvals:decide.
 	Scope string
-	// Constraints, when set, is the kelso_constraints JSON: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}.
+	// Constraints, when set, is the kelso_constraints JSON: {"connections":[…],"may":{…},"ops":[…],"ttl":"1h","ip_allow":[…]}.
 	// It can only narrow.
 	Constraints json.RawMessage
 	Session     string // "" inherits the subject's work session, "new" starts one (not for an app), or a ws_ id to join

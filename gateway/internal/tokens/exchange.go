@@ -265,7 +265,7 @@ func (s *Service) grantExchange(ctx context.Context, wsp ids.WorkspaceID, req co
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "")
 		}
-		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+		if cons.Connections, cons.May, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections, cons.May); err != nil {
 			return constraintsErr(err)
 		}
 		child, err := narrow(l.eff, cons)
@@ -422,7 +422,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if len(scopes) == 0 {
 			return oauthErr("invalid_scope", "the subject holds no scope this resource serves")
 		}
-		if cons.Connections, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections); err != nil {
+		if cons.Connections, cons.May, err = connectionIDs(ctx, q, wsp, l.root, l.eff.Connections, cons.Connections, cons.May); err != nil {
 			return constraintsErr(err)
 		}
 		child, err := narrow(l.eff, cons)
@@ -435,7 +435,7 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if cons.Connections == nil && l.app() != "" {
 			// An app's connections follow its user's consent (27 Changing a consent), which is written to the app's own
 			// family: a copy here would miss the ones added later. Without one the child holds its parent's, always.
-			child.Connections = nil
+			child.Connections, child.May = nil, nil
 		}
 		notAfter := l.notAfter
 		if cons.TTL > 0 {
@@ -468,10 +468,10 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 
 // constraintsErr is the answer to a kelso_constraints that can't be read, or whose connections can't be used.
 func constraintsErr(err error) error {
-	var ce connectionsError
+	var le limitError
 	switch {
-	case errors.As(err, &ce):
-		return oauthErr("invalid_request", "kelso_constraints: "+ce.Error())
+	case errors.As(err, &le):
+		return oauthErr("invalid_request", "kelso_constraints: "+le.Error())
 	case errors.Is(err, ErrConstraintsFormat):
 		return oauthErr("invalid_request", "kelso_constraints")
 	}
@@ -482,6 +482,8 @@ func fieldOf(err error) string {
 	switch {
 	case errors.Is(err, errWiderConnections):
 		return "connections"
+	case errors.Is(err, errWiderMay):
+		return "may"
 	case errors.Is(err, errWiderOps):
 		return "ops"
 	case errors.Is(err, errWiderIPs):

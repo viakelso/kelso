@@ -120,7 +120,8 @@ document: a design change that touches a boundary updates this file in the same 
 
 - **Can:** call what its token and policy allow without approval; read everything those allow; create approval
   requests (spam).
-- **Cannot:** exceed its token's constraints (intersection of the act chain); approve its own requests; see
+- **Cannot:** exceed its token's constraints (intersection of the act chain), such as only reading on one connection, whatever the
+  policy allows; approve its own requests; see
   credentials; write outward after reading untrusted content without approval (taint); read OTPs or secrets that
   filters recognise, unless a person lets them through (`sensitive: mark`); widen anything by editing policy (needs an admin with passkey step-up).
 - **Detection:** per-session anomaly signals (approval-request rate, denied-call rate) can be derived from the audit

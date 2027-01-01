@@ -170,7 +170,7 @@ func checkBundle(w *core.BundleWrite) error {
 func isControl(r rune) bool { return r < ' ' || r == 0x7f || r >= 0x80 && r < 0xa0 }
 
 func invalidConnections(err error) error {
-	var ce connectionsError
+	var ce limitError
 	if errors.As(err, &ce) {
 		return kelso.New(problem.InvalidInput, ce.Error())
 	}
@@ -195,14 +195,14 @@ func bundleConnections(ctx context.Context, q *store.Queries, p core.Principal, 
 			added = append(added, ref)
 		}
 	}
-	found, err := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, added)
+	found, _, err := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, added, nil)
 	if err != nil {
 		// Which one it is, by its place in the whole list.
 		for i, ref := range in {
 			if !slices.Contains(added, ref) {
 				continue
 			}
-			if _, one := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, []string{ref}); one != nil && errors.Is(one, ErrConstraintsFormat) {
+			if _, _, one := connectionIDs(ctx, q, p.Workspace, core.UserID(user), p.Constraints.Connections, []string{ref}, nil); one != nil && errors.Is(one, ErrConstraintsFormat) {
 				return nil, kelso.New(problem.InvalidInput, "connections: entry "+strconv.Itoa(i+1)+" names no connection you can use")
 			}
 		}

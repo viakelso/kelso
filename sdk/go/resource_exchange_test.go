@@ -100,6 +100,25 @@ func TestResourceExchange(t *testing.T) {
 	if at, err := c.accessToken(ctx, ResourceMCP, true); err != nil || at.Token != "mcp-at-3" || exchanges != 2 {
 		t.Fatalf("%+v %v (exchanges %d)", at, err, exchanges)
 	}
+	// An agent can't exchange. When its token is refused, by a gateway that is being updated for example, it keeps the token:
+	// without it, it would need a new login, and with it the next try works.
+	agent := NewMemoryTokenStore(&Tokens{Refresh: "agent-rt", Exchanged: map[string]string{ResourceMCP: "agent-mcp-rt"}})
+	ac, err := New(Config{BaseURL: srv.URL, Key: device, Tokens: agent, Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ac.accessToken(ctx, ResourceMCP, true); err == nil {
+		t.Fatal("the refused token gave an access token")
+	}
+	if tok, _ := agent.Load(ctx); tok.Exchanged[ResourceMCP] != "agent-mcp-rt" || tok.Refresh != "agent-rt" {
+		t.Fatalf("the agent lost its login: %+v", tok)
+	}
+	mu.Lock()
+	mcpRT["agent-mcp-rt"] = true
+	mu.Unlock()
+	if at, err := ac.accessToken(ctx, ResourceMCP, true); err != nil || at.Token == "" {
+		t.Fatalf("after the update: %+v %v", at, err)
+	}
 	// The login itself is gone: signed out, whatever the resource.
 	if err := store.Update(ctx, func(*Tokens) (*Tokens, error) { return &Tokens{Refresh: "gone"}, nil }); err != nil {
 		t.Fatal(err)
