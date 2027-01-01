@@ -53,9 +53,11 @@ SELECT @workspace_id, @pool_id, @app_id, 'wanted', (SELECT f.enrolment_id FROM f
 ON CONFLICT (workspace_id) DO NOTHING;
 
 -- name: PoolStoreKeepFormer :exec
--- Before PoolStoreForget. A store that was never offered leaves nothing.
+-- Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
+-- knows what became of it, and a deletion of the workspace would call its credentials destroyed.
 INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
-SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id, s.state, @now::timestamptz FROM pool_stores s
+SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
+       CASE WHEN s.state = 'removed' AND s.gone_at IS NULL THEN 'active' ELSE s.state END, @now::timestamptz FROM pool_stores s
 WHERE s.workspace_id = @workspace_id AND s.enrolment_id IS NOT NULL;
 
 -- name: PoolStoreForget :exec
@@ -66,7 +68,16 @@ DELETE FROM pool_stores WHERE workspace_id = @workspace_id;
 SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id OR broker_id = @broker_id;
 
 -- name: FormerPoolStoreGone :exec
-UPDATE former_pool_stores SET state = 'removed' WHERE enrolment_id = @enrolment_id AND state <> 'removed';
+-- Only by a word of the pool's present connection: a late one of an older may be from before the store came back.
+UPDATE former_pool_stores f SET state = 'removed' WHERE f.enrolment_id = @enrolment_id AND f.state <> 'removed'
+  AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = @epoch::bigint);
+
+-- name: FormerPoolStoreBack :exec
+-- The pool has it again, from a backup. Once the workspace is sealed, its deletion has recorded what was true before, and the row
+-- takes no change any more.
+UPDATE former_pool_stores f SET state = 'removing' WHERE f.enrolment_id = @enrolment_id AND f.state <> 'removing'
+  AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = @epoch::bigint)
+  AND NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'sealed');
 
 -- name: PoolStoreGet :many
 SELECT * FROM pool_stores WHERE workspace_id = @workspace_id;

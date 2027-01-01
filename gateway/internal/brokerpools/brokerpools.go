@@ -456,9 +456,14 @@ func (r *Records) Former(ctx context.Context, wsp core.WorkspaceID, enrolment st
 	return f, nil
 }
 
-// FormerGone notes that nothing is left of a former store.
-func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string) error {
-	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment) })
+// FormerGone notes that nothing is left of a former store. epoch is that of the connection at which its pool said it.
+func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment, epoch) })
+}
+
+// FormerBack notes that a former store is there, although its pool called it gone before. epoch is as for FormerGone.
+func (r *Records) FormerBack(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.FormerPoolStoreBack(ctx, enrolment, epoch) })
 }
 
 // Offer is what a pool offers as a workspace's store.

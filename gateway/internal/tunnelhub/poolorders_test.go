@@ -1095,6 +1095,129 @@ func TestTheEndOfAStore(t *testing.T) {
 	p.ends(wsp, true)
 }
 
+// A store that the workspace had before counts as gone only by its pool's word, and no longer once the pool has it again. So a deletion
+// doesn't say that the credentials are destroyed when one of those was only settled, or came back and nobody confirmed anew.
+func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
+	back := func(c *poolClient, ref *brokerv1.StoreRef) {
+		c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+		c.told(ref)
+	}
+	for name, tc := range map[string]struct {
+		settled bool
+		then    func(p *poolWorld, pool *fakeBroker, c *poolClient, old *brokerv1.StoreRef)
+		former  string
+		want    string
+	}{
+		"its pool removed it":     {false, nil, "removed", "destroyed"},
+		"the operator settled it": {true, nil, "active", "not_confirmed"},
+		"a settled store came back": {true, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
+			back(c, old)
+		}, "removing", "not_confirmed"},
+		"it came back": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+			back(p.connectPool(pool), old)
+		}, "removing", "not_confirmed"},
+		"it came back and was removed again": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+			c := p.connectPool(pool)
+			back(c, old)
+			c.removed(old)
+		}, "removed", "destroyed"},
+		"the operator was wrong, and its pool removed it": {true, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
+			back(c, old)
+			c.removed(old)
+		}, "removed", "destroyed"},
+		"an older connection's word comes late": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+			back(p.connectPool(pool), old)
+			if err := p.pools().FormerGone(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
+				p.t.Fatal(err)
+			}
+		}, "removing", "not_confirmed"},
+		"an older connection names it late": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+			p.connectPool(pool)
+			if err := p.pools().FormerBack(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
+				p.t.Fatal(err)
+			}
+		}, "removed", "destroyed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPoolWorld(t, quick)
+			pool, c, wsp, brk := p.inUse(true)
+			old := refOf(wsp, brk)
+			if err := p.hub.EndStore(p.ctx, wsp); err != nil {
+				t.Fatal(err)
+			}
+			c.told(old)
+			if tc.settled {
+				c.notHere(old)
+				p.missing(true)
+				if err := p.pools().Settle(p.ctx, wsp, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				c.removed(old)
+			}
+			p.ends(wsp, true)
+			if err := p.hub.WantStore(p.ctx, wsp, pool.id); err != nil {
+				t.Fatal(err)
+			}
+			f := c.next()
+			if f.GetEnrol().GetAfter() != enrolment {
+				t.Fatalf("%v, want the wish for the store after %s", f, enrolment)
+			}
+			next := c.offer(newBroker(t).poolKeys(t), "enr_bbbbbbbbbbbbbbbbbbbbbbbbbb", string(wsp), f.GetEnrol().GetApp())
+			c.binding()
+			c.catchUp(next)
+			if tc.then != nil {
+				tc.then(p, pool, c, old)
+			}
+			fix := team.New(t, p.db)
+			state := func() string {
+				s, _ := fix.Scalar(`SELECT state FROM `+fix.Ident("former_pool_stores")+` WHERE enrolment_id = $1`, enrolment).(string)
+				return s
+			}
+			for limit := time.Now().Add(20 * time.Second); state() != tc.former; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(limit) {
+					t.Fatalf("the former store is %s, want %s", state(), tc.former)
+				}
+			}
+
+			// The present store is gone by the pool's word at its present connection, so what is left to judge is the former one.
+			fix.Exec(`UPDATE `+fix.Ident("pool_stores")+` s SET state = 'removed', gone_at = now(), gone_epoch = p.epoch FROM `+fix.Ident("broker_pools")+` p
+				WHERE p.id = s.pool_id AND s.workspace_id = $1`, string(wsp))
+			word := ""
+			if err := errors.Join(p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}),
+				p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}),
+				p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil })); err != nil || word != tc.want {
+				t.Errorf("the record says %q %v, want %s", word, err, tc.want)
+			}
+		})
+	}
+}
+
+// After the deletion is sealed a former store that comes back is still ordered removed, although its row takes no change any more.
+func TestAFormerStoreComesBackAfterTheSeal(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, c, wsp, brk := p.inUse(true)
+	old := refOf(wsp, brk)
+	if err := p.hub.EndStore(p.ctx, wsp); err != nil {
+		t.Fatal(err)
+	}
+	c.told(old)
+	c.removed(old)
+	p.ends(wsp, true)
+	if err := p.hub.WantStore(p.ctx, wsp, pool.id); err != nil {
+		t.Fatal(err)
+	}
+	fix := team.New(t, p.db)
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	fix.Exec(`UPDATE `+fix.Ident("pool_stores")+` SET state = 'removed' WHERE workspace_id = $1`, string(wsp))
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
+	c = p.connectPool(pool)
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: old, Parts: 1}}})
+	c.told(old)
+}
+
 // A pool that doesn't have the store can't say that it is gone. Only the operator may, for this store alone.
 func TestTheOperatorSettlesAStore(t *testing.T) {
 	p := newPoolWorld(t, quick)
