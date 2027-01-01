@@ -15,6 +15,7 @@ import { type ReactNode, useId, useMemo, useState } from "react";
 import { accessEndText, soonFirst } from "../lib/access-end-i18n";
 import { serviceName } from "../lib/actions";
 import { type AppsText, appsText } from "../lib/apps-i18n";
+import { allConnections } from "../lib/connection-names";
 import { pageLang } from "../lib/connstate";
 import type { Lang } from "../lib/permissions";
 import { Link, p, useRouter } from "../lib/router";
@@ -664,8 +665,8 @@ function ConnectedApps({ lang }: { lang: Lang }) {
   const at = appsText[lang];
   const t = at.connected;
   const mine = useLoad(() => api.listMyApps(), [api]);
-  const cons = useLoad(() => api.listConnections(), [api]);
-  const labels = new Map((cons.data?.items ?? []).map((c) => [c.id, c.label]));
+  const cons = useLoad(() => allConnections(api), [api]);
+  const labels = new Map((cons.data ?? []).map((c) => [c.id, c.label]));
   const [confirm, setConfirm] = useState<Schemas["ConnectedApp"] | null>(null);
   const revoke = useAction(async (a: Schemas["ConnectedApp"]) => {
     await api.revokeMyApp(a.app);
@@ -679,7 +680,7 @@ function ConnectedApps({ lang }: { lang: Lang }) {
   });
   const catalog = useLoad(() => api.listConnectors().catch(() => ({ items: [] as Schemas["ConnectorList"]["items"] })), [api]);
   // What the user may let an app use, as the consent page offers it.
-  const usable = (cons.data?.items ?? []).filter((c) => c.status === "active" && !c.no_access);
+  const usable = (cons.data ?? []).filter((c) => c.status === "active" && !c.no_access);
   const services = [...new Set([...(catalog.data?.items ?? []).map((x) => x.connector), ...usable.map((c) => c.connector)])].sort();
   const items = soonFirst(mine.data?.items ?? []);
   return (

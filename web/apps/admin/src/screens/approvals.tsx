@@ -14,6 +14,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, serviceOf, titlesOf } from "../lib/actions";
 import { batchHref, excludedText, filterOf, groupable, groupsOf, type HistoryFilter, labels, listQuery, maxBatch, merge, noFilter, opName, principalKind, queryOf, riskWhy, singleReasonText, targets } from "../lib/approvals";
+import { allConnections } from "../lib/connection-names";
 import { decided } from "../lib/decided";
 import { describe } from "../lib/errors";
 import { mayRead } from "../lib/home";
@@ -726,7 +727,7 @@ function History({ filter }: { filter: HistoryFilter }) {
   const { api } = useSession();
   const { navigate } = useRouter();
   const apps = useAppNames();
-  const conns = useLoad(() => api.listConnections().catch(() => ({ items: [] as Schemas["Connection"][], complete: true })), [api]);
+  const conns = useLoad(() => allConnections(api).catch(() => [] as Schemas["Connection"][]), [api]);
   const [draft, setDraft] = useState<HistoryFilter>(filter);
   const [pages, setPages] = useState<Approval[][]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
@@ -745,7 +746,7 @@ function History({ filter }: { filter: HistoryFilter }) {
   });
   const items = pages.flat();
   // Somebody who decides also sees requests on connections they can't use themselves, which the list leaves out.
-  const connOptions = new Map((conns.data?.items ?? []).map((c) => [c.id, c.label]));
+  const connOptions = new Map((conns.data ?? []).map((c) => [c.id, c.label]));
   for (const a of items) if (a.connection && !connOptions.has(a.connection)) connOptions.set(a.connection, a.connection_label ?? a.connection);
   if (draft.connection && !connOptions.has(draft.connection)) connOptions.set(draft.connection, draft.connection);
   const active = JSON.stringify(filter) !== JSON.stringify(noFilter);

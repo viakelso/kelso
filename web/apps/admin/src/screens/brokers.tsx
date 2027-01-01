@@ -10,6 +10,7 @@ import { gatewayid, type Schemas, statement } from "@kelso/sdk-ts";
 import { Fragment, useState } from "react";
 
 import { accessBelow, looksNarrowing, sameCeiling, tierBelow } from "../lib/ceiling";
+import { allConnections } from "../lib/connection-names";
 import { type Assurance, assurances, formatLabels, meetsAssurance, parseLabels, sameLabels } from "../lib/groups";
 import { Link, p } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -488,13 +489,13 @@ function RenameBroker({ b, onDone }: { b: Broker; onDone: () => void }) {
 function MoveBroker({ b, groups, onDone }: { b: Broker; groups: Group[]; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
-  const connections = useLoad(() => api.listConnections(), [api]);
+  const connections = useLoad(() => allConnections(api), [api]);
   const targets = groups.filter((g) => g.id !== b.group);
   const [to, setTo] = useState("");
   const [moved, setMoved] = useState<Schemas["BrokerMoved"] | null>(null);
   const target = targets.find((g) => g.id === to) ?? targets[0];
   const from = groups.find((g) => g.id === b.group);
-  const held = (connections.data?.items ?? []).filter((c) => c.broker === b.id && c.status !== "removed");
+  const held = (connections.data ?? []).filter((c) => c.broker === b.id && c.status !== "removed");
   const allowed = target ? meetsAssurance(b.assurance, target.required_assurance) : false;
   const labelsChange = target && !sameLabels(from?.labels, target.labels);
   const move = useAction(async () => {

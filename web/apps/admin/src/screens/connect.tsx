@@ -10,6 +10,7 @@ import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
 import { inEffect } from "../lib/access-limits";
 import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-limits";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
 import { categories } from "../lib/permissions";
 import { tiers } from "../lib/presets";
@@ -253,7 +254,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
 function AgentForm({ identity, setIssued }: { identity: string | undefined; setIssued: (next: (now: Issued | null) => Issued | null) => void }) {
   const { api, me } = useSession();
   const stepUp = useStepUp();
-  const conns = useLoad(() => api.listConnections(), [api]);
+  const conns = useLoad(() => allConnections(api), [api]);
   const mayRead = !!me?.scopes.includes("admin:policy");
   const limits = useLoad(async () => (mayRead ? inEffect((await api.getAccessLimits()).data) : undefined), [api, mayRead]);
   const ends = endsUnder(limits.data);
@@ -273,7 +274,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
   useEffect(() => {
     if (wasAll) list.current?.querySelector("select")?.focus();
   }, [wasAll]);
-  const usable = (conns.data?.items ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending"));
+  const usable = (conns.data ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending"));
   const chosen = (bundles.data?.items ?? []).filter((b) => from.includes(b.id));
   // The list the person sees is the list sent: a bundle changed meanwhile changes nothing here.
   const sum = usable.filter((c) => picked.includes(c.id) || chosen.some((b) => usableIds(b).includes(c.id)));
