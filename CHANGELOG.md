@@ -15,6 +15,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
 
+- Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
+  provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.
+  Socket Mode content events remain unavailable in pools; connection abilities explain this in the API, page and CLI.
+  Polling watches retain their documented gaps. Ending one store's access leaves other stores' installation intact.
+
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.

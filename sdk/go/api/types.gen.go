@@ -7140,6 +7140,9 @@ type ConnectionScope string
 type ConnectionAbilities struct {
 	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
 	History *ConnectionAbility `json:"history,omitempty"`
+
+	// SocketModeEvents Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps.
+	SocketModeEvents *ConnectionAbility `json:"socket_mode_events,omitempty"`
 }
 
 // ConnectionAbility history: reading everything from a date on in one go. Ordinary reads don't depend on it.

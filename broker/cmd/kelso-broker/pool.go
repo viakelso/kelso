@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
@@ -164,6 +165,7 @@ func initPool(ctx context.Context, dir string, id *tunnel.Identity, opts options
 
 // poolHost is a pool's folder, opened under its lock: by the running pool, or by a local command when none runs.
 type poolHost struct {
+	groups *ceiling.Groups
 	dir    string
 	opts   options
 	log    *slog.Logger
@@ -359,6 +361,7 @@ func (s poolStore) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.apps[s.a.in.opened.Workspace] == s.a {
+		s.a.groups.ForgetStore()
 		delete(h.apps, s.a.in.opened.Workspace)
 	}
 }

@@ -250,6 +250,10 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), which has the stores 
   `kelso-broker pool oauth-app set CONNECTOR --client-id ID`, on standard input. All stores use it at once and try the old one when
   the service refuses the new one. When sign-ins and renewals work, end the old one at the service and run
   `pool oauth-app forget-previous`. `pool oauth-app list` shows which apps still have an old one.
+- **App rate limits are shared inside one pool process**, by app, service workspace and method group, including a
+  service's `429` wait. Two pools using the same app count independently; divide its service allowance between them.
+  A process restart resets the in-memory count, as on a single broker. Socket Mode content isn't available in pools
+  yet: use polling watches, with the gaps their coverage names; stream-only watches remain unavailable.
 - **After an older `pool.db` was brought back, go through the OAuth apps.** The old file has forgotten what changed since, and
   the keys of secrets that were replaced or removed since are gone for good. Compare `kelso-broker pool oauth-app list` with
   what should be there. Where it names a `problem`, the secret can't be opened: enter it with `set`. Enter the apps that are

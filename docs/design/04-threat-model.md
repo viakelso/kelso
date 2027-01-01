@@ -764,6 +764,19 @@ and identity. Telegram's probe proves a bot identity, not human ownership, and s
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
 
+### Shared app limits in a broker pool
+
+Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
+calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
+turn per store and class rather than a request queue. While both wait, three calls alternate with one poll (urgent before ordinary);
+background reads can starve behind sustained calls or polls. A service's 429 wait applies to that shared budget,
+capped at ten minutes before a retry; another refusal starts another wait. A store's
+narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory
+count. These limits protect availability within one pool; they don't create a distributed service-wide counter.
+Socket Mode content delivery is disabled in pools until its routing can keep customers apart. Polling remains
+available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
+shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
+([40](40-oauth-app-use.md#the-steps)).
 ## Service revocation after workspace deletion
 
 Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can
