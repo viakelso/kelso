@@ -591,10 +591,16 @@ func (w reachWords) changed(was, next constraintSet, differ, again bool, names m
 		}
 		if next.Personal {
 			if !differ && !was.Personal {
-				if was.Connections == nil { out=append(out,"Before: "+w.every) } else { out=append(out,fmt.Sprintf("Before: %d chosen connections",len(was.Connections))) }
+				if was.Connections == nil {
+					out = append(out, "Before: "+w.every)
+				} else {
+					out = append(out, fmt.Sprintf("Before: %d chosen connections", len(was.Connections)))
+				}
 			}
-			out=append(out,"After: "+personal)
-			if len(was.May)>0 { out=append(out,"Limits on single connections end") }
+			out = append(out, "After: "+personal)
+			if len(was.May) > 0 {
+				out = append(out, "Limits on single connections end")
+			}
 			return out
 		}
 		if next.Connections == nil {

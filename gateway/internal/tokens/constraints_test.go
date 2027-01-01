@@ -263,18 +263,28 @@ func TestPersonalReachReviewNamesActionLimits(t *testing.T) {
 }
 
 // Selecting every own account removes named-account caps; the gateway must explicitly show that loss of protection.
-func TestPersonalReachReviewShowsRemovedCaps(t *testing.T){
- lines:=yourReach.changed(constraintSet{Connections:[]string{"con_one"},May:map[string][]string{"con_one":{"read"}}},constraintSet{Personal:true},false,false,nil)
- if !slices.Contains(lines,"Limits on single connections end"){t.Fatal("the review omitted removal of action caps")}
+func TestPersonalReachReviewShowsRemovedCaps(t *testing.T) {
+	lines := yourReach.changed(constraintSet{Connections: []string{"con_one"}, May: map[string][]string{"con_one": {"read"}}}, constraintSet{Personal: true}, false, false, nil)
+	if !slices.Contains(lines, "Limits on single connections end") {
+		t.Fatal("the review omitted removal of action caps")
+	}
 }
 
 // The signature covers the JSON the browser sent: false and absent must stay distinct, as must all reach choices.
-func TestAgentPairingDecisionHashPreservesExplicitLifetime(t *testing.T){
- seen:=map[[32]byte]bool{}
- for _,tc:=range []struct{value *bool;body string}{{nil,`{"verdict":"approve","pairing":{"reach":"personal"}}`},{new(false),`{"verdict":"approve","pairing":{"reach":"personal","until_ended":false}}`},{new(true),`{"verdict":"approve","pairing":{"reach":"personal","until_ended":true}}`}}{
-  got,err:=deviceDecisionHash("wsp_test","PAIR-CODE",core.DeviceDecision{Verdict:"approve",Pairing:&core.AgentPairingChoice{Reach:"personal",UntilEnded:tc.value}})
-  if err!=nil{t.Fatal(err)}
-  want,err:=StepUpHash("wsp_test","POST",DeviceDecisionRoute,map[string]string{"user_code":"PAIR-CODE"},[]byte(tc.body),nil)
-  if err!=nil||got!=want||seen[got]{t.Fatal("pairing decision changed or collapsed the signed lifetime")};seen[got]=true
- }
+func TestAgentPairingDecisionHashPreservesExplicitLifetime(t *testing.T) {
+	seen := map[[32]byte]bool{}
+	for _, tc := range []struct {
+		value *bool
+		body  string
+	}{{nil, `{"verdict":"approve","pairing":{"reach":"personal"}}`}, {new(false), `{"verdict":"approve","pairing":{"reach":"personal","until_ended":false}}`}, {new(true), `{"verdict":"approve","pairing":{"reach":"personal","until_ended":true}}`}} {
+		got, err := deviceDecisionHash("wsp_test", "PAIR-CODE", core.DeviceDecision{Verdict: "approve", Pairing: &core.AgentPairingChoice{Reach: "personal", UntilEnded: tc.value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := StepUpHash("wsp_test", "POST", DeviceDecisionRoute, map[string]string{"user_code": "PAIR-CODE"}, []byte(tc.body), nil)
+		if err != nil || got != want || seen[got] {
+			t.Fatal("pairing decision changed or collapsed the signed lifetime")
+		}
+		seen[got] = true
+	}
 }

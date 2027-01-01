@@ -319,7 +319,9 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.May = may
 		}
 	}
-	if v.Reach == core.ReachPersonal && len(v.Connections) == 0 { v.Connections=nil }
+	if v.Reach == core.ReachPersonal && len(v.Connections) == 0 {
+		v.Connections = nil
+	}
 	v.Families = len(fams)
 	if end, ok := ends[string(v.ID)]; ok {
 		v.Access = &end

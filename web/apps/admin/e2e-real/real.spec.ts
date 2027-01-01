@@ -10,7 +10,7 @@
 // Along the way it checks what only a real server shows: background polls carry Kelso-Background: 1 and the CSRF
 // header, and a proof refused with use_dpop_nonce is retried and succeeds.
 import { generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
 
@@ -54,6 +54,33 @@ test("main flows against kelso-gateway serve", async ({ page, violations, authen
       await page.goto("/");
       await enrol(page, env("KELSO_E2E_ENROL_CODE"));
       await axe(page, "inbox (real)");
+    });
+
+    await test.step("pair an agent before any personal CLI sign-in, with its own local key", async () => {
+      const home = workDir("pairing-home");
+      const personal = `${home}/personal-cli`;
+      const agent = `${home}/agent`;
+      const agentEnv = { HOME: home, XDG_CONFIG_HOME: home, KELSO_CONFIG_DIR: personal, KELSO_KEYSTORE: "file" };
+      const pair = new Proc("kelso", ["agent", "pair", "first-agent", "--out", agent, "--gateway", env("KELSO_E2E_ORIGIN"), "--gateway-identity", env("KELSO_E2E_GATEWAY_IDENTITY"), "--tls-binding-only", "--no-browser", "--no-prompts"], { env: agentEnv });
+      procs.push(pair);
+      const code = (await pair.waitFor(/Confirm code (\S+) at/))[1]!;
+      const fingerprint = (await pair.waitFor(/Compare this key fingerprint in the browser: (\S+)/))[1]!;
+      await go(page, `/device?agent=1&user_code=${encodeURIComponent(code)}`);
+      await page.getByRole("button", { name: "Look up" }).click();
+      const request = page.getByTestId("device-request");
+      await expect(request.getByRole("radio", { name: "All of my own accounts, later ones too", exact: true })).toBeChecked();
+      await expect(request).toContainText(fingerprint);
+      await request.getByRole("button", { name: /Pair this agent/ }).click();
+      await confirmStepUp(page, "Give this agent its own login", ["Agent: \"first-agent\"", `Key fingerprint: ${fingerprint}`, "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts"]);
+      await pair.done();
+      expect(existsSync(`${personal}/tokens.json`)).toBe(false);
+      const me = JSON.parse(await new Proc("kelso", ["whoami", "--json"], { env: { ...agentEnv, KELSO_CONFIG_DIR: agent } }).done()) as { kind: string; principal: string };
+      expect(me.kind).toBe("agent");
+      expect(me.principal).toMatch(/^agt_/);
+      await nav(page, "Devices");
+      await expect(page.getByTestId("signed-in").filter({ hasText: "first-agent" })).toContainText("all of your own accounts, later ones too");
+      await expect(page.locator('[data-testid="signed-in"][data-id^="dev_"]')).toHaveCount(0);
+      await go(page, "/");
     });
 
     await test.step("the recovery key: made in the browser, its public half set once with step-up (ADR-0045)", async () => {
