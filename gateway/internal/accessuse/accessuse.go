@@ -41,7 +41,7 @@ var Routes = kinds(map[Kind][]string{
 		PrepareConnectionConfirmation OpenConnectionConfirmationHandOff GetConnectionConfirmationHandOff
 		GetConnectionRefresh PrepareConnectionRefreshConfirmation ListConnectionHealth GetConnectionHealth
 		GetSealTarget GetConnectionOAuthFlow GetWorkspaceSettings ListBrokerGroups ListBrokers GetBroker ListBrowserHosts
-		GetBrowserHost
+		GetBrowserHost OpenBrowserSession GetBrowserSession
 		ListAuditEntries GetLatestCheckpoint GetInclusionProof GetConsistencyProof GetHealth GetReadiness
 		ListWatchKinds ListWatches GetWatch ListSubscriptions GetSubscription ListDeadLetters GetRecoveryKey ListApps
 		GetApp ListMyApps CheckAppReturn UpstreamCallback ListIdentities ListIdentityProviders GetIdentityProvider
@@ -53,7 +53,7 @@ var Routes = kinds(map[Kind][]string{
 
 	Answered: {
 		// They hand out what kelso keeps, or ask a service.
-		`GetApproval BuildApprovalStatement BuildClientApprovalStatement ListHeldMail OpenHeldMail
+		`GetBrowserSessionAddress GetApproval BuildApprovalStatement BuildClientApprovalStatement ListHeldMail OpenHeldMail
 		GetApprovalEvidence ListSubscriptionEvents`,
 		// They change something, or are refused when there is nothing to change. A setting that is saved again as it was is
 		// not told apart: only a person does that, not a client on a timer.
@@ -70,6 +70,7 @@ var Routes = kinds(map[Kind][]string{
 		PutConnectionCredential BeginConnectionOAuth UpdateWorkspaceSettings CreateBrokerGroup UpdateBrokerGroup
 		CreateJoinToken ApproveBroker RevokeBroker RenameBroker MoveBroker NarrowBrokerSettings EraseAuditEntry
 		CreateBrowserHostToken ApproveBrowserHost PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost GiveUpBrowserHost
+		CloseBrowserSession
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings

@@ -3805,6 +3805,37 @@ func (r BeginUpstreamResponse) GetBody() []byte {
 	return r.Body
 }
 
+// Status returns HTTPResponse.Status
+func (r OpenBrowserSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserSessionResponse) GetJSON200() *BrowserSession {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserSessionAddressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CloseBrowserSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CloseBrowserSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetCatalogResponse) StatusCode() int {
 	if r.HTTPResponse != nil {

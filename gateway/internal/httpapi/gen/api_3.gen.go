@@ -135,6 +135,17 @@ func (e BrokerStatus) Valid() bool {
 	}
 }
 
+// Defines values for BrowserSessionState.
+const (
+	BrowserSessionStateActive  BrowserSessionState = "active"
+	BrowserSessionStateAsked   BrowserSessionState = "asked"
+	BrowserSessionStateEnded   BrowserSessionState = "ended"
+	BrowserSessionStateEnding  BrowserSessionState = "ending"
+	BrowserSessionStatePerson  BrowserSessionState = "person"
+	BrowserSessionStateReady   BrowserSessionState = "ready"
+	BrowserSessionStateWaiting BrowserSessionState = "waiting"
+)
+
 // Defines values for CallAccountKind.
 const (
 	CallAccountKindBot    CallAccountKind = "bot"
@@ -742,6 +753,9 @@ type BrowserHostPage struct {
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
 }
+
+// BrowserSessionState asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+type BrowserSessionState string
 
 // CallAccountKind As in Choice.
 type CallAccountKind string
@@ -2579,6 +2593,20 @@ func (siw *ServerInterfaceWrapper) BeginUpstream(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// OpenBrowserSession operation middleware
+func (siw *ServerInterfaceWrapper) OpenBrowserSession(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenBrowserSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetConnection operation middleware
 func (siw *ServerInterfaceWrapper) GetConnection(w http.ResponseWriter, r *http.Request) {
 
@@ -4268,6 +4296,42 @@ type CompleteStepUpHandOff204Response struct {
 
 type BeginUpstream200JSONResponse UpstreamBeginResponse
 
+func (response OpenBrowserSession200JSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserSession200JSONResponse) VisitGetBrowserSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserSessionAddress200JSONResponse) VisitGetBrowserSessionAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCatalogResponseObject interface {
 	VisitGetCatalogResponse(w http.ResponseWriter) error
 }
@@ -5737,6 +5801,37 @@ func (sh *strictHandler) BeginUpstream(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(BeginUpstreamResponseObject); ok {
 		if err := validResponse.VisitBeginUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenBrowserSession operation middleware
+func (sh *strictHandler) OpenBrowserSession(w http.ResponseWriter, r *http.Request) {
+	var request OpenBrowserSessionRequestObject
+
+	var body OpenBrowserSessionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OpenBrowserSession(ctx, request.(OpenBrowserSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenBrowserSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenBrowserSessionResponseObject); ok {
+		if err := validResponse.VisitOpenBrowserSessionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

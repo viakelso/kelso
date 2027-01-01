@@ -370,6 +370,8 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 		{"hashes and signatures", "getLatestCheckpoint getInclusionProof getConsistencyProof eraseAuditEntry"},
 		{"what a service can do, from its manifest", "getCatalog listConnectors listWatchKinds kelso_ops_search kelso_op_describe"},
 		{"the caller's session", "createSession getSession closeSession kelso_session_info"},
+		{"the agent's own browser session, its state and its address, which the gateway doesn't keep",
+			"openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession"},
 		{"connections, their state and their sign-in", "listConnections getConnection createConnection prepareConnectionConfirmation " +
 			"openConnectionConfirmationHandOff getConnectionConfirmationHandOff adoptConnection renameConnection getConnectionRefresh refreshConnection " +
 			"prepareConnectionRefreshConfirmation checkConnection listConnectionHealth getConnectionHealth disableConnection narrowConnectionCeiling " +

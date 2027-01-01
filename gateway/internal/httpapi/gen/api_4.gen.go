@@ -1300,6 +1300,21 @@ type GetConsistencyProofParams struct {
 	To   int `form:"to" json:"to"`
 }
 
+// OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONBody struct {
+	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
+	Length *string `json:"length,omitempty"`
+
+	// Profile The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them.
+	Profile *string `json:"profile,omitempty"`
+
+	// Purpose What the browser is for, as a person who approves it reads it.
+	Purpose string `json:"purpose"`
+
+	// StartUrl http or https, without a user name or password; a blank page without it.
+	StartUrl *string `json:"start_url,omitempty"`
+}
+
 // StateDeviceWithoutAgentParams defines parameters for StateDeviceWithoutAgent.
 type StateDeviceWithoutAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -2879,6 +2894,14 @@ type StepUpOptions200JSONResponse WebAuthnRequest
 
 type BeginUpstreamRequestObject struct {
 	Body *BeginUpstreamJSONRequestBody
+}
+
+type GetBrowserSessionResponseObject interface {
+	VisitGetBrowserSessionResponse(w http.ResponseWriter) error
+}
+
+type CloseBrowserSessionRequestObject struct {
+	Session string `json:"session"`
 }
 
 type GetCatalogdefaultApplicationProblemPlusJSONResponse struct {

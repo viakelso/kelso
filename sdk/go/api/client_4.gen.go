@@ -3433,6 +3433,14 @@ func (r BeginUpstreamResponse) ContentType() string {
 	return ""
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CloseBrowserSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetBody returns the raw response body bytes
 func (r GetCatalogResponse) GetBody() []byte {
 	return r.Body
@@ -4573,6 +4581,62 @@ func (c *ClientWithResponses) BeginUpstreamWithResponse(ctx context.Context, bod
 		return nil, err
 	}
 	return ParseBeginUpstreamResponse(rsp)
+}
+
+// OpenBrowserSessionWithBodyWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
+//
+// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+func (c *ClientWithResponses) OpenBrowserSessionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenBrowserSessionResponse, error) {
+	rsp, err := c.OpenBrowserSessionWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenBrowserSessionResponse(rsp)
+}
+
+// GetBrowserSessionWithResponse A browser session, for the access that opened it, in its work session.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/browser-sessions/{session} (the `GetBrowserSession` operationId).
+func (c *ClientWithResponses) GetBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*GetBrowserSessionResponse, error) {
+	rsp, err := c.GetBrowserSession(ctx, session, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserSessionResponse(rsp)
+}
+
+// GetBrowserSessionAddressWithResponse Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+//
+// For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-sessions/{session}/address (the `GetBrowserSessionAddress` operationId).
+func (c *ClientWithResponses) GetBrowserSessionAddressWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*GetBrowserSessionAddressResponse, error) {
+	rsp, err := c.GetBrowserSessionAddress(ctx, session, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserSessionAddressResponse(rsp)
+}
+
+// CloseBrowserSessionWithResponse End a browser session, or take back the request for one. Closing it again changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
+func (c *ClientWithResponses) CloseBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error) {
+	rsp, err := c.CloseBrowserSession(ctx, session, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCloseBrowserSessionResponse(rsp)
 }
 
 // ListConnectorsWithResponse Connectors the caller can create a connection for, by broker group, from the active brokers' manifests.
@@ -5740,6 +5804,101 @@ func ParseBeginUpstreamResponse(rsp *http.Response) (*BeginUpstreamResponse, err
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserSessionResponse parses an HTTP response from a GetBrowserSessionWithResponse call
+func ParseGetBrowserSessionResponse(rsp *http.Response) (*GetBrowserSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserSession
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserSessionAddressResponse parses an HTTP response from a GetBrowserSessionAddressWithResponse call
+func ParseGetBrowserSessionAddressResponse(rsp *http.Response) (*GetBrowserSessionAddressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserSessionAddressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserSessionAddress
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCloseBrowserSessionResponse parses an HTTP response from a CloseBrowserSessionWithResponse call
+func ParseCloseBrowserSessionResponse(rsp *http.Response) (*CloseBrowserSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CloseBrowserSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

@@ -726,7 +726,9 @@ func TestRuleAboutTaint(t *testing.T) {
 	if !w.renew(con, 0) {
 		t.Error("not renewed")
 	}
-	_, err = w.s().Request(w.ctx, p, request("shop"))
+	another := request("shop") // the same request would find the session that there is
+	another.Purpose = "order ink"
+	_, err = w.s().Request(w.ctx, p, another)
 	w.refused(err, problem.PolicyDenied)
 	w.tx(func(q *store.Queries) error { return w.taint.RaiseIn(w.ctx, q, w.wsp, p.Session, core.TaintHigh) })
 	if w.renew(con, 0) {
