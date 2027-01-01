@@ -299,6 +299,8 @@ func (c *Channels) webhookSend(ctx context.Context, w *Webhook, n Notification, 
 		typ = "kelso.keeper.failing"
 	case KindKeepReleased:
 		typ = "kelso.keeper.released"
+	case KindKeepEnded:
+		typ = "kelso.keeper.ended"
 	case KindKeepLeft:
 		typ = "kelso.keeper.left"
 	case KindEnding:

@@ -26,7 +26,7 @@ type visibilityResult struct {
 }
 
 // sourceVisibility belongs to one Sync or Renew, never to the process: a restart or another gateway checks for itself.
-// Sources of the same root and connection share one check only while it is fresh.
+// Successful answers are shared only while fresh; a failed pair is left for the next pass, however long this one takes.
 type sourceVisibility struct {
 	pairs map[visibilityPair]visibilityResult
 	errs  []error
@@ -34,7 +34,7 @@ type sourceVisibility struct {
 
 func (v *sourceVisibility) check(ctx context.Context, s *Sources, wsp core.WorkspaceID, r store.Source) (bool, error) {
 	pair, now := visibilityPair{r.RootPrincipalID, r.ConnectionID}, s.cfg.Clock.Now()
-	if was, ok := v.pairs[pair]; ok && !was.at.After(now) && now.Sub(was.at) < VisibilityFreshFor {
+	if was, ok := v.pairs[pair]; ok && (was.err != nil || !was.at.After(now) && now.Sub(was.at) < VisibilityFreshFor) {
 		return was.visible, was.err
 	}
 	part, cancel := context.WithTimeout(ctx, VisibilityFreshFor)
@@ -112,9 +112,15 @@ func (s *Watches) enforceVisibility(ctx context.Context, wsp core.WorkspaceID) (
 }
 
 // A single damaged lookup must not discard the successful answers beside it. Retries split only a failed batch, within
-// the same deadline; a timeout stops the split and leaves the next page its own turn.
+// the same page deadline. Each attempt uses at most a fifth of the remaining budget, leaving time to split a slow pair.
 func visibilityBatch(ctx context.Context, tx TxFunc, wsp core.WorkspaceID, pairs []visibilityPair) ([]store.ConnectionVisibilityRow, error) {
-	rows, err := readVisibility(ctx, tx, wsp, pairs)
+	budget := VisibilityFreshFor / 5
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/5)
+	}
+	lookup, cancel := context.WithTimeout(ctx, budget)
+	rows, err := readVisibility(lookup, tx, wsp, pairs)
+	cancel()
 	if err == nil {
 		return rows, nil
 	}

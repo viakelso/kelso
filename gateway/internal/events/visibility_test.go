@@ -2,7 +2,11 @@ package events
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	"testing"
+	"viakelso.com/kelso/conformance/testkit"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -167,5 +171,63 @@ func TestSourceProposalDoesNotReuseStaleVisibility(t *testing.T) {
 	}
 	if len(w.tunnel.proposals()) != 1 {
 		t.Fatal("a later proposal reused an expired visibility check")
+	}
+}
+
+// A deadline-consuming error is kept for the whole pass, rather than waiting again for every source of the same pair.
+func TestSourcePassKeepsFailedVisibility(t *testing.T) {
+	clock := testkit.NewClock(time.Now())
+	calls := 0
+	failed := errors.New("visibility unavailable")
+	s := &Sources{cfg: SourceConfig{Clock: clock, Tx: func(context.Context, core.WorkspaceID, func(*store.Queries) error) error {
+		calls++
+		clock.Advance(VisibilityFreshFor)
+		return failed
+	}}}
+	for range 2 {
+		checks := &sourceVisibility{}
+		for range 21 {
+			if visible, err := checks.check(t.Context(), s, "wsp_test", store.Source{RootPrincipalID: "agt_test", ConnectionID: "con_test"}); visible || !errors.Is(err, failed) {
+				t.Fatalf("a failed lookup authorized a source: %v, %v", visible, err)
+			}
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("failed pair checked %d times, want once in each pass", calls)
+	}
+}
+
+// A lookup that times out leaves time to check the other pair, pause its withdrawn watch and release its broker source.
+func TestSlowVisibilityBatchKeepsTheOtherDecisions(t *testing.T) {
+	w := newWorld(t)
+	w.activate(1)
+	bad, denied := w.workspaceAgent(), w.workspaceAgent()
+	a := w.mustCreate(bad, w.subscription(bad, "full"), project42, "issue.updated")
+	b := w.mustCreate(denied, w.subscription(denied, "full"), project42, "issue.updated")
+	w.round()
+	w.sync()
+	restore := storetest.SlowConnectionVisibility(t, w.db, string(bad.Root()))
+	defer restore()
+	if err := storetest.Exec(t, w.db, `UPDATE agents SET every_shared = false WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(denied.ID)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(w.ctx, time.Second)
+		_, err := w.watches.enforceVisibility(ctx, w.wsp)
+		cancel()
+		if err == nil {
+			t.Fatal("the slow lookup wasn't reported")
+		}
+		if status, reason := w.status(denied, b.ID); status != core.WatchPaused || reason != core.PauseMembership {
+			t.Fatalf("a slow pair hid the other withdrawal: %s %s", status, reason)
+		}
+		if status, _ := w.status(bad, a.ID); status != core.WatchActive {
+			t.Fatal("a timeout paused the watch")
+		}
+	}
+	w.sync()
+	proposals := w.tunnel.proposals()
+	if len(proposals) != 3 || !isRemoval(t, proposals[2]) {
+		t.Fatal("the withdrawn source wasn't released")
 	}
 }

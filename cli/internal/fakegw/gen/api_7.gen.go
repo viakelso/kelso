@@ -752,10 +752,19 @@ type Approval struct {
 		ActingUser *ActingUser `json:"acting_user,omitempty"`
 
 		// App The registered app the request came through (its id), if any (ADR-0031).
-		App   *string  `json:"app,omitempty"`
-		Chain []string `json:"chain"`
-		Leaf  string   `json:"leaf"`
-		Root  string   `json:"root"`
+		App *string `json:"app,omitempty"`
+
+		// AppName See leaf_name.
+		AppName *string  `json:"app_name,omitempty"`
+		Chain   []string `json:"chain"`
+		Leaf    string   `json:"leaf"`
+
+		// LeafName The name that leaf is registered with, as root_name and app_name are root's and app's. A device or an agent was named by whoever registered it, so a name says who is meant and proves nothing: show the id too. Display-escaped. Only for a person (a web session or one of their devices); absent when there is none.
+		LeafName *string `json:"leaf_name,omitempty"`
+		Root     string  `json:"root"`
+
+		// RootName See leaf_name.
+		RootName *string `json:"root_name,omitempty"`
 	} `json:"requester"`
 
 	// ResultCode Once the approved call ran: the error code of a failed or unknown execution (broker_refused, forbidden, file_too_large, …); absent when it executed.

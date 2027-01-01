@@ -1097,6 +1097,15 @@ type FileRef struct {
 	Op   string     `json:"op"`
 }
 
+// GatewayInstall How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+type GatewayInstall struct {
+	// Compose kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name.
+	Compose bool `json:"compose"`
+
+	// PrivateCa No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
+	PrivateCa bool `json:"private_ca"`
+}
+
 // HeldMailMessage defines model for HeldMailMessage.
 type HeldMailMessage struct {
 	Message HeldMail `json:"message"`

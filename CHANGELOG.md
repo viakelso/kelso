@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
+  settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
+  no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
+  release, update all gateways of an installation together; running older and newer gateways together is not supported.
+
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
@@ -73,11 +78,13 @@ This will be the first public release. **There is no upgrade path from an instal
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
   used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google has such a limit.
-- Mail, conversations and labels at Google can be read through Google's Gmail MCP server too, with an OAuth app marked for AI
+- Mail, conversations, labels and calendars at Google can be read through Google's MCP servers too, with an OAuth app marked for AI
   agents and a sign-in of its own; no call takes that way yet. Message summaries and `google.message.get` say with
   `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
-  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment is absent where Google
-  doesn't give it. A conversation of which Google gives fewer messages than it counts isn't `complete`.
+  `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment and `access` of a calendar are absent
+  where Google doesn't give them. A list of events made that way holds the occurrences of a series and states the time it covers
+  (`range`). A conversation of which Google gives fewer messages than it counts isn't `complete`. The tool paths stop when a
+  definition removes or changes the type of a field the operation uses.
 - The cursor of a page that came by a service's API is refused (`cursor_invalid`) in a call that goes by its MCP server, and the
   other way round: the read begins again.
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
@@ -214,7 +221,10 @@ This will be the first public release. **There is no upgrade path from an instal
   deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
   left goes to the owners and admins. Nor do they post when a stricter rule is saved later, or when whoever made one is
   taken off the connection: kelso goes on moving it to a later time until somebody sends or deletes it, or the connection
-  is removed.
+  is removed. When the connection may no longer be used for a draft, as after a withdrawn consent, kelso deletes it at
+  Slack once it would have to be moved, and tells you; update the brokers for this. A notice about a draft that kelso
+  can't move or delete says when it posts. A failed cleanup stays recorded for another try. The ending notice says
+  nothing was posted only when deletion was confirmed for every recorded part, including a pending copy.
 - Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
@@ -609,10 +619,23 @@ This will be the first public release. **There is no upgrade path from an instal
   asking for a passkey, and the new ones then give it to the logins that follow.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
+- An approval says by name who asks: the device or agent, the person and the app, with their ids beneath. `kelso approvals
+  list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
+  Agents and apps don't get the names.
+- Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
 - The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
+- The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
+  CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
+  Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
+- At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
+  `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
+  ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
+  refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.
+- With Docker Compose the install folder now has `kelso-gateway` and `kelso-broker`, scripts that run the commands the
+  pages name in the containers.
 - A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
   and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
   one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.

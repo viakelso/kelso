@@ -120,6 +120,9 @@ type Config struct {
 	// LocaliseStepUpDetails translates a step-up's details (the English lines the gateway adds to its summary) for
 	// a page in locale; without it they are sent in English.
 	LocaliseStepUpDetails func(locale string, lines []string) []string
+	// PrincipalNames are the registered names of people, devices, agents and apps by id, for the approvals a person
+	// reads; optional. Missing names leave the ids visible.
+	PrincipalNames func(ctx context.Context, wsp core.WorkspaceID, ids []string) (map[string]string, error)
 	// Names writes connections by their names where a person reads them; without it the ids stay.
 	Names           ConnectionNames
 	Apps            core.AppRegistry         // registered apps and the user's consents
@@ -131,6 +134,11 @@ type Config struct {
 	Browsers     BrowserSessions // browser sessions (browsersessions.go)
 	Content      ContentReleases // content release (content.go)
 	CLIDownloads *downloads.Set  // optional: the CLI builds served under /downloads/cli/
+	// Compose says that the host's commands are only in containers. PrivateCA reports whether the certificate served
+	// here is one that no public authority vouches for; optional. Web sessions learn both (Me.install).
+	Compose   bool
+	PrivateCA func() bool
+
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.
 	Ready func(ctx context.Context) map[string]error

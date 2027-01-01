@@ -189,6 +189,30 @@ func (c Column) of(row map[string]any) string {
 	return s
 }
 
+// ColumnsWithValues keeps columns populated in at least one row. An empty list keeps its headings.
+// Callers choose this for human tables; plain output keeps its fixed columns.
+func ColumnsWithValues(v any, cols []Column) ([]Column, error) {
+	g, err := Normalize(v)
+	if err != nil {
+		return nil, err
+	}
+	rows, ok := g.([]any)
+	if !ok || len(rows) == 0 {
+		return cols, nil
+	}
+	var out []Column
+	for _, c := range cols {
+		for _, row := range rows {
+			m, _ := row.(map[string]any)
+			if Clean(c.of(m)) != "" {
+				out = append(out, c)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // Write renders v. In JSON mode v is printed as indented JSON (after --fields). In table mode, a list renders as a
 // table with cols (or the --fields), and an object renders as aligned "key  value" lines.
 func Write(w io.Writer, mode Mode, v any, cols []Column, fields []string) error {

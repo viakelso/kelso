@@ -187,6 +187,17 @@ func (d *DB) Deliveries(wsp ids.WorkspaceID, event string) int {
 // RefuseConnectionVisibility makes the live selection lookup fail for one agent, while other database work keeps running.
 func RefuseConnectionVisibility(t testing.TB, db *testkit.DB, root string) (restore func()) {
 	t.Helper()
+	return changeConnectionVisibility(t, db, root, "RAISE EXCEPTION 'visibility unavailable'")
+}
+
+// SlowConnectionVisibility waits past a short test deadline for one agent, while other pairs and database work remain fast.
+func SlowConnectionVisibility(t testing.TB, db *testkit.DB, root string) (restore func()) {
+	t.Helper()
+	return changeConnectionVisibility(t, db, root, "PERFORM pg_sleep(2)")
+}
+
+func changeConnectionVisibility(t testing.TB, db *testkit.DB, root, statement string) (restore func()) {
+	t.Helper()
 	var original string
 	if err := db.Admin.QueryRow(t.Context(), `SELECT pg_get_functiondef('kelso_agent_has(text,text,text)'::regprocedure)`).Scan(&original); err != nil {
 		t.Fatal(err)
@@ -204,8 +215,8 @@ func RefuseConnectionVisibility(t testing.TB, db *testkit.DB, root string) (rest
 	run(copy)
 	run(fmt.Sprintf(`CREATE OR REPLACE FUNCTION kelso_agent_has(wsp text, agent text, con text) RETURNS boolean
 	  LANGUAGE plpgsql STABLE AS $$ BEGIN
-	    IF agent = '%s' THEN RAISE EXCEPTION 'visibility unavailable'; END IF;
+	    IF agent = '%s' THEN %s; END IF;
 	    RETURN test_agent_has(wsp, agent, con);
-	  END $$`, strings.ReplaceAll(root, "'", "''")))
+	  END $$`, strings.ReplaceAll(root, "'", "''"), statement))
 	return func() { run(original) }
 }

@@ -96,7 +96,7 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
   ran out pauses nothing. Once per round, bounded pages of watches check the current connection selection and member list for each distinct root and connection,
-  including changes made by another gateway. A failed batch is split within its deadline so that its other decisions still take effect;
+  including changes made by another gateway. Each lookup takes at most a fifth of the page’s remaining budget (at most 3 s by default), leaving time to split a failed or slow batch so that its other decisions still take effect;
   failures are reported by the round, without pausing a watch merely because a lookup failed. Losing visibility pauses the watches and releases their sources.
   Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
   If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
@@ -272,7 +272,7 @@ source-record = {
   disappears leaves no poller behind for longer than a day.
   Before **every renewal or proposal**, the gateway successfully checks the source root's current connection visibility. Sources of
   one root and connection may share an answer only within that pass and for at most `min(EnforceInterval, SourceLifetime / 2)`
-  (15 s with the defaults). A failed or negative lookup sends no lease extension; removals never wait for this check. Thus after the
+  (15 s with the defaults). A failed pair is not asked again in that pass, regardless of its age; the next pass retries it. A failed or negative lookup sends no lease extension; removals never wait for this check. Thus after the
   last successful check polling ends at the broker within at most the source lifetime plus this freshness bound (24 h + 15 s by
   default), even while the rest of the database still works. A lookup failure leaves healthy watches active. After checks recover,
   renewal and the ordinary lapsed-source proposal path restore their sources automatically, with the same gap and batch-deduplication
