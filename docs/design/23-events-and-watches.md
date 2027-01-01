@@ -282,6 +282,14 @@ source-record = {
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,
   fence, injection, response checks) and produces a receipt.
 
+A managing app in its own managed workspace has the live authority of [37](37-managed-workspaces.md#the-ceiling-and-the-stop),
+not an ordinary-app consent entry. Its users and their helpers retain their own scopes, connection selection and
+account restrictions. The gateway checks live authority before source proposals and renewals, and checks batches
+and delivery again. A stop removes the source when the broker can be reached; restarting the app does not resume
+a watch ended by that stop. If the broker is disconnected, its standing source may continue reading at the service
+until its lease ends (at most 24 hours), but the gateway hands none of that work out under the ended authority.
+Ordinary apps still require the user's consent for the connection.
+
 ### Poll specs
 
 The broker executes **only declarative poll specs from the manifest** it already loads; it runs no connector code

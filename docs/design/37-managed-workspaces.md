@@ -146,6 +146,12 @@ stop gets no events and no longer holds its source until it is resumed. The next
 and a `watch.paused` event, so that the product sees what it has to resume. A **token** given out before the stop works
 again after the start: the stop is the operator's emergency brake, not the retirement of a key.
 
+A managing app's watches use this live authority, rather than a consent in the ordinary app registry. The same
+holds for its users' helpers, within their own narrower rights. Proposals and renewals check the live authority;
+batches and deliveries check it again. A disconnected broker may still poll under its standing source lease until
+it expires (at most 24 hours); none of that work is handed out under the ended authority. There is no fresh gateway
+authorization per poll ([23](23-events-and-watches.md#source-records)).
+
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
