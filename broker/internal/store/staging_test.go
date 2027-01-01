@@ -34,9 +34,10 @@ func TestStagedCredentialCannotBeUsedBeforeActivation(t *testing.T) {
 	}
 	secret := canary.New("staged")
 	var out store.StageOutcome
+	binding := store.StageBinding{Session: "cse_test", Connection: con1, Slot: "default", Owner: "usr_a"}
 	err := s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.BeginStage(store.StageBinding{Session: "cse_test", Connection: con1, Slot: "default", Owner: "usr_a"}, time.Now().Add(time.Minute).UnixMilli())
+		out, err = tx.BeginStage(binding, time.Now().Add(time.Minute).UnixMilli())
 		return err
 	})
 	if err != nil {
@@ -48,7 +49,7 @@ func TestStagedCredentialCannotBeUsedBeforeActivation(t *testing.T) {
 	}
 	err = s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.PutStaged(out.Session, out.Generation, sealed, time.Now().Add(time.Minute).UnixMilli(), store.StageAccount{Connector: "github", ID: "1"}, func(_ *store.Tx, r brokerlocal.ConnectionRecord, _ bool) (brokerlocal.ConnectionRecord, error) {
+		out, err = tx.PutStaged(binding, out.Generation, sealed, time.Now().Add(time.Minute).UnixMilli(), store.StageAccount{Connector: "github", ID: "1"}, func(_ *store.Tx, r brokerlocal.ConnectionRecord, _ bool) (brokerlocal.ConnectionRecord, error) {
 			return r, nil
 		})
 		return err
@@ -109,7 +110,7 @@ func TestStagingActivationAndDropAreOrderedByCommit(t *testing.T) {
 			}
 			if err := s.Update(func(tx *store.Tx) error {
 				var err error
-				out, err = tx.PutStaged(binding.Session, generation, sealed, deadline, store.StageAccount{Connector: "github", ID: "1"}, policy)
+				out, err = tx.PutStaged(binding, generation, sealed, deadline, store.StageAccount{Connector: "github", ID: "1"}, policy)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -118,7 +119,7 @@ func TestStagingActivationAndDropAreOrderedByCommit(t *testing.T) {
 				t.Helper()
 				if err := s.Update(func(tx *store.Tx) error {
 					var err error
-					out, err = tx.ActivateStaged(binding.Session, generation, sealed, 0, false, policy)
+					out, err = tx.ActivateStaged(binding, generation, sealed, 0, false, policy)
 					return err
 				}); err != nil {
 					t.Fatal(err)
@@ -268,7 +269,7 @@ func (w stagedWorld) stage(t *testing.T, b store.StageBinding, n uint64, sc *sto
 	var out store.StageOutcome
 	if err := w.s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.PutStaged(b.Session, n, sc, w.clock.Now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: "github", ID: "1"}, allowStage)
+		out, err = tx.PutStaged(b, n, sc, w.clock.Now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: "github", ID: "1"}, allowStage)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -280,7 +281,7 @@ func (w stagedWorld) activate(t *testing.T, b store.StageBinding, n uint64, sc *
 	var out store.StageOutcome
 	if err := w.s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.ActivateStaged(b.Session, n, sc, 0, false, allowStage)
+		out, err = tx.ActivateStaged(b, n, sc, 0, false, allowStage)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -401,7 +402,7 @@ func TestReconnectKeepsTheOldCredentialUntilActivation(t *testing.T) {
 	opens(t, w.s, con1, canary.New("old_live"))
 	if err := w.s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.ActivateStaged(b.Session, n, sc, 1, true, allowStage)
+		out, err = tx.ActivateStaged(b, n, sc, 1, true, allowStage)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -415,7 +416,7 @@ func TestReconnectKeepsTheOldCredentialUntilActivation(t *testing.T) {
 	}
 	if err := w.s.Update(func(tx *store.Tx) error {
 		var err error
-		out, err = tx.ActivateStaged(b.Session, n, sc, 1, true, allowStage)
+		out, err = tx.ActivateStaged(b, n, sc, 1, true, allowStage)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -639,7 +640,7 @@ func TestTwoStagedSignInsKeepOneCanonicalConnection(t *testing.T) {
 			w.stage(t, newer, nn, nsc)
 			activate := func(b store.StageBinding, n uint64) store.StageOutcome {
 				t.Helper()
-				out, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage)
+				out, err := w.s.ActivateStage(context.Background(), b, n, allowStage)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -674,7 +675,7 @@ func TestDestroyRetiresSameUserStagedAttemptsAcrossConnections(t *testing.T) {
 	w := stagingWorld(t)
 	b, n, sc := w.begin(t, "cse_live", con1)
 	w.stage(t, b, n, sc)
-	if _, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage); err != nil {
+	if _, err := w.s.ActivateStage(context.Background(), b, n, allowStage); err != nil {
 		t.Fatal(err)
 	}
 	next, nn, nsc := w.begin(t, "cse_waiting", con2)
@@ -682,7 +683,7 @@ func TestDestroyRetiresSameUserStagedAttemptsAcrossConnections(t *testing.T) {
 	if err := destroy(w.s, con1, nn); err != nil {
 		t.Fatal(err)
 	}
-	out, err := w.s.ActivateStage(context.Background(), next.Session, nn, allowStage)
+	out, err := w.s.ActivateStage(context.Background(), next, nn, allowStage)
 	if err != nil || out.Code != "access_ended" {
 		t.Fatalf("disconnect lost a staged sign-in: %+v %v", out, err)
 	}
@@ -756,22 +757,147 @@ func TestOldActivationReceiptReadsCurrentAccessAfterReplacement(t *testing.T) {
 	w := stagingWorld(t)
 	b, n, sc := w.begin(t, "cse_old_receipt", con1)
 	w.stage(t, b, n, sc)
-	if _, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage); err != nil {
+	if _, err := w.s.ActivateStage(context.Background(), b, n, allowStage); err != nil {
 		t.Fatal(err)
 	}
 	next := generation(t, w.s)
 	if err := signIn(w.s, con1, next, canary.New("replacement")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage)
+	out, err := w.s.ActivateStage(context.Background(), b, n, allowStage)
 	if err != nil || out.Status != "activated" || out.AccessEnded {
 		t.Fatalf("replacement lost activation receipt: %+v %v", out, err)
 	}
 	if err := destroy(w.s, con1, next); err != nil {
 		t.Fatal(err)
 	}
-	out, err = w.s.ActivateStage(context.Background(), b.Session, n, allowStage)
+	out, err = w.s.ActivateStage(context.Background(), b, n, allowStage)
 	if err != nil || out.Status != "activated" || !out.AccessEnded {
 		t.Fatalf("ended access retained account: %+v %v", out, err)
+	}
+}
+
+func TestDestroyBeforeFirstActivationRetiresTheAccountAcrossConnections(t *testing.T) {
+	for _, mode := range []string{"direct", "restart", "backup_catch_up"} {
+		t.Run(mode, func(t *testing.T) {
+			w := stagingWorld(t)
+			first, a, asc := w.begin(t, "cse_unactivated_first", con1)
+			second, b, bsc := w.begin(t, "cse_unactivated_second", con2)
+			w.stage(t, first, a, asc)
+			w.stage(t, second, b, bsc)
+			if mode != "direct" {
+				backup := filepath.Join(w.dir, "snapshot.db")
+				copyFile(t, filepath.Join(w.dir, "state.db"), backup)
+				if err := w.s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "backup_catch_up" {
+					copyFile(t, backup, filepath.Join(w.dir, "state.db"))
+				}
+				var err error
+				w.s, err = store.Open(context.Background(), store.Options{Path: filepath.Join(w.dir, "state.db"), KeyWrapper: w.keys, Workspace: workspace, BrokerGroup: group, Managed: true, Now: w.clock.Now})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer w.s.Close()
+			}
+			if mode == "backup_catch_up" {
+				if err := w.s.CatchUp(context.Background(), store.Standing{Highest: b, Retired: []store.Order{{Connection: con1, Slot: "default", UpTo: b}}}, false); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := destroy(w.s, con1, b); err != nil {
+				t.Fatal(err)
+			}
+			out, err := w.s.ActivateStage(context.Background(), second, b, allowStage)
+			if err != nil || out.Status != "dropped" || out.Code != "access_ended" {
+				t.Fatalf("destruction left another staged attempt: %+v %v", out, err)
+			}
+		})
+	}
+}
+func TestTerminalActionsRefuseChangedImmutableBindingAcrossRestart(t *testing.T) {
+	for _, terminal := range []string{"activated", "cancelled", "expired"} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/restart=%t", terminal, restart), func(t *testing.T) {
+				w := stagingWorld(t)
+				b, n, sc := w.begin(t, "cse_terminal_binding", con1)
+				w.stage(t, b, n, sc)
+				switch terminal {
+				case "activated":
+					if _, err := w.s.ActivateStage(context.Background(), b, n, allowStage); err != nil {
+						t.Fatal(err)
+					}
+				case "cancelled":
+					if err := w.s.Update(func(tx *store.Tx) error { _, err := tx.DropStage(b, n); return err }); err != nil {
+						t.Fatal(err)
+					}
+				case "expired":
+					w.clock.Advance(5 * time.Minute)
+					if err := w.s.ExpireStaged(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if restart {
+					if err := w.s.Close(); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					w.s, err = store.Open(context.Background(), store.Options{Path: filepath.Join(w.dir, "state.db"), KeyWrapper: w.keys, Workspace: workspace, BrokerGroup: group, Managed: true, Now: w.clock.Now})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer w.s.Close()
+				}
+				for name, change := range map[string]func(*store.StageBinding){"owner": func(b *store.StageBinding) { b.Owner = "usr_other" }, "connection": func(b *store.StageBinding) { b.Connection = con2 }, "slot": func(b *store.StageBinding) { b.Slot = "stream" }, "reconnect": func(b *store.StageBinding) { b.Reconnect = con2 }, "authorization": func(b *store.StageBinding) { b.Authorization = "another" }} {
+					changed := b
+					change(&changed)
+					for op, action := range map[string]func(*store.Tx) (store.StageOutcome, error){
+						"begin": func(tx *store.Tx) (store.StageOutcome, error) {
+							return tx.BeginStage(changed, w.clock.Now().Add(10*time.Minute).UnixMilli())
+						},
+						"stage": func(tx *store.Tx) (store.StageOutcome, error) {
+							return tx.PutStaged(changed, n, sc, w.clock.Now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: "github", ID: "1"}, allowStage)
+						},
+						"activate": func(tx *store.Tx) (store.StageOutcome, error) {
+							return tx.ActivateStaged(changed, n, sc, 0, false, allowStage)
+						},
+						"drop": func(tx *store.Tx) (store.StageOutcome, error) { return tx.DropStage(changed, n) },
+					} {
+						err := w.s.Update(func(tx *store.Tx) error {
+							out, err := action(tx)
+							if out.Status == "activated" {
+								t.Errorf("%s/%s returned old success", name, op)
+							}
+							return err
+						})
+						if !errors.Is(err, store.ErrStageBindingMismatch) {
+							t.Errorf("%s/%s: %v", name, op, err)
+						}
+					}
+					if out, err := w.s.ActivateStage(context.Background(), changed, n, allowStage); !errors.Is(err, store.ErrStageBindingMismatch) || out.Status == "activated" {
+						t.Errorf("%s/wrapper: %+v %v", name, out, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRestoredDropKeepsItsBindingDigest(t *testing.T) {
+	w := stagingWorld(t)
+	binding := store.StageBinding{Session: "cse_unknown_drop", Connection: con1, Slot: "default", Owner: "usr_a", Authorization: "read"}
+	if err := w.s.Update(func(tx *store.Tx) error { _, err := tx.DropStage(binding, 100); return err }); err != nil {
+		t.Fatal(err)
+	}
+	changed := binding
+	changed.Owner = "usr_other"
+	if err := w.s.Update(func(tx *store.Tx) error { _, err := tx.DropStage(changed, 100); return err }); !errors.Is(err, store.ErrStageBindingMismatch) {
+		t.Fatalf("restored drop changed its binding: %v", err)
+	}
+	if err := w.s.Update(func(tx *store.Tx) error {
+		_, err := tx.BeginStage(changed, w.clock.Now().Add(time.Minute).UnixMilli())
+		return err
+	}); !errors.Is(err, store.ErrStageBindingMismatch) {
+		t.Fatalf("restored begin changed its binding: %v", err)
 	}
 }

@@ -604,14 +604,34 @@ type files struct {
 
 // Expiration does not depend on the gateway keeping its tunnel connected.
 func (p *Pool) expireStages(ctx context.Context, st *store.Store) {
+	if !st.TakesOrders() {
+		return
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	failed := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			_ = st.ExpireStaged(ctx)
+			failed = p.noteStageExpiry(st.Workspace(), st.ExpireStaged(ctx), failed)
 		}
 	}
+}
+
+func (p *Pool) noteStageExpiry(workspace string, err error, failed bool) bool {
+	if err != nil && !failed {
+		code := "store_unavailable"
+		switch {
+		case errors.Is(err, store.ErrCorrupt):
+			code = "corrupt_store"
+		case errors.Is(err, store.ErrHeld):
+			code = "held"
+		case errors.Is(err, store.ErrClosed):
+			code = "closed"
+		}
+		p.c.Log.Warn("pool: staged credential cleanup failed", "workspace", workspace, "code", code)
+	}
+	return err != nil
 }

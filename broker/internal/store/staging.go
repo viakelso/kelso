@@ -1,18 +1,22 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
-	"viakelso.com/kelso/pkg/aead"
-	"viakelso.com/kelso/pkg/keywrap"
-
 	"fmt"
 	"slices"
 	"strings"
 
+	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant/dcbor"
+	"viakelso.com/kelso/pkg/keywrap"
 )
+
+// ErrStageBindingMismatch refuses an action whose immutable reference differs from the original one.
+var ErrStageBindingMismatch = errors.New("store: binding_mismatch")
 
 // ErrStageAccountLimited is a bounded refusal from the pool policy, without a host-specific reason.
 var ErrStageAccountLimited = errors.New("store: account limited")
@@ -32,6 +36,7 @@ type StageBinding struct {
 
 // StageOutcome outlives the credential. Account metadata is read from the living connection, never kept here.
 type StageOutcome struct {
+	BindingHash []byte `cbor:"binding_hash" json:"-"`
 	// AccessEnded is recomputed from the canonical connection, never persisted.
 	AccessEnded bool `cbor:"-"`
 	staged      bool
@@ -83,7 +88,7 @@ func (t *Tx) StageOutcome(session string) (StageOutcome, bool, error) {
 	if b == nil {
 		return out, false, nil
 	}
-	if err := dcbor.Unmarshal(b, &out); err != nil || out.Session != session {
+	if err := dcbor.Unmarshal(b, &out); err != nil || out.Session != session || len(out.BindingHash) != sha256.Size {
 		return out, false, fmt.Errorf("%w: stage outcome", ErrCorrupt)
 	}
 	switch out.Status {
@@ -168,6 +173,9 @@ func (t *Tx) BeginStage(binding StageBinding, deadline int64) (StageOutcome, err
 		return out, err
 	}
 	if ok {
+		if err := t.matchStageBinding(out, binding, out.Generation); err != nil {
+			return StageOutcome{}, err
+		}
 		p, pending, err := t.stagePending(binding.Session)
 		if err != nil {
 			return out, err
@@ -187,7 +195,11 @@ func (t *Tx) BeginStage(binding StageBinding, deadline int64) (StageOutcome, err
 	if err := t.putNumber(keyGiven, n); err != nil {
 		return out, err
 	}
-	out = StageOutcome{Session: binding.Session, Generation: n, Status: "begun", Connection: binding.Connection}
+	hash, err := t.stageBindingHash(binding, n)
+	if err != nil {
+		return out, err
+	}
+	out = StageOutcome{Session: binding.Session, Generation: n, Status: "begun", Connection: binding.Connection, BindingHash: hash}
 	if err := t.putStagePending(stagePending{Binding: binding, Deadline: deadline, BeginDeadline: deadline}); err != nil {
 		return out, err
 	}
@@ -196,16 +208,14 @@ func (t *Tx) BeginStage(binding StageBinding, deadline int64) (StageOutcome, err
 
 // PutStaged checks the account and policy in this transaction and stores ciphertext outside the live bucket.
 // Repeating a stage never replaces its ciphertext.
-func (t *Tx) PutStaged(session string, generation uint64, sc *SealedCredential, deadline int64, account StageAccount, policy StagePolicy) (StageOutcome, error) {
+func (t *Tx) PutStaged(binding StageBinding, generation uint64, sc *SealedCredential, deadline int64, account StageAccount, policy StagePolicy) (StageOutcome, error) {
+	session := binding.Session
 	if err := t.stagingAllowed(); err != nil {
 		return StageOutcome{}, err
 	}
-	out, ok, err := t.StageOutcome(session)
+	out, err := t.checkedStageOutcome(binding, generation)
 	if err != nil {
 		return out, err
-	}
-	if !ok || out.Generation != generation {
-		return out, ErrInvalid
 	}
 	if out.Status != "begun" {
 		if out.staged {
@@ -360,16 +370,14 @@ func (s *Store) StagedCredential(ctx context.Context, session string, generation
 
 // ActivateStaged commits the same generation after the caller has checked its canonical target,
 // ownership, pin and account limits inside this transaction. sc may be resealed for a same-user target.
-func (t *Tx) ActivateStaged(session string, generation uint64, sc *SealedCredential, expect uint32, reconnected bool, policy StagePolicy) (StageOutcome, error) {
+func (t *Tx) ActivateStaged(binding StageBinding, generation uint64, sc *SealedCredential, expect uint32, reconnected bool, policy StagePolicy) (StageOutcome, error) {
+	session := binding.Session
 	if err := t.stagingAllowed(); err != nil {
 		return StageOutcome{}, err
 	}
-	out, ok, err := t.StageOutcome(session)
+	out, err := t.checkedStageOutcome(binding, generation)
 	if err != nil {
 		return out, err
-	}
-	if !ok || out.Generation != generation {
-		return out, ErrInvalid
 	}
 	if out.Status != "staged" {
 		return out, nil
@@ -437,15 +445,12 @@ func (t *Tx) ExpireStages() error {
 	if err := t.stagingAllowed(); err != nil {
 		return err
 	}
-	var sessions []string
-	if err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error { sessions = append(sessions, string(k)); return nil }); err != nil {
+	pending, err := t.pendingStages()
+	if err != nil {
 		return err
 	}
-	for _, session := range sessions {
-		p, _, err := t.stagePending(session)
-		if err != nil {
-			return err
-		}
+	for _, p := range pending {
+		session := p.Binding.Session
 		if p.Deadline <= t.s.now().UnixMilli() {
 			out, _, err := t.StageOutcome(session)
 			if err != nil {
@@ -459,27 +464,56 @@ func (t *Tx) ExpireStages() error {
 	return nil
 }
 
+// pendingStages takes a snapshot so callers may delete or replace entries while walking it.
+func (t *Tx) pendingStages() ([]stagePending, error) {
+	var pending []stagePending
+	err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error {
+		p, _, err := t.stagePending(string(k))
+		if err == nil {
+			pending = append(pending, p)
+		}
+		return err
+	})
+	return pending, err
+}
+
 func (t *Tx) retireStages(con, slot string, upTo uint64) error {
-	var sessions []string
-	if err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error { sessions = append(sessions, string(k)); return nil }); err != nil {
+	pending, err := t.pendingStages()
+	if err != nil {
 		return err
 	}
-	for _, session := range sessions {
-		p, _, err := t.stagePending(session)
+	type accountOwner struct {
+		account StageAccount
+		owner   string
+	}
+	accounts := map[accountOwner]bool{}
+	record, exists, err := t.Record(con)
+	if err != nil {
+		return err
+	}
+	for _, p := range pending {
+		if p.Credential == nil {
+			continue
+		}
+		out, _, err := t.StageOutcome(p.Binding.Session)
 		if err != nil {
 			return err
 		}
-		out, _, err := t.StageOutcome(session)
+		named := p.Binding.Connection == con && (p.Binding.Slot == slot || slot == otherSlots) && out.Generation <= upTo
+		indexed := exists && record.Owner == p.Binding.Owner && record.Connector == p.Account.Connector && slices.Contains(t.AccountHoldersAt(p.Account.Connector, p.Account.Instance, p.Account.ID), con)
+		if named || indexed {
+			accounts[accountOwner{p.Account, p.Binding.Owner}] = true
+		}
+	}
+	for _, p := range pending {
+		out, _, err := t.StageOutcome(p.Binding.Session)
 		if err != nil {
 			return err
 		}
-		record, exists, err := t.Record(con)
-		if err != nil {
-			return err
-		}
-		sameAccount := exists && p.Credential != nil && record.Owner == p.Binding.Owner && record.Connector == p.Account.Connector && slices.Contains(t.AccountHoldersAt(p.Account.Connector, p.Account.Instance, p.Account.ID), con)
-		if (sameAccount || p.Binding.Connection == con && (p.Binding.Slot == slot || slot == otherSlots)) && out.Generation <= upTo {
-			if _, err := t.EndStage(session, out.Generation, "access_ended"); err != nil {
+		named := p.Binding.Connection == con && (p.Binding.Slot == slot || slot == otherSlots)
+		sameAccount := p.Credential != nil && accounts[accountOwner{p.Account, p.Binding.Owner}]
+		if (named || sameAccount) && out.Generation <= upTo {
+			if _, err := t.EndStage(p.Binding.Session, out.Generation, "access_ended"); err != nil {
 				return err
 			}
 		}
@@ -488,15 +522,12 @@ func (t *Tx) retireStages(con, slot string, upTo uint64) error {
 }
 
 func (t *Tx) rewrapStages(ctx context.Context, next keywrap.KeyRef) error {
-	var sessions []string
-	if err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error { sessions = append(sessions, string(k)); return nil }); err != nil {
+	pending, err := t.pendingStages()
+	if err != nil {
 		return err
 	}
-	for _, session := range sessions {
-		p, _, err := t.stagePending(session)
-		if err != nil {
-			return err
-		}
+	for _, p := range pending {
+		session := p.Binding.Session
 		if p.Credential == nil {
 			continue
 		}
@@ -614,15 +645,8 @@ func (t *Tx) DropStage(binding StageBinding, generation uint64) (StageOutcome, e
 		return out, err
 	}
 	if ok {
-		pending, exists, err := t.stagePending(binding.Session)
-		if err != nil {
-			return out, err
-		}
-		if exists && pending.Binding != binding {
-			return out, ErrInvalid
-		}
-		if out.Generation != generation {
-			return out, ErrInvalid
+		if err := t.matchStageBinding(out, binding, generation); err != nil {
+			return StageOutcome{}, err
 		}
 		return t.EndStage(binding.Session, generation, "cancelled")
 	}
@@ -635,20 +659,21 @@ func (t *Tx) DropStage(binding StageBinding, generation uint64) (StageOutcome, e
 			return out, err
 		}
 	}
-	out = StageOutcome{Session: binding.Session, Generation: generation, Status: "dropped", Code: "cancelled", Connection: binding.Connection}
+	hash, err := t.stageBindingHash(binding, generation)
+	if err != nil {
+		return out, err
+	}
+	out = StageOutcome{Session: binding.Session, Generation: generation, Status: "dropped", Code: "cancelled", Connection: binding.Connection, BindingHash: hash}
 	return out, t.putStageOutcome(out)
 }
 
 func (t *Tx) supersedeStages(p stagePending, generation uint64, connected bool) error {
-	var sessions []string
-	if err := t.tx.Bucket(bucketStaging).ForEach(func(k, _ []byte) error { sessions = append(sessions, string(k)); return nil }); err != nil {
+	pending, err := t.pendingStages()
+	if err != nil {
 		return err
 	}
-	for _, session := range sessions {
-		other, _, err := t.stagePending(session)
-		if err != nil {
-			return err
-		}
+	for _, other := range pending {
+		session := other.Binding.Session
 		if other.Credential == nil {
 			continue
 		}
@@ -733,7 +758,8 @@ func (t *Tx) rememberStage(p stagePending, con string, generation uint64, inheri
 
 // ActivateStage resolves the canonical same-user connection and reseals for its current version.
 // The committing transaction repeats the resolution, so a concurrent sign-in cannot redirect a stale decision.
-func (s *Store) ActivateStage(ctx context.Context, session string, generation uint64, policy StagePolicy) (StageOutcome, error) {
+func (s *Store) ActivateStage(ctx context.Context, binding StageBinding, generation uint64, policy StagePolicy) (StageOutcome, error) {
+	session := binding.Session
 	for range 8 {
 		var out StageOutcome
 		var pending stagePending
@@ -743,12 +769,9 @@ func (s *Store) ActivateStage(ctx context.Context, session string, generation ui
 		err := s.View(func(t *Tx) error {
 			var ok bool
 			var err error
-			out, ok, err = t.StageOutcome(session)
+			out, err = t.checkedStageOutcome(binding, generation)
 			if err != nil {
 				return err
-			}
-			if !ok || out.Generation != generation {
-				return ErrInvalid
 			}
 			if out.Status != "staged" {
 				return nil
@@ -818,7 +841,7 @@ func (s *Store) ActivateStage(ctx context.Context, session string, generation ui
 		}
 		err = s.Update(func(t *Tx) error {
 			var err error
-			out, err = t.ActivateStaged(session, generation, sc, version, target.ID != pending.Binding.Connection || version > 0, policy)
+			out, err = t.ActivateStaged(binding, generation, sc, version, target.ID != pending.Binding.Connection || version > 0, policy)
 			return err
 		})
 		if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrKeyReplaced) {
@@ -830,4 +853,42 @@ func (s *Store) ActivateStage(ctx context.Context, session string, generation ui
 		return out, err
 	}
 	return StageOutcome{}, ErrVersionConflict
+}
+
+func (t *Tx) stageBindingHash(binding StageBinding, generation uint64) ([]byte, error) {
+	encoded, err := dcbor.Marshal(struct {
+		V          uint         `cbor:"v"`
+		Workspace  string       `cbor:"workspace"`
+		App        string       `cbor:"app"`
+		Generation uint64       `cbor:"generation"`
+		Binding    StageBinding `cbor:"binding"`
+	}{1, t.s.workspace, t.s.ManagingApp(), generation, binding})
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(encoded)
+	return hash[:], nil
+}
+func (t *Tx) matchStageBinding(out StageOutcome, binding StageBinding, generation uint64) error {
+	hash, err := t.stageBindingHash(binding, generation)
+	if err != nil {
+		return err
+	}
+	if generation != out.Generation || !bytes.Equal(hash, out.BindingHash) {
+		return ErrStageBindingMismatch
+	}
+	return nil
+}
+func (t *Tx) checkedStageOutcome(binding StageBinding, generation uint64) (StageOutcome, error) {
+	out, ok, err := t.StageOutcome(binding.Session)
+	if err != nil {
+		return StageOutcome{}, err
+	}
+	if !ok {
+		return StageOutcome{}, ErrInvalid
+	}
+	if err := t.matchStageBinding(out, binding, generation); err != nil {
+		return StageOutcome{}, err
+	}
+	return out, nil
 }

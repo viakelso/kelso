@@ -863,11 +863,14 @@ is stored and again at activation, without naming the connection.
 
 The pool store keeps staged ciphertext outside its live credential bucket. Ordinary credential reads and reports have
 no path to it. Its transaction records the session binding before an exchange and keeps a compact secret-free outcome
-for the store's life: session, generation, status, code, canonical connection and whether it reconnected. Account id,
+for the store's life: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding.
+The digest covers workspace, managing app, session, generation, owner, proposed connection, slot, reconnect target and
+authorization; it never includes account data. Every repeated action checks it, including after an attempt ended or a
+restored unknown generation was dropped; different data is `binding_mismatch`. Account id,
 label and scopes are not copied into that outcome. A repeat reads them from the living canonical connection, including
 when its credential has since been replaced. After access ends, it returns no account and says `access_ended`.
 
-A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids, occupies 54,902,784 bytes (52.4 MiB)
+A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids, occupies 63,373,312 bytes (60.4 MiB)
 in the BoltDB store, including page allocation. These small records have no count limit or age-based cleanup. Pending
 bindings and ciphertext, unlike the outcomes, go when the attempt ends.
 
