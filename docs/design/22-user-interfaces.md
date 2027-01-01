@@ -57,6 +57,9 @@ in [24](24-agent-interface.md):
   default; every status when a history filter below is given), `--connection` (an id or a label, resolved to the
   id), `--op` (with or without `@version`), `--requester` (an id anywhere in the chain), and `--since`/`--until` (a
   duration back from now such as `24h` or `7d`, a local day that `--until` includes, or an RFC 3339 time).
+  In `approvals list` and `show`, a registered name is quoted with its kind outside the quotes; its ID stays
+  separately beside it. Table output may shorten the name within the quotes, never the ID. `--plain` keeps the
+  complete name and gives each ID its own column or field; an unnamed requester has only its unquoted ID.
   `kelso audit list` takes `--since-seq`, `--kind`, `--connection`, `--principal`, `--since`/`--until` (the same
   forms, by the time the database inserted the entry, `created_at`) and `--limit` (100 by default, at most 10000),
   and pages through the entries in sequence order; it shows what the gateway serves, and `kelso audit verify` checks
