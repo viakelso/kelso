@@ -196,10 +196,21 @@ opens the admin, before you enrol. Browsers accept a CA certificate as an author
 - **macOS (Safari, Chrome, Edge):** `sudo security add-trusted-cert -d -r trustRoot -p ssl -k
   /Library/Keychains/System.keychain kelso-ca.pem` (`-p ssl`: trusted for TLS only), or open it in Keychain Access
   and set "When using this certificate" to "Always Trust".
-- **Linux:** Chrome and Chromium read the NSS database in your home directory: `certutil -d sql:$HOME/.pki/nssdb -A -t
-  "C,," -n "kelso local CA" -i kelso-ca.pem` (`certutil` is in `libnss3-tools` or `nss-tools`), or Settings, Privacy
-  and security, Security, Manage certificates, Authorities, Import, "Trust this certificate for identifying
-  websites". The system store (`sudo cp kelso-ca.pem /usr/local/share/ca-certificates/kelso-ca.crt && sudo
+- **Linux:** Chrome and Chromium read the NSS database in your home directory. Install `certutil` from
+  `libnss3-tools` or `nss-tools`, then initialize the database only if none of its current or legacy files exist:
+
+  ```sh
+  nss_db="$HOME/.pki/nssdb"
+  if [ ! -e "$nss_db/cert9.db" ] && [ ! -e "$nss_db/key4.db" ] &&
+     [ ! -e "$nss_db/cert8.db" ] && [ ! -e "$nss_db/key3.db" ]; then
+    mkdir -p "$nss_db"
+    certutil -N -d "sql:$nss_db" --empty-password
+  fi
+  certutil -d "sql:$nss_db" -A -t "C,," -n "kelso local CA" -i kelso-ca.pem
+  ```
+
+  Or use Settings, Privacy and security, Security, Manage certificates, Authorities, Import, "Trust this certificate
+  for identifying websites". The system store (`sudo cp kelso-ca.pem /usr/local/share/ca-certificates/kelso-ca.crt && sudo
   update-ca-certificates`; Fedora: `/etc/pki/ca-trust/source/anchors/` and `sudo update-ca-trust`) covers curl and
   most other programs, not those browsers.
 - **Firefox (every OS):** Settings, Privacy & Security, Certificates, View Certificates, Authorities, Import, and
