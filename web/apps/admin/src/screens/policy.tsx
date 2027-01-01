@@ -21,6 +21,7 @@ import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, newKey, Page, PermissionTabs, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { ConditionHelp, Explain } from "./policy-tools";
+import { HeldRoleRules } from "./workspace-agents";
 
 type Version = Schemas["PolicyVersion"];
 type Lint = Schemas["PolicyLint"];
@@ -356,6 +357,7 @@ function Editor({
             aria-describedby="policy-check"
           />
         </Field>
+        <HeldRoleRules query={{ source: draft }} skip={check?.valid !== true} />
         <div id="policy-check" role="status" className="flex flex-col gap-2 text-sm" data-testid="policy-check">
           {checkError ? <ErrorAlert error={checkError} /> : null}
           {check === undefined ? (

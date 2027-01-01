@@ -292,8 +292,21 @@ func (s *Server) ExplainPolicy(ctx context.Context, req gen.ExplainPolicyRequest
 }
 
 // whatIf replaces the descriptor principal's kind, level, app and roles with those given (ExplainPrincipal). The
-// caller's id, chain and session stay: they describe who asked, and the call was described as theirs.
+// caller's id, chain and session stay: they describe who asked, and the call was described as theirs. Only as an agent of the
+// workspace, which is nobody's, are the id and the chain its own.
 func whatIf(p core.Principal, w gen.ExplainPrincipal) (core.Principal, error) {
+	if w.Of != nil {
+		if *w.Of != gen.ExplainPrincipalOfWorkspace {
+			return p, kelso.New(problem.InvalidInput, "principal.of: workspace")
+		}
+		if w.Kind != nil && *w.Kind != gen.ExplainPrincipalKindAgent || w.App != nil && *w.App != "" || w.Roles != nil && len(*w.Roles) > 0 ||
+			w.Level != nil && core.Level(*w.Level) != core.LevelStandard {
+			return p, kelso.New(problem.InvalidInput, "principal.of: an agent of the workspace has kind agent, level standard, no role and no app")
+		}
+		// It is the root of its own chain, and none that exists: a rule about one agent's id doesn't match.
+		p.ID, p.Kind = core.PrincipalID(ids.New(ids.PrefixAgent)), ids.KindAgent
+		p.Chain, p.Roles, p.App, p.Level = core.Chain{IDs: []core.PrincipalID{p.ID}}, nil, "", core.LevelStandard
+	}
 	if w.Kind != nil {
 		switch k := ids.PrincipalKind(*w.Kind); k {
 		case ids.KindUser, ids.KindAgent, ids.KindDevice, ids.KindService:

@@ -203,6 +203,8 @@ func (a *AccessLimiter) Show(ctx context.Context, wsp core.WorkspaceID) (LimitsS
 type Reached struct {
 	Own    []core.EndingAccess // of the person who asks, the nearest end first
 	Others map[core.UserID]int // how many devices, agents and apps other members gave such an access to
+	// WorkspaceAgents counts the agents of the workspace, which are no member's.
+	WorkspaceAgents int
 }
 
 // OwnChange is what a change of a workspace's own limits did or, only previewed, would do.
@@ -291,7 +293,10 @@ func whomReached(ctx context.Context, q *store.Queries, p core.Principal, rows [
 		switch {
 		case g.user == me:
 			mine[r.ID] = true
-		case !seen[g]:
+		case seen[g]:
+		case core.PrincipalID(g.user).Kind() == ids.KindAgent:
+			out.WorkspaceAgents++
+		default:
 			out.Others[core.UserID(g.user)]++
 		}
 		seen[g] = true

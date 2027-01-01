@@ -95,11 +95,16 @@ func TestPolicyExplainAsAnotherCaller(t *testing.T) {
 	if w == nil || w.Kind == nil || *w.Kind != "agent" || w.Level == nil || *w.Level != "top" || w.App == nil || *w.App != id {
 		t.Fatalf("sent %+v", w)
 	}
+	r = h.run("policy", "explain", "-c", "github-org", "--op", "github.search.issues", "--as-workspace-agent")
+	if w := h.g.Explains[len(h.g.Explains)-1].Principal; r.code != 0 || w == nil || w.Of == nil || *w.Of != "workspace" || w.Kind != nil {
+		t.Fatalf("as an agent of the workspace: %d %s, sent %+v", r.code, r.err, w)
+	}
 	r = h.run("policy", "explain", "-c", "github-org", "--op", "github.search.issues")
 	if r.code != 0 || h.g.Explains[len(h.g.Explains)-1].Principal != nil {
 		t.Fatalf("without the flags: %d %s", r.code, r.err)
 	}
-	for _, args := range [][]string{{"--as-kind", "app"}, {"--as-level", "admin"}, {"--as-app", "nobody"}} {
+	for _, args := range [][]string{{"--as-kind", "app"}, {"--as-level", "admin"}, {"--as-app", "nobody"},
+		{"--as-workspace-agent", "--as-kind", "user"}, {"--as-workspace-agent", "--as-app", "triage"}} {
 		if r := h.run(append([]string{"policy", "explain", "-c", "github-org", "--op", "x.y"}, args...)...); r.code != 2 {
 			t.Errorf("%v: exit %d %s", args, r.code, r.err)
 		}

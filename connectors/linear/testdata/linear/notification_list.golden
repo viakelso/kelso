@@ -22,7 +22,7 @@
           "title": "Rotate the database password",
           "type": "issueStatusChanged",
           "unread": true,
-          "url": "https://linear.app/kelso-test/issue/ops-1"
+          "url": "https://linear.app/kelso-test/issue/ops-1/rotate-the-database-password"
         },
         {
           "actor": {
@@ -44,7 +44,7 @@
           "title": "Uploader drops the last chunk",
           "type": "issueCommentReaction",
           "unread": true,
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         },
         {
           "actor": {
@@ -65,7 +65,7 @@
           "title": "Docs: setup guide",
           "type": "issueCommentMention",
           "unread": true,
-          "url": "https://linear.app/kelso-test/issue/eng-2"
+          "url": "https://linear.app/kelso-test/issue/eng-2/docs-setup-guide"
         },
         {
           "actor": {
@@ -86,7 +86,7 @@
           "title": "Uploader drops the last chunk",
           "type": "issueCommentMention",
           "unread": true,
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         },
         {
           "actor": {
@@ -102,7 +102,7 @@
           "title": "Uploader drops the last chunk",
           "type": "issueAssignedToYou",
           "unread": false,
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         }
       ],
       "omitted": 1

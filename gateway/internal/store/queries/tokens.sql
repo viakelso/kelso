@@ -495,10 +495,10 @@ ORDER BY f.created_at DESC
 LIMIT 2000;
 
 -- name: ListStoppedFamilies :many
--- The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
+-- The unrevoked families rooted at one of these whose work session was closed, or one that it went on in: they can't be used or
 -- renewed any more.
 SELECT id FROM token_families
-WHERE workspace_id = @workspace_id AND root_principal_id = @root_principal_id AND revoked_at IS NULL
+WHERE workspace_id = @workspace_id AND root_principal_id = ANY(@roots::text[]) AND revoked_at IS NULL
   AND kelso_session_closed(workspace_id, wsid);
 
 -- name: GetDeviceAuthorizationByDevice :one
@@ -615,7 +615,7 @@ WHERE w.workspace_id = @workspace_id AND f.workspace_id = w.workspace_id AND f.i
 RETURNING f.id, f.root_principal_id, coalesce(f.app_id, f.principal_id)::text AS holder;
 
 -- name: ListLivingAccesses :many
--- The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+-- The accesses given by @roots, a user or agents of the workspace themselves, that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
 -- in seconds since 1970, and 0 where there is none.
 SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lifted,
        coalesce(extract(epoch FROM nullif(kelso_family_end(f, w, true), 'infinity')), 0)::bigint AS ends_at,
@@ -627,7 +627,7 @@ SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lift
        coalesce(extract(epoch FROM f.held_since), 0)::bigint AS held_since, coalesce(f.told_idle_s, 0)::bigint AS told_idle_s, f.told_count
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
+WHERE f.workspace_id = @workspace_id AND f.root_principal_id = ANY(@roots::text[]) AND f.parent_family_id IS NULL AND f.refreshable
   AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
 ORDER BY f.id
 LIMIT 2000;
@@ -654,12 +654,12 @@ UPDATE token_families SET told_end = to_timestamp(@ends_at::bigint), told_idle_s
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListEndedUnseen :many
--- The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+-- The accesses of @roots (as in ListLivingAccesses) that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
 -- chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
 -- another, and none whose agent or app they removed since.
 SELECT f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.revoked_reason, f.revoked_at
 FROM token_families f
-WHERE f.workspace_id = @workspace_id AND f.root_principal_id = @root_principal_id AND f.parent_family_id IS NULL AND f.refreshable
+WHERE f.workspace_id = @workspace_id AND f.root_principal_id = ANY(@roots::text[]) AND f.parent_family_id IS NULL AND f.refreshable
   AND f.end_seen_at IS NULL AND f.revoked_reason IN ('authorization_inactive', 'authorization_expired')
   AND NOT (f.revoked_reason = 'authorization_expired' AND coalesce(f.not_after - f.created_at < interval '1439 minutes', false))
   AND NOT EXISTS (SELECT 1 FROM token_families n

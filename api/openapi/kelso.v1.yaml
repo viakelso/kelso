@@ -1479,9 +1479,10 @@ paths:
                 may:
                   description: >-
                     What the agent may do on some of these connections, each by an id or label named in `connections`; on
-                    the others it may do what the user may. `read` has to be among them today. Refused without
-                    `connections`. A connection named there is the login's own, also when a bundle in `follow` has it:
-                    it stays when the bundle loses it.
+                    the others it may do what the user may. Without `read` it changes things and gets only the outcome of each.
+                    From that it can tell whether what it names exists, its state, and whether a value it gives is already there.
+                    A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has
+                    it: it stays when the bundle loses it.
                   allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
                 follow:
                   type: array
@@ -5793,6 +5794,146 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConfirmStatus" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents:
+    get:
+      tags: [team]
+      operationId: listWorkspaceAgents
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent list
+      responses:
+        "200":
+          description: The agents, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceAgentList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [team]
+      operationId: createWorkspaceAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+      description: |
+        For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+        (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+        connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+        workspace has an active agent of that name, and in a workspace that an app manages.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent add
+      x-kelso-step-up:
+        summary: "Make an agent of the workspace"
+        fields: [name, connections, every_shared, may, ops, scopes, resources, ttl, until_ended]
+      parameters:
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceAgentCreate" }
+      responses:
+        "201":
+          description: The login, once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentLogin" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/rules:
+    post:
+      tags: [team]
+      operationId: previewAgentRules
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:policy]
+      summary: The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+      description: |
+        An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+        `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+        made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+        answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent add
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRulesQuery" }
+      responses:
+        "200":
+          description: The rules, in the policy's order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRules" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}:
+    delete:
+      tags: [team]
+      operationId: endWorkspaceAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent end
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Ended. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}/connections:
+    put:
+      tags: [team]
+      operationId: setWorkspaceAgentConnections
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+      description: |
+        It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+        them more needs no step-up.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent connections
+      x-kelso-step-up:
+        summary: "Give agent {agent} more connections or rights"
+        fields: [connections, every_shared, may]
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceAgentChoice" }
+      responses:
+        "200":
+          description: The agent as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceAgent" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}/reset:
+    post:
+      tags: [team]
+      operationId: resetWorkspaceAgentKey
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+      description: |
+        An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+        rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent key
+      x-kelso-step-up:
+        summary: "Give agent {agent} a new key"
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "201":
+          description: The code, once. The agent's machine enters it with bindAgentKey.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentKeyCode" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/admin/users:
     get:
       tags: [team]
@@ -6167,7 +6308,7 @@ paths:
       x-kelso-cli: kelso connections members
       x-kelso-step-up:
         summary: "Change who may use {connection}"
-        fields: [users, everyone]
+        fields: [users, agents, everyone]
       parameters:
         - $ref: "#/components/parameters/ConnectionIdPath"
         - $ref: "#/components/parameters/StepUpHeader"
@@ -7757,6 +7898,12 @@ components:
           description: |
             When the confirmation method last changed; absent while it never did. Every user sees a notice for 7 days
             after a switch (ADR-0027 §4).
+        with_others:
+          type: boolean
+          description: >-
+            Somebody else is an active member of the workspace too, so automation can be made to outlast the caller
+            (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an
+            app manages.
         passkey_needed:
           type: boolean
           description: |
@@ -7882,8 +8029,9 @@ components:
           items: { type: string, maxLength: 63 }
         may:
           description: >-
-            What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be
-            among them today. Refused without `connections`.
+            What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it
+            changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and
+            whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         read_only: { type: boolean, description: "The agent may change nothing, on any connection." }
     AgentLimitsView:
@@ -7930,6 +8078,125 @@ components:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    AgentRulesQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        source: { type: string, description: "A draft policy document as YAML; the active version without it." }
+        connections:
+          type: array
+          maxItems: 1000
+          items: { type: string, maxLength: 256 }
+          description: Shared connections, by id or name, that an agent is to get.
+        every_shared: { type: boolean, description: "Every shared connection, in place of connections." }
+    AgentRules:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items: { $ref: "#/components/schemas/AgentRule" }
+    AgentRule:
+      type: object
+      required: [rule, outcome, data, connections, agents]
+      properties:
+        rule: { type: string, description: "The rule's id, or the name of a rule about data." }
+        outcome: { type: string, description: "deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask." }
+        data: { type: boolean, description: "It is a rule about data (masking.rules)." }
+        connections: { type: array, items: { type: string }, description: "The names of the connections that it is about." }
+        agents: { type: array, items: { type: string }, description: "The names of the agents it holds for; empty for a choice of connections." }
+    WorkspaceAgentChoice:
+      type: object
+      description: What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+      properties:
+        connections:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The shared connections it may use, each by its id.
+          items: { type: string, maxLength: 63 }
+        may:
+          description: >-
+            What it may do on some of these connections, each by an id named in `connections`; on the others there is no
+            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+        every_shared:
+          type: boolean
+          description: Every shared connection, also those made later. One with a list of members has to name the agent too.
+    WorkspaceAgentCreate:
+      type: object
+      required: [name, jkt]
+      properties:
+        name: { type: string, maxLength: 64, description: "Letters, digits and . _ -" }
+        jkt: { type: string, description: RFC 7638 thumbprint of the agent's DPoP key }
+        connections:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The shared connections it may use, each by its id. Either these or every_shared has to be there.
+          items: { type: string, maxLength: 63 }
+        may:
+          description: >-
+            What it may do on some of these connections, each by an id named in `connections`; on the others there is no
+            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+        every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
+        ops:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+          items: { type: string, maxLength: 128 }
+        ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none." }
+        until_ended: { type: boolean, description: "Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent." }
+        scopes:
+          type: array
+          maxItems: 16
+          description: Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+          items: { type: string, maxLength: 64 }
+        resources:
+          type: array
+          maxItems: 2
+          description: 'Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.'
+          items: { type: string, enum: [api, mcp] }
+    WorkspaceAgentList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/WorkspaceAgent" } }
+    WorkspaceAgent:
+      type: object
+      required: [id, name, created_at, every_shared, connections, scopes]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Display-escaped. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        responsible: { type: string, description: "The user to ask about it, at first who made it. It gives them no right, and they may have left." }
+        every_shared: { type: boolean }
+        connections:
+          type: array
+          description: What it was given by name; empty with every_shared.
+          items: { $ref: "#/components/schemas/GivenConnection" }
+        scopes: { type: array, items: { type: string }, description: The scopes of its living logins, together. }
+        last_used_at: { $ref: "#/components/schemas/Time" }
+        last_address: { type: string, description: The address of its last token refresh. Display-escaped. }
+        awaits_key: { type: boolean, description: "True while it waits for a new key: nothing of it works until then." }
+        stopped: { type: boolean, description: "True when its work session was closed: it doesn't work again." }
+        access:
+          description: When its access ends; absent when it has none any more.
+          allOf: [{ $ref: "#/components/schemas/AccessEnd" }]
+    GivenConnection:
+      type: object
+      required: [id, label, connector, usable]
+      properties:
+        id: { type: string }
+        label: { type: string, description: Display-escaped. }
+        connector: { type: string }
+        may:
+          type: array
+          description: What it may do there; absent when it has no limit of its own.
+          items: { $ref: "#/components/schemas/ActionCategory" }
+        usable: { type: boolean, description: False while the connection is off or has a list of members without the agent. }
     AgentKeyCode:
       type: object
       required: [code, expires_at]
@@ -7943,6 +8210,7 @@ components:
         holder: { type: string, description: "Who holds it - a device (dev_), an agent (agt_) or an app (app_)." }
         name: { type: string, description: Its name. Display-escaped. }
         access: { $ref: "#/components/schemas/AccessEnd" }
+        of_workspace: { type: boolean, description: "It is an agent of the workspace, which the caller looks after as an owner or admin." }
     EndedAccess:
       type: object
       required: [holder, name, ended_at, reason]
@@ -7954,6 +8222,7 @@ components:
           type: string
           enum: [authorization_inactive, authorization_expired]
           description: It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
+        of_workspace: { type: boolean, description: "As for EndingAccess. Seen by one owner or admin, it is seen for all." }
     AccessEnd:
       type: object
       description: When an access ends if nothing more happens.
@@ -8003,7 +8272,7 @@ components:
     AccessLimitsPreview:
       type: object
       description: The accesses that would end within 7 days under the limits if nobody used them or gave them again.
-      required: [loosens, own, others]
+      required: [loosens, own, others, workspace_agents]
       properties:
         loosens: { type: boolean, description: "A time gets longer or goes away, so PUT needs step-up." }
         own:
@@ -8014,6 +8283,7 @@ components:
           type: array
           description: Other members, with how many each. Which ones is only for them to see.
           items: { $ref: "#/components/schemas/ReachedMember" }
+        workspace_agents: { type: integer, description: "How many agents of the workspace, which are no member's." }
     ReachedMember:
       type: object
       required: [user, count]
@@ -10574,6 +10844,12 @@ components:
         level: { $ref: "#/components/schemas/Level" }
         app: { type: string, description: "An app id (app_...), never a name." }
         roles: { type: array, maxItems: 16, items: { type: string, maxLength: 64 } }
+        of:
+          type: string
+          enum: [workspace]
+          description: >-
+            As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them
+            may be given with it. Which connections such an agent was given isn't looked at.
     Explanation:
       type: object
       required: [outcome, rules, matched]
@@ -12127,6 +12403,12 @@ components:
       properties:
         everyone: { type: boolean, description: Every member of the workspace may use it (the default). }
         users: { type: array, items: { type: string } }
+        agents:
+          type: array
+          items: { type: string }
+          description: >-
+            The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those
+            that are listed stay; an empty list takes them off.
     PersonalPolicy:
       type: object
       properties:

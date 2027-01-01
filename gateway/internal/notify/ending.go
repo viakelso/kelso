@@ -70,10 +70,17 @@ func (s *Service) sendEnds(ctx context.Context, wsp core.WorkspaceID, u core.Use
 		Time: now, Dest: dest, ID: endsID(fresh)}
 	for _, e := range ends {
 		n.IdleLimit = max(n.IdleLimit, e.End.WorkspaceIdle())
+		if e.OfWorkspace {
+			n.OfWorkspace++
+		}
 	}
 	if row.Detail == DetailNames {
 		for _, e := range ends[:min(len(ends), MaxLines)] {
-			n.Lines = append(n.Lines, Line{Who: cmp.Or(CleanName(e.Name), CleanName(e.Holder)), Ends: e.End.At})
+			who := cmp.Or(CleanName(e.Name), CleanName(e.Holder))
+			if e.OfWorkspace {
+				who += " (agent of the workspace)"
+			}
+			n.Lines = append(n.Lines, Line{Who: who, Ends: e.End.At})
 		}
 		n.Others = len(ends) - len(n.Lines)
 	}
@@ -82,7 +89,7 @@ func (s *Service) sendEnds(ctx context.Context, wsp core.WorkspaceID, u core.Use
 	if _, err := s.cfg.Notifier.Notify(sctx, n); err != nil {
 		return 0, err
 	}
-	return 1, s.cfg.Accesses.ToldEnds(ctx, wsp, ends)
+	return 1, s.cfg.Accesses.ToldEnds(ctx, wsp, u, ends)
 }
 
 // endsID names the message that tells of these ends and of the limit it names, the same for each try. One that says again what an

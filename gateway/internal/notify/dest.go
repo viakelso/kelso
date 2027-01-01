@@ -248,7 +248,14 @@ func (n Notification) Title() string {
 	case KindKeepLeft:
 		return "kelso: could not delete the drafts of a removed connection"
 	case KindEnding:
-		if n.Count == 1 {
+		switch {
+		case n.OfWorkspace == 1 && n.Count == 1:
+			return "kelso: 1 agent of the workspace stops working soon"
+		case n.OfWorkspace == n.Count && n.Count > 0:
+			return fmt.Sprintf("kelso: %d agents of the workspace stop working soon", n.Count)
+		case n.OfWorkspace > 0:
+			return fmt.Sprintf("kelso: %d agents, apps or devices stop working soon, %d of them the workspace's", n.Count, n.OfWorkspace)
+		case n.Count == 1:
 			return "kelso: 1 of your agents, apps or devices stops working soon"
 		}
 		return fmt.Sprintf("kelso: %d of your agents, apps or devices stop working soon", n.Count)

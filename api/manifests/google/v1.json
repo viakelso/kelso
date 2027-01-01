@@ -803,6 +803,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1347,6 +1354,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1374,6 +1388,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -2208,7 +2229,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

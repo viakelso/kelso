@@ -410,9 +410,13 @@ type CommentCreateIn struct {
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read
   ([07](07-policy-model.md#covered-ops)). `keep` holds what says what was done: ids, state, times, the link. It holds no
-  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence). The manifest check
+  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence), and nothing that was there
+  before the change: no other labels or flags, no former status. A path may lead into a list and then holds for each of its
+  objects (`messages.message_id`). The manifest check
   refuses a field of the content map there, the connector check one the output doesn't have. A field added later is left
-  out until it is listed. A test finds a write that returns every field of a read's item and doesn't declare this.
+  out until it is listed. Tests find a write that returns every field of a read's item and doesn't declare this, and one whose content map names
+  a field that isn't the caller's own input. What the content map doesn't name (a mail's flags, a former status) the
+  author has to see.
 - **`raw_answers_with`**: some services answer a request with more than the op on its route returns, as GitLab does with
   the merge request when one is approved. The op, a read or a write, then names the read that shows this. A raw request
   on the route gets only the status when the policy doesn't allow that read; the op itself isn't affected. No check finds
@@ -475,7 +479,9 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   runs it. It is audited as a declared read of the call with `read.authorized_by` `write_pre_decision`, and the
   broker checks it against the ceiling as any read of the read op. A write's read that isn't bound (another issue,
   another page) is decided as the requester's own read of the read op, as above. Reads in Describe (canonicalisers,
-  before the write's decision) are too: no write target exists yet to bind them to. A preview's `kit.ReadOp` output
+  before the write's decision) are too: no write target exists yet to bind them to. A login's
+  [limit](05-identity-and-tokens.md#limits-on-one-connection) that leaves reading out on the connection doesn't refuse a bound
+  read, nor a lookup in Describe for a write that the limit allows. A preview's `kit.ReadOp` output
   is still screened as the read op's output for the requester.
 - **Limits.** At most 8 declared reads per Describe, per Preview, per Plan and per Run (a held and approved call
   passes through Describe twice, Preview, Plan and Run, so at most 40), and a token bucket per workspace, connection
@@ -844,7 +850,7 @@ first. A name and a text are free text of whoever may edit the file.
 #### Google: reading by its MCP servers
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
-`google.label.list` (1.23.0) have a second way: the tools of Google's MCP servers for Drive and Gmail
+`google.label.list` (1.24.0) have a second way: the tools of Google's MCP servers for Drive and Gmail
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for both. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the

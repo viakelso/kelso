@@ -25,7 +25,7 @@ const RemovalBatch = 1000
 // RemovalOrder are the workspace's tables in an order in which their rows can go, and LogRemovalOrder those that wait for the
 // audit log's time.
 var (
-	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
+	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
 		broker_consents broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credential_consents credentials_sealed device_authorizations devices enrol_codes
@@ -390,9 +390,10 @@ func (i *Identity) HasPoolStore(ctx context.Context, wsp ids.WorkspaceID) (has b
 
 // NoteOutside records, once, that nothing of the workspace is left outside the database that the deletion waits for. The database
 // refuses it while the workspace's store in a broker pool hasn't ended, and finds out what that says of its credentials:
-// "destroyed", "not_confirmed" or "none" (0074). unconfirmed: somebody else had some too. entry is written with it.
-func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, entry func(credentials string) (HomeEntry, error)) error {
-	detail, err := json.Marshal(map[string]bool{"unconfirmed": unconfirmed})
+// "destroyed", "not_confirmed" or "none" (0074, 0079). unconfirmed: somebody else had some too. hostsConfirmed: when the last of the
+// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. entry is written with it.
+func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, entry func(credentials string) (HomeEntry, error)) error {
+	detail, err := json.Marshal(map[string]any{"unconfirmed": unconfirmed, "confirmed_at": hostsConfirmed})
 	if err != nil {
 		return err
 	}

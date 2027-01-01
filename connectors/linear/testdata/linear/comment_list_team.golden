@@ -17,7 +17,7 @@
           "issue": "ENG-2",
           "team": "ENG",
           "updated_at": "2026-01-14T08:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-2#comment-00000003",
+          "url": "https://linear.app/kelso-test/issue/eng-2/docs-setup-guide#comment-00000003",
           "user": {
             "id": "00000000-0000-4000-8002-000000000003",
             "name": "Guest Contractor"
@@ -30,7 +30,7 @@
           "issue": "ENG-1",
           "team": "ENG",
           "updated_at": "2026-01-14T07:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000002",
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk#comment-00000002",
           "user": {
             "id": "00000000-0000-4000-8002-000000000001",
             "name": "Alice Tester"
@@ -43,7 +43,7 @@
           "issue": "ENG-1",
           "team": "ENG",
           "updated_at": "2026-01-13T09:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1#comment-00000001",
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk#comment-00000001",
           "user": {
             "id": "00000000-0000-4000-8002-000000000002",
             "name": "Bob Builder"

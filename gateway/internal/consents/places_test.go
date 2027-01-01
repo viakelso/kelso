@@ -394,6 +394,8 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 			"addMyAppRule removeMyAppRule checkAppReturn listIdentities unlinkIdentity leaveWorkspace getDeviceAuthorization decideDeviceAuthorization " +
 			"listTokenFamilies revokeTokenFamily listAgents createAgent createAgentLogin resetAgentKey bindAgentKey deleteAgent oauthDeviceAuthorization " +
 			"oauthToken oauthAuthorize oauthRevoke oauthJWKS oauthCallback"},
+		{"the agents of the workspace, what they may use and the rules for them", "listWorkspaceAgents createWorkspaceAgent setWorkspaceAgentConnections " +
+			"resetWorkspaceAgentKey endWorkspaceAgent previewAgentRules"},
 		{"managed workspaces, their users and connections", "createManagedWorkspace listManagedWorkspaces listManagedConnectors getManagedWorkspace " +
 			"updateManagedWorkspace deleteManagedWorkspace suspendManagedWorkspace resumeManagedWorkspace restoreManagedWorkspace putManagedUser " +
 			"getManagedUser deleteManagedUser getManagedOutcome createConnectSession getConnectSession cancelConnectSession completeConnectSession " +

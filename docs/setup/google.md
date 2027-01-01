@@ -169,7 +169,7 @@ are, add a second app to the same connection:
    ticked and the same redirect URI as the first. Leave the first client unmarked: Google asks for a client of its own for each
    kind of use.
 3. On the connection's page, set this client under the app for the MCP servers, then sign in there with the **same account**.
-   Another account is refused (`account_mismatch`). A connection made before google 1.23.0 is updated first (Connector
+   Another account is refused (`account_mismatch`). A connection made before google 1.24.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
 Until you have signed in there, calls of Google's MCP servers are refused. kelso never uses the first sign-in for them.

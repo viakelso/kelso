@@ -608,6 +608,18 @@ func (e Use) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetProtectedResourceMetadataParamsResource.
 const (
 	GetProtectedResourceMetadataParamsResourceMcp GetProtectedResourceMetadataParamsResource = "mcp"
@@ -652,6 +664,24 @@ type AccessEnd struct {
 
 	// UntilEnded The user keeps it until they end it.
 	UntilEnded bool `json:"until_ended"`
+}
+
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections that it is about.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
 }
 
 // ApprovalDecisionInput defines model for ApprovalDecisionInput.
@@ -1055,6 +1085,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -1430,6 +1463,18 @@ type WellKnown struct {
 // WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
 type WithoutAgent = bool
 
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, each by its id.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+}
+
 // HolderPath defines model for HolderPath.
 type HolderPath = string
 
@@ -1453,6 +1498,12 @@ type OauthRevokeFormdataBody struct {
 
 // OauthRevokeFormdataBodyTokenTypeHint defines model for OauthRevokeFormdataBody.TokenTypeHint.
 type OauthRevokeFormdataBodyTokenTypeHint string
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListBrowserHostsParams defines parameters for ListBrowserHosts.
 type ListBrowserHostsParams struct {
@@ -2937,6 +2988,51 @@ func (response OauthRevoke200Response) VisitOauthRevokeResponse(w http.ResponseW
 type OauthToken503JSONResponse OAuthError
 
 type GetReadiness200JSONResponse Health
+
+type ListWorkspaceAgentsResponseObject interface {
+	VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error
+}
+
+func (response CreateWorkspaceAgentdefaultApplicationProblemPlusJSONResponse) VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response PreviewAgentRulesdefaultApplicationProblemPlusJSONResponse) VisitPreviewAgentRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response EndWorkspaceAgent204Response) VisitEndWorkspaceAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+func (response SetWorkspaceAgentConnections200JSONResponse) VisitSetWorkspaceAgentConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 func (response ListAppsdefaultApplicationProblemPlusJSONResponse) VisitListAppsResponse(w http.ResponseWriter) error {
 

@@ -17,7 +17,7 @@ func TestAnEndIsToldOnceAfterASleep(t *testing.T) {
 	if err != nil || len(ends) != 1 || ends[0].Told {
 		t.Fatalf("after the sleep: %+v, %v", ends, err)
 	}
-	if err := e.svc.ToldEnds(e.ctx, e.wsp, ends); err != nil {
+	if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, ends); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(1100 * time.Millisecond) // the end is compared in seconds

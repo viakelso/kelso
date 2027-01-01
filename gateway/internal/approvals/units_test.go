@@ -56,6 +56,8 @@ func TestCanDecideTable(t *testing.T) {
 	limitedOps.Constraints.Ops = []string{"github.pull.*"}
 	readsOnly := phoneP
 	readsOnly.Constraints = core.Constraints{Connections: []string{"con_github000000000000000000"}, May: map[string][]string{"con_github000000000000000000": {"read"}}}
+	writesOnly := readsOnly
+	writesOnly.Constraints.May = map[string][]string{"con_github000000000000000000": {"write"}}
 	labelled := phoneP
 	labelled.Constraints = core.Constraints{Connections: []string{"con_github000000000000000000"}, Ops: []string{"github.issue.*"}}
 
@@ -124,6 +126,7 @@ func TestCanDecideTable(t *testing.T) {
 		{"token limited by label and op glob", labelled, byAgent, true, true, ""},
 		{"token that only reads there, a change", readsOnly, changes, true, true, problem.NotFound},
 		{"token that only reads there, a read", readsOnly, reads, true, true, ""},
+		{"token that may not read there, a change", writesOnly, changes, true, true, problem.NotFound},
 		{"another workspace", ownerWeb, otherWorkspace, true, true, problem.NotFound},
 	}
 	for _, tc := range tests {
