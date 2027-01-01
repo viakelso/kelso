@@ -479,7 +479,7 @@ func (t *Tx) pendingStages() ([]stagePending, error) {
 
 func (t *Tx) retireStages(con, slot string, upTo uint64) error {
 	pending, err := t.pendingStages()
-	if err != nil {
+	if err != nil || len(pending) == 0 {
 		return err
 	}
 	type accountOwner struct {
