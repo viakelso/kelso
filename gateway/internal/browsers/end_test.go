@@ -240,3 +240,107 @@ func TestTheOrderComesFromAnotherWorkspacesGateway(t *testing.T) {
 		t.Errorf("confirmed %d profiles: %v, recorded %v", n, err, w.deletedAt())
 	}
 }
+
+// A host that is slow with an order gets no second one for the same deletion, however often and from however many processes it is
+// asked for. Everybody who asked meanwhile gets the one answer. When the connection ended without one, the order goes out again.
+func TestOneOrderAtATimeForASlowHost(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+	defer cancel()
+	one, two := w.twoGateways(ctx, "one", "two")
+	st := w.dial(ctx, two, con)
+	w.close(3)
+	orders := func(st *hostStream) <-chan *v1.DeleteProfiles {
+		c := make(chan *v1.DeleteProfiles, 100)
+		go func() {
+			defer close(c)
+			for {
+				f, err := st.Receive()
+				if err != nil {
+					return
+				}
+				if o := f.GetDeleteProfiles(); o != nil {
+					c <- o
+				}
+			}
+		}()
+		return c
+	}
+	answer := func(st *hostStream, o *v1.DeleteProfiles) {
+		t.Helper()
+		if err := st.Send(&v1.HostFrame{Frame: &v1.HostFrame_ProfilesDeleted{ProfilesDeleted: &v1.ProfilesDeleted{
+			RequestId: o.GetRequestId(), WorkspaceId: o.GetWorkspaceId(), Deletion: o.GetDeletion(), Profiles: 2}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	round := func(s *Service) {
+		t.Helper()
+		short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer stop()
+		if _, err := s.DeleteProfiles(short, w.wsp, w.host, 3); !errors.Is(err, ErrNoAnswer) {
+			t.Errorf("before the host answered: %v", err)
+		}
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			two.mu.Lock()
+			got := len(two.ordered[w.host+" 3"])
+			two.mu.Unlock()
+			if got == n {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("%d requests wait for the answer, want %d", got, n)
+			}
+		}
+	}
+	got := orders(st)
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 3)
+	ask := func(s *Service) {
+		n, err := s.DeleteProfiles(ctx, w.wsp, w.host, 3)
+		done <- result{n, err}
+	}
+
+	for range 3 {
+		round(one)
+		round(two)
+	}
+	go ask(one)
+	go ask(one)
+	go ask(two)
+	waiting(9)
+	first := <-got
+	if len(got) != 0 {
+		t.Fatalf("%d further orders while the first is under way", len(got))
+	}
+	answer(st, first)
+	for range 3 {
+		if r := <-done; r.n != 2 || r.err != nil {
+			t.Errorf("the answer: %d profiles, %v", r.n, r.err)
+		}
+	}
+	if w.deletedAt() == nil {
+		t.Error("the confirmation isn't recorded")
+	}
+
+	// The frames come in their order, so this one follows the first only if there was none between.
+	round(one)
+	if next := <-got; next.GetRequestId() != first.GetRequestId()+1 {
+		t.Errorf("the next order is number %d, the first was %d", next.GetRequestId(), first.GetRequestId())
+	}
+	_ = st.CloseRequest()
+	waiting(0)
+	st = w.dial(ctx, two, con)
+	got = orders(st)
+	go ask(one)
+	answer(st, <-got)
+	if r := <-done; r.n != 2 || r.err != nil {
+		t.Errorf("after a new connection: %d profiles, %v", r.n, r.err)
+	}
+}

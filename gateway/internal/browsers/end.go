@@ -14,9 +14,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// endWait is how long the process that has a host's connection waits for the host to delete its profiles. The host
-// waits up to 2 minutes for its browsers to end before it answers.
-const endWait = 3 * time.Minute
+// recordWait is how long the process that got a host's answer tries to record it, and then to pass it on.
+const recordWait = time.Minute
 
 // ErrNoAnswer says that no gateway process got the host's answer: it may not be connected, or its connection ended,
 // or the caller's context ended, also while the order was being given.
@@ -61,31 +60,64 @@ func (s *Service) DeleteProfiles(ctx context.Context, wsp core.WorkspaceID, host
 	}
 }
 
-// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer on
-// CutChannel.
+// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer on CutChannel to
+// everybody who asked for it until it came. The host works on one order after the other, so a second one for the same deletion
+// goes out only when the first has its answer or its connection ended: a slow host would get them faster than it carries them
+// out. The wait has no limit of its own, because the host's begins only when it starts with the order.
 func (s *Service) deleteHere(host, req string, deletion int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), endWait)
+	key := host + " " + strconv.FormatInt(deletion, 10)
+	s.mu.Lock()
+	asked, underWay := s.ordered[key]
+	s.ordered[key] = append(asked, req)
+	s.mu.Unlock()
+	if underWay {
+		return
+	}
+	said, answered := s.orderHere(host, deletion)
+	s.mu.Lock()
+	asked = s.ordered[key]
+	delete(s.ordered, key)
+	s.mu.Unlock()
+	if !answered {
+		return // the order is given again
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), recordWait)
 	defer cancel()
-	a, err := s.line(host).end(ctx, &v1.DeleteProfiles{WorkspaceId: string(s.cfg.Workspace), Deletion: uint64(deletion)}) //nolint:gosec // a deletion's number is positive
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		for _, req := range asked {
+			if err := q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), req+" "+said); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
+	}
+}
+
+// orderHere gives the order, waits for the host's answer and records a confirmation. It returns what is said of the answer on
+// CutChannel, and answered only if there is one that counts.
+func (s *Service) orderHere(host string, deletion int64) (said string, answered bool) {
+	a, err := s.line(host).end(context.Background(), &v1.DeleteProfiles{WorkspaceId: string(s.cfg.Workspace), Deletion: uint64(deletion)}) //nolint:gosec // a deletion's number is positive
 	if err != nil {
-		return // another process has the connection, or it ended: the order is given again
+		return "", false // another process has the connection, or it ended
 	}
 	failed := make([]string, 0, len(a.GetFailed()))
 	for _, p := range a.GetFailed() {
 		failed = append(failed, strings.ToLower(strings.TrimPrefix(p.String(), "PART_")))
 	}
-	said := "-"
+	left := "-"
 	if len(failed) > 0 {
-		said = strings.Join(failed, ",")
-	} else if err := s.deleted(ctx, host, deletion); err != nil {
-		s.cfg.Log.Warn("browser host: its word that it deleted the workspace's profiles can't be recorded", "host", host, "err", err.Error())
-		return // the order is given again
+		left = strings.Join(failed, ",")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), recordWait)
+		defer cancel()
+		if err := s.deleted(ctx, host, deletion); err != nil {
+			s.cfg.Log.Warn("browser host: its word that it deleted the workspace's profiles can't be recorded", "host", host, "err", err.Error())
+			return "", false
+		}
 	}
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		return q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), req+" "+strconv.FormatUint(uint64(a.GetProfiles()), 10)+" "+said)
-	}); err != nil {
-		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
-	}
+	return strconv.FormatUint(uint64(a.GetProfiles()), 10) + " " + left, true
 }
 
 // deleted records a host's confirmation, only while the workspace is closed for that deletion. None of its browsers runs any

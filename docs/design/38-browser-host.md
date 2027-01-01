@@ -143,11 +143,13 @@ minutes means no confirmation, and nothing is deleted. It answers the same way w
 From the start of an order to its answer the worker writes nothing to its memory or its journal: a wanted state that
 comes meanwhile, also one that the gateway says again after a new connection, is answered without a browser and without
 being written down, and an event is refused, or the confirmation would leave a record behind. The worker takes them
-again after the answer. Orders are carried out one after the other, and each belongs to its connection: one whose
-connection has ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and
-its answer goes only to the connection that gave it, or to none. The answer names the request, the workspace and the
-number of the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which
-it asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
+again after the answer. The gateway process that has the connection gives one order at a time for a deletion: whoever
+asks for it meanwhile gets the same answer, and the next one goes out only after that answer or the end of the
+connection. Orders are carried out one after the other, and each belongs to its connection: one whose connection has
+ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and its answer
+goes only to the connection that gave it, or to none. The answer names the request, the workspace and the number of
+the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which it
+asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
 own answer.
 The gateway process that gave the order records the confirmation (`browser_hosts.profiles_deleted_at`) before it passes it on, so
 one that comes after the deletion stopped waiting for it counts too, and a worker that has confirmed may be switched off. With it

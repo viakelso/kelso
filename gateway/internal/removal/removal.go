@@ -90,7 +90,7 @@ type Remover struct {
 	round, turn time.Duration
 	failed      map[core.WorkspaceID]*failure
 	turns       int64                      // the turns so far
-	behind      map[core.WorkspaceID]int64 // the number of each one's last turn
+	behind      map[core.WorkspaceID]int64 // the number of each one's last turn, or of the last turn of all when it was first seen
 	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a broker pool
 	unsigned    map[core.WorkspaceID]bool  // whose log was said to be impossible to sign
 	held        map[core.WorkspaceID]bool  // who was logged as held (Config.Hold)
@@ -135,7 +135,7 @@ func (w waits) Error() string { return fmt.Sprintf("removal: goes on in %v", w.i
 
 // Round takes every deletion as far as it goes now, and returns how long until one goes on, as jobs.Job.Run does. It belongs
 // to no single workspace: a workspace that is being deleted leaves the directory before its deletion has ended. One that
-// fails or hangs doesn't hold up the others: each has a time of its own, one that had its turn goes behind those that hadn't,
+// fails or hangs doesn't hold up the others: each has a time of its own, one that had its turn goes behind the others, a new one begins at the end,
 // and one that failed is left alone for a pause that grows. The error, a jobs.Partly, names the workspace and the step. A
 // Remover runs one round at a time.
 func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
@@ -221,6 +221,12 @@ func (r *Remover) sees(list []store.Removal) {
 		now[d.WorkspaceID] = markOf(d)
 	}
 	maps.DeleteFunc(r.behind, func(wsp core.WorkspaceID, _ int64) bool { return now[string(wsp)] == mark{} })
+	for _, d := range list {
+		// Not at the front: as long as new ones came, no other would get a further turn.
+		if _, known := r.behind[core.WorkspaceID(d.WorkspaceID)]; !known {
+			r.behind[core.WorkspaceID(d.WorkspaceID)] = r.turns
+		}
+	}
 	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.unsigned, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.held, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })

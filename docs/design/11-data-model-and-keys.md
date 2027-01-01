@@ -358,11 +358,12 @@ can't, so a pool's store doesn't open with it.
     no approval from after a restore.
   - One job takes each deletion from its beginning to the last row, from the record in `workspace_removals`, and finishes a
     restore. It writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated.
-    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the next
-    time, so it doesn't hold them up. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
-    meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a deletion
-    that hangs or fails with the step, and so it does with a deletion that waits
-    for brokers and browser hosts to confirm.
+    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the
+    next time, so it doesn't hold them up. A new one begins at the end of that queue, so new ones don't hold up the
+    older either. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
+    meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a
+    deletion that hangs or fails with the step, and so it does with a deletion that waits for brokers and browser
+    hosts to confirm.
     **Today no deletion gets past its grace period:** the gateway holds each one before the first of these steps and says so once
     in its log, because parts that a deletion needs aren't built yet ([#138](https://github.com/viakelso/kelso/issues/138)). Such a
     workspace stays closed, and can't be restored any more: a restore goes by the grace period alone. The steps after it are:

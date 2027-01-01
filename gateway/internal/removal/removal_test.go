@@ -659,6 +659,39 @@ func TestEveryDeletionGetsATurn(t *testing.T) {
 	}
 }
 
+// Deletions that come between the rounds, as many as a round has turns for, don't keep an older one from its next turn.
+func TestNewDeletionsDontStarveAnOlderOne(t *testing.T) {
+	w := newWorld(t)
+	old := w.workspace("alice")
+	w.begin(old, 0)
+	var asked []core.WorkspaceID
+	w.cfg.EndStore = func(_ context.Context, wsp core.WorkspaceID) (bool, error) {
+		asked = append(asked, wsp)
+		return false, nil
+	}
+	r := w.remover()
+	r.SetTimes(time.Nanosecond, time.Minute)
+	round := func() {
+		t.Helper()
+		_, err := r.Round(t.Context())
+		w.must(err)
+	}
+	round()
+	for _, name := range []string{"bob", "carol", "dave"} {
+		w.begin(w.workspace(name), 0)
+		round()
+	}
+	again := 0
+	for _, wsp := range asked[1:] {
+		if wsp == old {
+			again++
+		}
+	}
+	if len(asked) != 4 || asked[0] != old || again == 0 || again == 3 {
+		t.Errorf("in four rounds with one turn each, and a new deletion before each but the first: %v, the older one is %s", asked, old)
+	}
+}
+
 // The workspace's own side was closed later than the record says, and keeps its log for the shortest time from then on. That is
 // waited for, and no failure.
 func TestTheLogWaitsForTheLaterSide(t *testing.T) {
