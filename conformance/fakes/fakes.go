@@ -105,6 +105,7 @@ type Recorded struct {
 
 // Fault makes the next request to a host fail instead of being served.
 type Fault struct {
+	Header *http.Header // A pointer keeps an absent fault comparable to Fault{}.
 	// Started and Release stop at a known request boundary without a timed sleep.
 	Started chan<- struct{} `json:"-"`
 	Release <-chan struct{} `json:"-"`
@@ -150,6 +151,7 @@ func start() (*Env, error) {
 	env.Tokens = newTokens()
 	env.OAuth = newOAuthServer(env.Tokens)
 	env.GitHub = newGitHub(env.Tokens)
+	env.GitHub.oauth = env.OAuth
 	env.Slack = newSlack(env.Tokens)
 	env.Gmail = newGmail(env.Tokens)
 	env.Calendar = newCalendar(env.Tokens)
@@ -362,6 +364,13 @@ func serveFault(w http.ResponseWriter, r *http.Request, f Fault) {
 	status := f.Status
 	if status == 0 {
 		status = http.StatusInternalServerError
+	}
+	if f.Header != nil {
+		for name, values := range *f.Header {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(f.Body))

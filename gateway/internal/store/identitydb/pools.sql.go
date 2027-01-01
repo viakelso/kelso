@@ -7,11 +7,12 @@ package identitydb
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
 const formerPoolStore = `-- name: FormerPoolStore :many
-SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at, service_endings FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
 `
 
 func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error) {
@@ -34,6 +35,7 @@ func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, broke
 			&i.GoneEpoch,
 			&i.GoneAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -59,20 +61,20 @@ func (q *Queries) FormerPoolStoreBack(ctx context.Context, enrolmentID string, e
 }
 
 const formerPoolStoreGone = `-- name: FormerPoolStoreGone :exec
-UPDATE former_pool_stores f SET state = 'removed', gone_epoch = $1::bigint,
+UPDATE former_pool_stores f SET state = 'removed', gone_epoch = $1::bigint, service_endings = CASE WHEN EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'sealed') THEN NULL ELSE $2::jsonb END,
   gone_at = CASE WHEN f.gone_epoch = $1::bigint THEN f.gone_at ELSE clock_timestamp() END
-WHERE f.enrolment_id = $2
+WHERE f.enrolment_id = $3
   AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = $1::bigint)
 `
 
 // Only the present connection's word counts; a repeat at that epoch keeps its time.
-func (q *Queries) FormerPoolStoreGone(ctx context.Context, epoch int64, enrolmentID string) error {
-	_, err := q.db.Exec(ctx, formerPoolStoreGone, epoch, enrolmentID)
+func (q *Queries) FormerPoolStoreGone(ctx context.Context, epoch int64, serviceEndings json.RawMessage, enrolmentID string) error {
+	_, err := q.db.Exec(ctx, formerPoolStoreGone, epoch, serviceEndings, enrolmentID)
 	return err
 }
 
 const formerPoolStoreLock = `-- name: FormerPoolStoreLock :many
-SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE enrolment_id = $1 FOR UPDATE
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at, service_endings FROM former_pool_stores WHERE enrolment_id = $1 FOR UPDATE
 `
 
 func (q *Queries) FormerPoolStoreLock(ctx context.Context, enrolmentID string) ([]FormerPoolStore, error) {
@@ -95,6 +97,7 @@ func (q *Queries) FormerPoolStoreLock(ctx context.Context, enrolmentID string) (
 			&i.GoneEpoch,
 			&i.GoneAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -117,7 +120,7 @@ func (q *Queries) FormerPoolStoreSettle(ctx context.Context, now time.Time, enro
 }
 
 const formerPoolStores = `-- name: FormerPoolStores :many
-SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE workspace_id = $1 ORDER BY enrolment_id
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at, service_endings FROM former_pool_stores WHERE workspace_id = $1 ORDER BY enrolment_id
 `
 
 func (q *Queries) FormerPoolStores(ctx context.Context, workspaceID string) ([]FormerPoolStore, error) {
@@ -140,6 +143,7 @@ func (q *Queries) FormerPoolStores(ctx context.Context, workspaceID string) ([]F
 			&i.GoneEpoch,
 			&i.GoneAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -152,7 +156,7 @@ func (q *Queries) FormerPoolStores(ctx context.Context, workspaceID string) ([]F
 }
 
 const formerPoolStoresInPool = `-- name: FormerPoolStoresInPool :many
-SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at, f.service_endings FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
 WHERE f.pool_id = $1 AND f.app_id <> '' AND f.settled_at IS NULL
   AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
   AND EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL)
@@ -179,6 +183,7 @@ func (q *Queries) FormerPoolStoresInPool(ctx context.Context, poolID string) ([]
 			&i.GoneEpoch,
 			&i.GoneAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -191,7 +196,7 @@ func (q *Queries) FormerPoolStoresInPool(ctx context.Context, poolID string) ([]
 }
 
 const formerPoolStoresLock = `-- name: FormerPoolStoresLock :many
-SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at FROM former_pool_stores f JOIN workspace_removals r ON r.workspace_id = f.workspace_id
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at, f.service_endings FROM former_pool_stores f JOIN workspace_removals r ON r.workspace_id = f.workspace_id
 WHERE f.workspace_id = $1 AND r.state = 'closed' AND r.final_at IS NOT NULL
 ORDER BY f.enrolment_id FOR UPDATE OF f
 `
@@ -217,6 +222,7 @@ func (q *Queries) FormerPoolStoresLock(ctx context.Context, workspaceID string) 
 			&i.GoneEpoch,
 			&i.GoneAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -229,7 +235,7 @@ func (q *Queries) FormerPoolStoresLock(ctx context.Context, workspaceID string) 
 }
 
 const formerPoolStoresWaiting = `-- name: FormerPoolStoresWaiting :many
-SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at, p.status AS pool_status, p.epoch AS pool_epoch
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at, f.service_endings, p.status AS pool_status, p.epoch AS pool_epoch
 FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
 WHERE f.app_id <> '' AND f.settled_at IS NULL
   AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
@@ -263,6 +269,7 @@ func (q *Queries) FormerPoolStoresWaiting(ctx context.Context) ([]FormerPoolStor
 			&i.FormerPoolStore.GoneEpoch,
 			&i.FormerPoolStore.GoneAt,
 			&i.FormerPoolStore.SettledAt,
+			&i.FormerPoolStore.ServiceEndings,
 			&i.PoolStatus,
 			&i.PoolEpoch,
 		); err != nil {
@@ -691,7 +698,7 @@ func (q *Queries) PoolStoreForget(ctx context.Context, workspaceID string) error
 }
 
 const poolStoreGet = `-- name: PoolStoreGet :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at, service_endings FROM pool_stores WHERE workspace_id = $1
 `
 
 func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -719,6 +726,7 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -731,22 +739,27 @@ func (q *Queries) PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolS
 }
 
 const poolStoreGone = `-- name: PoolStoreGone :exec
-UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = $1::bigint,
-                       gone_at = CASE WHEN gone_epoch = $1::bigint THEN gone_at ELSE $2::timestamptz END,
-                       changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE $2::timestamptz END
-WHERE workspace_id = $3
+UPDATE pool_stores s SET service_endings = CASE WHEN EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = s.workspace_id AND r.state = 'sealed') THEN NULL ELSE $1::jsonb END, state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = $2::bigint,
+                       gone_at = CASE WHEN gone_epoch = $2::bigint THEN gone_at ELSE $3::timestamptz END,
+                       changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE $3::timestamptz END
+WHERE s.workspace_id = $4
 `
 
 // The pool said it at this epoch. Said again there, it keeps its time.
-func (q *Queries) PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
-	_, err := q.db.Exec(ctx, poolStoreGone, epoch, now, workspaceID)
+func (q *Queries) PoolStoreGone(ctx context.Context, serviceEndings json.RawMessage, epoch int64, now time.Time, workspaceID string) error {
+	_, err := q.db.Exec(ctx, poolStoreGone,
+		serviceEndings,
+		epoch,
+		now,
+		workspaceID,
+	)
 	return err
 }
 
 const poolStoreKeepFormer = `-- name: PoolStoreKeepFormer :exec
-INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, replaced_at)
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, service_endings, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at,
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at, s.service_endings,
        $1::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = $2 AND s.enrolment_id IS NOT NULL
 `
@@ -759,7 +772,7 @@ func (q *Queries) PoolStoreKeepFormer(ctx context.Context, now time.Time, worksp
 }
 
 const poolStoreLock = `-- name: PoolStoreLock :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at, service_endings FROM pool_stores WHERE workspace_id = $1 FOR UPDATE
 `
 
 func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error) {
@@ -787,6 +800,7 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -858,7 +872,7 @@ func (q *Queries) PoolStoreWant(ctx context.Context, workspaceID string, poolID 
 }
 
 const poolStoresOpen = `-- name: PoolStoresOpen :many
-SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
+SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at, service_endings FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
 `
 
 // What the pool is still to be asked for.
@@ -887,6 +901,7 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 			&i.MissingEpoch,
 			&i.MissingAt,
 			&i.SettledAt,
+			&i.ServiceEndings,
 		); err != nil {
 			return nil, err
 		}
@@ -899,7 +914,7 @@ func (q *Queries) PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStor
 }
 
 const poolStoresWaiting = `-- name: PoolStoresWaiting :many
-SELECT s.workspace_id, s.pool_id, s.app_id, s.state, s.enrolment_id, s.broker_id, s.sealing_pub, s.created_at, s.changed_at, s.follows, s.gone_epoch, s.gone_at, s.missing_epoch, s.missing_at, s.settled_at, p.status AS pool_status, p.epoch AS pool_epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.workspace_id, s.pool_id, s.app_id, s.state, s.enrolment_id, s.broker_id, s.sealing_pub, s.created_at, s.changed_at, s.follows, s.gone_epoch, s.gone_at, s.missing_epoch, s.missing_at, s.settled_at, s.service_endings, p.status AS pool_status, p.epoch AS pool_epoch FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.state IN ('wanted', 'removing') ORDER BY s.changed_at, s.workspace_id
 `
 
@@ -935,6 +950,7 @@ func (q *Queries) PoolStoresWaiting(ctx context.Context) ([]PoolStoresWaitingRow
 			&i.PoolStore.MissingEpoch,
 			&i.PoolStore.MissingAt,
 			&i.PoolStore.SettledAt,
+			&i.PoolStore.ServiceEndings,
 			&i.PoolStatus,
 			&i.PoolEpoch,
 		); err != nil {

@@ -78,9 +78,16 @@
 #   1.4.0  Rate groups of calls: every op names the group it draws from. The gateway and the broker upgrade together.
 #   1.2.0  Writes resolve the repository's numeric id (Renames, above).
 id: github
-version: 1.23.0
+version: 1.24.0
 contract: 1
 title: GitHub
+
+end_access:
+  page: https://github.com/settings/applications
+  instructions: "In GitHub settings revoke the OAuth app under Applications, or revoke a pasted token under Personal access tokens."
+  single_token:
+    kind: github_app_token
+    url: https://api.github.com/applications/{client_id}/token
 
 auth:
   variants:

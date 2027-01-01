@@ -1043,3 +1043,11 @@ Where the build differs from the text above, or adds to it:
   (Authentication-Results); RFC 5228 (Sieve).
 - JMAP: RFC 8620, RFC 8621.
 - Vendor pages as linked in the text and the provider table.
+
+## Ending access
+
+IMAP and SMTP have no universal page or request that revokes a password. For a provider-issued app password, open the
+provider's Account security or App passwords settings and revoke that password. For an ordinary account password,
+change it in the provider's account settings; this also affects other clients using it. For Proton Mail Bridge,
+change the mailbox's Bridge password in the Bridge app. Deleting the connection's credential in kelso does not perform
+any of these acts. The manifest's manual page links these instructions because the mail provider is chosen by the owner.
