@@ -2,6 +2,8 @@ package tokens
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 
 	"viakelso.com/kelso/api/problem"
@@ -50,10 +52,11 @@ func workspaceAgentOf(ctx context.Context, q *store.Queries, p core.Principal, a
 	return a, nil
 }
 
-// chosen resolves a choice to the ids of shared connections, nil for every one.
-func chosen(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, c core.ConnectionChoice) ([]string, error) {
+// chosen resolves a choice to shared connections, by id with what the agent may do on each (nil: no limit of its own). It is nil for
+// every one.
+func chosen(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, c core.ConnectionChoice) (map[string][]string, error) {
 	switch {
-	case c.EveryShared && len(c.Connections) > 0:
+	case c.EveryShared && (len(c.Connections) > 0 || len(c.May) > 0):
 		return nil, errBothChoices
 	case c.EveryShared:
 		return nil, nil
@@ -67,16 +70,34 @@ func chosen(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, c core.C
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	var out []string
+	out, idOf := map[string][]string{}, map[string]string{}
 	for _, ref := range c.Connections {
 		i := slices.IndexFunc(rows, func(r store.SharedConnectionsOfRow) bool { return r.ID == ref || r.Label == ref })
 		if i < 0 { // the same words for a personal one: nobody learns from here that it exists
 			return nil, kelso.New(problem.InvalidInput, "connections: one of them is no shared connection of this workspace")
 		}
-		out = append(out, rows[i].ID)
+		out[rows[i].ID], idOf[ref], idOf[rows[i].ID] = nil, rows[i].ID, rows[i].ID
 	}
-	slices.Sort(out)
-	return slices.Compact(out), nil
+	may, err := mayByID(c.May, idOf)
+	if err != nil {
+		var le limitError
+		if errors.As(err, &le) {
+			return nil, kelso.New(problem.InvalidInput, le.Error())
+		}
+		return nil, err
+	}
+	maps.Copy(out, may)
+	return out, nil
+}
+
+// give stores what chosen resolved.
+func give(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent string, given map[string][]string) error {
+	for _, con := range slices.Sorted(maps.Keys(given)) {
+		if err := q.AddAgentConnection(ctx, string(wsp), agent, con, given[con]); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	return nil
 }
 
 // WorkspaceAgentStepUpDetails says what an owner or admin confirms about an agent of the workspace: which connections it gets, by the
@@ -112,13 +133,17 @@ func (s *Service) WorkspaceAgentStepUpDetails(ctx context.Context, p core.Princi
 		if req.Choice.EveryShared {
 			out = append(out, "Connections: every shared one, also those made later")
 		} else {
-			rows, err := q.SharedConnectionsOf(ctx, string(p.Workspace), given)
+			rows, err := q.SharedConnectionsOf(ctx, string(p.Workspace), slices.Collect(maps.Keys(given)))
 			if err != nil {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
 			for _, c := range rows {
-				if slices.Contains(given, c.ID) {
+				may, ok := given[c.ID]
+				switch {
+				case ok && may == nil:
 					out = append(out, "Connection: "+c.Label+" ("+c.ID+")")
+				case ok:
+					out = append(out, "Connection: "+c.Label+" ("+c.ID+"), "+mayLine(may))
 				}
 			}
 		}
@@ -167,7 +192,7 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 			ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}}
 		for _, g := range given {
 			if g.AgentID == a.ID {
-				v.Given = append(v.Given, core.GivenConnection{ID: core.ConnectionID(g.ID), Label: g.Label, Connector: g.Connector, Usable: g.Usable})
+				v.Given = append(v.Given, core.GivenConnection{ID: core.ConnectionID(g.ID), Label: g.Label, Connector: g.Connector, May: g.May, Usable: g.Usable})
 			}
 		}
 		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(wsp), &a.ID)
@@ -240,8 +265,8 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 		case err != nil:
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if err := q.AddAgentConnections(ctx, string(p.Workspace), l.agent.ID, given); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
+		if err := give(ctx, q, p.Workspace, l.agent.ID, given); err != nil {
+			return err
 		}
 		l.by, l.root = string(p.ID), core.PrincipalID(l.agent.ID)
 		if err := s.appendAudit(ctx, q, p.Workspace, "agent.created", choiceFields(req.Choice.EveryShared, given, map[string]any{"agent": l.agent.ID,
@@ -257,11 +282,16 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 	return out, nil
 }
 
-func choiceFields(every bool, given []string, fields map[string]any) map[string]any {
+func choiceFields(every bool, given map[string][]string, fields map[string]any) map[string]any {
 	if every {
 		fields["every_shared"] = true
-	} else {
-		fields["connections"] = given
+		return fields
+	}
+	fields["connections"] = slices.Sorted(maps.Keys(given))
+	may := maps.Clone(given)
+	maps.DeleteFunc(may, func(_ string, m []string) bool { return m == nil })
+	if len(may) > 0 {
+		fields["may"] = may
 	}
 	return fields
 }
@@ -287,8 +317,8 @@ func (s *Service) SetWorkspaceAgentChoice(ctx context.Context, p core.Principal,
 		if err := q.DropAgentConnections(ctx, string(p.Workspace), a.ID); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		if err := q.AddAgentConnections(ctx, string(p.Workspace), a.ID, given); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
+		if err := give(ctx, q, p.Workspace, a.ID, given); err != nil {
+			return err
 		}
 		if err := q.SetEveryShared(ctx, c.EveryShared, string(p.Workspace), a.ID); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

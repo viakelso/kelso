@@ -5256,6 +5256,8 @@ export interface components {
         WorkspaceAgentChoice: {
             /** @description The shared connections it may use, by id or label. */
             connections?: string[];
+            /** @description What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            may?: components["schemas"]["ConnectionRights"];
             /** @description Every shared connection, also those made later. One with a list of members has to name the agent too. */
             every_shared?: boolean;
         };
@@ -5266,6 +5268,8 @@ export interface components {
             jkt: string;
             /** @description The shared connections it may use, by id or label. Either these or every_shared has to be there. */
             connections?: string[];
+            /** @description What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            may?: components["schemas"]["ConnectionRights"];
             /** @description As in WorkspaceAgentChoice. */
             every_shared?: boolean;
             /** @description The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
@@ -5309,6 +5313,8 @@ export interface components {
             /** @description Display-escaped. */
             label: string;
             connector: string;
+            /** @description What it may do there; absent when it has no limit of its own. */
+            may?: components["schemas"]["ActionCategory"][];
             /** @description False while the connection is off or has a list of members without the agent. */
             usable: boolean;
         };

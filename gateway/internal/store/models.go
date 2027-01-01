@@ -115,6 +115,7 @@ type AgentConnection struct {
 	AgentID      string
 	ConnectionID string
 	CreatedAt    time.Time
+	May          []string
 }
 
 type AgentKeyCode struct {

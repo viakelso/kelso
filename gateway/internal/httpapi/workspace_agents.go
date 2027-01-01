@@ -28,7 +28,15 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 		g.Scopes = []string{}
 	}
 	for _, c := range a.Given {
-		g.Connections = append(g.Connections, gen.GivenConnection{Id: string(c.ID), Label: displayLine(c.Label), Connector: c.Connector, Usable: c.Usable})
+		v := gen.GivenConnection{Id: string(c.ID), Label: displayLine(c.Label), Connector: c.Connector, Usable: c.Usable}
+		if c.May != nil {
+			may := make([]gen.ActionCategory, 0, len(c.May))
+			for _, m := range c.May {
+				may = append(may, gen.ActionCategory(m))
+			}
+			v.May = &may
+		}
+		g.Connections = append(g.Connections, v)
 	}
 	if a.AwaitsKey {
 		g.AwaitsKey = &a.AwaitsKey
@@ -98,7 +106,7 @@ func (s *Server) SetWorkspaceAgentConnections(ctx context.Context, req gen.SetWo
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
-	a, err := wa.SetWorkspaceAgentChoice(ctx, p, core.AgentID(req.Agent), choiceOf(b.Connections, b.EveryShared))
+	a, err := wa.SetWorkspaceAgentChoice(ctx, p, core.AgentID(req.Agent), choiceOf(b.Connections, b.EveryShared, b.May))
 	if err != nil {
 		return nil, err
 	}
@@ -137,8 +145,8 @@ func (s *Server) EndWorkspaceAgent(ctx context.Context, req gen.EndWorkspaceAgen
 	return gen.EndWorkspaceAgent204Response{}, nil
 }
 
-func choiceOf(connections *[]string, every *bool) core.ConnectionChoice {
-	c := core.ConnectionChoice{EveryShared: every != nil && *every}
+func choiceOf(connections *[]string, every *bool, may *gen.ConnectionRights) core.ConnectionChoice {
+	c := core.ConnectionChoice{EveryShared: every != nil && *every, May: mayOf(may)}
 	if connections != nil {
 		c.Connections = *connections
 	}
@@ -155,7 +163,7 @@ func workspaceAgentRequest(b gen.WorkspaceAgentCreate) (core.WorkspaceAgentReque
 		login.Resources = &rs
 	}
 	lr, err := agentLoginRequest(login)
-	return core.WorkspaceAgentRequest{Name: b.Name, JKT: b.Jkt, Choice: choiceOf(b.Connections, b.EveryShared), Login: lr}, err
+	return core.WorkspaceAgentRequest{Name: b.Name, JKT: b.Jkt, Choice: choiceOf(b.Connections, b.EveryShared, b.May), Login: lr}, err
 }
 
 // WorkspaceAgentActOf decodes what a step-up over one of these routes confirms.
@@ -174,7 +182,7 @@ func WorkspaceAgentActOf(route string, body json.RawMessage) (act core.Workspace
 		if json.Unmarshal(body, &b) != nil {
 			return 0, r, errBody
 		}
-		r.Choice = choiceOf(b.Connections, b.EveryShared)
+		r.Choice = choiceOf(b.Connections, b.EveryShared, b.May)
 		return core.ChooseForWorkspaceAgent, r, nil
 	case "POST /v1/admin/agents/{agent}/reset":
 		return core.ResetWorkspaceAgent, r, nil

@@ -5801,7 +5801,7 @@ paths:
       x-kelso-scopes: [admin:users]
       summary: The agents that belong to the workspace, with what each was given. Needs admin:connections too.
       x-kelso-stability: beta
-      x-kelso-cli: kelso team agents
+      x-kelso-cli: kelso team agent list
       responses:
         "200":
           description: The agents, by name.
@@ -5821,10 +5821,10 @@ paths:
         connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
         workspace has an active agent of that name, and in a workspace that an app manages.
       x-kelso-stability: beta
-      x-kelso-cli: kelso team agent-add
+      x-kelso-cli: kelso team agent add
       x-kelso-step-up:
         summary: "Make an agent of the workspace"
-        fields: [name, connections, every_shared, scopes, ttl, until_ended]
+        fields: [name, connections, every_shared, may, ops, scopes, resources, ttl, until_ended]
       parameters:
         - $ref: "#/components/parameters/StepUpHeader"
       requestBody:
@@ -5847,7 +5847,7 @@ paths:
       x-kelso-scopes: [admin:users]
       summary: End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
       x-kelso-stability: beta
-      x-kelso-cli: kelso team agent-end
+      x-kelso-cli: kelso team agent end
       x-kelso-step-up:
         summary: "End agent {agent}"
         fields: []
@@ -5866,10 +5866,10 @@ paths:
       summary: Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
       description: It holds from the agent's next use on, also for the logins it has.
       x-kelso-stability: beta
-      x-kelso-cli: kelso team agent-connections
+      x-kelso-cli: kelso team agent connections
       x-kelso-step-up:
         summary: "Change the connections of agent {agent}"
-        fields: [connections, every_shared]
+        fields: [connections, every_shared, may]
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
@@ -5893,7 +5893,7 @@ paths:
       x-kelso-scopes: [admin:users]
       summary: resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
       x-kelso-stability: beta
-      x-kelso-cli: kelso team agent-reset
+      x-kelso-cli: kelso team agent key
       x-kelso-step-up:
         summary: "Give agent {agent} a new key"
       parameters:
@@ -8053,6 +8053,11 @@ components:
           maxItems: 64
           description: The shared connections it may use, by id or label.
           items: { type: string, maxLength: 63 }
+        may:
+          description: >-
+            What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no
+            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared:
           type: boolean
           description: Every shared connection, also those made later. One with a list of members has to name the agent too.
@@ -8068,6 +8073,11 @@ components:
           maxItems: 64
           description: The shared connections it may use, by id or label. Either these or every_shared has to be there.
           items: { type: string, maxLength: 63 }
+        may:
+          description: >-
+            What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no
+            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
         ops:
           type: array
@@ -8120,6 +8130,10 @@ components:
         id: { type: string }
         label: { type: string, description: Display-escaped. }
         connector: { type: string }
+        may:
+          type: array
+          description: What it may do there; absent when it has no limit of its own.
+          items: { $ref: "#/components/schemas/ActionCategory" }
         usable: { type: boolean, description: False while the connection is off or has a list of members without the agent. }
     AgentKeyCode:
       type: object

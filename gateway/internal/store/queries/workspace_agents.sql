@@ -19,7 +19,7 @@ ORDER BY id;
 
 -- name: WorkspaceAgentConnections :many
 -- What the workspace's own agents were given by name, and whether each can use it now: a member list has to name the agent too.
-SELECT g.agent_id, c.id, c.label, c.connector, (c.status = 'active' AND (
+SELECT g.agent_id, c.id, c.label, c.connector, g.may, (c.status = 'active' AND (
     NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
     OR EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = g.agent_id)
   ))::boolean AS usable
@@ -33,6 +33,9 @@ UPDATE agents SET every_shared = @every_shared WHERE workspace_id = @workspace_i
 -- name: DropAgentConnections :exec
 DELETE FROM agent_connections WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
 
--- name: AddAgentConnections :exec
-INSERT INTO agent_connections (workspace_id, agent_id, connection_id)
-SELECT @workspace_id, @agent_id, unnest(@connections::text[]);
+-- name: AddAgentConnection :exec
+INSERT INTO agent_connections (workspace_id, agent_id, connection_id, may) VALUES (@workspace_id, @agent_id, @connection_id, sqlc.narg(may)::text[]);
+
+-- name: WorkspaceAgentMay :many
+-- The connections on which an agent of the workspace has a limit of what it may do.
+SELECT connection_id, may FROM agent_connections WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND may IS NOT NULL;

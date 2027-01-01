@@ -15,7 +15,7 @@ type Querier interface {
 	AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
-	AddAgentConnections(ctx context.Context, workspaceID string, agentID string, connections []string) error
+	AddAgentConnection(ctx context.Context, workspaceID string, agentID string, connectionID string, may []string) error
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
@@ -1999,6 +1999,8 @@ type Querier interface {
 	WithheldShred(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	// What the workspace's own agents were given by name, and whether each can use it now: a member list has to name the agent too.
 	WorkspaceAgentConnections(ctx context.Context, workspaceID string, agentID *string) ([]WorkspaceAgentConnectionsRow, error)
+	// The connections on which an agent of the workspace has a limit of what it may do.
+	WorkspaceAgentMay(ctx context.Context, workspaceID string, agentID string) ([]WorkspaceAgentMayRow, error)
 	// Whether the workspace has a disabled or destroyed key: then it gets no new one, ever.
 	WorkspaceKeyMaterialShredded(ctx context.Context, workspaceID string) (bool, error)
 	// The workspace's limit settings (core.LimitSettings): NULL keeps the gateway's default. No row (a workspace not set

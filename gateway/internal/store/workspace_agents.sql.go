@@ -9,13 +9,17 @@ import (
 	"context"
 )
 
-const addAgentConnections = `-- name: AddAgentConnections :exec
-INSERT INTO agent_connections (workspace_id, agent_id, connection_id)
-SELECT $1, $2, unnest($3::text[])
+const addAgentConnection = `-- name: AddAgentConnection :exec
+INSERT INTO agent_connections (workspace_id, agent_id, connection_id, may) VALUES ($1, $2, $3, $4::text[])
 `
 
-func (q *Queries) AddAgentConnections(ctx context.Context, workspaceID string, agentID string, connections []string) error {
-	_, err := q.db.Exec(ctx, addAgentConnections, workspaceID, agentID, connections)
+func (q *Queries) AddAgentConnection(ctx context.Context, workspaceID string, agentID string, connectionID string, may []string) error {
+	_, err := q.db.Exec(ctx, addAgentConnection,
+		workspaceID,
+		agentID,
+		connectionID,
+		may,
+	)
 	return err
 }
 
@@ -156,7 +160,7 @@ func (q *Queries) SharedConnectionsOf(ctx context.Context, workspaceID string, r
 }
 
 const workspaceAgentConnections = `-- name: WorkspaceAgentConnections :many
-SELECT g.agent_id, c.id, c.label, c.connector, (c.status = 'active' AND (
+SELECT g.agent_id, c.id, c.label, c.connector, g.may, (c.status = 'active' AND (
     NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
     OR EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = g.agent_id)
   ))::boolean AS usable
@@ -170,6 +174,7 @@ type WorkspaceAgentConnectionsRow struct {
 	ID        string
 	Label     string
 	Connector string
+	May       []string
 	Usable    bool
 }
 
@@ -188,8 +193,39 @@ func (q *Queries) WorkspaceAgentConnections(ctx context.Context, workspaceID str
 			&i.ID,
 			&i.Label,
 			&i.Connector,
+			&i.May,
 			&i.Usable,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workspaceAgentMay = `-- name: WorkspaceAgentMay :many
+SELECT connection_id, may FROM agent_connections WHERE workspace_id = $1 AND agent_id = $2 AND may IS NOT NULL
+`
+
+type WorkspaceAgentMayRow struct {
+	ConnectionID string
+	May          []string
+}
+
+// The connections on which an agent of the workspace has a limit of what it may do.
+func (q *Queries) WorkspaceAgentMay(ctx context.Context, workspaceID string, agentID string) ([]WorkspaceAgentMayRow, error) {
+	rows, err := q.db.Query(ctx, workspaceAgentMay, workspaceID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkspaceAgentMayRow{}
+	for rows.Next() {
+		var i WorkspaceAgentMayRow
+		if err := rows.Scan(&i.ConnectionID, &i.May); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

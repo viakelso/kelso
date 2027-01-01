@@ -7707,6 +7707,9 @@ type GivenConnection struct {
 	// Label Display-escaped.
 	Label string `json:"label"`
 
+	// May What it may do there; absent when it has no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
+
 	// Usable False while the connection is off or has a list of members without the agent.
 	Usable bool `json:"usable"`
 }
@@ -10546,6 +10549,9 @@ type WorkspaceAgentChoice struct {
 
 	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
 	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
 }
 
 // WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
@@ -10558,6 +10564,9 @@ type WorkspaceAgentCreate struct {
 
 	// Jkt RFC 7638 thumbprint of the agent's DPoP key
 	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id or label named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
 
 	// Name Letters, digits and . _ -
 	Name string `json:"name"`

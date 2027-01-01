@@ -580,6 +580,7 @@ type WorkspaceAgentAdmin interface {
 type ConnectionChoice struct {
 	EveryShared bool
 	Connections []string
+	May         map[string][]string // as Constraints.May, by a name in Connections; not with EveryShared
 }
 
 // WorkspaceAgentRequest asks for an agent of the workspace. Login's Connections and May stay empty: its choice is what limits it.
@@ -613,6 +614,7 @@ type GivenConnection struct {
 	ID        ConnectionID
 	Label     string
 	Connector string
+	May       []string // nil: no limit of its own
 	Usable    bool
 }
 

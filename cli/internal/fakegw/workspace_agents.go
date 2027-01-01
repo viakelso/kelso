@@ -1,0 +1,88 @@
+package fakegw
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	kelso "viakelso.com/kelso/sdk/go"
+)
+
+// The agents of the workspace. Every change takes a step-up over exactly the request.
+
+const workspaceAgentRoute = "/v1/admin/agents/{agent}"
+
+// agentChange checks the step-up of a change and notes it; what it says is false when the change is refused.
+func (g *Gateway) agentChange(h *gen.StepUpHeader, method, route, agent string, body any) bool {
+	req := kelso.StepUpRequest{Method: method, Route: route}
+	raw := []byte("")
+	if agent != "" {
+		req.Params = map[string]string{"agent": agent}
+	}
+	if body != nil {
+		raw, _ = json.Marshal(body)
+		_ = json.Unmarshal(raw, &req.Body)
+	}
+	if !g.stepped(h, true, req) {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Team.AgentsDid = append(g.Team.AgentsDid, fmt.Sprintf("%s %s %s %s", method, route, agent, raw))
+	return true
+}
+
+// ListWorkspaceAgents answers TeamState.Agents.
+func (g *Gateway) ListWorkspaceAgents(context.Context, gen.ListWorkspaceAgentsRequestObject) (gen.ListWorkspaceAgentsResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.ListWorkspaceAgents200JSONResponse{Items: append([]gen.WorkspaceAgent{}, g.Team.Agents...)}, nil
+}
+
+// CreateWorkspaceAgent makes one with its login.
+func (g *Gateway) CreateWorkspaceAgent(_ context.Context, req gen.CreateWorkspaceAgentRequestObject) (gen.CreateWorkspaceAgentResponseObject, error) {
+	if slices.ContainsFunc(g.Team.Agents, func(a gen.WorkspaceAgent) bool { return a.Name == req.Body.Name }) {
+		return gen.CreateWorkspaceAgentdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("conflict", 409, ""), StatusCode: 409}, nil
+	}
+	if !g.agentChange(req.Params.KelsoStepUp, "POST", "/v1/admin/agents", "", req.Body) {
+		return gen.CreateWorkspaceAgentdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.n++
+	_, refresh := g.issue(req.Body.Jkt, kelso.ResourceAPI, fmt.Sprintf("fam_%d", g.n))
+	return gen.CreateWorkspaceAgent201JSONResponse{Agent: gen.Agent{Id: "agt_wwwwwwwwwwwwwwwwwwwwwwwwww", Name: req.Body.Name, Jkt: req.Body.Jkt},
+		Scopes: []string{"ops:read"}, RefreshTokens: map[string]string{kelso.ResourceAPI: refresh}}, nil
+}
+
+// SetWorkspaceAgentConnections answers with what it was asked to give.
+func (g *Gateway) SetWorkspaceAgentConnections(_ context.Context, req gen.SetWorkspaceAgentConnectionsRequestObject) (gen.SetWorkspaceAgentConnectionsResponseObject, error) {
+	if !g.agentChange(req.Params.KelsoStepUp, "PUT", workspaceAgentRoute+"/connections", req.Agent, req.Body) {
+		return gen.SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	out := gen.SetWorkspaceAgentConnections200JSONResponse{Id: req.Agent, EveryShared: req.Body.EveryShared != nil, Connections: []gen.GivenConnection{}, Scopes: []string{}}
+	if req.Body.Connections != nil {
+		for _, c := range *req.Body.Connections {
+			out.Connections = append(out.Connections, gen.GivenConnection{Id: "con_" + c, Label: c, Connector: "x", Usable: true})
+		}
+	}
+	return out, nil
+}
+
+// ResetWorkspaceAgentKey answers with a code.
+func (g *Gateway) ResetWorkspaceAgentKey(_ context.Context, req gen.ResetWorkspaceAgentKeyRequestObject) (gen.ResetWorkspaceAgentKeyResponseObject, error) {
+	if !g.agentChange(req.Params.KelsoStepUp, "POST", workspaceAgentRoute+"/reset", req.Agent, nil) {
+		return gen.ResetWorkspaceAgentKeydefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	return gen.ResetWorkspaceAgentKey201JSONResponse{Code: "BCDF-GHJK", ExpiresAt: g.now()}, nil
+}
+
+// EndWorkspaceAgent ends one.
+func (g *Gateway) EndWorkspaceAgent(_ context.Context, req gen.EndWorkspaceAgentRequestObject) (gen.EndWorkspaceAgentResponseObject, error) {
+	if !g.agentChange(req.Params.KelsoStepUp, "DELETE", workspaceAgentRoute, req.Agent, nil) {
+		return gen.EndWorkspaceAgentdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	return gen.EndWorkspaceAgent204Response{}, nil
+}

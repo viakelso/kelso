@@ -41,6 +41,10 @@ type TeamState struct {
 	// as a careless gateway or proxy might: the CLI must mask it.
 	EchoSecret bool
 
+	// Agents are the workspace's own; AgentsDid is what the CLI confirmed and the gateway then did, with the bodies.
+	Agents    []gen.WorkspaceAgent
+	AgentsDid []string
+
 	// What the routes received, in order.
 	Patches     []gen.TeamUserPatch
 	Granted     []string // "usr_… role"

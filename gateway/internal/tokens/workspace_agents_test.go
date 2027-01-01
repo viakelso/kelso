@@ -100,6 +100,51 @@ func TestWorkspaceAgentNeedsAChoice(t *testing.T) {
 	}
 }
 
+// What it may do on a connection holds at the next use, for the token it has and for a helper that got its token before; and it is
+// taken off the same way. No helper gets more by asking for it.
+func TestWorkspaceAgentMay(t *testing.T) {
+	e := setup(t)
+	con, other := e.connection("given"), e.connection("other")
+	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{"given", "other"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken
+	h, hk := e.agent(e.mustVerify(tok, k), "helper")
+	ht := e.mustExchange(tok, h, hk, exch{scope: "ops:read"}).AccessToken
+	left := func(tok string, k *tokenstest.Key, con string) string {
+		t.Helper()
+		return e.mustVerify(tok, k).Constraints.LeavesOut(core.ConnectionID(con), []string{"write"})
+	}
+	if left(tok, k, con) != "" {
+		t.Fatal("limited before anybody said so")
+	}
+	v, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{"given", other},
+		May: map[string][]string{"given": {"read"}}})
+	if err != nil || len(v.Given) != 2 || !slices.Equal(v.Given[0].May, []string{"read"}) || v.Given[1].May != nil {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	if left(tok, k, con) == "" || left(ht, hk, con) == "" || left(tok, k, other) != "" {
+		t.Errorf("agent %q, helper %q, other connection %q", left(tok, k, con), left(ht, hk, con), left(tok, k, other))
+	}
+	if _, err := e.exchange(tok, h, hk, exch{scope: "ops:read", constraints: `{"connections":["given"],"may":{"given":["read","write"]}}`}); err == nil {
+		t.Error("a helper asks for more than the agent may")
+	}
+	if _, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, core.ConnectionChoice{Connections: []string{"given"}}); err != nil || left(tok, k, con) != "" {
+		t.Errorf("the limit stays: %v", err)
+	}
+	for name, c := range map[string]core.ConnectionChoice{
+		"every one":                {EveryShared: true, May: map[string][]string{"given": {"read"}}},
+		"one that isn't named":     {Connections: []string{"given"}, May: map[string][]string{"other": {"read"}}},
+		"nothing":                  {Connections: []string{"given"}, May: map[string][]string{"given": {}}},
+		"something without a name": {Connections: []string{"given"}, May: map[string][]string{"given": {"read", "all"}}},
+	} {
+		if _, err := e.svc.SetWorkspaceAgentChoice(e.ctx, e.admin(), l.Agent.ID, c); code(err) != problem.InvalidInput {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Whoever lacks one of the two rights can do none of it, and neither can an agent or a CLI that only signed in.
 func TestWhoMayHaveWorkspaceAgents(t *testing.T) {
 	e := setup(t)

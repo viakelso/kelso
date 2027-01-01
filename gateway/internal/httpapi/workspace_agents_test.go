@@ -53,7 +53,7 @@ func TestWorkspaceAgentRoutes(t *testing.T) {
 		want              int
 		once              bool
 	}{
-		{"make", http.MethodPost, all, map[string]any{"name": "n", "jkt": "k", "connections": []string{"a"}, "ttl": "48h", "ops": []string{"github.*"}}, http.StatusCreated, true},
+		{"make", http.MethodPost, all, map[string]any{"name": "n", "jkt": "k", "connections": []string{"a"}, "may": map[string]any{"a": []string{"read"}}, "ttl": "48h", "ops": []string{"github.*"}}, http.StatusCreated, true},
 		{"choose", http.MethodPut, one + "/connections", map[string]any{"every_shared": true}, http.StatusOK, false},
 		{"reset", http.MethodPost, one + "/reset", nil, http.StatusCreated, true},
 		{"end", http.MethodDelete, one, nil, http.StatusNoContent, false},
@@ -72,7 +72,7 @@ func TestWorkspaceAgentRoutes(t *testing.T) {
 		switch q := a.request; c.did {
 		case "make":
 			if q.Name != "n" || q.JKT != "k" || len(q.Choice.Connections) != 1 || q.Choice.EveryShared || q.Login.TTL != 48*time.Hour ||
-				len(q.Login.Ops) != 1 || q.Login.Connections != nil {
+				len(q.Login.Ops) != 1 || len(q.Choice.May["a"]) != 1 || q.Login.May != nil || q.Login.Connections != nil {
 				t.Errorf("asked for %+v", q)
 			}
 		case "choose":

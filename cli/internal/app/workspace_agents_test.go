@@ -1,0 +1,66 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/cli/internal/fakegw/gen"
+)
+
+// Making an agent of the workspace asks for exactly what was typed, stores its login where --out says, and changes nothing of the
+// person's own sign-in.
+func TestWorkspaceAgentAdd(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	out := filepath.Join(t.TempDir(), "nightly")
+	r := h.run("team", "agent", "add", "--name", "nightly", "--connections", "github, jira", "--read-only", "jira", "--until-ended", "--out", out)
+	if r.code != 0 || len(h.g.Team.AgentsDid) != 1 {
+		t.Fatalf("%d %s, did %v", r.code, r.err, h.g.Team.AgentsDid)
+	}
+	for _, want := range []string{`"name":"nightly"`, `"connections":["github","jira"]`, `"may":{"jira":["read"]}`, `"until_ended":true`} {
+		if !strings.Contains(h.g.Team.AgentsDid[0], want) {
+			t.Errorf("without %s: %s", want, h.g.Team.AgentsDid[0])
+		}
+	}
+	if strings.Contains(h.g.Team.AgentsDid[0], "every_shared") || !strings.Contains(r.err, "goes on when people leave") {
+		t.Errorf("%s\n%s", h.g.Team.AgentsDid[0], r.err)
+	}
+	if files, err := os.ReadDir(out); err != nil || len(files) < 2 {
+		t.Errorf("its directory: %v, %v", files, err)
+	}
+	if r := h.run("team", "agent", "add", "--name", "other", "--connections", "github", "--out", out); r.code == 0 || len(h.g.Team.AgentsDid) != 1 {
+		t.Errorf("into the directory of another one: %d, did %v", r.code, h.g.Team.AgentsDid)
+	}
+}
+
+// A choice that is missing or says two things is refused before anything is sent, and only all-shared gives every connection.
+func TestWorkspaceAgentChoice(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	const id = "agt_wwwwwwwwwwwwwwwwwwwwwwwwww"
+	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", CreatedAt: at, EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{}}}
+	for name, flags := range map[string][]string{
+		"none": nil, "empty": {"--connections", " ,"}, "all with a limit": {"--connections", "all-shared", "--read-only", "jira"},
+	} {
+		if r := h.run(append([]string{"team", "agent", "connections", "nightly"}, flags...)...); r.code != 2 || len(h.g.Team.AgentsDid) != 0 {
+			t.Errorf("%s: %d %s, did %v", name, r.code, r.err, h.g.Team.AgentsDid)
+		}
+	}
+	for _, args := range [][]string{{"connections", "nightly", "--connections", "all-shared"}, {"key", "nightly"}, {"end", id}} {
+		if r := h.run(append([]string{"team", "agent"}, args...)...); r.code != 0 {
+			t.Errorf("%v: %d %s", args, r.code, r.err)
+		}
+	}
+	want := []string{"PUT /v1/admin/agents/{agent}/connections " + id + ` {"every_shared":true}`, "POST /v1/admin/agents/{agent}/reset " + id + " ",
+		"DELETE /v1/admin/agents/{agent} " + id + " "}
+	if got := h.g.Team.AgentsDid; strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("did\n%q\nwant\n%q", got, want)
+	}
+	if r := h.run("team", "agent", "end", "nobody"); r.code == 0 || len(h.g.Team.AgentsDid) != 3 {
+		t.Errorf("an unknown one: %d, did %v", r.code, h.g.Team.AgentsDid)
+	}
+}
