@@ -238,6 +238,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
+  Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
+  when the login has access to only one.
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.

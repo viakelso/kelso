@@ -4117,6 +4117,38 @@ type BeginUpstreamdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+func (response OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserSessionAddressdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserSessionAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CloseBrowserSession204Response struct {
+}
+
+type CloseBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 type GetCatalogRequestObject struct {
 }
 

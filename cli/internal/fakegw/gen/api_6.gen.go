@@ -2818,6 +2818,14 @@ type CompleteStepUpHandOffResponseObject interface {
 	VisitCompleteStepUpHandOffResponse(w http.ResponseWriter) error
 }
 
+type OpenBrowserSessionResponseObject interface {
+	VisitOpenBrowserSessionResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserSessionAddressResponseObject interface {
+	VisitGetBrowserSessionAddressResponse(w http.ResponseWriter) error
+}
+
 type GetCatalog200JSONResponse Catalog
 
 type ListConnectorsResponseObject interface {

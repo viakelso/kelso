@@ -720,6 +720,72 @@ func (c *Client) BeginUpstream(ctx context.Context, body BeginUpstreamJSONReques
 	return c.Client.Do(req)
 }
 
+// OpenBrowserSessionWithBody Open a browser profile for the agent that asks, or ask a person whether it may.
+//
+// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+func (c *Client) OpenBrowserSessionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenBrowserSessionRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBrowserSession A browser session, for the access that opened it, in its work session.
+//
+// Corresponds with GET /v1/browser-sessions/{session} (the `GetBrowserSession` operationId).
+func (c *Client) GetBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBrowserSessionRequest(c.Server, session)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBrowserSessionAddress Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+//
+// For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+//
+// Corresponds with POST /v1/browser-sessions/{session}/address (the `GetBrowserSessionAddress` operationId).
+func (c *Client) GetBrowserSessionAddress(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBrowserSessionAddressRequest(c.Server, session)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
+//
+// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
+func (c *Client) CloseBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCloseBrowserSessionRequest(c.Server, session)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListConnectors Connectors the caller can create a connection for, by broker group, from the active brokers' manifests.
 //
 // Corresponds with GET /v1/catalog/connectors (the `ListConnectors` operationId).
@@ -2218,6 +2284,40 @@ func NewBeginUpstreamRequest(server string, body BeginUpstreamJSONRequestBody) (
 	return NewBeginUpstreamRequestWithBody(server, "application/json", bodyReader)
 }
 
+// NewCloseBrowserSessionRequest constructs an http.Request for the CloseBrowserSession method
+func NewCloseBrowserSessionRequest(server string, session string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session", session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-sessions/" + pathParam0 + "/close"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetIdempotencyKeyRequest constructs an http.Request for the GetIdempotencyKey method
 func NewGetIdempotencyKeyRequest(server string, params *GetIdempotencyKeyParams) (*http.Request, error) {
 	var err error
@@ -3512,6 +3612,41 @@ type BeginUpstreamResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *UpstreamBeginResponse
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r OpenBrowserSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r OpenBrowserSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBrowserSessionAddressResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBrowserSessionAddressResponse) GetBody() []byte {
+	return r.Body
+}
+
+type CloseBrowserSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
 }
