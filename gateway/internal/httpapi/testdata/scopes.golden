@@ -171,6 +171,7 @@ RemoveUser admin:users
 RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
+ResetAgentKey -
 ResumeWatch events:watch
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers

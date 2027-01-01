@@ -172,20 +172,27 @@ func (s *Service) continueSession(ctx context.Context, q *store.Queries, l *line
 	if !l.goesOn(old) {
 		return store.WorkSession{}, errSessionOver(ctx, l)
 	}
+	return s.followSession(ctx, q, l.wsp, old, old.CreatorFamilyID, l.leaf().ID, ttl)
+}
+
+// followSession starts the session that old, which the caller has locked, goes on in: with all that old has read. creator is the
+// family whose renewals continue it further.
+func (s *Service) followSession(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, old store.WorkSession, creator *string,
+	family string, ttl time.Duration) (store.WorkSession, error) {
 	// As long as the old one was given, so that a short one stays short, but long enough for the access token.
 	length := max(min(old.ExpiresAt.Sub(old.CreatedAt), s.cfg.SessionMax), ttl)
 	now := s.now()
-	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(l.wsp),
-		ID: ids.New(ids.PrefixSession), RootPrincipalID: old.RootPrincipalID, CreatorFamilyID: old.CreatorFamilyID,
+	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(wsp),
+		ID: ids.New(ids.PrefixSession), RootPrincipalID: old.RootPrincipalID, CreatorFamilyID: creator,
 		Taint: old.Taint, ConfMax: old.ConfMax, CreatedAt: now, ExpiresAt: now.Add(length)})
 	if err != nil {
 		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	n, err := q.ContinueWorkSession(ctx, ws.ID, string(l.wsp), old.ID)
+	n, err := q.ContinueWorkSession(ctx, ws.ID, string(wsp), old.ID)
 	if err != nil || n != 1 {
 		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "continue work session")
 	}
-	return ws, s.appendAudit(ctx, q, l.wsp, "session.created", map[string]any{"session": ws.ID, "family": l.leaf().ID,
+	return ws, s.appendAudit(ctx, q, wsp, "session.created", map[string]any{"session": ws.ID, "family": family,
 		"taint": ws.Taint, "conf_max": ws.ConfMax, "continues": old.ID})
 }
 

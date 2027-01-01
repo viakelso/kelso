@@ -156,6 +156,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   remove the stored ends of token families and refresh tokens, which it reads at every request with a token. Before the
   first release kelso keeps no old columns for it. One stop covers both:
   - *Upgrade:* stop every older gateway and let its running calls end, then run the migrations, then start the first new one.
+  - *Before the first [new key for an agent](05-identity-and-tokens.md#resetting-an-agents-credentials):* no older gateway may run
+    any more. It knows nothing of a reset, and could still make a login for the old key.
   - *Going back:* an older gateway can't run on this schema. Restore a [backup](#backup-and-restore) from before the upgrade.
 
   `install.sh` stops the gateway of its own host before it runs the migrations of another release. With `--systemd none` it

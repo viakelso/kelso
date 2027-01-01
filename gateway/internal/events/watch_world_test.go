@@ -287,6 +287,7 @@ type world struct {
 	subs    map[core.SubscriptionID]core.Principal // every subscription made, with its owner
 	holders map[core.FamilyID]core.Principal       // what the token families of the world may do now
 	refused error                                  // what Standing answers for everyone, if set
+	asked   func()                                 // runs when Standing is asked, if set
 	readers int                                    // how often QueueConfig.Reader was told
 	entries []byte                                 // what decides beside the policy document
 }
@@ -304,6 +305,9 @@ func (w *world) standsNow(ctx context.Context, wsp core.WorkspaceID, fam core.Fa
 		return err
 	}); err != nil && !store.IsNotFound(err) {
 		return core.Principal{}, err
+	}
+	if w.asked != nil {
+		w.asked()
 	}
 	if w.refused != nil {
 		return core.Principal{}, w.refused

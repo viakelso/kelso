@@ -311,6 +311,9 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		if int(f.Hop) != i || deref(f.RootPrincipalID) != root {
 			return nil, errRevoked
 		}
+		if f.AwaitsKey { // no token names it, and nothing may act for it before the new key is bound
+			return nil, errRevoked
+		}
 		last := i == len(rows)-1
 		if last != (f.ParentFamilyID == nil) || (!last && *f.ParentFamilyID != rows[i+1].ID) {
 			return nil, errRevoked

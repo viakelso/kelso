@@ -1005,6 +1005,9 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 		if err != nil {
 			return err
 		}
+		if err := afterReset(ctx, q, row); err != nil { // the change would make it one of the new key's
+			return err
+		}
 		sub := core.SubscriptionID(row.SubscriptionID)
 		if patch.Subscription != nil {
 			sub = *patch.Subscription
@@ -1021,7 +1024,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 			}
 			srcID, decision, version = string(src.ID), decisionJSON(pl.decision), pl.under
 		}
-		if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: pl.events, SubscriptionID: string(sub),
+		if err := change(ctx, q, store.WatchUpdateParams{Events: pl.events, SubscriptionID: string(sub),
 			SourceID: srcID, CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 			Principal: snapshot(p), PolicyDecision: decision,
 			PolicyVersion: version, ManagedEpoch: row.ManagedEpoch, // only a resume takes up a watch from before a stop
@@ -1118,6 +1121,27 @@ func (s *Watches) notify(ctx context.Context, wsp core.WorkspaceID, row store.Wa
 	}
 }
 
+// errByReset: whoever had the agent's old key may have made the watch, and the agent can't tell.
+var errByReset = kelso.New(problem.Conflict, "this watch is from before the agent's new key, so only its person can let it go on; "+
+	"the agent can delete it and make a new one")
+
+func afterReset(ctx context.Context, q *store.Queries, row store.Watch) error {
+	before, err := q.WatchFromBeforeAReset(ctx, row.WorkspaceID, row.ID)
+	if err == nil && before {
+		err = errByReset
+	}
+	return err
+}
+
+// change writes what an update or a resume makes of a watch, unless it is from before a reset.
+func change(ctx context.Context, q *store.Queries, to store.WatchUpdateParams) error {
+	n, err := q.WatchUpdate(ctx, to)
+	if err == nil && n == 0 {
+		err = errByReset
+	}
+	return err
+}
+
 // Resume implements core.WatchService: the owner resumes a paused watch. Consent and policy are evaluated again
 // for the caller (only allow resumes), and the watch takes the source of its key again.
 func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID) (core.Watch, error) {
@@ -1152,6 +1176,9 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		if row, err = s.load(ctx, q, p, id, false, true); err != nil || goesOn(row) {
 			return err
 		}
+		if err := afterReset(ctx, q, row); err != nil {
+			return err
+		}
 		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(cur.SubscriptionID), ownerOf(p)); err != nil {
 			return err
 		}
@@ -1177,7 +1204,7 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 		return err
 	}
 	now := s.cfg.Clock.Now()
-	if err := q.WatchUpdate(ctx, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
+	if err := change(ctx, q, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
 		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {

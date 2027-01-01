@@ -86,7 +86,7 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	// Bodies bounds the request bodies (op inputs, policy documents, sealed credentials); nil uses reqbody's defaults.
 	Bodies *reqbody.Guard
-	// DeviceLimit limits device authorization requests per client address; nil uses DefaultDeviceLimit.
+	// DeviceLimit limits device authorization requests, and the codes for an agent's new key, per client address; nil uses DefaultDeviceLimit.
 	DeviceLimit *RateLimit
 	// CeremonyLimit limits enrolment and sign-in requests per client address; nil uses DefaultCeremonyLimit.
 	CeremonyLimit *RateLimit
@@ -466,6 +466,7 @@ var authOf = map[string]opAuth{
 	"OauthToken": authNone, "EnrolOptions": authNone, "EnrolComplete": authNone, "SignInOptions": authNone,
 	"SignIn": authNone, "OauthAuthorize": authOptional,
 	"GetHealth": authNone, "GetReadiness": authNone, // Probes; they answer a status only
+	"BindAgentKey":     authNone, // the agent has no key yet: a code of its person and a proof by the new one
 	"ListCLIDownloads": authNone, // the public release binaries' names and checksums
 	// An upstream sign-in starts without a session (linking and confirming use one); the callback is bound by its state
 	// and binder cookie; an invite is looked up and accepted before sign-in (a passkey's assertion, a registration, or

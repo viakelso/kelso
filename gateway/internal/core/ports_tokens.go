@@ -433,6 +433,22 @@ type DeviceAdmin interface {
 	// CreateAgentLogin mints login families for an agent that p registered: the user's web session, or a signed-in CLI of theirs.
 	// The agent then belongs to the user.
 	CreateAgentLogin(ctx context.Context, p Principal, agent AgentID, req AgentLoginRequest) (AgentLogin, error)
+	// ResetAgentKey ends every token of an agent of the user, pauses its watches, and returns a code with which its machine binds a
+	// new key to its accesses.
+	ResetAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
+	// BindAgentKey binds the key that req proves to an agent that waits for one. Nobody is signed in: the code is what allows it.
+	BindAgentKey(ctx context.Context, wsp WorkspaceID, agent AgentID, req AgentKeyRequest) ([]AgentLogin, error)
+}
+
+// AgentKeyCode is the code for a new key of an agent. It works once, until ExpiresAt.
+type AgentKeyCode struct {
+	Code      string
+	ExpiresAt time.Time
+}
+
+// AgentKeyRequest redeems an AgentKeyCode. DPoP is a proof by the new key over the request.
+type AgentKeyRequest struct {
+	Code, DPoP, Method, URL string
 }
 
 // Keep is what a person can say about how long an access of theirs lasts (05 The clock).
