@@ -93,12 +93,14 @@ mcp-action = {
 credential-action = {
   k: "credential",
   for-whom,
-  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy",
-  ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*, destroy
+  op: "put" / "rotate" / "delete" / "disable" / "check" / "oauth.begin" / "oauth.complete" / "destroy" / "staging.begin" / "staging.stage" / "staging.activate" / "staging.drop",
+  ? slot: tstr,                  ; credential slot ("default", "app", …); required for put, rotate, oauth.*, destroy and staging.*
   ? change: tstr,                ; change id of the ChangeProposal that carries the sealed blob (put/rotate)
-  ? sh: bstr .size 32,           ; oauth.complete: SHA-256 of the exact state string
-  ? gen: uint .gt 0              ; destroy: every sign-in of the slot up to this number; sent only to brokers whose
-                                 ; Hello.destroy_protocol is 1
+  ? sh: bstr .size 32,           ; oauth.complete or staging.stage: SHA-256 of the exact state string
+  ? staging_hash: bstr .size 32, ; staging_v1: the complete staging request; absent for every other action
+  ? gen: uint .gt 0              ; destroy: retire up to this number (Hello.destroy_protocol = 1).
+                                 ; staging.stage/activate/drop: this exact generation (Hello.staging_protocol = 1).
+                                 ; absent on staging.begin, which assigns the generation.
 }
 
 ; csm, on every action: who uses the connection or begins the sign-in; absent when the gateway can't tell. Sent only to
