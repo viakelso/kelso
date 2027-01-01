@@ -86,7 +86,7 @@ func (d *download) run(ctx context.Context, t netguard.Target) error {
 	method := d.c.Method
 	for hop := 0; ; hop++ {
 		sentBefore := hop > 0 // a request already reached the service
-		if err := d.o.checkHost(ctx, t); err != nil {
+		if err := d.o.checkRecordHost(ctx, d.c.Record, d.c.Slot, t); err != nil {
 			if sentBefore {
 				return fail(grant.RefusalRedirectRefused, true, "redirect target blocked by the address check")
 			}
@@ -98,6 +98,10 @@ func (d *download) run(ctx context.Context, t netguard.Target) error {
 		req, err := d.request(ctx, method, t, hop)
 		if err != nil {
 			return err
+		}
+		client.Transport = d.o.transport
+		if d.cred != nil && req.Header.Get("Authorization") != "" {
+			client.Transport = d.o.tokenTransport(d.c.Record.Connector, typedToken(d.cred.Kind, d.cred.Variant, d.cred.Generation), d.o.transport)
 		}
 		var sent atomic.Bool
 		trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }}

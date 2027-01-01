@@ -217,10 +217,16 @@ func TestSignInOffersDoNotNeedUnrelatedConnectionSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Offers) == 0 {
-		t.Fatal("no authorizations")
+	if len(out.Offers) != 3 {
+		t.Fatal("missing OAuth or sealed authorization")
 	}
 	for _, row := range out.Offers {
+		if row.Authorization == "token" {
+			if row.Method != "sealed" || row.App != "" || row.Reason != "destination_not_admitted" {
+				t.Fatalf("token needs its own admission, not an OAuth app: %s", row)
+			}
+			continue
+		}
 		if row.App != "product" || row.Reason != "" {
 			t.Fatalf("fixed OAuth server needs no API host setting: %s", row)
 		}
@@ -249,7 +255,7 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(offers.Offers) != 2 {
+		if len(offers.Offers) != 3 {
 			t.Fatalf("implemented methods missing: %s", offers)
 		}
 		row := offers.Offers[0]
@@ -266,6 +272,10 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		}
 		if mail.Connector != "mail" || mail.Authorization != "password" || mail.Method != "sealed" || mail.Reason != want || mail.App != "" {
 			t.Fatalf("mail product/admission binding: %s", mail)
+		}
+		server := offers.Offers[2]
+		if server.Connector != "mattermost" || server.Authorization != "token" || server.Method != "sealed" || server.Reason != want || server.App != "" {
+			t.Fatalf("server product/admission binding: %s", server)
 		}
 	}
 	for _, policy := range []struct {
