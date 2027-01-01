@@ -1795,7 +1795,7 @@ export function handlers(w: World) {
     return { items, complete, pending: 0, ...(complete ? {} : { next: String(items[items.length - 1]!.seq) }) };
   });
 
-  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true));
+  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true) || !!w.team.agents.get(agent)?.awaits_key);
   const team = teamRoutes(w.team, w, route);
   changeSetRoutes(
     w.changeSets,

@@ -4744,7 +4744,7 @@ paths:
       operationId: resumeWatch
       x-kelso-workspace: any
       x-kelso-scopes: [events:watch, events:read]
-      summary: Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+      summary: Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
       x-kelso-stability: beta
       x-kelso-cli: kelso watches resume
       parameters:
@@ -8226,7 +8226,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared:
           type: boolean
@@ -8246,7 +8246,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
         ops:
@@ -8288,6 +8288,13 @@ components:
         scopes: { type: array, items: { type: string }, description: The scopes of its living logins, together. }
         last_used_at: { $ref: "#/components/schemas/Time" }
         last_address: { type: string, description: The address of its last token refresh. Display-escaped. }
+        drafts:
+          type: integer
+          description: How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none.
+        left_out:
+          type: array
+          description: With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none.
+          items: { $ref: "#/components/schemas/GivenConnection" }
         awaits_key: { type: boolean, description: "True while it waits for a new key: nothing of it works until then." }
         stopped: { type: boolean, description: "True when its work session was closed: it doesn't work again." }
         access:

@@ -2424,7 +2424,7 @@ type ServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
-	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
 }

@@ -51,7 +51,7 @@ type intakeSourceKey struct{}
 // for the source instead, with the gateway as their actor, so every subscriber of a batch gets the same answer.
 type IntakeSource struct {
 	ID     SourceID
-	Root   UserID
+	Root   PrincipalID
 	Broker BrokerID
 	// Consumer is whom the source is for (Principal.ActsFor).
 	Consumer string

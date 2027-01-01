@@ -60,7 +60,7 @@ func TestAdmissionCountsTheRecencyGroup(t *testing.T) {
 	ensure := func(kind string, project int) error {
 		return w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
 			_, err := s.Ensure(w.ctx, q, w.wsp, core.SourceRequest{Connection: w.con, Kind: kind,
-				Args: []byte("project " + strconv.Itoa(project)), Root: w.owner, CapS: 60})
+				Args: []byte("project " + strconv.Itoa(project)), Root: core.PrincipalID(w.owner), CapS: 60})
 			return err
 		})
 	}

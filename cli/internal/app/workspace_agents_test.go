@@ -88,3 +88,19 @@ func TestWorkspaceAgentChoice(t *testing.T) {
 		t.Errorf("an unknown one: %d, did %v", r.code, h.g.Team.AgentsDid)
 	}
 }
+
+// Every shared connection still means only those that let the agent in, so making one and changing one name the others. Both go through.
+func TestWhatLeavesOutAnAgentWithEverySharedConnection(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	jira := "con_" + strings.Repeat("j", 26)
+	h.g.Connections = []gen.Connection{{Id: "con_" + strings.Repeat("g", 26), Label: "github"}, {Id: jira, Label: "jira"}}
+	h.g.Team.LeavesOut = []string{jira}
+	for _, args := range [][]string{{"add", "--name", "nightly", "--connections", "all-shared", "--out", filepath.Join(t.TempDir(), "nightly")},
+		{"connections", "nightly", "--connections", "all-shared"}} {
+		r := h.run(append([]string{"team", "agent"}, args...)...)
+		if r.code != 0 || !strings.Contains(r.err, "It can't use jira yet: its list of who may use it doesn't name the agent.") || strings.Contains(r.err, "can't use github") {
+			t.Errorf("%s: %d %s", args[0], r.code, r.err)
+		}
+	}
+}
