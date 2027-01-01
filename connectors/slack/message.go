@@ -88,15 +88,17 @@ var MessageList = kit.Op[MessageListIn, MessagePage]{
 	Targets: channelTargets,
 	Run: func(ctx kit.Ctx, in MessageListIn) (MessagePage, error) {
 		path := "/conversations.history"
+		oldest := historyOldest(in.Oldest)
 		if in.Thread != "" {
 			path = "/conversations.replies"
+			oldest = in.Oldest
 		}
 		var raw struct {
 			envelope
 			Messages []slackMessage `json:"messages"`
 		}
 		req := ctx.Request("GET", path, kit.Query("channel", in.Channel), kit.QueryIf("ts", in.Thread),
-			kit.QueryIf("oldest", in.Oldest), kit.QueryIf("latest", in.Latest),
+			kit.QueryIf("oldest", oldest), kit.QueryIf("latest", in.Latest),
 			kit.Query("limit", kit.Limit(in.Limit, 50, 200)), kit.QueryIf("cursor", in.Cursor))
 		if err := call(ctx, req, &raw); err != nil {
 			return MessagePage{}, err
@@ -212,4 +214,12 @@ var MessagePost = kit.Op[MessagePostIn, Posted]{
 		}
 		return Posted{Channel: raw.Channel, TS: raw.TS, ThreadTS: raw.Message.ThreadTS}, nil
 	},
+}
+
+// Slack rejects fractional zero for history, so a zero start means omitting oldest.
+func historyOldest(ts string) string {
+	if strings.Trim(ts, "0.") == "" {
+		return ""
+	}
+	return ts
 }

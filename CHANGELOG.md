@@ -27,6 +27,8 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Services
 
+- Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.
+
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
 - Notion connects with a sign-in (your own Notion OAuth integration) as well as with a pasted integration secret. After a
