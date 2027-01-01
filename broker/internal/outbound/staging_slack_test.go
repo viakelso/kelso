@@ -246,20 +246,20 @@ func TestSlackStagedOutcomeSurvivesManagerRestartAndDrop(t *testing.T) {
 				op, status = grant.OpStagingActivate, "activated"
 			}
 			action := nextStageAction(a, op)
-			got, err := m.ExecStaging(w.ctx, stagingUnsigned(action), action)
+			got, err := m.ExecStaging(w.ctx, w.stagingUnsigned(action), action)
 			must(t, err)
 			if got.Status != status || activate && !proto.Equal(got.Account, staged.Account) {
 				t.Fatal("restart lost staged account or outcome")
 			}
 			m = w.newStagingManager(nil, nil)
-			again, err := m.ExecStaging(w.ctx, stagingUnsigned(action), action)
+			again, err := m.ExecStaging(w.ctx, w.stagingUnsigned(action), action)
 			must(t, err)
 			if !proto.Equal(got, again) {
 				t.Fatal("repeated decision changed after restart")
 			}
 			if !activate {
 				later := nextStageAction(a, grant.OpStagingActivate)
-				retired, err := m.ExecStaging(w.ctx, stagingUnsigned(later), later)
+				retired, err := m.ExecStaging(w.ctx, w.stagingUnsigned(later), later)
 				must(t, err)
 				if retired.Status == "activated" {
 					t.Fatal("drop was revived")
