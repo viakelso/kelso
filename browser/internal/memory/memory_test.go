@@ -375,3 +375,25 @@ func TestOrigins(t *testing.T) {
 		}
 	}
 }
+
+// At the end of a workspace the wanted states, the sessions and the events that wait go, also after a restart. The numbers
+// of events go on: the gateway has the ones before.
+func TestForget(t *testing.T) {
+	m := first(t)
+	if err := errors.Join(m.Set(running("p", 1, "s"), true), m.Set(stopped("q", 1), false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Add(moved("p")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	m = restart(t, m)
+	if got, events := m.Profiles(), m.Events(); len(got) != 0 || m.Started("s") || len(events) != 0 {
+		t.Errorf("left: %v, %v, %v", got, m.Started("s"), events)
+	}
+	if e, err := m.Add(moved("p")); err != nil || e.GetSequence() != 2 {
+		t.Errorf("the next event: %v, %v", e, err)
+	}
+}

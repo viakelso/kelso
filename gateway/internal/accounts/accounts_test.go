@@ -1,6 +1,8 @@
 package accounts_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/accounts"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -21,6 +24,7 @@ type world struct {
 	t    *testing.T
 	db   *testkit.DB
 	idn  *store.Identity
+	cfg  accounts.Config
 	acc  *accounts.Remover
 	home string
 }
@@ -39,7 +43,8 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(w.idn.Close)
 	w.home = w.workspace("home")
-	if w.acc, err = accounts.New(accounts.Config{Home: core.WorkspaceID(w.home), Store: st, Identity: w.idn}); err != nil {
+	w.cfg = accounts.Config{Home: core.WorkspaceID(w.home), Store: st, Identity: w.idn}
+	if w.acc, err = accounts.New(w.cfg); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -333,7 +338,7 @@ func TestAMemberTheIndexLacksStays(t *testing.T) {
 	w.Exec(`ALTER TABLE users RENAME TO users_away`)
 	_, err := w.acc.Round(t.Context())
 	w.Exec(`ALTER TABLE users_away RENAME TO users`)
-	if err == nil || !strings.Contains(err.Error(), "nothing removed") || !w.there(none) {
+	if err == nil || !strings.Contains(err.Error(), "so they stay; removed before in this round: 0") || !w.there(none) {
 		t.Fatalf("no workspace answered: %v, the account is there: %v", err, w.there(none))
 	}
 
@@ -350,5 +355,124 @@ func TestAMemberTheIndexLacksStays(t *testing.T) {
 	w.round()
 	if got := w.waited(active); got > time.Hour {
 		t.Errorf("the member's account has waited %v, want its time to start again", got)
+	}
+}
+
+// More accounts than one read takes can't be removed, and never will be. One that comes after them all goes all the same, and
+// those that fail are tried again after pauses that grow to an hour, and are told of all the while.
+func TestAccountsThatFailDontKeepTheOthers(t *testing.T) {
+	w := newWorld(t)
+	const failing = 120
+	w.Exec(`INSERT INTO `+w.Ident("accounts")+` (id, display_name)
+		SELECT 'acc_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), 'Somebody' FROM generate_series(1000, 1000 + $1 - 1) n`, failing)
+	const last = "acc_zzzzzzzzzzzzzzzzzzzzzzzzzz"
+	w.Exec(`INSERT INTO `+w.Ident("accounts")+` (id, display_name) VALUES ($1, 'Somebody')`, last)
+	w.Exec(`CREATE FUNCTION ` + w.Ident("stays") + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'it stays'; END $$`)
+	w.Exec(`CREATE TRIGGER stays BEFORE DELETE ON ` + w.Ident("accounts") + ` FOR EACH ROW WHEN (OLD.id <> '` + last + `')
+		EXECUTE FUNCTION ` + w.Ident("stays") + `()`)
+	w.round()
+	w.pass(accounts.Wait, accounts.Wait)
+
+	fails := func(when string) time.Duration {
+		t.Helper()
+		_, err := w.acc.Round(t.Context())
+		var p *jobs.Partly
+		if !errors.As(err, &p) {
+			t.Fatalf("%s: %v, want what failed", when, err)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "acc_baaa") || !strings.Contains(msg, "due since") || strings.Contains(msg, "Somebody") {
+			t.Fatalf("%s: %.300s", when, msg)
+		}
+		return p.Next
+	}
+	next := fails("the first try")
+	if w.there(last) {
+		t.Fatal("the one that can go is still there")
+	}
+	if next <= 0 || next > accounts.Every {
+		t.Errorf("the next round comes in %v", next)
+	}
+	tries := func() int { return w.Count(`SELECT max(tries) FROM ` + w.Ident("unreachable_accounts")) }
+	fails("before the next try")
+	if n := tries(); n != 1 {
+		t.Errorf("tried %d times without a pause", n)
+	}
+
+	one := w.Scalar(`SELECT min(account_id) FROM ` + w.Ident("unreachable_accounts")).(string)
+	w.Exec(`DELETE FROM `+w.Ident("unreachable_accounts")+` WHERE account_id <> $1`, one)
+	since := w.Scalar(`SELECT due_since FROM `+w.Ident("unreachable_accounts")+` WHERE account_id = $1`, one).(time.Time)
+	pause := func() time.Duration {
+		return time.Duration(w.Scalar(`SELECT extract(epoch FROM next_try - now())::float8 FROM `+w.Ident("unreachable_accounts")+
+			` WHERE account_id = $1`, one).(float64) * float64(time.Second)).Round(time.Minute)
+	}
+	var pauses []time.Duration
+	for range 6 {
+		w.Exec(`UPDATE `+w.Ident("unreachable_accounts")+` SET next_try = now() WHERE account_id = $1`, one)
+		again, err := accounts.New(w.cfg) // another gateway, or this one after a restart, goes on with the same pauses
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.acc = again
+		fails("a later try")
+		pauses = append(pauses, pause())
+	}
+	if want := []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour, time.Hour, time.Hour}; !slices.Equal(pauses, want) {
+		t.Errorf("pauses %v, want %v", pauses, want)
+	}
+	if got := w.Scalar(`SELECT due_since FROM `+w.Ident("unreachable_accounts")+` WHERE account_id = $1`, one).(time.Time); !got.Equal(since) {
+		t.Errorf("due since %v, was %v", got, since)
+	}
+	w.Exec(`DROP TRIGGER stays ON ` + w.Ident("accounts"))
+	w.Exec(`UPDATE `+w.Ident("unreachable_accounts")+` SET next_try = now() WHERE account_id = $1`, one)
+	w.round()
+	if w.there(one) {
+		t.Error("it stays although nothing keeps it any more")
+	}
+}
+
+// A row that somebody else has locked keeps its account only, and for as long as the lock lasts. The time it was locked counts.
+func TestALockedAccountDoesntKeepTheOthers(t *testing.T) {
+	w := newWorld(t)
+	w.Exec(`INSERT INTO ` + w.Ident("accounts") + ` (id, display_name)
+		SELECT 'acc_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), 'Somebody' FROM generate_series(1, 5) n`)
+	w.round()
+	w.pass(accounts.Wait, accounts.Wait)
+	locked := w.Scalar(`SELECT min(account_id) FROM ` + w.Ident("unreachable_accounts")).(string)
+	release := storetest.HoldUnreachable(t, w.db, locked)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := w.acc.Round(ctx); err != nil {
+		t.Errorf("a locked row ends the round: %v", err)
+	}
+	if n := w.Count(`SELECT count(*) FROM ` + w.Ident("accounts")); n != 1 || !w.there(locked) {
+		t.Errorf("%d accounts are left, want the locked one", n)
+	}
+	release()
+	w.round()
+	if w.there(locked) {
+		t.Error("it stays although its lock is gone")
+	}
+}
+
+// When a workspace can't be asked about the second batch, the error says that the accounts of this batch stay, and how many the
+// round had removed before.
+func TestAWorkspaceThatCantBeAskedForALaterBatch(t *testing.T) {
+	w := newWorld(t)
+	w.Exec(`INSERT INTO ` + w.Ident("accounts") + ` (id, display_name)
+		SELECT 'acc_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), 'Somebody' FROM generate_series(1000, 1099) n`)
+	const last = "acc_zzzzzzzzzzzzzzzzzzzzzzzzzz"
+	w.Exec(`INSERT INTO `+w.Ident("accounts")+` (id, display_name) VALUES ($1, 'Somebody')`, last)
+	w.round()
+	w.pass(accounts.Wait, accounts.Wait)
+	// What the workspace says about the last one changes since when it waits, which can't be written.
+	w.leave(w.home, w.WorkspaceOnly(w.home, last, "a", store.RoleMember), "now()")
+	w.Exec(`CREATE FUNCTION ` + w.Ident("stuck") + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stuck'; END $$`)
+	w.Exec(`CREATE TRIGGER stuck BEFORE UPDATE OF since ON ` + w.Ident("unreachable_accounts") + ` FOR EACH ROW EXECUTE FUNCTION ` + w.Ident("stuck") + `()`)
+	_, err := w.acc.Round(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "about the next 1, so they stay; removed before in this round: 100") {
+		t.Errorf("%v", err)
+	}
+	if n := w.Count(`SELECT count(*) FROM ` + w.Ident("accounts")); n != 1 || !w.there(last) {
+		t.Errorf("%d accounts are left, want the last one", n)
 	}
 }

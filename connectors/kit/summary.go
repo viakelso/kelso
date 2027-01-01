@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +16,9 @@ import (
 // {connection} is the connection's label. A field tagged summary or summary_safe may appear as {name}; a field
 // tagged summary_trim=N only as {name|trim:n} with n ≤ N. Sensitive fields never appear. Rendered values have
 // control and bidirectional formatting characters removed and whitespace collapsed. An empty value renders as "–".
+//
+// A placeholder may also name a target that isn't an input field (Op.RuleFields computes it, Op.Targets canonicalises it): an op whose
+// input names its place only inside another text says by it what the rules see.
 //
 // An optional part is in brackets and holds at least one placeholder: it is left out when every placeholder in it is
 // empty, so an op with many optional filters names only those it was given:
@@ -104,17 +108,19 @@ func parseSummary(tpl string) ([]summaryPart, error) {
 	return parts, nil
 }
 
-// checkSummary checks a template's placeholders against the input model.
-func checkSummary(parts []summaryPart, in *node) []string {
-	var out []string
+// checkSummary checks a template's placeholders against the input model. Those that aren't input fields are returned as
+// computed: only the op knows its targets (Op.problems).
+func checkSummary(parts []summaryPart, in *node) (out, computed []string) {
 	for _, p := range parts {
 		if p.name == "" || p.name == "connection" && in.byName["connection"] == nil {
 			continue
 		}
 		f := in.byName[p.name]
 		switch {
+		case f == nil && p.trim > MaxSummaryTrim:
+			out = append(out, "summary placeholder {"+p.name+"}: trim:n allows at most "+strconv.Itoa(MaxSummaryTrim))
 		case f == nil:
-			out = append(out, "summary placeholder {"+p.name+"} is not an input field")
+			computed = append(computed, p.name)
 		case f.tags.sensitive:
 			out = append(out, "summary placeholder {"+p.name+"} is a sensitive field")
 		case !f.tags.summaryable():
@@ -125,12 +131,12 @@ func checkSummary(parts []summaryPart, in *node) []string {
 			out = append(out, "long text {"+p.name+"} appears in a summary only as {"+p.name+"|trim:n} with n ≤ "+strconv.Itoa(f.tags.summaryTrim))
 		}
 	}
-	return out
+	return out, computed
 }
 
-// renderSummary fills the template from the generic input, leaving out each optional part whose placeholders are
-// all empty.
-func renderSummary(parts []summaryPart, in map[string]any, connection string) string {
+// renderSummary fills the template from the generic input and, for a name that is no input field, the canonical targets, leaving
+// out each optional part whose placeholders are all empty.
+func renderSummary(parts []summaryPart, in map[string]any, computed []string, targets map[string][]string, connection string) string {
 	values := make([]string, len(parts))
 	shown := map[int]bool{}
 	for i, p := range parts {
@@ -142,6 +148,8 @@ func renderSummary(parts []summaryPart, in map[string]any, connection string) st
 			s = show(v)
 		} else if p.name == "connection" {
 			s = connection
+		} else if slices.Contains(computed, p.name) {
+			s = strings.Join(targets[p.name], ", ")
 		}
 		values[i] = clean(s)
 		if values[i] != "" {

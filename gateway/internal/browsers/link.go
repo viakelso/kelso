@@ -38,6 +38,7 @@ type line struct {
 	below   int64      // a cut ended every connection numbered below it, also those that get their number after it
 	asked   uint64     // rises for as long as the gateway runs
 	pending map[uint64]*question
+	ends    map[uint64]*order // the orders of the end of the workspace that wait for an answer, by request
 }
 
 type conn struct {
@@ -57,7 +58,7 @@ func (s *Service) line(host string) *line {
 	defer s.mu.Unlock()
 	l := s.lines[host]
 	if l == nil {
-		l = &line{pending: map[uint64]*question{}}
+		l = &line{pending: map[uint64]*question{}, ends: map[uint64]*order{}}
 		s.lines[host] = l
 	}
 	return l
@@ -91,6 +92,10 @@ func (l *line) replaceLocked(c *conn) {
 		close(q.answer)
 	}
 	clear(l.pending)
+	for _, o := range l.ends {
+		close(o.answer)
+	}
+	clear(l.ends)
 }
 
 func (l *line) is(c *conn) bool {
@@ -507,6 +512,8 @@ func (s *Service) handle(ctx context.Context, l *line, c *conn, f *v1.HostFrame)
 		}
 	case *v1.HostFrame_Token:
 		l.answered(f.Token)
+	case *v1.HostFrame_ProfilesDeleted:
+		l.ended(c, f.ProfilesDeleted)
 	case *v1.HostFrame_Events:
 		var last uint64
 		if last, err = s.events(ctx, c.from, f.Events.GetEvents()); err == nil {

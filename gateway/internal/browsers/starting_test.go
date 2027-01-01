@@ -263,6 +263,13 @@ func TestProviderStarts(t *testing.T) {
 	f.stuck = errLost
 	w.round(2 * time.Hour)
 	w.isOver(id, stateEnding, "time_up")
+	w.tx(func(q *store.Queries) error { // or the job that ends leases would never rest while a provider takes its time
+		due, err := q.NextDue(w.ctx, []string{"browser_profiles.lease_end"}, string(w.wsp), w.clock.Now())
+		if err != nil || len(due) != 0 {
+			t.Errorf("still due: %+v, %v", due, err)
+		}
+		return nil
+	})
 	w.has(con, "ending held")
 	w.isOver(next, stateEnded, "waited_too_long")
 	w.open(w.agent(w.owner.ID))

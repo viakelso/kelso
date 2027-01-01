@@ -1513,7 +1513,7 @@ paths:
         refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
         the person has to ask for another code.
       x-kelso-stability: beta
-      x-kelso-cli: none
+      x-kelso-cli: kelso agent key
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/DPoPHeader"
@@ -4486,8 +4486,8 @@ paths:
       tags: [events]
       operationId: resumeWatch
       x-kelso-workspace: any
-      x-kelso-scopes: [events:watch]
-      summary: Resume a paused watch (policy is evaluated again; only allow resumes).
+      x-kelso-scopes: [events:watch, events:read]
+      summary: Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
       x-kelso-stability: beta
       x-kelso-cli: kelso watches resume
       parameters:
@@ -7870,6 +7870,7 @@ components:
           description: When the user stated that no AI agent or model is behind this device; absent while they haven't.
           allOf: [{ $ref: "#/components/schemas/Time" }]
         stopped: { type: boolean, description: "True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list." }
+        awaits_key: { type: boolean, description: "Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code." }
         access:
           description: The access it holds itself; absent when it was only lent one, which ends with the lender's.
           allOf: [{ $ref: "#/components/schemas/AccessEnd" }]

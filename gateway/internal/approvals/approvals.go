@@ -59,6 +59,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/tlog"
@@ -195,6 +196,8 @@ type Lease interface {
 // instances may run it against one database: every transition is a row-locked compare-and-set.
 type Service struct {
 	cfg Config
+
+	expiring, cancelling jobs.Rows // the parts of Sweep
 
 	mu      sync.Mutex
 	waiters map[core.ApprovalID][]chan struct{}

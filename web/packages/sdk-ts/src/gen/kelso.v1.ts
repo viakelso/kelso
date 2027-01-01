@@ -3104,7 +3104,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused watch (policy is evaluated again; only allow resumes). */
+        /** Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes). */
         post: operations["resumeWatch"];
         delete?: never;
         options?: never;
@@ -5219,6 +5219,8 @@ export interface components {
             without_agent_at?: components["schemas"]["Time"];
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
+            /** @description Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code. */
+            awaits_key?: boolean;
             /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
             access?: components["schemas"]["AccessEnd"];
         };

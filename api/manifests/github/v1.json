@@ -206,6 +206,43 @@
       "version": 1
     },
     {
+      "content": {
+        "conf": {
+          "from_field": "visibility",
+          "map": {
+            "internal": "org",
+            "private": "private",
+            "public": "public"
+          }
+        },
+        "scope": {
+          "repo": "full_name"
+        }
+      },
+      "covers": [
+        "github.repo.get"
+      ],
+      "effects": [],
+      "flow": [
+        "private_data"
+      ],
+      "id": "github.link.resolve",
+      "identity": {
+        "id": "/id",
+        "type": "github.repo"
+      },
+      "kind": "read",
+      "rate_group": "core",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/repos/{owner}/{name}"
+        }
+      ],
+      "version": 1
+    },
+    {
       "effects": [],
       "flow": [
         "private_data"
@@ -1872,7 +1909,7 @@
     "rate_group": "core"
   },
   "title": "GitHub",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "watches": {
     "github.issue.changed": {
       "cadence": {

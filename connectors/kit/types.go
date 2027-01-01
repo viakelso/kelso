@@ -34,6 +34,7 @@ type Op[In, Out any] struct {
 	Version int    // major version, equal to the manifest op version
 	Title   string
 	// Summary is a template over summary-safe input fields: `Comment on {owner}/{repo}#{number}: "{body|trim:60}"`.
+	// It may also name a target that RuleFields computes.
 	Summary string
 	// Targets canonicalise target fields for policy matching (07 Request descriptor). Unresolvable targets refuse
 	// the call (target_unresolved).

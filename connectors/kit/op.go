@@ -28,6 +28,7 @@ type opMeta struct {
 	inSchema  json.RawMessage
 	outSchema json.RawMessage
 	summary   []summaryPart
+	computed  []string // the summary's placeholders that are no input field: targets, or a problem (Op.problems)
 	problems  []string // definition problems; a non-empty list makes the op unusable
 
 	paginated               bool
@@ -84,7 +85,9 @@ func buildMeta(k metaKey) *opMeta {
 	if m.summary, err = parseSummary(k.summary); err != nil {
 		add("%v", err)
 	} else {
-		m.problems = append(m.problems, checkSummary(m.summary, m.in)...)
+		var bad []string
+		bad, m.computed = checkSummary(m.summary, m.in)
+		m.problems = append(m.problems, bad...)
 	}
 	if strings.TrimSpace(k.summary) == "" {
 		add("summary is empty")
@@ -293,7 +296,7 @@ func (op Op[In, Out]) Definition() Definition {
 
 func (op Op[In, Out]) usable(ctx Ctx) (*opMeta, error) {
 	m := op.meta()
-	if len(m.problems) > 0 {
+	if len(op.problems()) > 0 {
 		return nil, &CallError{Code: problem.Internal, Reason: "op definition is invalid"}
 	}
 	if ctx == nil {
@@ -392,7 +395,7 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 // without alias fields returns it unchanged.
 func (op Op[In, Out]) CanonicalInput(raw json.RawMessage) (json.RawMessage, error) {
 	m := op.meta()
-	if len(m.problems) > 0 {
+	if len(op.problems()) > 0 {
 		return nil, &CallError{Code: problem.Internal, Reason: "op definition is invalid"}
 	}
 	if !m.in.hasAliases() {
@@ -432,9 +435,6 @@ func (op Op[In, Out]) Describe(ctx Ctx, raw json.RawMessage) (Described, error) 
 	}
 	args := redact(m.in, in.generic).(map[string]any)
 	d := Described{
-		// Rendered from the redacted input: a second guard behind the definition check that summary fields are
-		// scalars and never sensitive.
-		Summary: renderSummary(m.summary, args, ctx.Connection().Label),
 		Targets: map[string][]string{},
 		Args:    args,
 	}
@@ -454,6 +454,9 @@ func (op Op[In, Out]) Describe(ctx Ctx, raw json.RawMessage) (Described, error) 
 			}
 		}
 	}
+	// Rendered from the redacted input: a second guard behind the definition check that summary fields are scalars and never
+	// sensitive.
+	d.Summary = renderSummary(m.summary, args, m.computed, d.Targets, ctx.Connection().Label)
 	return d, nil
 }
 
@@ -579,6 +582,18 @@ type internals interface {
 	outputModel() *node
 }
 
+// problems are those of the op's types and summary.
+func (op Op[In, Out]) problems() []string {
+	m := op.meta()
+	out := m.problems
+	for _, name := range m.computed {
+		if op.Targets[name] == nil || op.RuleFields == nil {
+			out = append(slices.Clip(out), "summary placeholder {"+name+"} is not an input field, nor a target that RuleFields computes")
+		}
+	}
+	return out
+}
+
 func (op Op[In, Out]) checkProblems() []string {
 	m := op.meta()
 	at := op.ID + "@" + strconv.Itoa(op.Version)
@@ -596,7 +611,7 @@ func (op Op[In, Out]) checkProblems() []string {
 	if op.Run == nil {
 		add("Run is required")
 	}
-	for _, p := range m.problems {
+	for _, p := range op.problems() {
 		add(p)
 	}
 	if m.in != nil {

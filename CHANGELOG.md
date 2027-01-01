@@ -40,6 +40,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- `github.link.resolve` takes a pasted link and gives the repository it names, and the issue, pull request, comment or review
+  it points to. The link itself is never opened, and one of another host is refused. A rule against `github.repo.get` holds
+  for it too.
+- `github.repo.get` and `github.repo.list` give `owner` and `name` in lower case, as every GitHub operation takes them.
+  Before, those of a repository with capital letters were refused by the next operation.
 - Raw requests for a GitHub repository's list of all issue comments or all review comments now also count as reads of
   what they return. Before, they counted only as reads of a single issue or pull request. So a rule against reading issue
   comments or pull requests refuses the first list too, and one against reading reviews the second. A token or a ceiling
@@ -419,10 +424,11 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
-- An agent whose key may have been copied, or whose machine is gone, can get a new key and stay the same agent, over the API for
-  now: `POST /v1/agents/{agent}/reset`, with your confirmation, stops everything of the old key at once and gives you a code; with
-  it the agent's machine binds a new key within 10 minutes (`POST /v1/agents/{agent}/key`). Limits, end, last use and what the agent
-  has read stay. Its watches pause with the new `paused_reason` `reset`, and the agent can't resume them itself.
+- An agent whose key may have been copied, or whose machine is gone, can get a new key and stay the same agent: *New key* on the
+  Devices page, with your confirmation, stops everything of the old key at once and gives you a code; `kelso agent key` enters it on
+  the agent's machine within 10 minutes. Limits, end, last use and what the agent has read stay. Its watches pause with the new
+  `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
+  and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
