@@ -29,6 +29,7 @@ const (
 	connectRetention  = 7 * 24 * time.Hour
 	connectLease      = 30 * time.Second
 	connectTryTime    = 20 * time.Second
+	connectReportTime = 5 * time.Second // with connectTryTime within the lease
 )
 
 // SignInOffer is the secret-free ConsentReport.sign_ins row. A missing snapshot is unknown, never permission.
@@ -40,6 +41,10 @@ type SignInOffer struct {
 	App           string
 	Reason        string
 }
+
+// ErrUnreported is a ConnectPort's answer while the broker's report of a record it has activated is still on its way. Without
+// waiting for it the person would wait for the lease.
+var ErrUnreported = errors.New("managed: the activated connection isn't reported yet")
 
 // StagingBinding keeps the original values of begin on every action, including after a default was resolved.
 type StagingBinding struct {
@@ -243,8 +248,8 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		return out, err
 	}
 	offer := connectOffer(offers, in.Connector)
-	waiting := st.Refusal != nil && st.Refusal.Code == problem.WorkspaceCreating && !known
-	if !waiting && (!known || offer == nil) {
+	// Before the pool's first report nobody can say that it offers nothing. The link waits, and Start asks again.
+	if known && offer == nil {
 		return out, kelso.New(problem.CeilingDenied, in.Connector)
 	}
 	var major uint32

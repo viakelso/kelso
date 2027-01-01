@@ -67,6 +67,13 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 	if err != nil {
 		return out, err
 	}
+	if !out.Waiting {
+		_, known, e := s.cfg.Port.Offers(ctx, wsp)
+		if e != nil {
+			return out, e
+		}
+		out.Waiting = !known
+	}
 	out.Service = s.cfg.Port.Service(out.Connector)
 	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
 	return out, err

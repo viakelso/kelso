@@ -198,7 +198,7 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 	if !failed {
 		failed = !connectResultMatches(a, result)
 	}
-	err = s.change(ctx, wsp, id, true, string(result.Connection), func(q *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+	save := func(q *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
 		if r.Attempt != attempt {
 			return nil
 		}
@@ -211,7 +211,12 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 		r.Failures = 0
 		r.RetryAt = s.now()
 		return s.result(ctx, q, wsp, a, result, r, p)
-	})
+	}
+	err = s.change(ctx, wsp, id, true, string(result.Connection), save)
+	for until := time.Now().Add(connectReportTime); errors.Is(err, ErrUnreported) && time.Now().Before(until) && ctx.Err() == nil; {
+		time.Sleep(50 * time.Millisecond)
+		err = s.change(ctx, wsp, id, true, string(result.Connection), save)
+	}
 	if failed {
 		return errors.Join(err, errors.New("managed: connect broker action unavailable or invalid"))
 	}

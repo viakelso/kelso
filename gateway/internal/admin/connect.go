@@ -476,7 +476,7 @@ func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.W
 	digest := sha256.Sum256(c.Record)
 	rec, e := brokerlocal.DecodeRecord(c.Record)
 	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive {
-		return kelso.New(problem.Conflict, "connect record is not active")
+		return managed.ErrUnreported
 	}
 	n, err := q.ConnectConnectionActivated(ctx, store.ConnectConnectionActivatedParams{WorkspaceID: string(wsp), ID: c.ID, Owner: string(b.Owner), Broker: string(b.Broker), AccountID: r.Account.ID, AccountLabel: view.CleanIdentity(r.Account.Label), Steady: r.Account.Steady, Now: ptr(p.a.now())})
 	if err != nil {

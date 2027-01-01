@@ -38,6 +38,7 @@ type stagedConnect struct {
 // connectPool is a durable-outcome stand-in: an answer may be lost after the effect, while a repeat reads that effect.
 // Prepare and Activated use the workspace transaction; Action runs with no transaction open.
 type connectPool struct {
+	unreported         int // activations answered before the record's report
 	group              string
 	mu                 sync.Mutex
 	clock              *fakes.Clock
@@ -70,7 +71,12 @@ func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.Wo
 func (p *connectPool) Activated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b managed.StagingBinding, v managed.StagingResult) error {
 	p.mu.Lock()
 	p.published++
+	unreported := p.unreported > 0
+	p.unreported--
 	p.mu.Unlock()
+	if unreported {
+		return managed.ErrUnreported
+	}
 	return q.ConnectionSetStatus(ctx, "active", p.clock.Now(), string(wsp), string(v.Connection))
 }
 func (p *connectPool) RetireActivated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, _ managed.StagingBinding, v managed.StagingResult) error {

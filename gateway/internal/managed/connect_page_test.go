@@ -530,7 +530,7 @@ func TestConnectPageReplayedCallback(t *testing.T) {
 		t.Fatal("no new code")
 	}
 	path := s.sessions() + "/" + c.ID + "/complete"
-	if code, got := s.api(s.by.App, http.MethodPost, path, map[string]any{"code": first, "user": "u1"}); code != http.StatusConflict && got["code"] != "connect_code_invalid" {
+	if code, got := s.api(s.by.App, http.MethodPost, path, map[string]any{"code": first, "user": "u1"}); code != http.StatusForbidden || got["code"] != "connect_code_invalid" {
 		t.Errorf("the replaced code: %d %v", code, got)
 	}
 	for range 2 { // the product's own lost answer
@@ -746,8 +746,10 @@ func TestConnectPageNotYet(t *testing.T) {
 		t.Errorf("Start too early: %d %q", r.code, r.to)
 	}
 	s.fix.Exec(`UPDATE `+s.fix.Ident("managed_workspaces")+` SET state = 'active' WHERE workspace_id = $1`, string(s.workspace.ID))
+	b.get(link(c)).has(t, http.StatusOK, "still being set up")
 	b.press(link(c), "start").has(t, http.StatusServiceUnavailable, "can't answer right now", "reload")
 	s.pool.known = true
+	b.get(link(c)).has(t, http.StatusOK, "<button")
 	s.engine.broken = core.CheckUnavailable(nil)
 	b.get(link(c)).has(t, http.StatusServiceUnavailable, "reload")
 	s.engine.broken = nil
@@ -958,5 +960,21 @@ func TestConnectPageCallbackLimit(t *testing.T) {
 	s.clock.Advance(time.Minute)
 	if s.back(c, b.callback(q)) == "" {
 		t.Error("the reload doesn't work")
+	}
+}
+
+// The broker's answer to an activation overtakes its report of the record now and then. The product gets its account with the
+// first answer, and the broker no second order.
+func TestConnectCompletesBeforeTheRecordIsReported(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	code := s.back(c, b.callback(url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}))
+	s.pool.mu.Lock()
+	s.pool.unreported = 2
+	s.pool.mu.Unlock()
+	status, got := s.api(s.by.App, http.MethodPost, s.sessions()+"/"+c.ID+"/complete", map[string]any{"code": code, "user": "u1"})
+	if status != http.StatusOK || got["state"] != "completed" || s.orders("staging.activate") != 1 {
+		t.Fatalf("complete: %d %v after %d orders", status, got, s.orders("staging.activate"))
 	}
 }
