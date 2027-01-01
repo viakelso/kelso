@@ -69,7 +69,7 @@ var Routes = kinds(map[Kind][]string{
 		DisableConnection NarrowConnectionCeiling RemoveConnection ReleaseHeldMail DropHeldMail
 		PutConnectionCredential BeginConnectionOAuth UpdateWorkspaceSettings CreateBrokerGroup UpdateBrokerGroup
 		CreateJoinToken ApproveBroker RevokeBroker RenameBroker MoveBroker NarrowBrokerSettings EraseAuditEntry
-		PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost
+		PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost GiveUpBrowserHost
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings

@@ -437,6 +437,11 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+	GiveUpBrowserHost(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
 	// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
@@ -4095,6 +4100,21 @@ func (c *Client) ListBrowserHosts(ctx context.Context, params *ListBrowserHostsP
 // Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 func (c *Client) GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBrowserHostRequest(c.Server, host)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+func (c *Client) GiveUpBrowserHost(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGiveUpBrowserHostRequest(c.Server, host, params)
 	if err != nil {
 		return nil, err
 	}
@@ -11600,6 +11620,55 @@ func NewGetBrowserHostRequest(server string, host string) (*http.Request, error)
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGiveUpBrowserHostRequest constructs an http.Request for the GiveUpBrowserHost method
+func NewGiveUpBrowserHostRequest(server string, host string, params *GiveUpBrowserHostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/give-up"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -22044,6 +22113,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error)
 
+	// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+	GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error)
+
 	// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -26660,6 +26736,54 @@ func (r GetBrowserHostResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GiveUpBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHostCut
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GiveUpBrowserHostResponse) GetJSON200() *BrowserHostCut {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GiveUpBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GiveUpBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GiveUpBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GiveUpBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GiveUpBrowserHostResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -37465,6 +37589,19 @@ func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, ho
 	return ParseGetBrowserHostResponse(rsp)
 }
 
+// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+func (c *ClientWithResponses) GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error) {
+	rsp, err := c.GiveUpBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGiveUpBrowserHostResponse(rsp)
+}
+
 // PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -43410,6 +43547,39 @@ func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, e
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest BrowserHost
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGiveUpBrowserHostResponse parses an HTTP response from a GiveUpBrowserHostWithResponse call
+func ParseGiveUpBrowserHostResponse(rsp *http.Response) (*GiveUpBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GiveUpBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHostCut
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

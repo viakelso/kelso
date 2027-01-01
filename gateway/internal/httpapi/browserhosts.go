@@ -66,3 +66,12 @@ func (s *Server) WithdrawBrowserHost(ctx context.Context, req gen.WithdrawBrowse
 	}
 	return a.WithdrawBrowserHost(ctx, req)
 }
+
+// GiveUpBrowserHost delegates to Admin after the step-up, which showed the other people's profiles on the host.
+func (s *Server) GiveUpBrowserHost(ctx context.Context, req gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error) {
+	a, err := s.stepped(ctx, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	return a.GiveUpBrowserHost(ctx, req)
+}

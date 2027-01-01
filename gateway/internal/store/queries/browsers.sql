@@ -64,6 +64,12 @@ SELECT p.connection_id FROM browser_profiles p
 JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
 WHERE p.workspace_id = @workspace_id AND c.browser_host_id = @host_id::text ORDER BY p.connection_id;
 
+-- name: BrowserHostPersonalProfiles :many
+-- The personal profiles on a host that aren't removed, with their owners.
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = @workspace_id AND browser_host_id = @host_id::text AND scope = 'personal' AND status <> 'removed'
+ORDER BY id;
+
 -- name: BrowserProfilesDue :many
 -- Profiles whose lease has run out, or with a session that has waited too long.
 SELECT p.connection_id FROM browser_profiles p

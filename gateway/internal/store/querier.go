@@ -256,6 +256,8 @@ type Querier interface {
 	// Pausing and resuming change nothing but whether the host is let in. A pause, a withdrawal and giving up raise the
 	// number of the host's connection, so that whatever its connection of before says counts for nothing on any gateway.
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
+	// The personal profiles on a host that aren't removed, with their owners.
+	BrowserHostPersonalProfiles(ctx context.Context, workspaceID string, hostID string) ([]BrowserHostPersonalProfilesRow, error)
 	// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
 	// says, and its code.
 	BrowserHostRetoken(ctx context.Context, arg BrowserHostRetokenParams) ([]BrowserHost, error)

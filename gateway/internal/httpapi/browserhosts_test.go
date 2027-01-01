@@ -31,6 +31,11 @@ func (a *hostAdmin) WithdrawBrowserHost(context.Context, gen.WithdrawBrowserHost
 	return gen.WithdrawBrowserHost200JSONResponse{}, nil
 }
 
+func (a *hostAdmin) GiveUpBrowserHost(context.Context, gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error) {
+	a.calls++
+	return gen.GiveUpBrowserHost200JSONResponse{}, nil
+}
+
 // Every change of a browser host takes a step-up: a copied web session cuts no machine off and lets none in again.
 func TestBrowserHostChangesTakeAStepUp(t *testing.T) {
 	adm := &hostAdmin{}
@@ -43,6 +48,7 @@ func TestBrowserHostChangesTakeAStepUp(t *testing.T) {
 		{"/v1/admin/browser-hosts/brh_x/pause", nil},
 		{"/v1/admin/browser-hosts/brh_x/resume", nil},
 		{"/v1/admin/browser-hosts/brh_x/withdraw", nil},
+		{"/v1/admin/browser-hosts/brh_x/give-up", nil},
 	} {
 		if r := w.send(p, http.MethodPost, c.path, c.body); r.code < 400 {
 			t.Errorf("%s without a step-up: %d %s", c.path, r.code, r.body)

@@ -109,6 +109,7 @@ GetTeamSettings admin:users
 GetUser admin:users
 GetWatch events:watch events:read admin:connections
 GetWorkspaceSettings admin:connections admin:personal_connections
+GiveUpBrowserHost admin:brokers admin:personal_connections
 GrantUserRole admin:users
 KeepAccess -
 KeepAccessUntilEnded -

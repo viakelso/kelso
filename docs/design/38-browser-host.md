@@ -116,7 +116,8 @@ browsers comes with the message in which the worker confirms that they ended.
 
 **"This worker doesn't come back"** is a statement of whoever may manage the worker, with a step-up, and it is final: its
 key is never accepted again, not even to come back. A shared worker that holds other people's personal profiles names them
-first. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of
+first: the step-up of `POST /v1/admin/browser-hosts/{host}/give-up` shows each one with its owner, and it cuts the
+connection like a withdrawal. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of
 the workspace takes it as the word that their browsers are gone. The page says that their data may still be on that machine, and that signing out at the
 services is the only sure way. It is how a profile gets free whose worker is lost with its disk or its key.
 

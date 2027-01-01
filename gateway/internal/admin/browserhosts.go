@@ -15,6 +15,7 @@ import (
 type BrowserHosts interface {
 	PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool, by core.PrincipalID) (store.BrowserHost, error)
 	WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error)
+	GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error)
 }
 
 // mayManageHost checks that p may manage a host of this scope and owner (38 Enrolment): an owner or an admin
@@ -100,6 +101,51 @@ func (a *Admin) WithdrawBrowserHost(ctx context.Context, req gen.WithdrawBrowser
 		return nil, err
 	}
 	return gen.WithdrawBrowserHost200JSONResponse(a.cut(ctx, h, number)), nil
+}
+
+// GiveUpBrowserHost records that a host doesn't come back, and cuts its connection on every gateway process (step-up,
+// checked by the caller, over GiveUpStepUpDetails). It is final.
+func (a *Admin) GiveUpBrowserHost(ctx context.Context, req gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error) {
+	h, number, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
+		return hs.GiveUpHost(ctx, a.cfg.Workspace, req.Host, p.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.GiveUpBrowserHost200JSONResponse(a.cut(ctx, h, number)), nil
+}
+
+// GiveUpStepUpDetails is what a person signs, beyond the summary, when they say that a host doesn't come back: every
+// personal profile of another person on it, whose data may stay on that machine (38 "This worker doesn't come back").
+// The step-up is refused, as the change would be, for a host the caller may not manage.
+func (a *Admin) GiveUpStepUpDetails(ctx context.Context, p core.Principal, host string) ([]string, error) {
+	if _, err := a.managedHost(ctx, p, host); err != nil {
+		return nil, err
+	}
+	var lines []string
+	err := a.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserHostPersonalProfiles(ctx, string(a.cfg.Workspace), host)
+		if err != nil {
+			return internal(err)
+		}
+		for _, r := range rows {
+			if r.OwnerUserID == nil || *r.OwnerUserID == string(p.Root()) {
+				continue
+			}
+			owner := *r.OwnerUserID
+			if u, err := q.GetUser(ctx, string(a.cfg.Workspace), owner); err == nil && (u.DisplayName != "" || u.Handle != "") {
+				owner = u.DisplayName
+				if owner == "" {
+					owner = u.Handle
+				}
+			} else if err != nil && !store.IsNotFound(err) {
+				return internal(err)
+			}
+			lines = append(lines, "The personal profile "+r.ID+" of "+owner+" is on it; its data may stay on that machine.")
+		}
+		return nil
+	})
+	return lines, err
 }
 
 // cut ends the host's connections numbered below number on every gateway process: those of before the change, which
