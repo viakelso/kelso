@@ -171,6 +171,13 @@ for such an agent it errs on the side of refusing:
   `[principal].exists(p, p.kind == "agent")`, counts as one about roles.
 - A data rule that names roles removes or masks for such an agent, and one that keeps doesn't keep.
 
+**Which rules these are** is said before it matters. `POST /v1/admin/agents/rules` names the rules about roles that refuse, ask or
+change data for such agents, with the connections and the agents they hold for: for a choice of connections, or, for the active version or
+a draft (`source`), for the agents there are. The Team page shows them before an agent is made or gets other connections, the
+policy editor while a draft is written, and `kelso team agent add` and `kelso team agent connections` before the confirmation.
+It goes by connection and by what the rule names of the caller; whether the rule meets a certain call depends on the rest of it. An answer of
+`policy explain`, and the reason of a refused call, says when a rule holds only because such an agent has no role.
+
 To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
 takes `of` too.
 
@@ -447,8 +454,8 @@ An admin can mark sources or authors as trusted, which keeps reads from them fro
   runtime, so an op whose canonicaliser looks a target up sends that declared read: explaining a GitHub write sends an
   audited `github.repo.get` through the broker, and fails `target_unresolved` while the broker is offline, holds no
   credential, or the repository is unknown. Such a rule can't be explained offline.
-- **Explain as another caller (what-if):** with `admin:policy`, `--as-kind`, `--as-level` and `--as-app` (an app's name
-  resolves to its id) explain the call as if a caller with those attributes made it: each replaces the caller's own
+- **Explain as another caller (what-if):** with `admin:policy`, `--as-kind`, `--as-level`, `--as-app` (an app's name
+  resolves to its id) and `--as-workspace-agent` (`of: workspace`, an agent without a role) explain the call as if a caller with those attributes made it: each replaces the caller's own
   `principal.kind`, `.level`, `.app` or `.roles` in the descriptor, and the rest (id, chain, session) and the call's
   description stay the admin's. A consented app's calls are kind `user` with `principal.app` set, an app's agents kind
   `agent`. The web admin's Policy page asks the same endpoint (`POST /v1/policy/explain` with `principal`), against

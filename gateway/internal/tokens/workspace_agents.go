@@ -241,6 +241,8 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 	switch {
 	case l.scopes == nil:
 		l.scopes = slices.Clone(agentDefaultScopes)
+	case slices.Contains(l.scopes, core.ScopeEventsWatch), slices.Contains(l.scopes, core.ScopeEventsRead):
+		return out, kelso.New(problem.InsufficientScope, "scopes"+core.NoEventsForWorkspaceAgents)
 	case !subsetScopes(l.scopes, WorkspaceAgentScopes):
 		return out, kelso.New(problem.InsufficientScope, "scopes beyond what an agent of the workspace may have")
 	}
