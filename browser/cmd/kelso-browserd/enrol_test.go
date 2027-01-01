@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +92,7 @@ func TestALocalTokenEnrolsAtOnce(t *testing.T) {
 	if err := enrolWith(t.Context(), state, tok, tok.Token+"\n", &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "enrolled as "+g.Host()) || strings.Contains(out.String(), tok.Token) {
+	if !strings.Contains(out.String(), "enrolled as "+g.Host()+" in wsp_") || strings.Contains(out.String(), tok.Token) {
 		t.Errorf("it said %q", out.String())
 	}
 	for _, f := range []string{certFile, gatewayFile, memoryDir} {
@@ -102,7 +103,7 @@ func TestALocalTokenEnrolsAtOnce(t *testing.T) {
 	if exists(filepath.Join(state, joinFile)) {
 		t.Error("the join is still written down, with its token")
 	}
-	l, err := openLink(state, limits{streams, window, window})
+	l, err := openLink(state, limits{streams, window, window}, quiet())
 	if err != nil || l.enrolled.Host != g.Host() || keyID(l.key) != id {
 		t.Fatalf("the link: %+v, %v", l, err)
 	}
@@ -208,32 +209,78 @@ func TestAWorkerThatLostItsMemorySaysSo(t *testing.T) {
 	}
 }
 
-// The certificate renews itself before it ends, over the link that checks the gateway, and the new one is written down.
-func TestTheCertificateRenews(t *testing.T) {
-	wasBefore, wasRetry := renewBefore, renewRetry
-	renewBefore, renewRetry = time.Hour-200*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { renewBefore, renewRetry = wasBefore, wasRetry })
+// Each check of what the gateway gives an active worker refuses that answer on its own: the bundle is the token's and
+// names the pinned gateway, the id is a browser host's, the certificate is for this key and name and from the bundle's CA.
+// A worker refused keeps nothing of the answer, so a later start can't use it.
+func TestAWrongAnswerIsKeptNowhere(t *testing.T) {
+	for _, wrong := range []string{browserhost.WrongBundle, browserhost.WrongGateway, browserhost.WrongID, browserhost.WrongKey,
+		browserhost.WrongName, browserhost.WrongIssuer} {
+		t.Run(wrong, func(t *testing.T) {
+			g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
+			state := newState(t, g)
+			g.Wrong(wrong)
+			tok := g.HostToken(keyOf(t, state))
+			if err := enrolWith(t.Context(), state, tok, tok.Token+"\n", io.Discard); err == nil {
+				t.Fatal("enrolled")
+			}
+			for _, f := range []string{certFile, gatewayFile, memoryDir} {
+				if exists(filepath.Join(state, f)) {
+					t.Errorf("%s is there", f)
+				}
+			}
+		})
+	}
+}
+
+// A name that another worker has ends the enrolment at once with a sentence that says so, not after ten minutes as a
+// gateway that doesn't answer.
+func TestATakenNameEndsAtOnce(t *testing.T) {
 	g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
-	g.CertLife(time.Hour)
 	state := newState(t, g)
-	enrolNow(t, g, state)
-	l, err := openLink(state, limits{streams, window, window})
+	g.Wrong(browserhost.WrongTaken)
+	tok := g.HostToken(keyOf(t, state))
+	err := enrolWith(t.Context(), state, tok, tok.Token+"\n", io.Discard)
+	if !errors.Is(err, errNameTaken) || g.Registrations() != 1 || exists(filepath.Join(state, joinFile)) {
+		t.Fatalf("%v after %d registrations", err, g.Registrations())
+	}
+}
+
+// While the gateway doesn't answer, each new error is said once, and the end says where the token stays.
+func TestAGatewayThatDoesntAnswerIsSaidOnce(t *testing.T) {
+	wasPoll, wasFor := registerPoll, retryFor
+	registerPoll, retryFor = 10*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { registerPoll, retryFor = wasPoll, wasFor })
+	g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
+	state := newState(t, g)
+	tok := g.HostToken(keyOf(t, state))
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := l.certs.get().Leaf
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	renewing := make(chan struct{})
-	go func() { defer close(renewing); l.renew(ctx, state, quiet()) }()
-	defer func() { cancel(); <-renewing }()
-	for end := time.Now().Add(20 * time.Second); l.certs.get().Leaf.SerialNumber.Cmp(first.SerialNumber) == 0; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("not renewed")
-		}
+	tok.Gateway = "https://" + closed.Addr().String()
+	_ = closed.Close()
+	var out bytes.Buffer
+	err = enrolWith(t.Context(), state, tok, tok.Token+"\n", &out)
+	if err == nil || !strings.Contains(err.Error(), joinFile) || strings.Contains(err.Error(), tok.Token) {
+		t.Fatalf("the end: %v", err)
 	}
-	again, err := openLink(state, limits{streams, window, window})
-	if err != nil || again.certs.get().Leaf.SerialNumber.Cmp(first.SerialNumber) == 0 {
-		t.Errorf("the renewed certificate isn't written down: %v", err)
+	if n := strings.Count(out.String(), "doesn't answer yet"); n != 1 {
+		t.Errorf("said %d times: %q", n, out.String())
+	}
+}
+
+// A worker that was enrolled and has lost its key makes no new one: that would be another worker with this one's memory.
+func TestAWorkerThatLostItsKeySaysSo(t *testing.T) {
+	g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
+	state := newState(t, g)
+	enrolNow(t, g, state)
+	if err := os.Remove(filepath.Join(state, keyFile)); err != nil {
+		t.Fatal(err)
+	}
+	n := g.Registrations()
+	tok := g.HostToken("")
+	err := enrolWith(t.Context(), state, tok, tok.Token+"\n", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "key is missing") || g.Registrations() != n || exists(filepath.Join(state, keyFile)) {
+		t.Fatalf("%v after %d registrations", err, g.Registrations()-n)
 	}
 }

@@ -114,6 +114,9 @@ func (g *FakeGateway) RenewCertificate(ctx context.Context, req *connect.Request
 }
 
 func (g *FakeGateway) Connect(ctx context.Context, s *connect.BidiStream[v1.HostFrame, v1.GatewayFrame]) error {
+	if err := g.enrolment.inDate(ctx); err != nil {
+		return err
+	}
 	f, err := s.Receive()
 	if err != nil {
 		return err

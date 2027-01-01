@@ -502,8 +502,23 @@ input, so that it is in no list of processes, and writes the join down before it
 its code goes on with the same token, so with the same key and code, as long as the token lets it. It shows the code while
 it waits, and ends with one sentence, not trying again, when the gateway refuses the token. It sends the token only over a
 connection whose TLS key the gateway's pinned identity vouches for, as a broker does, and its link checks that on every
-connection too. The first enrolment makes the memory. A worker that was enrolled before and finds its memory missing says
-so and starts nothing; it doesn't go on as a new one ([What the host remembers](#what-the-host-remembers)).
+connection too. The first enrolment makes the memory. A worker that was enrolled before and finds its memory or its key
+missing says so and starts nothing; it doesn't go on as a new one ([What the host remembers](#what-the-host-remembers)).
+Before it keeps the answer it checks it: the trust bundle has the token's hash, which covers its workspace, and names the
+pinned gateway; the id is a worker's; the certificate is for its key and name and from the bundle's CA, which it keeps
+beside the certificate. A name that another worker has ends the join at once with a sentence; other errors it says once
+each while it tries again for 10 minutes, and then says that the join stays for the next run. Like a broker's, its
+connections honour `HTTPS_PROXY`, give the connection and the handshake 30 seconds, and write down a gateway identity that
+moved on.
+
+**Its renewal** looks every minute by the wall clock whether the certificate is within 12 hours of its end, and once
+before each `Connect`, so a machine that slept renews at once. It checks a renewed certificate against the workspace's CA
+and that it ends later, writes it before using it, and sends the next request over a new connection: the gateway reads
+the certificate of the connection on every `Connect` and `Carry` and takes only one in date, and a connection shows the one
+of its handshake. The old connection stays for the streams on it and closes after the last. A renewed certificate that is
+due again at once means that the machine's clock is hours off; the worker says so once and asks again only after an hour.
+What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
+is gone for good, or that the gateway refuses its certificate, as after the workspace's CA was replaced (enrol again).
 
 There are two ways in, and each protects somebody else:
 

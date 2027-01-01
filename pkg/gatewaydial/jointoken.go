@@ -9,7 +9,7 @@ import (
 const MaxJoinTokenLen = 256
 
 // ErrJoinToken: the join token is not of the form kelso_join_<id>_<secret>.
-var ErrJoinToken = errors.New("gatewaydial: the join token is not of the form kelso_join_<id>_<secret>")
+var ErrJoinToken = errors.New("the join token is not of the form kelso_join_<id>_<secret>")
 
 // JoinTokenID returns the id of a join token "kelso_join_<id>_<secret>" as the gateway names it ("join_<id>"),
 // which the short authentication string covers.

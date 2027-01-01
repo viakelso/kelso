@@ -147,7 +147,7 @@ func run(o options, log *slog.Logger, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	gw, err := openLink(o.state, o.limits)
+	gw, err := openLink(o.state, o.limits, log)
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func run(o options, log *slog.Logger, in io.Reader, out io.Writer) error {
 	ended := make(chan error, 2)
 	go func() { ended <- h.Serve(work) }()
 	go func() { ended <- h.Connect(work, gw.linkClient()) }()
-	go gw.renew(work, o.state, log)
+	go gw.renew(work)
 	log.Info("kelso-browserd runs", "name", o.name, "sandbox", b.Sandbox())
 	var failed error
 	select {

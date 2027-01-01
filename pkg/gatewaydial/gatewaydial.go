@@ -27,13 +27,23 @@ var (
 	// ErrBindingMissing: the TLS key the gateway presented is not listed in an unexpired binding signed by the pinned
 	// gateway identity (or a verified successor). The gateway operator runs `kelso-gateway tls bind --cert <file>`;
 	// otherwise it is an attack. API code tls_binding_missing.
-	ErrBindingMissing = errors.New("gatewaydial: tls_binding_missing: the gateway's TLS key is not signed by its pinned identity key")
+	ErrBindingMissing = errors.New("gateway: tls_binding_missing: the gateway's TLS key is not signed by its pinned identity key")
 	// ErrIdentityChanged: the gateway presents an identity key with no valid rotation chain from the pin. Re-pin
 	// locally with `kelso-broker trust repin --gateway-identity <fingerprint>` after checking the fingerprint.
-	ErrIdentityChanged = errors.New("gatewaydial: the gateway identity changed without a valid chain from the pinned key")
+	ErrIdentityChanged = errors.New("gateway: the gateway identity changed without a valid chain from the pinned key")
 	// ErrNotHTTP2: the gateway (or a proxy in between) did not negotiate HTTP/2, which the link needs end to end.
-	ErrNotHTTP2 = errors.New("gatewaydial: the gateway connection is not HTTP/2 (a TLS-inspecting or downgrading proxy?)")
+	ErrNotHTTP2 = errors.New("gateway: the gateway connection is not HTTP/2 (a TLS-inspecting or downgrading proxy?)")
+	// ErrUnavailable: the gateway answered its discovery document with a server error, as while it restarts. Nothing was
+	// sent; trying again later is right.
+	ErrUnavailable = errors.New("gateway: the gateway is unavailable for now")
+	// ErrCertificateRefused: the gateway ended the TLS session over the client certificate shown, as when it no longer
+	// knows the CA that issued it.
+	ErrCertificateRefused = errors.New("gateway: the gateway refused the client certificate")
 )
+
+// dialTimeout bounds the TCP connection and the TLS handshake of a Dial, as the discovery request after them is bounded:
+// a gateway that accepts and then says nothing would otherwise hold the caller for as long as its context lasts.
+var dialTimeout = 30 * time.Second
 
 // discoveryPath is the gateway's discovery document.
 const discoveryPath = "/.well-known/kelso"
@@ -130,10 +140,10 @@ func (c *Conn) Err() error { return c.cc.Err() }
 func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 	origin, err := g.Origin()
 	if err != nil {
-		return nil, fmt.Errorf("gatewaydial: gateway url: %w", err)
+		return nil, fmt.Errorf("gateway: gateway url: %w", err)
 	}
 	if len(g.Pinned()) != sha256.Size {
-		return nil, errors.New("gatewaydial: no pinned gateway identity")
+		return nil, errors.New("gateway: no pinned gateway identity")
 	}
 	u, _ := url.Parse(origin)
 	port := u.Port()
@@ -149,7 +159,7 @@ func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 		HTTP2:              g.HTTP2,
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if !strings.EqualFold(addr, hostport) {
-				return nil, errors.New("gatewaydial: refusing a connection to another host than the gateway")
+				return nil, errors.New("gateway: refusing a connection to another host than the gateway")
 			}
 			tc, err := g.dialTLS(ctx, network, addr, u.Hostname())
 			if err != nil {
@@ -163,7 +173,9 @@ func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 		tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
 	}
 	tr.Protocols.SetHTTP2(true)
-	cc, err := tr.NewClientConn(ctx, "https", hostport)
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	cc, err := tr.NewClientConn(dctx, "https", hostport)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +217,7 @@ func (g *Gateway) dialTLS(ctx context.Context, network, addr, host string) (*tls
 	tc := tls.Client(raw, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
-		return nil, fmt.Errorf("gatewaydial: tls handshake with the gateway: %w", err)
+		return nil, g.refused(fmt.Errorf("gateway: tls handshake with the gateway: %w", err))
 	}
 	if tc.ConnectionState().NegotiatedProtocol != "h2" {
 		_ = tc.Close()
@@ -231,7 +243,7 @@ func (g *Gateway) dialRaw(ctx context.Context, network, addr string) (net.Conn, 
 		return dial(ctx, network, addr)
 	}
 	if proxy.Scheme != "http" || proxy.Host == "" {
-		return nil, errors.New("gatewaydial: only http:// proxies (HTTP CONNECT) are supported")
+		return nil, errors.New("gateway: only http:// proxies (HTTP CONNECT) are supported")
 	}
 	phost := proxy.Host
 	if proxy.Port() == "" {
@@ -266,7 +278,7 @@ func (g *Gateway) dialRaw(ctx context.Context, network, addr string) (net.Conn, 
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || br.Buffered() > 0 {
 		_ = c.Close()
-		return nil, fmt.Errorf("gatewaydial: proxy CONNECT answered %d", resp.StatusCode)
+		return nil, fmt.Errorf("gateway: proxy CONNECT answered %d", resp.StatusCode)
 	}
 	_ = c.SetDeadline(time.Time{})
 	return c, nil
@@ -286,9 +298,14 @@ func (g *Gateway) verify(ctx context.Context, conn *Conn, origin string, spki []
 	req.Header.Set("Accept", "application/json")
 	resp, err := conn.Client().Do(req)
 	if err != nil {
-		return fmt.Errorf("gatewaydial: discovery: %w", err)
+		// In TLS 1.3 the client's handshake ends before the server has looked at the client certificate: its refusal
+		// comes with the first answer.
+		return g.refused(fmt.Errorf("gateway: discovery: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("%w (discovery answered %d)", ErrUnavailable, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w (discovery answered %d)", ErrBindingMissing, resp.StatusCode)
 	}
@@ -319,6 +336,15 @@ func (g *Gateway) verify(ctx context.Context, conn *Conn, origin string, spki []
 	return nil
 }
 
+// refused marks a TLS alert from the gateway as a refusal of the client certificate, when one was shown.
+func (g *Gateway) refused(err error) error {
+	var op *net.OpError
+	if g.Certificate == nil || g.Certificate() == nil || !errors.As(err, &op) || op.Op != "remote error" {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrCertificateRefused, err)
+}
+
 func classifyBinding(err error) error {
 	if errors.Is(err, gatewayid.ErrChain) {
 		return ErrIdentityChanged
@@ -326,13 +352,16 @@ func classifyBinding(err error) error {
 	return ErrBindingMissing
 }
 
-// Transport sends each request over a verified connection to the gateway, and dials a new one when the last has ended.
-// Every connection is checked as Dial checks it, so a request never goes over one that wasn't.
+// Transport sends each request over a verified connection to the gateway, and dials a new one when the last has ended
+// or Fresh was called. Every connection is checked as Dial checks it, so a request never goes over one that wasn't. A
+// connection that Fresh retired stays for the requests on it, long streams too, and closes once the last has ended.
 type Transport struct {
 	Gateway *Gateway
 
-	mu  sync.Mutex
-	cur *Conn
+	mu      sync.Mutex
+	cur     *Conn
+	dialing chan struct{} // closed when the dial under way has ended
+	retired []*Conn
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -347,28 +376,87 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return c.cc.RoundTrip(r)
 }
 
+// conn is the connection for the next request. One caller dials at a time, without the lock, so that the others wait
+// only as long as their own context lets them.
 func (t *Transport) conn(ctx context.Context) (*Conn, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.cur != nil && t.cur.Err() == nil {
-		return t.cur, nil
+	for {
+		t.mu.Lock()
+		if t.cur != nil && t.cur.Err() == nil {
+			c := t.cur
+			t.mu.Unlock()
+			return c, nil
+		}
+		if wait := t.dialing; wait != nil {
+			t.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		t.dialing = done
+		t.mu.Unlock()
+		c, err := t.Gateway.Dial(ctx)
+		t.mu.Lock()
+		t.dialing = nil
+		if err == nil {
+			t.cur = c
+		}
+		t.mu.Unlock()
+		close(done)
+		return c, err
 	}
-	c, err := t.Gateway.Dial(ctx)
-	if err != nil {
-		return nil, err
-	}
-	t.cur = c
-	return c, nil
 }
 
-// Close closes the present connection; a later request dials anew.
-func (t *Transport) Close() error {
+// Fresh makes the next request go over a new connection, as after a renewal of the client certificate, which only a
+// new handshake shows. The connection of now stays for what is on it.
+func (t *Transport) Fresh() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.cur == nil {
-		return nil
+		return
 	}
-	err := t.cur.Close()
+	old := t.cur
 	t.cur = nil
-	return err
+	t.retired = append(t.retired, old)
+	// Not in the hook itself, which may run inside the connection's own Body.Close.
+	old.cc.SetStateHook(func(*http.ClientConn) { go t.closeIdle() })
+	go t.closeIdle()
+}
+
+// closeIdle closes the retired connections that carry nothing any more.
+func (t *Transport) closeIdle() {
+	t.mu.Lock()
+	var idle []*Conn
+	kept := t.retired[:0]
+	for _, c := range t.retired {
+		if c.cc.InFlight() == 0 || c.Err() != nil {
+			idle = append(idle, c)
+		} else {
+			kept = append(kept, c)
+		}
+	}
+	t.retired = kept
+	t.mu.Unlock()
+	for _, c := range idle {
+		_ = c.Close()
+	}
+}
+
+// Close closes every connection; a later request dials anew.
+func (t *Transport) Close() error {
+	t.mu.Lock()
+	all := t.retired
+	if t.cur != nil {
+		all = append(all, t.cur)
+	}
+	t.cur, t.retired = nil, nil
+	t.mu.Unlock()
+	var errs []error
+	for _, c := range all {
+		errs = append(errs, c.Close())
+	}
+	return errors.Join(errs...)
 }

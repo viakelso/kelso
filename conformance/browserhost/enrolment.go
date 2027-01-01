@@ -50,7 +50,11 @@ type enrolment struct {
 	hostKey   ed25519.PublicKey
 	serial    int64
 	registers int
-	unbound   bool // the discovery document binds another TLS key
+	unbound   bool   // the discovery document binds another TLS key
+	wrong     string // what the answer of an enrolment gets wrong (Wrong)
+	// otherGateway is the bundle of WrongGateway, the same for the token and the answer.
+	otherGateway []byte
+	refusing     string // Refusing
 }
 
 type fakeToken struct {
@@ -71,6 +75,14 @@ func newEnrolment(t testing.TB) *enrolment {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ca, caKey := newCA(t)
+	e := &enrolment{t: t, identity: id, ca: ca, caKey: caKey, certLife: 24 * time.Hour, tokens: map[string]*fakeToken{}}
+	e.bundle = e.trustBundle(ca.Raw, e.gid())
+	return e
+}
+
+// newCA is a workspace CA.
+func newCA(t testing.TB) (*x509.Certificate, ed25519.PrivateKey) {
 	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -86,14 +98,12 @@ func newEnrolment(t testing.TB) *enrolment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &enrolment{t: t, identity: id, ca: ca, caKey: caKey, certLife: 24 * time.Hour, tokens: map[string]*fakeToken{}}
-	e.bundle = e.trustBundle(der)
-	return e
+	return ca, caKey
 }
 
 func (e *enrolment) gid() []byte { return gatewayid.GID(e.identity.Public().(ed25519.PublicKey)) } //nolint:forcetypeassert // Ed25519
 
-func (e *enrolment) trustBundle(ca []byte) []byte {
+func (e *enrolment) trustBundle(ca, gid []byte) []byte {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		e.t.Fatal(err)
@@ -104,7 +114,7 @@ func (e *enrolment) trustBundle(ca []byte) []byte {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	b, err := grant.EncodeTrustBundle(grant.TrustBundle{V: 1, Wsp: workspace, Keyset: keyset, BrokerCA: ca, GatewayIdentity: e.gid()})
+	b, err := grant.EncodeTrustBundle(grant.TrustBundle{V: 1, Wsp: workspace, Keyset: keyset, BrokerCA: ca, GatewayIdentity: gid})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -161,10 +171,71 @@ func (g *FakeGateway) HostToken(key string) HostToken {
 	secret := strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:]))
 	e.mu.Lock()
 	e.tokens["join_"+id] = &fakeToken{id: "join_" + id, secret: secret, local: key}
-	e.mu.Unlock()
 	h := sha256.Sum256(e.bundle)
+	if e.wrong == WrongGateway {
+		h = sha256.Sum256(e.answered())
+	}
+	e.mu.Unlock()
 	return HostToken{Token: "kelso_join_" + id + "_" + secret, Gateway: e.srv.URL,
 		GatewayIdentity: base64.RawURLEncoding.EncodeToString(e.gid()), TrustBundleHash: base64.RawURLEncoding.EncodeToString(h[:])}
+}
+
+// What the answer of an enrolment can get wrong, for tests of what a worker checks.
+const (
+	WrongBundle  = "bundle"  // another trust bundle than the token's
+	WrongGateway = "gateway" // the token's bundle names another gateway
+	WrongID      = "id"      // no browser host's id
+	WrongKey     = "key"     // a certificate for another key
+	WrongName    = "name"    // a certificate for another name
+	WrongIssuer  = "issuer"  // a certificate from another CA
+	WrongTaken   = "taken"   // the name is another worker's: the registration is refused
+)
+
+// The gateway's texts of a host that a person withdrew and of one that doesn't come back (tunnelhub.HostWithdrawnMessage
+// and HostGoneMessage), which a worker tells apart.
+const (
+	Withdrawn = "browser host withdrawn"
+	Gone      = "browser host gone for good"
+)
+
+// Refusing makes every Connect, Carry and renewal of the worker from now on a refusal with that text, as Withdrawn or
+// Gone; "" lets it in again.
+func (g *FakeGateway) Refusing(text string) {
+	g.enrolment.mu.Lock()
+	g.enrolment.refusing = text
+	g.enrolment.mu.Unlock()
+}
+
+// refused is the refusal of Refusing, or nil.
+func (e *enrolment) refused() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.refusing == "" {
+		return nil
+	}
+	return connect.NewError(connect.CodePermissionDenied, errors.New(e.refusing))
+}
+
+// Wrong makes every answer of an enrolment from now on wrong in that way; "" makes them right. A token made after
+// WrongGateway has the hash of the bundle that names another gateway, so that only the name is wrong.
+func (g *FakeGateway) Wrong(what string) {
+	g.enrolment.mu.Lock()
+	g.enrolment.wrong = what
+	g.enrolment.mu.Unlock()
+}
+
+// answered is the trust bundle of an answer. Callers hold e.mu.
+func (e *enrolment) answered() []byte {
+	switch e.wrong {
+	case WrongBundle:
+		return e.trustBundle(e.ca.Raw, e.gid())
+	case WrongGateway:
+		if e.otherGateway == nil {
+			e.otherGateway = e.trustBundle(e.ca.Raw, gatewayid.GID(make([]byte, ed25519.PublicKeySize)))
+		}
+		return e.otherGateway
+	}
+	return e.bundle
 }
 
 // Approve lets the worker that waits with the token in, as a person who typed its code.
@@ -240,6 +311,9 @@ func (s tunnel) Register(_ context.Context, req *connect.Request[brokerv1.Regist
 	case t.key != nil && !bytes.Equal(t.key, pub):
 		return nil, errTokenRefused
 	}
+	if e.wrong == WrongTaken {
+		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("a browser host with this name is enrolled already"))
+	}
 	t.key = pub
 	code, err := sas.DeriveHost(pub, e.gid(), t.id)
 	if err != nil {
@@ -259,7 +333,10 @@ func (s tunnel) Register(_ context.Context, req *connect.Request[brokerv1.Regist
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	t.refused = true // used
-	res.Status, res.Certificate, res.TrustBundle = brokerv1.RegisterResult_STATUS_ACTIVE, der, e.bundle
+	res.Status, res.Certificate, res.TrustBundle = brokerv1.RegisterResult_STATUS_ACTIVE, der, e.answered()
+	if e.wrong == WrongID {
+		res.BrowserHostId = grant.BrokerID(pub)
+	}
 	return connect.NewResponse(res), nil
 }
 
@@ -281,13 +358,25 @@ func (e *enrolment) issue(csrDER []byte, pub ed25519.PublicKey) ([]byte, error) 
 		return nil, errors.New("the csr names another key")
 	}
 	e.serial++
-	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(e.serial), Subject: csr.Subject,
+	subject, ca, caKey := csr.Subject, e.ca, e.caKey
+	switch e.wrong {
+	case WrongKey:
+		pub, _, _ = ed25519.GenerateKey(rand.Reader)
+	case WrongName:
+		subject = pkix.Name{CommonName: "brk_test" + rand.Text()}
+	case WrongIssuer:
+		ca, caKey = newCA(e.t)
+	}
+	return x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(e.serial), Subject: subject,
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(e.certLife), KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, e.ca, pub, e.caKey)
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, ca, pub, caKey)
 }
 
 // renew is the Link's RenewCertificate: for the worker's key, with its certificate of the fake's CA, also an expired one.
 func (e *enrolment) renew(req *connect.Request[v1.RenewCertificateRequest], peer *x509.Certificate) (*connect.Response[v1.RenewCertificateResult], error) {
+	if err := e.refused(); err != nil {
+		return nil, err
+	}
 	if peer == nil || peer.CheckSignatureFrom(e.ca) != nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("no certificate of the workspace"))
 	}
@@ -314,6 +403,22 @@ func withPeer(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// errOutOfDate is the gateway's refusal of a Connect or a Carry whose connection shows a certificate out of date: only a
+// renewal takes one.
+var errOutOfDate = connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate not valid"))
+
+// inDate refuses a certificate that has ended or not begun, as the gateway does for everything but a renewal, and a host
+// that Refusing refuses. A request without a certificate is a test of the host alone, whose client shows none.
+func (e *enrolment) inDate(ctx context.Context) error {
+	if err := e.refused(); err != nil {
+		return err
+	}
+	if c := peerOf(ctx); c != nil && (time.Now().After(c.NotAfter) || time.Now().Before(c.NotBefore)) {
+		return errOutOfDate
+	}
+	return nil
 }
 
 func peerOf(ctx context.Context) *x509.Certificate {

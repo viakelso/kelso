@@ -24,7 +24,7 @@ import (
 var (
 	// ErrLost says that the host has forgotten something, so it can't tell which sessions have run.
 	ErrLost = errors.New("memory: the host can't tell any more which sessions it has started, so it starts none. " +
-		"Enrol it anew with an empty folder; a copy from a backup doesn't help")
+		"Its key and its profiles stay, and a copy from a backup doesn't help; the way back, which the gateway confirms, isn't built yet")
 	// ErrStarted says that a browser was started for the session before.
 	ErrStarted = errors.New("memory: the session has had its browser")
 	// ErrUnconfirmed says that the gateway hasn't confirmed this copy yet. It could be an old one.

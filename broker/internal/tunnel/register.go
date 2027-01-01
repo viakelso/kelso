@@ -2,7 +2,6 @@ package tunnel
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"strings"
@@ -199,19 +198,8 @@ func ReadTrustBundle(b []byte) (grant.TrustBundle, error) {
 
 // checkIssuer verifies the broker certificate chains to the trust bundle's broker CA.
 func checkIssuer(certDER, caDER []byte, now time.Time) error {
-	ca, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return fmt.Errorf("tunnel: broker CA: %w", err)
-	}
-	c, err := x509.ParseCertificate(certDER)
-	if err != nil {
-		return fmt.Errorf("tunnel: broker certificate: %w", err)
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(ca)
-	if _, err := c.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now,
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		return fmt.Errorf("tunnel: the broker certificate is not issued by the pinned broker CA: %w", err)
+	if err := gatewaydial.CheckIssuer(certDER, caDER, now); err != nil {
+		return fmt.Errorf("tunnel: %w", err)
 	}
 	return nil
 }

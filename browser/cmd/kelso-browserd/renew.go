@@ -25,44 +25,46 @@ import (
 	"viakelso.com/kelso/pkg/gatewaydial"
 )
 
-// renewBefore is how long before its end the certificate is renewed (38 Enrolment: from 12 hours before, like a
-// broker's); renewRetry the time between two tries that failed.
+// renewCheck is how often the worker looks by the wall clock whether its certificate is due (38 Enrolment: from 12 hours
+// before its end, like a broker's); it looks before each Connect too. A timer for the whole wait would stand still while
+// the machine sleeps. renewQuiet is the pause after a renewal whose certificate is due again at once: this machine's clock
+// is then hours off, and asking again changes nothing. renewTime bounds one renewal.
 var (
-	renewBefore = 12 * time.Hour
-	renewRetry  = time.Minute
+	renewCheck = time.Minute
+	renewQuiet = time.Hour
+	renewTime  = time.Minute
 )
 
-// certs is the worker's certificate of now, which a renewal replaces. A connection that is open keeps the one it began
-// with.
-type certs struct {
-	mu  sync.Mutex
-	cur *tls.Certificate
-}
-
-func (c *certs) get() *tls.Certificate {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.cur
-}
-
-func (c *certs) set(t *tls.Certificate) {
-	c.mu.Lock()
-	c.cur = t
-	c.mu.Unlock()
-}
+// What the worker says, once, when the gateway refuses it until a person acts.
+const (
+	saidWithdrawn = "a person withdrew this worker at the gateway, so it gets no work; its profiles stay on this machine. Taking it back isn't built yet: only removing it here is"
+	saidGone      = "the gateway says this worker doesn't come back, so it gets no work ever again; its profiles can only be deleted on this machine"
+	saidCA        = "the gateway refuses this worker's certificate, as when the workspace's CA was replaced: enrol it again with a new join token; its key, its memory and its profiles stay"
+	saidClock     = "the certificate the gateway just renewed is due again at once by this machine's clock, so the clock seems hours wrong: it is renewed again in an hour"
+)
 
 // link is what the worker needs to reach its gateway: the enrolment, its key and certificate, and an HTTP client whose
 // every connection checks the gateway's identity before anything is sent.
 type link struct {
-	enrolled enrolled
-	key      ed25519.PrivateKey
-	certs    *certs
-	client   *http.Client
-	origin   string
+	state     string
+	log       *slog.Logger
+	key       ed25519.PrivateKey
+	certs     *gatewaydial.Certificates
+	transport *gatewaydial.Transport
+	client    *http.Client
+	origin    string
+
+	mu       sync.Mutex
+	enrolled enrolled        // rewritten when the gateway's identity moves on
+	said     map[string]bool // what was said once
+
+	renewing  sync.Mutex // one renewal at a time; guards quiet and lastError
+	quiet     time.Time
+	lastError string
 }
 
 // openLink reads the enrolment from the state folder.
-func openLink(state string, l limits) (*link, error) {
+func openLink(state string, l limits, log *slog.Logger) (*link, error) {
 	b, err := os.ReadFile(filepath.Join(state, gatewayFile)) //nolint:gosec // the worker's own folder
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("this worker isn't enrolled: run kelso-browserd -enrol with a join token")
@@ -78,11 +80,18 @@ func openLink(state string, l limits) (*link, error) {
 	if err != nil || len(gid) != 32 {
 		return nil, fmt.Errorf("%s: the gateway identity", gatewayFile)
 	}
+	ca, err := b64.DecodeString(e.WorkspaceCA)
+	if err != nil || len(ca) == 0 {
+		return nil, fmt.Errorf("%s: the workspace's CA", gatewayFile)
+	}
 	key, err := identity(state, false)
 	if err != nil {
 		return nil, err
 	}
 	pemBytes, err := os.ReadFile(filepath.Join(state, certFile)) //nolint:gosec // the worker's own folder
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s is missing: enrol this worker again with a new join token; its key, its memory and its profiles stay", certFile)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -90,60 +99,109 @@ func openLink(state string, l limits) (*link, error) {
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, fmt.Errorf("%s holds no certificate", certFile)
 	}
-	cert, err := certificate(block.Bytes, key, nil)
+	certs, err := gatewaydial.NewCertificates(pairWith(key), block.Bytes, ca, func(der []byte) error {
+		return replace(filepath.Join(state, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	}, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", certFile, err)
 	}
 	roots, err := gatewayRoots(state)
 	if err != nil {
 		return nil, err
 	}
-	c := &certs{cur: cert}
-	gw := &gatewaydial.Gateway{URL: e.Gateway, GID: gid, RootCAs: roots, BindingOnly: e.BindingOnly, Certificate: c.get, HTTP2: receiving(l)}
-	origin, err := gw.Origin()
-	if err != nil {
+	k := &link{state: state, log: log, key: key, certs: certs, enrolled: e, said: map[string]bool{}}
+	gw := &gatewaydial.Gateway{URL: e.Gateway, GID: gid, RootCAs: roots, BindingOnly: e.BindingOnly, Certificate: certs.Current,
+		HTTP2: receiving(l), Proxy: http.ProxyFromEnvironment, OnRotated: k.rotated}
+	if k.origin, err = gw.Origin(); err != nil {
 		return nil, err
 	}
-	return &link{enrolled: e, key: key, certs: c, origin: origin, client: &http.Client{Transport: &gatewaydial.Transport{Gateway: gw}}}, nil
+	k.transport = &gatewaydial.Transport{Gateway: gw}
+	k.client = &http.Client{Transport: k.transport}
+	return k, nil
 }
 
-func (k *link) linkClient() browserhostv1connect.LinkClient {
-	return browserhostv1connect.NewLinkClient(k.client, k.origin)
+// pairWith pairs a certificate the gateway issued with the key, once it is for this key.
+func pairWith(key ed25519.PrivateKey) func([]byte) (*tls.Certificate, error) {
+	return func(der []byte) (*tls.Certificate, error) { return certificate(der, key) }
 }
 
-// renew keeps the certificate fresh until ctx ends: from renewBefore its end, also when it has ended long ago, as the
-// gateway renews that too. The new one is written down before it is used.
-func (k *link) renew(ctx context.Context, state string, log *slog.Logger) {
-	for {
-		wait := time.Until(k.certs.get().Leaf.NotAfter.Add(-renewBefore))
-		if wait > 0 {
-			t := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-t.C:
-			}
-		}
-		if err := k.renewOnce(ctx, state); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			log.Warn("the certificate isn't renewed yet", "error", err)
-			t := time.NewTimer(renewRetry)
-			select {
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-t.C:
-			}
-			continue
-		}
-		log.Info("the certificate is renewed", "until", k.certs.get().Leaf.NotAfter)
+// rotated writes down the gateway's new identity, so that the next start needn't check the whole chain again.
+func (k *link) rotated(gid []byte) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.enrolled.GatewayIdentity = b64.EncodeToString(gid)
+	b, err := json.Marshal(k.enrolled)
+	if err == nil {
+		err = replace(filepath.Join(k.state, gatewayFile), b)
+	}
+	if err != nil {
+		k.log.Warn("the gateway's new identity isn't written down; the next start checks its way there again", "error", err)
 	}
 }
 
-func (k *link) renewOnce(ctx context.Context, state string) error {
+// linkClient is the Link to the gateway. Each Connect renews the certificate first when it is due, and a refusal that
+// only a person can undo is said once.
+func (k *link) linkClient() browserhostv1connect.LinkClient {
+	return renewingLink{browserhostv1connect.NewLinkClient(k.client, k.origin, connect.WithInterceptors(refusals{k})), k}
+}
+
+type renewingLink struct {
+	browserhostv1connect.LinkClient
+	k *link
+}
+
+func (r renewingLink) Connect(ctx context.Context) *connect.BidiStreamForClient[v1.HostFrame, v1.GatewayFrame] {
+	r.k.renewIfDue(ctx)
+	return r.LinkClient.Connect(ctx)
+}
+
+// renew looks every renewCheck until ctx ends whether the certificate is due, also when it has ended long ago, as the
+// gateway renews that too.
+func (k *link) renew(ctx context.Context) {
+	t := time.NewTicker(renewCheck)
+	defer t.Stop()
+	for {
+		k.renewIfDue(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// renewIfDue renews the certificate when it is due. After a renewal the next request goes over a new connection, as only
+// a new handshake shows the new certificate; the connection of now stays for the streams on it.
+func (k *link) renewIfDue(ctx context.Context) {
+	k.renewing.Lock()
+	defer k.renewing.Unlock()
+	if !k.certs.Due() || time.Now().Before(k.quiet) {
+		return
+	}
+	err := k.renewOnce(ctx)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return
+	case err != nil:
+		// Each new error once: the same one every minute says nothing new.
+		if err.Error() != k.lastError {
+			k.log.Warn("the certificate isn't renewed yet", "error", err)
+			k.lastError = err.Error()
+		}
+		return
+	}
+	k.lastError = ""
+	k.transport.Fresh()
+	k.log.Info("the certificate is renewed", "until", k.certs.NotAfter())
+	if k.certs.Due() {
+		k.quiet = time.Now().Add(renewQuiet)
+		k.say(saidClock)
+	}
+}
+
+func (k *link) renewOnce(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, renewTime)
+	defer cancel()
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: keyID(k.key)}}, k.key)
 	if err != nil {
 		return err
@@ -152,13 +210,73 @@ func (k *link) renewOnce(ctx context.Context, state string) error {
 	if err != nil {
 		return err
 	}
-	cert, err := certificate(res.Msg.GetCertificate(), k.key, nil)
-	if err != nil {
-		return err
+	return k.certs.Accept(res.Msg.GetCertificate())
+}
+
+// say logs a sentence once.
+func (k *link) say(sentence string) {
+	k.mu.Lock()
+	said := k.said[sentence]
+	k.said[sentence] = true
+	k.mu.Unlock()
+	if !said {
+		k.log.Error(sentence)
 	}
-	if err := replace(filepath.Join(state, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: res.Msg.GetCertificate()})); err != nil {
-		return err
+}
+
+// heard says what a refusal of the gateway means for the worker, once, when only a person can undo it.
+func (k *link) heard(err error) {
+	switch {
+	case err == nil:
+	case connect.CodeOf(err) == connect.CodePermissionDenied && refusal(err) == hostWithdrawn:
+		k.say(saidWithdrawn)
+	case connect.CodeOf(err) == connect.CodePermissionDenied && refusal(err) == hostGone:
+		k.say(saidGone)
+	case errors.Is(err, gatewaydial.ErrCertificateRefused):
+		k.say(saidCA)
 	}
-	k.certs.set(cert)
-	return nil
+}
+
+// The gateway's texts of the two refusals (tunnelhub.HostWithdrawnMessage and HostGoneMessage).
+const (
+	hostWithdrawn = "browser host withdrawn"
+	hostGone      = "browser host gone for good"
+)
+
+// refusals hands every error of the Link to heard.
+type refusals struct{ k *link }
+
+func (r refusals) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
+	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		res, err := next(ctx, req)
+		r.k.heard(err)
+		return res, err
+	}
+}
+
+func (r refusals) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
+	return func(ctx context.Context, s connect.Spec) connect.StreamingClientConn {
+		return heardConn{next(ctx, s), r.k}
+	}
+}
+
+func (refusals) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
+	return next
+}
+
+type heardConn struct {
+	connect.StreamingClientConn
+	k *link
+}
+
+func (c heardConn) Send(m any) error {
+	err := c.StreamingClientConn.Send(m)
+	c.k.heard(err)
+	return err
+}
+
+func (c heardConn) Receive(m any) error {
+	err := c.StreamingClientConn.Receive(m)
+	c.k.heard(err)
+	return err
 }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,8 @@ type enrolled struct {
 	Gateway         string `json:"gateway"`
 	GatewayIdentity string `json:"gateway_identity"` // base64url of the gid
 	Host            string `json:"host"`             // brh_…
+	Workspace       string `json:"workspace"`        // wsp_…, of the trust bundle
+	WorkspaceCA     string `json:"workspace_ca"`     // base64url of the DER of the CA its certificates are from
 	BindingOnly     bool   `json:"binding_only,omitempty"`
 }
 
@@ -86,7 +89,8 @@ func identity(state string, create bool) (ed25519.PrivateKey, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := writeNew(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
+		// Whole or not at all: half a key would end every later start.
+		if err := replace(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
 			return nil, err
 		}
 		return key, nil
@@ -115,6 +119,9 @@ func keyID(key ed25519.PrivateKey) string { return grant.BrokerID(key.Public().(
 // again with this one.
 var errRefused = errors.New("the gateway refused the join token: it is unknown, used up or expired, or whoever made it may no longer let this worker in; make a new one")
 
+// errNameTaken ends a join whose name another worker of the workspace has.
+var errNameTaken = errors.New("another worker of the workspace has this name: give this one another name, or withdraw the other at the gateway first")
+
 // enrolOptions are what -enrol needs beyond the state folder; the token comes on standard input.
 type enrolOptions struct {
 	gateway, gatewayIdentity, trustBundleHash string
@@ -127,11 +134,19 @@ type enrolOptions struct {
 // memory says so and stops: it isn't new, and a new memory would let it forget which sessions it has run.
 func enrol(ctx context.Context, state string, o enrolOptions, in io.Reader, out io.Writer) error {
 	if exists(filepath.Join(state, gatewayFile)) && !exists(filepath.Join(state, memoryDir)) {
-		return errors.New("this worker was enrolled before and its memory is missing, so it doesn't know which sessions it has run: it starts nothing. Its key and its profiles stay")
+		return errors.New("this worker was enrolled before and its memory is missing, so it doesn't know which sessions it has run: it starts nothing. " +
+			"Its key and its profiles stay; the way back, which the gateway confirms, isn't built yet")
+	}
+	if exists(filepath.Join(state, gatewayFile)) && !exists(filepath.Join(state, keyFile)) {
+		return errors.New("this worker was enrolled before and its key is missing, so it can't prove to be the same worker: it enrols nothing. " +
+			"A new key would be another worker with this one's memory; the way back for a lost key isn't built yet")
 	}
 	key, err := identity(state, true)
 	if err != nil {
 		return err
+	}
+	if terminal(in) {
+		_, _ = fmt.Fprintln(out, "paste the join token and press Enter, or press Enter to go on with the join under way:")
 	}
 	token, err := readToken(in)
 	if err != nil {
@@ -152,7 +167,7 @@ func enrol(ctx context.Context, state string, o enrolOptions, in io.Reader, out 
 	if err != nil {
 		return err
 	}
-	gw := &gatewaydial.Gateway{URL: j.Gateway, GID: gid, RootCAs: roots, BindingOnly: j.BindingOnly}
+	gw := &gatewaydial.Gateway{URL: j.Gateway, GID: gid, RootCAs: roots, BindingOnly: j.BindingOnly, Proxy: http.ProxyFromEnvironment}
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: keyID(key)}}, key)
 	if err != nil {
 		return err
@@ -160,24 +175,33 @@ func enrol(ctx context.Context, state string, o enrolOptions, in io.Reader, out 
 	req := &brokerv1.RegisterRequest{JoinToken: j.Token, IdentityPub: key.Public().(ed25519.PublicKey), Csr: csr, Version: version(), //nolint:forcetypeassert // Ed25519
 		BrowserHost: true}
 	_, _ = fmt.Fprintf(out, "worker key %s\n", keyID(key))
-	told, lastAnswer := false, time.Now()
+	told, lastAnswer, lastError := false, time.Now(), ""
 	for {
 		res, err := register(ctx, gw, req)
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err() // join.json stays: a restart goes on
 		case errors.Is(err, gatewaydial.ErrBindingMissing) || errors.Is(err, gatewaydial.ErrIdentityChanged):
-			// Not the gateway of the token, or somebody in between: the token isn't sent, and trying again changes nothing.
-			return fmt.Errorf("the gateway didn't prove to be the one the join token names, so the token wasn't sent: %w", err)
+			// Not the gateway of the token, or somebody in between: nothing is sent, and trying again changes nothing.
+			return fmt.Errorf("the gateway didn't prove to be the one the join token names, so nothing was sent to it this time: %w. "+
+				"The join stays in %s: once the gateway is right again, run this again to go on with the same token", err, joinFile)
 		case connect.CodeOf(err) == connect.CodePermissionDenied:
 			_ = os.Remove(filepath.Join(state, joinFile))
 			return errRefused
+		case connect.CodeOf(err) == connect.CodeAlreadyExists:
+			_ = os.Remove(filepath.Join(state, joinFile))
+			return errNameTaken
 		case connect.CodeOf(err) == connect.CodeFailedPrecondition || connect.CodeOf(err) == connect.CodeInvalidArgument:
 			_ = os.Remove(filepath.Join(state, joinFile))
 			return fmt.Errorf("the gateway refused this worker's registration: %s", refusal(err))
 		case err != nil:
 			if time.Since(lastAnswer) > retryFor {
-				return fmt.Errorf("the gateway doesn't answer (%w); run this again to go on with the same token", err)
+				return fmt.Errorf("the gateway doesn't answer (%w). The join stays in %s: run this again to go on with the same token", err, joinFile)
+			}
+			// Each new error once, while it tries again: a wrong address shouldn't look like patience.
+			if err.Error() != lastError {
+				_, _ = fmt.Fprintf(out, "the gateway doesn't answer yet, trying again: %v\n", err)
+				lastError = err.Error()
 			}
 		case res.GetStatus() == brokerv1.RegisterResult_STATUS_ACTIVE:
 			return accept(state, key, j, gw, bundleHash, res, out)
@@ -293,13 +317,14 @@ func accept(state string, key ed25519.PrivateKey, j joining, gw *gatewaydial.Gat
 	if !strings.HasPrefix(res.GetBrowserHostId(), "brh_") {
 		return errors.New("the gateway answered without the worker's id")
 	}
-	if _, err := certificate(res.GetCertificate(), key, tb.BrokerCA); err != nil {
+	if _, err := gatewaydial.NewCertificates(pairWith(key), res.GetCertificate(), tb.BrokerCA, nil, nil); err != nil {
 		return err
 	}
 	if err := replace(filepath.Join(state, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: res.GetCertificate()})); err != nil {
 		return err
 	}
-	e := enrolled{V: 1, Gateway: j.Gateway, GatewayIdentity: b64.EncodeToString(gw.Pinned()), Host: res.GetBrowserHostId(), BindingOnly: j.BindingOnly}
+	e := enrolled{V: 1, Gateway: j.Gateway, GatewayIdentity: b64.EncodeToString(gw.Pinned()), Host: res.GetBrowserHostId(),
+		Workspace: tb.Wsp, WorkspaceCA: b64.EncodeToString(tb.BrokerCA), BindingOnly: j.BindingOnly}
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -315,31 +340,19 @@ func accept(state string, key ed25519.PrivateKey, j joining, gw *gatewaydial.Gat
 	if err := os.Remove(filepath.Join(state, joinFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "enrolled as %s\n", e.Host)
+	_, _ = fmt.Fprintf(out, "enrolled as %s in %s\n", e.Host, e.Workspace)
 	return nil
 }
 
-// certificate pairs a certificate the gateway issued with the key, once it is for this key and from ca (when given).
-func certificate(der []byte, key ed25519.PrivateKey, ca []byte) (*tls.Certificate, error) {
+// certificate pairs a certificate the gateway issued with the key, once it is for this key. Whether it is from the
+// workspace's CA gatewaydial.Certificates checks.
+func certificate(der []byte, key ed25519.PrivateKey) (*tls.Certificate, error) {
 	c, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, fmt.Errorf("the gateway's certificate: %w", err)
 	}
 	if pub, ok := c.PublicKey.(ed25519.PublicKey); !ok || !pub.Equal(key.Public()) || c.Subject.CommonName != keyID(key) {
 		return nil, errors.New("the gateway's certificate isn't for this worker's key")
-	}
-	if ca != nil {
-		root, err := x509.ParseCertificate(ca)
-		if err != nil {
-			return nil, fmt.Errorf("the workspace's CA: %w", err)
-		}
-		pool := x509.NewCertPool()
-		pool.AddCert(root)
-		// However long it was off: the time is checked by the gateway, which renews an expired one.
-		if _, err := c.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: c.NotBefore.Add(time.Second),
-			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-			return nil, errors.New("the gateway's certificate isn't from the workspace's CA")
-		}
 	}
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: c}, nil
 }
@@ -365,21 +378,31 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// writeNew writes a file that mustn't be there yet, only for the worker's user.
+// writeNew writes a file that mustn't be there yet, only for the worker's user. A write that fails leaves no file.
 func writeNew(path string, b []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the worker's own folder
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	return nil
+}
+
+// terminal reports whether in is a terminal, where a person types.
+func terminal(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
 	}
-	return f.Close()
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
 // replace writes a file whole or not at all, only for the worker's user.
