@@ -383,7 +383,14 @@ func TestAHostThatDoesntComeBack(t *testing.T) {
 	if _, err := w.registerHost(other, w.hostToken(tunnelhub.HostToken{Name: "den"})); connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Errorf("the name of a withdrawn host: %v", err)
 	}
-	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); err != nil {
+	changed := kelso.New(problem.Conflict, "what the step-up showed has changed")
+	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner, func(*store.Queries) error { return changed }); !errors.Is(err, changed) {
+		t.Errorf("a give-up whose statement has changed: %v", err)
+	}
+	if h := w.host(id); h.Status == tunnelhub.HostGone {
+		t.Error("given up after a refusal")
+	}
+	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.in(b.tlsCert()); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), tunnelhub.HostGoneMessage) {
@@ -396,7 +403,7 @@ func TestAHostThatDoesntComeBack(t *testing.T) {
 		t.Errorf("gone, its key enrols again: %v", err)
 	}
 	for _, again := range []func() error{
-		func() error { _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); return err },
+		func() error { _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner, nil); return err },
 		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
 		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false, w.owner); return err },
 		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); return err },

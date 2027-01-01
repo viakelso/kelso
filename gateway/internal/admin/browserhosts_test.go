@@ -45,8 +45,17 @@ func (h *hostRecords) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id
 	return row, err
 }
 
-func (h *hostRecords) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (row store.BrowserHost, err error) {
+func (h *hostRecords) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, shown func(*store.Queries) error) (row store.BrowserHost, err error) {
 	h.w.q(func(q *store.Queries) error {
+		if _, e := q.BrowserHostLock(ctx, string(wsp), id); e != nil {
+			err = e
+			return nil
+		}
+		if shown != nil {
+			if err = shown(q); err != nil {
+				return nil
+			}
+		}
 		rows, e := q.BrowserHostGiveUp(ctx, string(by), time.Now(), string(wsp), id)
 		if err = e; len(rows) == 1 {
 			row = rows[0]
@@ -289,4 +298,47 @@ func TestGivingUpABrowserHost(t *testing.T) {
 	if len(w.cut) != 1 {
 		t.Errorf("a second cut: %v", w.cut)
 	}
+}
+
+// What the step-up showed is what the change finds under the host's lock: a profile of another person attached since
+// refuses the change, which is confirmed again with it named.
+func TestAGiveUpComparesWhatWasShown(t *testing.T) {
+	w := newHostsWorld(t)
+	bob, carl := w.join("bob"), w.join("carl")
+	office := w.addHost("office", "")
+	w.addProfile(office, "bobs-shop", bob, "active")
+	stepped := func() context.Context {
+		t.Helper()
+		ctx, _ := core.WithStepUpShown(w.as())
+		p, _ := core.PrincipalFrom(ctx)
+		lines, err := w.admin.GiveUpStepUpDetails(ctx, p, office)
+		if err != nil {
+			t.Fatal(err)
+		}
+		core.VerifiedStepUpShown(ctx, lines)
+		return ctx
+	}
+	ctx := stepped()
+	carls := w.addProfile(office, "carls-shop", carl, "pending")
+	if _, err := w.admin.GiveUpBrowserHost(ctx, gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a give-up that doesn't name %s: %v", carls, err)
+	}
+	if len(w.cut) != 0 || w.hostRow(office).Status != "active" {
+		t.Errorf("refused, but cut %v, status %s", w.cut, w.hostRow(office).Status)
+	}
+	if _, err := w.admin.GiveUpBrowserHost(stepped(), gen.GiveUpBrowserHostRequestObject{Host: office}); err != nil {
+		t.Errorf("confirmed again: %v", err)
+	}
+}
+
+func (w *hostsWorld) hostRow(id string) (row store.BrowserHost) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		rows, err := q.BrowserHostGet(w.ctx, string(w.wsp), id)
+		if len(rows) == 1 {
+			row = rows[0]
+		}
+		return err
+	})
+	return row
 }

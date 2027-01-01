@@ -102,7 +102,7 @@ func TestAHostsKeyIsNoPools(t *testing.T) {
 		case tunnelhub.HostRemoved:
 			_, err = p.hub.WithdrawHost(p.ctx, p.wsp, id, p.owner)
 		case tunnelhub.HostGone:
-			_, err = p.hub.GiveUpHost(p.ctx, p.wsp, id, p.owner)
+			_, err = p.hub.GiveUpHost(p.ctx, p.wsp, id, p.owner, nil)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -547,7 +547,7 @@ func TestARefusedLocalTokenEndsOnTime(t *testing.T) {
 		t.Fatalf("with the name taken: %v", err)
 	}
 	clock.Advance(tunnelhub.MaxHostTokenTTL + time.Second)
-	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, first, w.owner); err != nil {
+	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, first, w.owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := w.registerHost(b, tok); connect.CodeOf(err) != connect.CodePermissionDenied {
