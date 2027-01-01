@@ -394,9 +394,10 @@ func TestWhoSetTheCredential(t *testing.T) {
 		if by() != string(w.owner) {
 			t.Fatalf("signed in at instance %d: %q", i, by())
 		}
-		w.q(func(q *store.Queries) error {
+		somebody := w.join("cy" + strconv.Itoa(i))
+		w.q(func(q *store.Queries) error { // a check by somebody else
 			return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: c.Id,
-				SetBy: string(w.join("cy" + strconv.Itoa(i)))}) // a check by somebody else
+				SetBy: string(somebody)})
 		})
 		if by() != string(w.owner) {
 			t.Fatalf("after a check: %q", by())
