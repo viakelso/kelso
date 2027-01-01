@@ -397,13 +397,28 @@ export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, 
 /** The step-up details' heading, as the gateway's (policy.looseningHeading). */
 export const loosensHeading: Record<Lang, string> = { en: "This loosens what agents may do:" };
 
+// Display words follow policy.LocaliseLoosening; the reasons used by the mock's checks stay unchanged.
+function permissionReason(reason: string): string {
+  const actions: Record<string, string> = { read: "read and search more", write: "make more changes inside a service", outward: "send and publish more", high_risk: "take more risky actions", send_as_you: "send more messages as you" };
+  const global = /^permissions\.([a-z_]+) is looser$/.exec(reason);
+  if (global && actions[global[1]!]) return `Agents may ${actions[global[1]! ]}.`;
+  if (reason === "permissions.steering is off") return "Protection against instructions found in service content is turned off.";
+  if (reason === "permissions.high_risk_touch is group") return "One confirmation may cover a group of risky actions.";
+  if (reason === "permissions.confirm_by lets a reviewer confirm") return "Reviewer agents may now confirm changes inside a service.";
+  const local = /^permissions for (.+): (.+) is looser$/.exec(reason);
+  if (local) return actions[local[2]!] ? `Connection ${JSON.stringify(local[1])}: agents may ${actions[local[2]!]}.` : `Connection ${JSON.stringify(local[1])}: action ${JSON.stringify(local[2])} has a less restrictive permission.`;
+  const steering = /^permissions\.services\.(.+)\.steering is off$/.exec(reason);
+  if (steering) return `Connection ${JSON.stringify(steering[1])}: protection against instructions found in service content is turned off.`;
+  return reason;
+}
+
 /** permissionDetails is what the gateway's step-up options add for a PUT of body over the settings If-Match names:
  * a heading and every reason it loosens, in lang. */
 export function permissionDetails(pw: PermWorld, cons: PermConnection[], body: unknown, ifMatch: string | null, lang: Lang): string[] {
   if (ifMatch !== pw.etag()) throw new MockError(409, "conflict", "the settings changed since you read them");
   const reasons = loosens(pw.settings, written(body, cons), cons);
   if (!reasons.length) return [];
-  return [loosensHeading[lang], ...reasons.map((r) => "- " + r)];
+  return [loosensHeading[lang], ...reasons.map((r) => "- " + permissionReason(r))];
 }
 
 /** stepUpCheck verifies a step-up bound to this PUT: its query parameters (the locale) are in the hash, as the gateway's. */
