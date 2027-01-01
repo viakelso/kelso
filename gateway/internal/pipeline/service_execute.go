@@ -106,7 +106,11 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 		}
 	}()
 	fail := func(err error) (CallResponse, error) {
-		return CallResponse{}, r.refuseAfterSend(ctx, serviceRunError(err), saved.Prefix)
+		err = serviceRunError(err)
+		if cl.Live {
+			err = core.UnansweredLive(err)
+		}
+		return CallResponse{}, r.refuseAfterSend(ctx, err, saved.Prefix)
 	}
 	if p.cfg.Starts != nil {
 		op, tier := r.opTier()

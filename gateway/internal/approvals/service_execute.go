@@ -27,7 +27,7 @@ func (s *Service) ClaimService(ctx context.Context, wsp core.WorkspaceID, id cor
 	}
 	var claimed core.Claimed
 	declined := rec.status() == core.ApprovalDenied
-	out := core.ServiceClaim{Declined: declined}
+	out := core.ServiceClaim{Declined: declined, Live: rec.ctx.ServiceBrokerRun > 0}
 	if declined {
 		var held sealedServiceQuestion
 		var live *store.ApprovalStatement

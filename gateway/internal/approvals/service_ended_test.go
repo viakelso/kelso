@@ -7,19 +7,27 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/mcpwire"
 )
 
 func liveServiceWorld(t *testing.T, run int64) (*world, core.HoldRequest) {
 	t.Helper()
 	w, h := serviceWorld(t)
-	w.exec(fmt.Sprintf(`INSERT INTO brokers (workspace_id,id,group_id,identity_pub,sealing_pub,sealing_pub_sig,status,sas,join_token_id,runs)
- SELECT workspace_id,'%s',broker_group_id,'\x00','\x00','\x00','active','test','join_test',%d FROM connections WHERE workspace_id='%s' AND id='%s'`, broker, run, w.wsp, w.con))
+	w.brokerRun(run)
 	h.Service.Question.Pending.Live = true
 	h.Service.Question.Run = run
 	return w, h
+}
+
+// brokerRun makes the connection's broker one the gateway has seen start run times.
+func (w *world) brokerRun(run int64) {
+	w.exec(fmt.Sprintf(`INSERT INTO brokers (workspace_id,id,group_id,identity_pub,sealing_pub,sealing_pub_sig,status,sas,join_token_id,runs)
+ SELECT workspace_id,'%s',broker_group_id,'\x00','\x00','\x00','active','test','join_test',%d FROM connections WHERE workspace_id='%s' AND id='%s'`, broker, run, w.wsp, w.con))
 }
 
 func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
@@ -56,6 +64,10 @@ func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
 			}
 			if reason == brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED && !strings.Contains(a.ServiceDetail, "withdrew") {
 				t.Fatal("service withdrawal was lost")
+			}
+			zero := 0
+			if _, err := w.svc.ServiceStatement(w.ctx, w.owner, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &zero}}); kelso.CodeOf(err) != problem.ApprovalClosed {
+				t.Fatal("a person could still answer the ended question", err)
 			}
 			if _, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID); err == nil {
 				t.Fatal("ended question could be dispatched")
@@ -100,6 +112,44 @@ func TestALiveEndNoticeClosesOnlyItsQuestionAndStartsRetention(t *testing.T) {
 			}
 			if err := check(); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The broker drops a question before it says so, and a claimed answer reaches it only afterwards: both ends agree that
+// nothing was sent. A new run says less: the answer may have gone out before the restart, which its executor finds out.
+func TestAnEndWhileAnAnswerIsOnItsWayClosesTheCallOnce(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprint("restart ", restart), func(t *testing.T) {
+			w, h := liveServiceWorld(t, 1)
+			a, err := w.svc.Hold(w.ctx, h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.deny(w.owner, a.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			cl, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+			if err != nil || !cl.Live {
+				t.Fatal("the claim lost the question's kind", err)
+			}
+			defer clear(cl.Payload)
+			defer clear(cl.Reply)
+			if restart {
+				w.exec(fmt.Sprintf("UPDATE brokers SET runs = 2 WHERE workspace_id = '%s' AND id = '%s'", w.wsp, broker))
+				err = w.svc.ServiceBrokerRun(w.ctx, w.wsp, broker, 2)
+			} else {
+				err = w.svc.ServiceQuestionEnded(w.ctx, w.wsp, broker, 1, &brokerv1.ServiceQuestionEnd{Continuation: h.Service.Question.Pending.Continuation, Reason: brokerv1.ServiceQuestionEnd_STREAM_LOST})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+				return w.svc.EndServiceCallIn(w.ctx, q, w.wsp, h.Call, cl.Version, cl.Executor, h.Origin, "completed", "", "", []byte(`{"v":1}`))
+			})
+			if restart && err != nil || !restart && kelso.CodeOf(err) != problem.ApprovalClosed {
+				t.Fatal("the call ended twice, or its executor lost it to a restart", err)
 			}
 		})
 	}

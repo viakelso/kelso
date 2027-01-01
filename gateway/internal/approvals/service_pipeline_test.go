@@ -71,7 +71,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		rounds   int
 		refuse   bool
 		endFails bool
-	}{{false, 1, false, false}, {true, 1, false, false}, {false, 2, false, false}, {true, 2, false, false}, {false, 1, true, false}, {true, 1, true, false}, {false, 1, false, true}, {true, 1, false, true}} {
+		live     string // what becomes of a live session's question
+	}{{false, 1, false, false, ""}, {true, 1, false, false, ""}, {false, 2, false, false, ""}, {true, 2, false, false, ""}, {false, 1, true, false, ""}, {true, 1, true, false, ""}, {false, 1, false, true, ""}, {true, 1, false, true, ""},
+		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -86,8 +88,16 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		if tc.endFails {
 			name += " with a failed closing write"
 		}
+		if tc.live != "" {
+			name += " on a live session, " + tc.live
+		}
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
+			run := int64(0)
+			if tc.live != "" {
+				run = 3
+				w.brokerRun(run)
+			}
 			closingAudit := &serviceClosingAudit{AuditLog: w.audit}
 			var activeStarts *callstart.Records
 			w.policy.Func = func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
@@ -110,7 +120,10 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			pending := mcpwire.Pending{V: 1, Continuation: strings.Repeat("12", 16), QuestionDigest: strings.Repeat("34", 32), Deadline: w.clock.Now().Add(time.Hour).UnixMilli(), Questions: []mcpwire.Question{{Message: "Allow this exact request?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
+			pending := mcpwire.Pending{V: 1, Continuation: strings.Repeat("12", 16), QuestionDigest: strings.Repeat("34", 32), Deadline: w.clock.Now().Add(time.Hour).UnixMilli(), Live: tc.live != "", Questions: []mcpwire.Question{{Message: "Allow this exact request?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
+			if tc.live == "not held" {
+				pending.Deadline = w.clock.Now().Add(-time.Second).UnixMilli()
+			}
 			question, err := pending.Encode()
 			if err != nil {
 				t.Fatal(err)
@@ -124,6 +137,18 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			responses := 0
 			w.broker.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 				body := question
+				if !req.Exec.GetMcp().GetCanAsk() {
+					t.Error("the broker was not told that a person can answer")
+				}
+				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && tc.live == "offline" {
+					return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "no broker")
+				} else if len(raw) != 0 && (tc.live == "ended" || tc.live == "refused") {
+					res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, RefusalDetail: "service_question_no_response"}
+					if tc.live == "refused" {
+						res.Status, res.Refusal, res.RefusalDetail = brokerv1.ExecResult_REFUSED, grant.RefusalDefinitionChanged, ""
+					}
+					return core.ExecResult{Run: run, Result: res}, nil
+				}
 				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 {
 					reply, err := mcpwire.ReadReply(raw)
 					expected := pending
@@ -139,7 +164,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 						body = question2
 					}
 				}
-				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: body}}}, nil
+				return core.ExecResult{Run: run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: body}}}, nil
 			}
 			build := func() *pipeline.Pipeline {
 				var pl *pipeline.Pipeline
@@ -168,6 +193,12 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			}
 			pl := build()
 			result, err := pl.Call(w.ctx, pipeline.CallRequest{Principal: w.agent, Connection: "github", Op: "github.issue.comment.create", Input: json.RawMessage(`{"body":"exact content"}`)})
+			if tc.live == "not held" {
+				if kelso.CodeOf(err) != problem.UnknownOutcome || !strings.Contains(err.Error(), "No response to") || len(w.broker.Requests) != 1 {
+					t.Fatal("a live question nobody will see has a definite outcome", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,6 +260,10 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 					return core.Decision{Outcome: core.OutcomeDeny}
 				}
 				_, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+				if tc.live != "" {
+					w.liveUnanswered(pl, err, id, parent, "")
+					return
+				}
 				if kelso.CodeOf(err) != problem.PolicyDenied || len(w.broker.Requests) != 1 {
 					t.Fatal("withdrawn permission sent the service response", err)
 				}
@@ -251,6 +286,10 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			}
 			closingAudit.fail.Store(tc.endFails)
 			result, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+			if tc.live != "" && tc.live != "answered" {
+				w.liveUnanswered(pl, err, id, parent, map[string]string{"ended": "no longer waits"}[tc.live])
+				return
+			}
 			if tc.endFails {
 				if err == nil {
 					t.Fatal("failed closing write was reported committed")
@@ -324,6 +363,48 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				}
 			}
 		})
+	}
+}
+
+// liveUnanswered checks the end of a live question whose answer never reached the service: the person and the agent
+// read that nothing was sent and that the original call, which had begun, is unknown; and no later run sends anything.
+func (w *world) liveUnanswered(pl *pipeline.Pipeline, err error, id, parent core.ApprovalID, reason string) {
+	w.t.Helper()
+	sent := len(w.broker.Requests)
+	if kelso.CodeOf(err) != problem.UnknownOutcome {
+		w.t.Fatal("an interrupted live call has a definite outcome", err)
+	}
+	ids := []core.ApprovalID{id}
+	if parent != "" {
+		ids = append(ids, parent)
+	}
+	for _, id := range ids {
+		a, err := w.svc.Get(w.ctx, w.wsp, id)
+		if err != nil || a.Status != core.ApprovalUnknown || a.ServiceStatus != "unknown" {
+			w.t.Fatal("the interrupted live call did not end as unknown", err, a.Status, a.ServiceStatus)
+		}
+		for _, want := range []string{"No response to", "was sent", "do not repeat it", reason} {
+			if !strings.Contains(a.ServiceDetail, want) {
+				w.t.Fatalf("the person is not told %q: %s", want, a.ServiceDetail)
+			}
+		}
+		if strings.Contains(a.ServiceDetail, "service_call_journal") {
+			w.t.Fatal("the person reads an internal code", a.ServiceDetail)
+		}
+		stored, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
+		if err != nil || !found || stored.Status != "unknown" || !strings.Contains(string(stored.Payload), "No response to") {
+			w.t.Fatal("the agent is not told that nothing was sent", err)
+		}
+		clear(stored.Payload)
+	}
+	if _, err := pl.ExecuteApproved(w.ctx, w.wsp, id); err == nil {
+		w.t.Fatal("an ended question ran again")
+	}
+	if err := pl.MaintainServiceQuestions(w.ctx, w.wsp); err != nil {
+		w.t.Fatal(err)
+	}
+	if len(w.broker.Requests) != sent {
+		w.t.Fatal("recovery sent an ended question's answer")
 	}
 }
 

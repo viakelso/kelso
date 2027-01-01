@@ -27,7 +27,6 @@ type runtimeJournalState struct {
 	Answered, Blank, ToolRan, Wrote, Earlier, Stopped, Lost, Unsigned bool
 	Last, MCPSlot                                                     string
 	Open                                                              int64
-	MCPRun                                                            int64
 	Slots                                                             []string
 }
 
@@ -36,7 +35,7 @@ func (c *runCtx) journalState() runtimeJournalState {
 	defer c.mu.Unlock()
 	state := runtimeJournalState{Grants: c.grants, Openings: c.openings, Consumer: c.consumer, Status: c.status,
 		HTTPStatus: c.httpStatus, Answered: c.answered, Blank: c.blank, ToolRan: c.toolRan, Wrote: c.wrote,
-		Earlier: c.earlier, Stopped: c.stopped, Lost: c.lost, Unsigned: c.unsigned, Last: c.last, MCPSlot: c.mcpSlot, MCPRun: c.mcpRun,
+		Earlier: c.earlier, Stopped: c.stopped, Lost: c.lost, Unsigned: c.unsigned, Last: c.last, MCPSlot: c.mcpSlot,
 		Slots: core.SlotsUsed(c)}
 	for _, gid := range c.grants {
 		state.Receipts = append(state.Receipts, c.receipts[string(gid)])
@@ -58,7 +57,7 @@ func (c *runCtx) restoreJournalState(raw json.RawMessage) error {
 	c.grants, c.openings, c.consumer, c.status = state.Grants, state.Openings, state.Consumer, state.Status
 	c.httpStatus, c.answered, c.blank, c.toolRan = state.HTTPStatus, state.Answered, state.Blank, state.ToolRan
 	c.wrote, c.earlier, c.stopped, c.lost, c.unsigned = state.Wrote, state.Earlier, state.Stopped, state.Lost, state.Unsigned
-	c.last, c.mcpSlot, c.mcpRun = state.Last, state.MCPSlot, state.MCPRun
+	c.last, c.mcpSlot = state.Last, state.MCPSlot
 	c.receipts = make(map[string][]byte, len(state.Grants))
 	for i, gid := range state.Grants {
 		c.receipts[string(gid)] = state.Receipts[i]
@@ -103,7 +102,7 @@ func journalSend[T any](c *runCtx, kind string, identity any, send func(core.Jou
 		invoked = true
 		value, notSent, err := send(request)
 		if kelso.CodeOf(err) == problem.UnknownOutcome {
-			return core.JournalOutput{}, core.ErrJournalUnknown
+			return core.JournalOutput{}, errors.Join(core.ErrJournalUnknown, err)
 		}
 		response := journalResponse[T]{Value: value, NotSent: notSent}
 		var continued *serviceResponseError
@@ -155,6 +154,9 @@ func journalFailure(err error) error {
 	code := problem.Conflict
 	if errors.Is(err, core.ErrJournalUnknown) || errors.Is(err, core.ErrJournalPersistence) {
 		code = problem.UnknownOutcome
+		if ke, ok := errors.AsType[*kelso.Error](err); ok && errors.Is(err, core.ErrOutcomeExplained) {
+			return &kelso.Error{Code: code, Detail: ke.Detail, Refusal: ke.Refusal, Err: err}
+		}
 	}
 	return kelso.Wrap(code, err, err.Error())
 }

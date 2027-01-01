@@ -1081,7 +1081,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		if holdErr == nil {
 			return held, nil
 		}
-		err = holdErr
+		if err = serviceRunError(holdErr); res.ServiceQuestion.Pending.Live {
+			err = core.UnansweredLive(err)
+		}
 	}
 	err = serviceRunError(err)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered

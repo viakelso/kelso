@@ -1048,6 +1048,9 @@ func (rd *reader) execRead(ctx context.Context, ro manifest.Op, a readAction) er
 			out.status, err = "failed", requestFailed(r)
 		default:
 			out.status, err = "unknown", &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
+			if a.ex.GetMcp() != nil {
+				err = unknownMCP(r)
+			}
 		}
 	}
 	if sent > 0 {

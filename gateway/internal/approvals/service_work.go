@@ -60,7 +60,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 	if err != nil {
 		return core.ServiceClaim{}, noLease(err)
 	}
-	out := core.ServiceClaim{Executor: holder, Declined: rec.status() == core.ApprovalDenied, Settled: Terminal(rec.status()) && rec.status() != core.ApprovalDenied}
+	out := core.ServiceClaim{Executor: holder, Live: rec.ctx.ServiceBrokerRun > 0, Declined: rec.status() == core.ApprovalDenied, Settled: Terminal(rec.status()) && rec.status() != core.ApprovalDenied}
 	var held sealedServiceQuestion
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		ctx := store.Join(ctx, q)

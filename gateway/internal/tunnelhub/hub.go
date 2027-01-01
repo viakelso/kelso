@@ -100,7 +100,7 @@ type StateSink interface {
 
 // Config configures a Hub.
 type Config struct {
-	// ServiceQuestions is enabled only with the complete stateless person-answering path. Zero advertises none.
+	// ServiceQuestions is enabled only with the complete person-answering path. Zero advertises none.
 	ServiceQuestions         uint32
 	ServiceQuestionRetention time.Duration
 	// QuestionRun ends pending live questions from earlier broker runs. QuestionEnd handles one best-effort

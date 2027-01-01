@@ -2,8 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/mcpwire"
 )
 
@@ -54,6 +58,30 @@ func ServiceCallFrom(ctx context.Context) *ServiceCall {
 	return call
 }
 
+// CanHoldQuestion reports whether a service's question during this request would reach a person.
+func CanHoldQuestion(ctx context.Context) bool {
+	call := ServiceCallFrom(ctx)
+	return call != nil && call.Journal.CanWait()
+}
+
+// ErrOutcomeExplained marks an unknown outcome whose Detail already tells the person why and not to repeat the call.
+var ErrOutcomeExplained = errors.New("explained")
+
+// UnansweredLive is err for a live question whose answer was refused on the way. Nothing was sent for it, but the
+// service began the original call before it asked, so that call has no known result and must not be repeated.
+func UnansweredLive(err error) error {
+	if err == nil || kelso.CodeOf(err) == problem.UnknownOutcome {
+		return err
+	}
+	ke := &kelso.Error{}
+	_ = errors.As(err, &ke)
+	detail := "No response to the service's question was sent. The call's outcome is unknown; do not repeat it."
+	if reason := strings.TrimSuffix(strings.TrimSpace(ke.Detail), "."); reason != "" {
+		detail = reason + ". " + detail
+	}
+	return &kelso.Error{Code: problem.UnknownOutcome, Refusal: ke.Refusal, Detail: detail, Err: errors.Join(ErrOutcomeExplained, err)}
+}
+
 // ServiceHold belongs to a trusted runtime result, not a requester-supplied input. Version is zero for a new
 // interrupted call and the last sealed version for a further round. Payload includes its bounded operation journal.
 type ServiceHold struct {
@@ -99,6 +127,7 @@ type ServiceQuestionView struct {
 // ServiceClaim is trusted execution state, never an API response. Payload and Reply are opened only for the call
 // executor, which checks current access, policy and the content's origin before using either.
 type ServiceClaim struct {
+	Live    bool  // the service asked on a live session: its original call already began
 	Recover bool  // resume a dead executor through result-only lookup of any uncertain step
 	Settled bool  // the ordinary approval already ended; the interrupted call still needs its own outcome
 	Refusal error // current authorization refused; the trusted executor records that end without dispatch

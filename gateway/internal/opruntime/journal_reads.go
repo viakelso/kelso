@@ -41,11 +41,14 @@ func (rd *reader) journalExec(ctx context.Context, ro manifest.Op, a readAction,
 	output, err := journal.Step(ctx, "read", [32]byte(key), func(request core.JournalRequest) (core.JournalOutput, error) {
 		invoked = true
 		var audits []journalReadAudit
+		var held journalRead
+		if call := a.ex.GetMcp(); call != nil {
+			call.CanAsk = core.CanHoldQuestion(ctx)
+		}
 		if request.Phase != core.JournalFresh {
 			if request.Held == nil || a.ex.GetMcp() == nil {
 				return core.JournalOutput{}, core.ErrJournalChanged
 			}
-			var held journalRead
 			if json.Unmarshal(request.Held.Data, &held) != nil {
 				return core.JournalOutput{}, core.ErrJournalChanged
 			}
@@ -83,8 +86,11 @@ func (rd *reader) journalExec(ctx context.Context, ro manifest.Op, a readAction,
 			return original(result, outcome)
 		}
 		err := rd.execRead(ctx, ro, a)
+		if request.Phase != core.JournalFresh {
+			err = liveReplyError(request.Phase, held.Result.Result.GetMcp().GetResult(), err)
+		}
 		if kelso.CodeOf(err) == problem.UnknownOutcome {
-			return core.JournalOutput{}, core.ErrJournalUnknown
+			return core.JournalOutput{}, errors.Join(core.ErrJournalUnknown, err)
 		}
 		if err != nil {
 			var ke *kelso.Error
