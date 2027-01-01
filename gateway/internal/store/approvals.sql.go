@@ -1325,6 +1325,63 @@ func (q *Queries) ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBefo
 	return items, nil
 }
 
+const serviceQuestionEndedWork = `-- name: ServiceQuestionEndedWork :many
+SELECT s.approval_id FROM service_questions s
+JOIN approvals a ON a.workspace_id = s.workspace_id AND a.id = s.approval_id
+JOIN service_question_calls c ON c.workspace_id = s.workspace_id AND c.call_id = s.call_id AND c.active_approval = s.approval_id
+WHERE s.workspace_id = $1
+  AND ($2::text = '' OR s.approval_id = $2)
+  AND (c.status = 'pending' OR $3::text <> '' AND c.status = 'executing')
+  AND CASE WHEN $4::text = '' THEN s.deadline <= $5::timestamptz
+    ELSE s.broker_id = $4 AND EXISTS (
+      SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = $6::bigint)
+      AND COALESCE((a.context->>'service_broker_run')::bigint, 0) > 0
+      AND CASE WHEN $3::text = '' THEN (a.context->>'service_broker_run')::bigint < $6
+        ELSE s.continuation = $3 AND (a.context->>'service_broker_run')::bigint = $6 END
+    END
+ORDER BY s.approval_id LIMIT $7
+`
+
+type ServiceQuestionEndedWorkParams struct {
+	WorkspaceID  string
+	ApprovalID   string
+	Continuation string
+	BrokerID     string
+	Now          time.Time
+	Run          int64
+	PageSize     int32
+}
+
+// A notice is bound to the broker's current run and exact active round. A new run ends its older pending live
+// questions; an executor already owns a response's durable outcome. Without a broker, only pending deadlines are swept.
+func (q *Queries) ServiceQuestionEndedWork(ctx context.Context, arg ServiceQuestionEndedWorkParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, serviceQuestionEndedWork,
+		arg.WorkspaceID,
+		arg.ApprovalID,
+		arg.Continuation,
+		arg.BrokerID,
+		arg.Now,
+		arg.Run,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var approval_id string
+		if err := rows.Scan(&approval_id); err != nil {
+			return nil, err
+		}
+		items = append(items, approval_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teamInviteTTLSet = `-- name: TeamInviteTTLSet :execrows
 UPDATE workspaces SET invite_ttl_s = $1::integer WHERE workspace_id = $2
 `

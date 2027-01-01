@@ -1,0 +1,324 @@
+package mcpclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestALiveQuestionAnswersTheServerAndNeverRepeatsTheTool(t *testing.T) {
+	for _, version := range []string{"2025-06-18", "2025-11-25"} {
+		for _, decline := range []bool{false, true} {
+			t.Run(version+map[bool]string{false: " accept", true: " decline"}[decline], func(t *testing.T) {
+				body, writer := io.Pipe()
+				defer body.Close()
+				defer writer.Close()
+				calls, replies := 0, 0
+				transport := func(_ context.Context, r Request) (*Response, error) {
+					var m struct {
+						ID     json.RawMessage `json:"id"`
+						Method string          `json:"method"`
+						Params json.RawMessage `json:"params"`
+						Result json.RawMessage `json:"result"`
+					}
+					if json.Unmarshal(r.Body, &m) != nil {
+						t.Fatal("invalid request")
+					}
+					if m.Method == "initialize" {
+						var p struct {
+							Capabilities struct {
+								Elicitation json.RawMessage `json:"elicitation"`
+							} `json:"capabilities"`
+						}
+						if json.Unmarshal(m.Params, &p) != nil || len(p.Capabilities.Elicitation) == 0 {
+							t.Fatal("missing elicitation capability")
+						}
+						response := jsonAnswer(m.ID, `{"protocolVersion":"`+version+`","serverInfo":{"name":"fake"}}`)
+						response.Header.Set(HeaderSession, "test-session")
+						return response, nil
+					}
+					if m.Method == "notifications/initialized" {
+						return &Response{Status: 202}, nil
+					}
+					if r.Header.Get(HeaderSession) != "test-session" || r.Header.Get(HeaderProtocol) != version {
+						t.Fatal("lost original session")
+					}
+					if m.Method == "tools/call" {
+						calls++
+						if calls > 1 || !r.Stream {
+							t.Fatal("tool repeated or response buffered")
+						}
+						go func() {
+							_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"service-question","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object","properties":{"answer":{"type":"string","enum":["ONCE","ALWAYS"]}},"required":["answer"]}}}`+"\n\n")
+						}()
+						return &Response{Status: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, BodyStream: body}, nil
+					}
+					if m.Method == "" && string(m.ID) == `"service-question"` {
+						replies++
+						expected := `{"action":"accept","content":{"answer":"ONCE"}}`
+						if decline {
+							expected = `{"action":"decline"}`
+						}
+						if string(m.Result) != expected {
+							t.Fatal("answer is not the selected original value or protocol refusal")
+						}
+						go func() {
+							_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":2,"result":{"content":[]}}`+"\n\n")
+							_ = writer.Close()
+						}()
+						return &Response{Status: 202}, nil
+					}
+					t.Fatal("unexpected request")
+					return nil, nil
+				}
+				session, _, err := Open(context.Background(), transport, Options{Protocol: version, Budget: 4096, Confirmations: &confirmationBounds, LiveConfirmations: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := session.CallToolForPerson(context.Background(), "read", nil, false)
+				if err != nil || got.Question == nil || !session.HeldLive() {
+					t.Fatalf("question: %v", err)
+				}
+				defer got.Question.ClearState()
+				wrong := *got.Question
+				wrong.Digest = []byte("different")
+				choice := 0
+				answer := ConfirmationAnswer{Action: "accept", Choice: &choice}
+				if decline {
+					answer = ConfirmationAnswer{Action: "decline"}
+				}
+				decisions := map[string]ConfirmationAnswer{"elicitation": answer}
+				if _, err := session.ContinueTool(context.Background(), "read", nil, false, &wrong, decisions); err == nil || replies != 0 {
+					t.Fatal("unbound answer sent")
+				}
+				result, err := session.ContinueTool(context.Background(), "read", nil, false, got.Question, decisions)
+				if err != nil || result.Question != nil || string(result.Result) != `{"result":{"content":[]}}` {
+					t.Fatalf("result: %v", err)
+				}
+				if _, err := session.ContinueTool(context.Background(), "read", nil, false, got.Question, decisions); err == nil || calls != 1 || replies != 1 {
+					t.Fatal("late answer repeated an action")
+				}
+			})
+		}
+	}
+}
+
+func TestALiveQuestionStreamFailureIsNotAnExecutionFailure(t *testing.T) {
+	session := &Session{live: true, confirmation: &confirmationBounds, Budget: 512}
+	_, err := session.startLive(&Response{BodyStream: io.NopCloser(strings.NewReader(": only a heartbeat\n\n"))}, 7)
+	var protocol *Error
+	if !errors.As(err, &protocol) || !protocol.Sent || session.held != nil {
+		t.Fatal("lost stream did not report an already-sent call")
+	}
+}
+
+func TestALiveStreamCannotResetItsBudgetBetweenQuestions(t *testing.T) {
+	question := `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}` + "\n\n"
+	for _, limit := range []int64{int64(len(question) - 1), int64(len(question) + 8)} {
+		t.Run(map[bool]string{true: "question exceeds limit", false: "final response exceeds remaining allowance"}[limit < int64(len(question))], func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			session := &Session{live: true, confirmation: &confirmationBounds, Budget: limit}
+			go func() { _, _ = io.WriteString(writer, question) }()
+			raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+			if limit < int64(len(question)) {
+				var refusal *Error
+				if !errors.As(err, &refusal) || !refusal.ResponseLimit {
+					t.Fatal("oversized live question passed", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := ReadConfirmation(raw.Result, confirmationBounds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pending.ClearState()
+			pending.RequestID = 7
+			session.t = func(_ context.Context, r Request) (*Response, error) {
+				go func() {
+					_, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n")
+					_ = writer.Close()
+				}()
+				return &Response{Status: 202}, nil
+			}
+			if err := session.Rebind(session.t, 4096); err != nil {
+				t.Fatal(err)
+			}
+			_, err = session.ContinueTool(context.Background(), "read", nil, false, pending, map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}})
+			var refusal *Error
+			if !errors.As(err, &refusal) || !refusal.ResponseLimit {
+				t.Fatal("answer received a fresh response allowance", err)
+			}
+		})
+	}
+}
+
+func TestALiveQuestionRejectsUnsupportedAndAmbiguousMessages(t *testing.T) {
+	for _, request := range []string{
+		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"mode":"url","message":"Open it","url":"https://example.org/"}}`,
+		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Enter it","requestedSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}`,
+		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","method":"other","params":{}}`,
+		`{"jsonrpc":"2.0","id":null,"method":"elicitation/create","params":{}}`,
+	} {
+		session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4096}
+		_, err := session.startLive(&Response{BodyStream: io.NopCloser(strings.NewReader("data: " + request + "\n\n"))}, 7)
+		var refusal *Error
+		if !errors.As(err, &refusal) || !refusal.Confirmation || !refusal.Sent || session.HeldLive() {
+			t.Fatal("unsupported live question passed", err)
+		}
+	}
+}
+
+func TestAKnownServiceCancellationOrLostStreamSendsNoLateAnswer(t *testing.T) {
+	for _, ending := range []string{"cancelled", "closed", "already answered"} {
+		t.Run(ending, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4096}
+			go func() {
+				_, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"elicitation/create\",\"params\":{\"message\":\"Allow?\",\"requestedSchema\":{\"type\":\"object\"}}}\n\n")
+			}()
+			raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := ReadConfirmation(raw.Result, confirmationBounds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pending.ClearState()
+			pending.RequestID = 7
+			switch ending {
+			case "closed":
+				_ = writer.Close()
+			case "cancelled":
+				go func() {
+					_, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"\\u0071\"}}\n\n")
+				}()
+			default:
+				go func() { _, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n") }()
+			}
+			select {
+			case <-session.held.watchDone:
+			case <-time.After(time.Second):
+				t.Fatal("service ending was not observed while the person waited")
+			}
+			session.t = func(context.Context, Request) (*Response, error) {
+				t.Fatal("late response sent after the service ended its question")
+				return nil, nil
+			}
+			_, err = session.ContinueTool(context.Background(), "read", nil, false, pending, map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}})
+			var refusal *Error
+			if !errors.As(err, &refusal) || !refusal.LiveEnded || !refusal.Sent {
+				t.Fatal("ended original call did not remain uncertain", err)
+			}
+		})
+	}
+}
+
+func TestAServerCancellationStopsAnAnswerStillWaitingToSend(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4096}
+	go func() {
+		_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`+"\n\n")
+	}()
+	raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := ReadConfirmation(raw.Result, confirmationBounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pending.ClearState()
+	pending.RequestID = 7
+	entered := make(chan context.Context, 1)
+	release := make(chan struct{})
+	var sent atomic.Int32
+	session.t = func(ctx context.Context, _ Request) (*Response, error) {
+		entered <- ctx
+		<-release
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		sent.Add(1)
+		return &Response{Status: http.StatusAccepted}, nil
+	}
+	finished := make(chan error, 1)
+	go func() {
+		_, err := session.ContinueTool(context.Background(), "read", nil, false, pending, map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}})
+		finished <- err
+	}()
+	var sending context.Context
+	select {
+	case sending = <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("answer did not reach admission")
+	}
+	go func() {
+		_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q"}}`+"\n\n")
+	}()
+	cancelled := false
+	select {
+	case <-sending.Done():
+		cancelled = true
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	select {
+	case err = <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled answer did not finish")
+	}
+	var refusal *Error
+	if !cancelled || sent.Load() != 0 || !errors.As(err, &refusal) || !refusal.LiveEnded {
+		t.Fatal("the known cancellation did not stop the queued service response", sent.Load(), err)
+	}
+}
+
+func TestStatelessAnsweringDoesNotOpenALegacyResponseStream(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary result", true: "unexpected stream"}[stream], func(t *testing.T) {
+			transport := func(_ context.Context, req Request) (*Response, error) {
+				if req.Stream {
+					t.Fatal("stateless call requested a legacy stream")
+				}
+				var message struct {
+					ID json.RawMessage `json:"id"`
+				}
+				if json.Unmarshal(req.Body, &message) != nil {
+					t.Fatal("invalid request")
+				}
+				if stream {
+					return &Response{Status: 200, BodyStream: io.NopCloser(strings.NewReader("data: {}\n\n"))}, nil
+				}
+				return jsonAnswer(message.ID, `{"content":[]}`), nil
+			}
+			session, _, err := Open(context.Background(), transport, Options{Protocol: StatelessVersion, Budget: 4096, Confirmations: &confirmationBounds, LiveConfirmations: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := session.CallToolForPerson(context.Background(), "read", nil, false)
+			if stream {
+				if err == nil || result.Question != nil {
+					t.Fatal("stateless server opened a legacy question")
+				}
+			} else if err != nil || len(result.Result) == 0 {
+				t.Fatal("stateless result changed", err)
+			}
+		})
+	}
+}

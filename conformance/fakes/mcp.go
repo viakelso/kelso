@@ -27,12 +27,13 @@ type MCPServer struct {
 	service string // the service whose tokens it accepts
 	path    string
 
-	mu        sync.Mutex
-	tools     []MCPTool
-	sessions  map[string]bool
-	next      int
-	calls     []MCPCall
-	stateless bool // it speaks 2026-07-28 only (mcp_stateless.go)
+	mu          sync.Mutex
+	tools       []MCPTool
+	sessions    map[string]bool
+	next        int
+	calls       []MCPCall
+	livePending map[string]*mcpLiveQuestion
+	stateless   bool // it speaks 2026-07-28 only (mcp_stateless.go)
 	// PageSize is the number of tools a tools/list page holds (0: all on one page).
 	PageSize int
 }
@@ -52,6 +53,8 @@ type MCPTool struct {
 	// The server first checks that the client takes questions, unless AskAnyway.
 	Ask       string `json:"-"`
 	AskAnyway bool   `json:"-"`
+	// LiveAsk supplies the params of one nested elicitation/create request on the original tool stream.
+	LiveAsk json.RawMessage `json:"-"`
 }
 
 // MCPCall is a tool call the fake received.
@@ -156,6 +159,7 @@ func (s *MCPServer) CallCount(tool string) int {
 }
 
 type rpcRequest struct {
+	Result  json.RawMessage `json:"result,omitempty"`
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
@@ -216,6 +220,10 @@ func (s *MCPServer) handler() http.Handler {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
+		if req.Method == "" && req.ID != nil {
+			s.answerLive(w, r, req.ID, req.Result)
+			return
+		}
 		switch req.Method {
 		case "initialize":
 			s.mu.Lock()
@@ -241,6 +249,10 @@ func (s *MCPServer) handler() http.Handler {
 			t, ok := s.Tool(p.Name)
 			if !ok {
 				writeRPCError(w, req.ID, -32602, "unknown tool: "+p.Name)
+				return
+			}
+			if len(t.LiveAsk) != 0 {
+				s.askLive(w, r, req.ID, t, p.Arguments)
 				return
 			}
 			writeRPC(w, req.ID, s.run(t, p.Arguments), true)

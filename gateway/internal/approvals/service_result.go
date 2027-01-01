@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -29,6 +30,11 @@ func (s *Service) EndServiceCallIn(ctx context.Context, q *store.Queries, wsp co
 	if row.Version != version || row.Status != "executing" || deref(row.Executor) != executor {
 		return kelso.New(problem.ApprovalClosed, "service call already changed")
 	}
+	return s.endServiceCallIn(ctx, q, row, origin, status, code, summary, payload, s.now())
+}
+
+func (s *Service) endServiceCallIn(ctx context.Context, q *store.Queries, row store.ServiceQuestionCall, origin core.Origin, status, code, summary string, payload []byte, ended time.Time) error {
+	wsp := core.WorkspaceID(row.WorkspaceID)
 	saved, err := s.openServiceCall(ctx, row)
 	if err != nil {
 		return internal("open service journal", err)
@@ -37,7 +43,7 @@ func (s *Service) EndServiceCallIn(ctx context.Context, q *store.Queries, wsp co
 	if !serviceOriginFollows(saved.Origin, origin) {
 		return invalid("service call origin changed")
 	}
-	now := s.now()
+	now := ended
 	next := row
 	next.Version, next.Status, next.Executor, next.EndedAt, next.DropAt = row.Version+1, status, nil, &now, now.Add(s.serviceRetention())
 	raw, err := json.Marshal(sealedServiceCall{Origin: origin, Payload: payload})
@@ -105,7 +111,7 @@ func (s *Service) StoredServiceResult(ctx context.Context, p core.Principal, a c
 		if err != nil {
 			return internal("open service result", err)
 		}
-		out = core.ServiceStoredResult{Payload: saved.Payload, Origin: saved.Origin, Status: row.Status}
+		out = core.ServiceStoredResult{Payload: saved.Payload, Origin: saved.Origin, Status: row.Status, Code: deref(row.ResultCode), Detail: deref(row.ResultSummary)}
 		return nil
 	})
 	if err != nil {

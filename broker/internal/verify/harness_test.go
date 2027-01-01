@@ -75,9 +75,15 @@ type spyOutbound struct {
 	calls  int
 	st     *store.Store
 	answer func(c verify.Call, secret []byte) (*verify.Response, error)
+	before func(context.Context, verify.Call) error
 }
 
 func (o *spyOutbound) Do(ctx context.Context, c verify.Call) (*verify.Response, error) {
+	if o.before != nil {
+		if err := o.before(ctx, c); err != nil {
+			return nil, err
+		}
+	}
 	o.mu.Lock()
 	o.calls++
 	o.mu.Unlock()

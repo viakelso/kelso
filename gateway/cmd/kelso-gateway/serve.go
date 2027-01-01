@@ -625,6 +625,12 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pools := brokerpools.New(g.idn)
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		ServiceQuestions: mcpwire.Protocol, ServiceQuestionRetention: f.serviceQuestionRetention,
+		QuestionRun: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64) error {
+			return g.approve.ServiceBrokerRun(ctx, wsp, broker, run)
+		},
+		QuestionEnd: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64, notice *brokerv1.ServiceQuestionEnd) error {
+			return g.approve.ServiceQuestionEnded(ctx, wsp, broker, run, notice)
+		},
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,

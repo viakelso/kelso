@@ -34,7 +34,10 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
    receives kelso's approval, then the service's. The second page explains that the first was already given. Never
    probe a service for a preview before policy allows the call: a service that has no question may execute at once.
 2. **Implement stateless confirmation first.** Do not advertise elicitation until the complete person-answering
-   path is present. Live-session questions are a separate final part; until then they are clearly unsupported.
+   path is present. Live-session questions retain the original bounded response stream in the final part. A response names the server
+   request on that session; a lost session cannot be reconstructed by calling the tool again. Waiting questions end
+   through one best-effort health notice or the existing broker-run transition, with deadline and answer fallbacks;
+   no separate epoch or active-session snapshot is introduced.
    A server that asks nothing follows its ordinary call path, without an extra approval or discovery request.
 3. **Remember the newest mutually supported protocol with the connection.** Learn it once for a server's endpoint.
    Probe a new endpoint with `server/discover` before selecting a legacy handshake: `initialize` selects legacy

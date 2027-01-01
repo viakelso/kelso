@@ -216,7 +216,7 @@ message Hello {
   uint32 staging_protocol = 17;
   // 1 = sealed inputs on the staged path; never ordinary credential.put.
   uint32 sealed_staging_protocol = 18;
-  // 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
+  // 1: finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
   uint32 service_questions = 19;
 }
 
@@ -332,6 +332,19 @@ message Health {
   uint32 inflight = 2;
   // Alerts the broker raises locally and reports (e.g. "keyset_rotation_early", "store_unavailable").
   repeated string alerts = 3;
+  // Best effort, one ended live question. The tunnel's Hello.run supplies its run; never service text.
+  ServiceQuestionEnd service_question_end = 4;
+}
+
+message ServiceQuestionEnd {
+  string continuation = 1;
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    SERVICE_CANCELLED = 1;
+    STREAM_LOST = 2;
+    SESSION_GONE = 3;
+  }
+  Reason reason = 2;
 }
 
 message KeysetRequest {

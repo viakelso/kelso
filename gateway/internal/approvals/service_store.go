@@ -111,6 +111,17 @@ func (s *Service) holdService(ctx context.Context, q *store.Queries, wsp core.Wo
 	if !h.Origin.Stated() || h.Origin.Connection != h.Descriptor.Connection.ID {
 		return invalid("service question origin")
 	}
+	if service.Question.Pending.Live {
+		brokers, err := q.BrokerGet(ctx, string(wsp), string(service.Question.Broker))
+		if err != nil {
+			return internal("service question broker run", err)
+		}
+		if service.Question.Run <= 0 || len(brokers) != 1 || brokers[0].Runs != service.Question.Run {
+			return kelso.New(problem.UnknownOutcome, "the service question's broker run ended; no response was sent")
+		}
+	} else if service.Question.Run != 0 {
+		return invalid("stateless service question run")
+	}
 	_, err := service.Question.Pending.Encode()
 	if err != nil {
 		return invalid("service question")

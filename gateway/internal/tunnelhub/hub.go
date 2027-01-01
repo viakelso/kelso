@@ -103,10 +103,14 @@ type Config struct {
 	// ServiceQuestions is enabled only with the complete stateless person-answering path. Zero advertises none.
 	ServiceQuestions         uint32
 	ServiceQuestionRetention time.Duration
-	Tx                       Tx
-	Locators                 Locators  // finds the workspace of a join token and of a broker CA
-	Data                     DataKeys  // seals the broker CA keys
-	Grant                    GrantKeys // the grant keys the keyset publishes
+	// QuestionRun ends pending live questions from earlier broker runs. QuestionEnd handles one best-effort
+	// end notice, scoped to the authenticated session's existing run number.
+	QuestionRun func(context.Context, core.WorkspaceID, core.BrokerID, int64) error
+	QuestionEnd func(context.Context, core.WorkspaceID, core.BrokerID, int64, *brokerv1.ServiceQuestionEnd) error
+	Tx          Tx
+	Locators    Locators  // finds the workspace of a join token and of a broker CA
+	Data        DataKeys  // seals the broker CA keys
+	Grant       GrantKeys // the grant keys the keyset publishes
 	// Pools are the broker pools and whose stores they hold. nil: this gateway takes no pool.
 	Pools *brokerpools.Records
 	// StoreEnrolled runs after both sides of a pool store's enrolment have committed.

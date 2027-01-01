@@ -118,6 +118,8 @@ type Executor struct {
 	maxResponse       atomic.Uint64
 	serviceQuestions  atomic.Bool
 	questionRetention atomic.Int64
+	live              liveSessions
+	questionEnds      chan *brokerv1.ServiceQuestionEnd
 	// maxRequest and maxHeaders are the largest request body and headers of an execution: the gateway's Welcome
 	// (SetRequestLimits), tunnelwire's defaults until one sets them.
 	maxRequest, maxHeaders atomic.Uint64
@@ -170,7 +172,7 @@ func New(c Config) (*Executor, error) {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
-	e := &Executor{c: c, replay: newReplayCache(), gates: newGates()}
+	e := &Executor{c: c, replay: newReplayCache(), gates: newGates(), questionEnds: make(chan *brokerv1.ServiceQuestionEnd, mcpLiveSessions)}
 	e.maxResponse.Store(tunnelwire.DefaultMaxResponse)
 	e.SetRequestLimits(tunnelwire.DefaultMaxRequest, tunnelwire.DefaultMaxHeaders)
 	return e, nil

@@ -27,6 +27,7 @@ type runtimeJournalState struct {
 	Answered, Blank, ToolRan, Wrote, Earlier, Stopped, Lost, Unsigned bool
 	Last, MCPSlot                                                     string
 	Open                                                              int64
+	MCPRun                                                            int64
 	Slots                                                             []string
 }
 
@@ -35,7 +36,7 @@ func (c *runCtx) journalState() runtimeJournalState {
 	defer c.mu.Unlock()
 	state := runtimeJournalState{Grants: c.grants, Openings: c.openings, Consumer: c.consumer, Status: c.status,
 		HTTPStatus: c.httpStatus, Answered: c.answered, Blank: c.blank, ToolRan: c.toolRan, Wrote: c.wrote,
-		Earlier: c.earlier, Stopped: c.stopped, Lost: c.lost, Unsigned: c.unsigned, Last: c.last, MCPSlot: c.mcpSlot,
+		Earlier: c.earlier, Stopped: c.stopped, Lost: c.lost, Unsigned: c.unsigned, Last: c.last, MCPSlot: c.mcpSlot, MCPRun: c.mcpRun,
 		Slots: core.SlotsUsed(c)}
 	for _, gid := range c.grants {
 		state.Receipts = append(state.Receipts, c.receipts[string(gid)])
@@ -57,7 +58,7 @@ func (c *runCtx) restoreJournalState(raw json.RawMessage) error {
 	c.grants, c.openings, c.consumer, c.status = state.Grants, state.Openings, state.Consumer, state.Status
 	c.httpStatus, c.answered, c.blank, c.toolRan = state.HTTPStatus, state.Answered, state.Blank, state.ToolRan
 	c.wrote, c.earlier, c.stopped, c.lost, c.unsigned = state.Wrote, state.Earlier, state.Stopped, state.Lost, state.Unsigned
-	c.last, c.mcpSlot = state.Last, state.MCPSlot
+	c.last, c.mcpSlot, c.mcpRun = state.Last, state.MCPSlot, state.MCPRun
 	c.receipts = make(map[string][]byte, len(state.Grants))
 	for i, gid := range state.Grants {
 		c.receipts[string(gid)] = state.Receipts[i]

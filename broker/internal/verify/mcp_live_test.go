@@ -1,0 +1,306 @@
+package verify_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
+	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/mcpwire"
+)
+
+// The original tool response stays open through a gateway round trip. A person's response names the server's
+// request id; it never creates another tools/call, even after a broker loses its in-memory session.
+func TestALiveServiceQuestionKeepsTheOriginalCall(t *testing.T) {
+	for _, ending := range []string{"accept", "decline", "broker restart", "session gone", "known result from earlier run", "stream lost", "service cancellation", "next question", "changed definition", "replaced sign-in", "expired", "queued expiry"} {
+		t.Run(ending, func(t *testing.T) {
+			w := newMCPWorld(t, nil)
+			w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+			t.Cleanup(w.harness.exec.CloseServiceQuestions)
+			reader, writer := io.Pipe()
+			t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+			next := w.out.answer
+			var calls, replies atomic.Int32
+			var originalID json.RawMessage
+			var sessionID string
+			question := func(id string) string {
+				return `data: {"jsonrpc":"2.0","id":"` + id + `","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object","properties":{"choice":{"type":"string","enum":["ONCE","SAVED"]}},"required":["choice"]}}}` + "\n\n"
+			}
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				if c.Method == http.MethodDelete {
+					return next(c, secret)
+				}
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+					Result json.RawMessage `json:"result"`
+				}
+				if json.Unmarshal(c.Body, &req) != nil {
+					t.Fatal("bad request")
+				}
+				if req.Method == "tools/list" && ending == "session gone" && calls.Load() > 0 {
+					return &verify.Response{Status: http.StatusNotFound}, nil
+				}
+				if req.Method == "tools/call" {
+					calls.Add(1)
+					if calls.Load() != 1 || !c.ProtocolStream {
+						t.Error("original tool repeated or response buffered")
+					}
+					originalID = bytes.Clone(req.ID)
+					sessionID = c.Header.Get("Mcp-Session-Id")
+					go func() { _, _ = io.WriteString(writer, question("question-1")) }()
+					return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, BodyStream: reader, Injected: [][]byte{bytes.Clone(secret)}}, nil
+				}
+				if req.Method == "" && req.ID != nil {
+					n := replies.Add(1)
+					if c.Header.Get("Mcp-Session-Id") != sessionID {
+						t.Error("answer lost original session")
+					}
+					expected := `{"action":"accept","content":{"choice":"SAVED"}}`
+					if ending == "decline" {
+						expected = `{"action":"decline"}`
+					}
+					if string(req.Result) != expected {
+						t.Error("answer changed original choice")
+					}
+					if ending == "next question" && n == 1 {
+						go func() { _, _ = io.WriteString(writer, question("question-2")) }()
+					} else {
+						go func() {
+							raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": originalID, "result": map[string]any{"content": []any{}}})
+							_, _ = writer.Write(append(append([]byte("data: "), raw...), []byte("\n\n")...))
+							_ = writer.Close()
+						}()
+					}
+					return &verify.Response{Status: 202}, nil
+				}
+				return next(c, secret)
+			}
+			con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+			pin := w.toolHash(tool)
+			// Returning the first question must detach the original response from this completed tunnel action.
+			parent, cancel := context.WithCancel(w.ctx)
+			old := w.ctx
+			w.ctx = parent
+			pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+			cancel()
+			w.ctx = old
+			if ending == "broker restart" {
+				w.harness.exec.CloseServiceQuestions()
+			}
+			if ending == "stream lost" {
+				_ = writer.Close()
+			}
+			if ending == "service cancellation" {
+				go func() {
+					_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"question-1"}}`+"\n\n")
+				}()
+			}
+			if ending == "stream lost" || ending == "service cancellation" {
+				select {
+				case notice := <-w.harness.exec.ServiceQuestionEnds():
+					want := brokerv1.ServiceQuestionEnd_STREAM_LOST
+					if ending == "service cancellation" {
+						want = brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED
+					}
+					if notice.GetContinuation() != pending.Continuation || notice.GetReason() != want {
+						t.Fatal("ending notice changed its question or reason")
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("known ending was not reported")
+				}
+			}
+			if ending == "changed definition" {
+				toolDefinition, _ := w.env.GitHubMCP.Tool(tool)
+				toolDefinition.Description = "changed"
+				w.env.GitHubMCP.SetTool(toolDefinition)
+			}
+			if ending == "replaced sign-in" {
+				replacement := canary.New("replacement-sign-in")
+				w.prober.mu.Lock()
+				w.prober.m[replacement] = account
+				w.prober.mu.Unlock()
+				if _, err := w.state.LocalSetCredential(w.ctx, state.Commit{Connection: con, Slot: "default", Kind: store.KindToken, Secret: []byte(replacement)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ending == "expired" {
+				w.clock.Advance(25 * time.Hour)
+			}
+			if ending == "queued expiry" {
+				w.clock.Advance(time.UnixMilli(pending.Deadline).Sub(w.clock.Now()) - 200*time.Millisecond)
+				w.out.before = func(ctx context.Context, c verify.Call) error {
+					var message struct {
+						Result json.RawMessage `json:"result"`
+					}
+					if json.Unmarshal(c.Body, &message) != nil || message.Result == nil {
+						return nil
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(2 * time.Second):
+					}
+					if ctx.Err() != nil {
+						return &verify.OutboundError{Code: grant.RefusalUpstreamError, Err: ctx.Err()}
+					}
+					return nil
+				}
+			}
+			if ending == "next question" {
+				maintenance, stop := context.WithCancel(w.ctx)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					for maintenance.Err() == nil {
+						w.harness.exec.SweepServiceQuestions(maintenance)
+						runtime.Gosched()
+					}
+				}()
+				t.Cleanup(func() { stop(); <-done })
+			}
+			reply := selected(pending, ending == "decline")
+			result := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil)
+			expectedStatus := brokerv1.ExecResult_OK
+			if ending == "broker restart" || ending == "stream lost" || ending == "service cancellation" || ending == "session gone" || ending == "expired" {
+				expectedStatus = brokerv1.ExecResult_UNKNOWN_OUTCOME
+			}
+			if ending != "changed definition" && ending != "replaced sign-in" && ending != "queued expiry" && result.Frame.GetStatus() != expectedStatus {
+				t.Fatal("wrong live outcome", result.Frame.GetStatus(), result.Frame.GetRefusal())
+			}
+			if ending == "changed definition" || ending == "replaced sign-in" || ending == "queued expiry" {
+				if result.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || replies.Load() != 0 || calls.Load() != 1 {
+					t.Fatal("changed or expired question dispatched")
+				}
+				return
+			}
+			if ending == "expired" || ending == "session gone" {
+				if result.Frame.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME || result.Frame.GetRefusalDetail() != "service_question_no_response" || replies.Load() != 0 || calls.Load() != 1 {
+					t.Fatal("ended live session lost its unknown unsent response", result.Frame.GetStatus(), result.Frame.GetRefusalDetail())
+				}
+				return
+			}
+			if ending == "next question" {
+				second, err := mcpwire.ReadPending(result.Frame.GetMcp().GetResult())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if second.Continuation == pending.Continuation {
+					t.Fatal("second question reused an answered handle")
+				}
+				reply = selected(second, false)
+				result = w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil)
+				expectStatus(t, result, brokerv1.ExecResult_OK, "")
+			}
+			if ending == "known result from earlier run" {
+				old, err := w.st.MCPContinuation(w.ctx, con, pending.Continuation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding := old.Binding
+				binding.Run = "an-earlier-run"
+				material := old.Material()
+				old.Clear()
+				defer clear(material)
+				id, err := w.st.PutMCPContinuation(w.ctx, binding, []byte(`{}`), w.clock.Now().Add(time.Hour), 2<<20, 64, 24*time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pending.Continuation = id
+				reply = selected(pending, false)
+				sum, err := grant.JSONHash(reply)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := w.st.MCPContinuation(w.ctx, con, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = w.st.ClaimMCPContinuation(w.ctx, row, [32]byte(sum))
+				row.Clear()
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err = w.st.MCPContinuation(w.ctx, con, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = w.st.EndMCPContinuation(w.ctx, row, material, 2<<20, 24*time.Hour)
+				row.Clear()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := w.out.count()
+			repeated := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil)
+			if ending == "known result from earlier run" && (repeated.Frame.GetStatus() != brokerv1.ExecResult_OK || !bytes.Equal(repeated.Frame.GetMcp().GetResult(), result.Frame.GetMcp().GetResult())) {
+				t.Fatal("a known retained result became unknown after restart")
+			}
+			if w.out.count() != before || calls.Load() != 1 {
+				t.Fatal("a duplicate answer dispatched or repeated the tool")
+			}
+			if ending == "broker restart" && replies.Load() != 0 {
+				t.Fatal("lost session accepted an answer")
+			}
+			if ending != "broker restart" && ending != "stream lost" && ending != "service cancellation" && replies.Load() == 0 {
+				t.Fatal("no protocol response was sent")
+			}
+		})
+	}
+}
+
+func TestOnlyLiveQuestionsOfAnEarlierBrokerRunEndAtRestart(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	t.Cleanup(w.harness.exec.CloseServiceQuestions)
+	// The fixture uses the same durable binding and material a real held question stores.
+	con := w.cons["allow"]
+	lineage, _, err := w.st.MCPLineage(w.ctx, con, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := store.MCPBinding{Connection: con, Slot: "default", Server: "github", Endpoint: mcpURL, Protocol: "2025-11-25", Run: "earlier-run", Tool: fakes.MCPToolWrite, Requester: "agent", Consumer: "app", Use: "agent", Round: 1, Definition: [32]byte{1}, Arguments: [32]byte{2}, Question: [32]byte{3}, Lineage: lineage}
+	deadline := w.clock.Now().Add(7 * 24 * time.Hour)
+	makeRow := func(b store.MCPBinding) string {
+		id, err := w.st.PutMCPContinuation(w.ctx, b, []byte(`{"private":"question"}`), deadline, 2<<20, 64, 24*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	old := makeRow(binding)
+	binding.Run = w.state.Run()
+	current := makeRow(binding)
+	binding.Protocol = "2026-07-28"
+	binding.Run = ""
+	stateless := makeRow(binding)
+	w.harness.exec.SweepServiceQuestions(w.ctx)
+	for _, check := range []struct {
+		id    string
+		stage store.MCPStage
+	}{{old, store.MCPEnded}, {current, store.MCPPending}, {stateless, store.MCPPending}} {
+		row, err := w.st.MCPContinuation(w.ctx, con, check.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Stage != check.stage {
+			t.Error("restart changed the wrong continuation kind")
+		}
+		if check.stage == store.MCPEnded && row.DropAt != w.clock.Now().Add(24*time.Hour).UnixMilli() {
+			t.Error("restart did not start private retention")
+		}
+		row.Clear()
+	}
+}

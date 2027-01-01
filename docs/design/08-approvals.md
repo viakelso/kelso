@@ -98,7 +98,7 @@ Rules:
 
 ## The service's own question
 
-A stateless MCP server can return a confirmation instead of a tool result. This creates `kind: service`, one
+An MCP server can return a stateless confirmation or ask a nested live-session question. This creates `kind: service`, one
 approval for that exact round, without joining another call or entering a batch. It is separate from kelso's own
 policy: allow and Full Access create no kelso prompt; an asking policy is approved first, and the service page
 explains why this second question is necessary. A further question creates a new approval for the same held call.
@@ -132,6 +132,26 @@ A journal reuses completed steps; a durable intent is written before each later 
 can only retrieve a result; another uncertain step ends unknown. Restart never grants permission to repeat a request.
 A run whose closing transaction fails releases that call to durable recovery while its gateway remains alive; failed handoff writes are retried by the existing recovery job.
 Declared reads retain their separate audit ids and grants. The log records action, ordinal and digest, not service text.
+
+For MCP 2025-06-18 and 2025-11-25, the broker retains the original bounded HTTP event stream and session while a person
+answers `elicitation/create`. The answer is a JSON-RPC response to that server request, posted on the same session;
+it is never another `tools/call`. Current tool definition and sign-in checks precede the response. Another question
+on that stream creates another approval. A gateway restart can use the broker's existing session. A broker restart,
+stream loss or expiry cannot recreate the session and leaves the original action unknown; no recovery repeats it.
+Only requests on the active tool response are held; unsolicited GET-stream questions and SSE replay are unsupported.
+
+When a waiting live question ends, the broker sends one best-effort health notice containing its continuation id
+and a fixed reason. The gateway uses the authenticated tunnel's existing broker-run number: an older run or an
+already ended round changes nothing. A matching notice closes the approval with an unknown call outcome and says
+that no response to this question was sent. The private question and result retention clock starts at that ending.
+A new broker run closes earlier pending live questions; responses already owned by an executor retain their durable
+outcome path. Reconnecting the same run preserves its questions. A missed notice falls back to the declared deadline
+or the answer attempt. Deadline cleanup is local and also runs while a workspace is suspended; a delayed sweep
+uses the deadline, rather than its later execution time, as the retention start.
+The broker watches for service cancellation or stream loss while the person decides; a known ending sends no late
+response. The original response allowance covers every round, including comments and bytes buffered before a question.
+Broker shutdown, deadline and connection removal release held sockets. Maintenance also releases ended streams.
+At most 256 live sessions may wait per broker store (`mcp_live_sessions`); the per-connection continuation bound also applies.
 
 The default retention after termination is 24 hours, set by `--service-question-retention`
 (`KELSO_SERVICE_QUESTION_RETENTION`), in whole seconds from 1 second to 365 days. In-flight records are protected while

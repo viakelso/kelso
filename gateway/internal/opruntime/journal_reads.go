@@ -137,7 +137,14 @@ func (rd *reader) journalExec(ctx context.Context, ro manifest.Op, a readAction,
 		if err != nil || flow == nil || slot == "" || !slices.Contains(manifest.Slots(*rd.m), slot) {
 			return kelso.New(problem.BrokerRefused, "service_question_unsupported: this read cannot be held")
 		}
-		flow.Hold(core.ServiceQuestion{Broker: rd.broker, Slot: slot, Pending: *pending})
+		run := int64(0)
+		if pending.Live {
+			run = saved.Result.Run
+			if run <= 0 {
+				return kelso.New(problem.UnknownOutcome, "the live service question has no broker run; no response was sent")
+			}
+		}
+		flow.Hold(core.ServiceQuestion{Broker: rd.broker, Run: run, Slot: slot, Pending: *pending})
 		return core.ErrJournalWaiting
 	}
 	if saved.Error != nil {

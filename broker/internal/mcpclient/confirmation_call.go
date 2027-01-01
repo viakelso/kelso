@@ -14,7 +14,7 @@ type ConfirmationResult struct {
 }
 
 // CallToolForPerson is available only to a caller that enabled Confirmations and can hold a call for a person's answer.
-// The production executor keeps that capability disabled until its approval flow can complete it.
+// Live questions keep their original response stream; stateless questions keep opaque continuation material.
 func (s *Session) CallToolForPerson(ctx context.Context, name string, args json.RawMessage, write bool) (ConfirmationResult, error) {
 	return s.confirmationCall(ctx, name, args, write, nil)
 }
@@ -25,6 +25,12 @@ func (s *Session) CallToolForPerson(ctx context.Context, name string, args json.
 func (s *Session) ContinueTool(ctx context.Context, name string, args json.RawMessage, write bool, previous *ConfirmationRound, decisions map[string]ConfirmationAnswer) (ConfirmationResult, error) {
 	if previous == nil || previous.RequestID <= 0 || previous.RequestID == int(^uint(0)>>1) || int64(previous.RequestID) >= maxExactInt {
 		return ConfirmationResult{}, fmt.Errorf("mcp: held confirmation is missing")
+	}
+	if !s.stateless {
+		if s.held == nil {
+			return ConfirmationResult{}, &Error{Reason: "live continuation is no longer available"}
+		}
+		return s.continueLive(ctx, previous, decisions, write)
 	}
 	responses, err := previous.InputResponses(decisions)
 	if err != nil {
@@ -45,7 +51,7 @@ func (s *Session) ContinueTool(ctx context.Context, name string, args json.RawMe
 }
 
 func (s *Session) confirmationCall(ctx context.Context, name string, args json.RawMessage, write bool, extra map[string]any) (ConfirmationResult, error) {
-	if !s.stateless || s.confirmation == nil {
+	if !s.CanConfirm() || s.held != nil {
 		return ConfirmationResult{}, fmt.Errorf("mcp: person answering is not enabled for this protocol")
 	}
 	if len(args) == 0 {
@@ -59,12 +65,19 @@ func (s *Session) confirmationCall(ctx context.Context, name string, args json.R
 	if err != nil {
 		return ConfirmationResult{}, err
 	}
+	return s.confirmationResult(raw)
+}
+
+func (s *Session) confirmationResult(raw *message) (ConfirmationResult, error) {
 	if raw.asked {
 		q, err := ReadConfirmation(raw.Result, *s.confirmation)
 		if err != nil {
 			return ConfirmationResult{}, err
 		}
 		q.RequestID = s.next
+		if s.held != nil {
+			q.RequestID = s.held.request
+		}
 		return ConfirmationResult{Question: q}, nil
 	}
 	envelope := map[string]json.RawMessage{"result": raw.Result}
@@ -78,5 +91,7 @@ func (s *Session) confirmationCall(ctx context.Context, name string, args json.R
 	return ConfirmationResult{Result: result}, nil
 }
 
-// CanConfirm reports whether this session can pass a finite stateless question to a person.
-func (s *Session) CanConfirm() bool { return s != nil && s.stateless && s.confirmation != nil }
+// CanConfirm reports whether this session can pass a finite question to a person.
+func (s *Session) CanConfirm() bool {
+	return s != nil && (s.stateless || s.live) && s.confirmation != nil
+}

@@ -387,3 +387,60 @@ func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
 		t.Fatal("read and lookup audits were merged", err)
 	}
 }
+
+func TestALiveQuestionKeepsTheExecutingBrokerRunInItsJournal(t *testing.T) {
+	e, _, pending := questionRuntime(t, false)
+	pending.Live = true
+	raw, err := pending.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		body := []byte(`{"result":{"structuredContent":{"id":"created"}}}`)
+		if len(e.router.Requests) == 2 {
+			body = raw
+		}
+		return core.ExecResult{Run: 7, Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: body}}}, nil
+	}
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	flow := &core.ServiceCall{Journal: journal}
+	if _, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	if question := flow.Question(); question == nil || question.Run != 7 {
+		t.Fatal("live question lost the executing run")
+	}
+	snapshot, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := core.RestoreCallJournal(snapshot, core.ServiceCallJournalMaxBytes, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow = &core.ServiceCall{Journal: restored}
+	before := e.sent()
+	if _, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	if question := flow.Question(); question == nil || question.Run != 7 || e.sent() != before {
+		t.Fatal("journal replay lost the run or sent another call")
+	}
+}
+
+func TestALiveQuestionWithoutABrokerRunCannotBecomeAnApproval(t *testing.T) {
+	e, _, pending := questionRuntime(t, false)
+	pending.Live = true
+	raw, err := pending.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: raw}}}, nil
+	}
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	_, err = e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if kelso.CodeOf(err) != problem.UnknownOutcome || flow.Question() != nil || e.sent() != 1 {
+		t.Fatal("a live question with no executing run was published", err)
+	}
+}

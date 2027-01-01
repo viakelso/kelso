@@ -438,6 +438,9 @@ func (a *app) repinned(gid []byte) {
 }
 
 func (a *app) close() {
+	if a.exec != nil {
+		a.exec.CloseServiceQuestions()
+	}
 	a.out.CloseIdle()
 	_ = a.st.Close()
 }
@@ -515,14 +518,15 @@ func (a *app) run(ctx context.Context) error {
 		Keys: a.keys, BrokerID: a.cfg.BrokerID, Version: version, MaxInflight: uint32(settings.MaxInflight), //nolint:gosec // G115: small
 		Boot: a.boot, Log: a.log, MinBackoff: a.opts.minBackoff, MaxBackoff: a.opts.maxBackoff,
 		HealthInterval: a.opts.healthInterval, GatewayClock: a.exec.SetGatewayClockAhead,
-		FileProtocol:       a.gatewayFileProtocol, // files.go
-		ReceiptVersion:     a.rl.SetGatewayReads,
-		OAuthCallback:      a.gatewayOAuthCallback,
-		ServiceQuestions:   a.exec.SetServiceQuestions,
-		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
-		RequestLimits:      a.exec.SetRequestLimits,
-		MaxResponseCeiling: a.opts.maxResponse,
-		MaxRequestCeiling:  a.opts.maxRequest})
+		FileProtocol:        a.gatewayFileProtocol, // files.go
+		ReceiptVersion:      a.rl.SetGatewayReads,
+		OAuthCallback:       a.gatewayOAuthCallback,
+		ServiceQuestions:    a.exec.SetServiceQuestions,
+		ServiceQuestionEnds: a.exec.ServiceQuestionEnds(),
+		MaxResponse:         a.exec.SetMaxResponse, // the response size bounds every call's answer
+		RequestLimits:       a.exec.SetRequestLimits,
+		MaxResponseCeiling:  a.opts.maxResponse,
+		MaxRequestCeiling:   a.opts.maxRequest})
 	if err != nil {
 		return err
 	}
@@ -625,6 +629,7 @@ func (a *app) sweepQuestions(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		a.exec.SweepServiceQuestions(ctx)
 		if err := a.st.SweepMCPContinuations(); err != nil {
 			a.log.Warn("MCP continuation retention could not be swept")
 		}

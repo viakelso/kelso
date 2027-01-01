@@ -92,7 +92,8 @@ type Config struct {
 	// ReceiptVersion, when set, is told the Welcome.receipt_version of every session (receipts.Log.SetGatewayReads).
 	ReceiptVersion func(v uint32)
 	// ServiceQuestions is enabled only by a gateway with the complete person-answering path.
-	ServiceQuestions func(version uint32, retention time.Duration)
+	ServiceQuestions    func(version uint32, retention time.Duration)
+	ServiceQuestionEnds <-chan *brokerv1.ServiceQuestionEnd
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
 	OAuthCallback func(u string)
@@ -415,6 +416,10 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 			if d := s.handle(ctx, f); d != nil {
 				s.drain(*d)
 				return true, errDrained
+			}
+		case ended := <-cl.c.ServiceQuestionEnds:
+			if ended != nil {
+				s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{TimeUnixMs: time.Now().UnixMilli(), ServiceQuestionEnd: ended}}})
 			}
 		case <-health.C:
 			// A renewal changes a slot's expiry without a change from anyone: the next report carries it.

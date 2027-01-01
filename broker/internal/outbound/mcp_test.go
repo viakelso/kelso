@@ -32,6 +32,10 @@ func (w *world) mcpExec(con, srv, tool, kind string, tdh []byte, args string) ve
 
 // mcpExecOp calls tool for the operation op, or as such if op is "".
 func (w *world) mcpExecOp(con, op, srv, tool, kind string, tdh []byte, args string) verify.Result {
+	return w.mcpExecReply(con, op, srv, tool, kind, tdh, args, nil)
+}
+
+func (w *world) mcpExecReply(con, op, srv, tool, kind string, tdh []byte, args string, reply []byte) verify.Result {
 	w.t.Helper()
 	ah, err := grant.JSONHash([]byte(args))
 	if err != nil {
@@ -47,12 +51,18 @@ func (w *world) mcpExecOp(con, op, srv, tool, kind string, tdh []byte, args stri
 		Cls:   grant.Class{Kind: kind, Eff: []grant.Effect{}},
 		Chain: grant.Chain{Root: usrA, Leaf: agent, H: ch},
 		Dec:   grant.Decision{Out: "allow", PV: bytes.Repeat([]byte{7}, 32), Rules: []string{}}}
+	if len(reply) != 0 {
+		g.Act.Reply, err = grant.JSONHash(reply)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+	}
 	b, err := grant.Sign(w.ctx, w.gk, g)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	return w.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "mcp", Grant: b, Action: &brokerv1.ExecRequest_Mcp{
-		Mcp: &brokerv1.McpCall{Server: srv, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args)}}}, nil)
+		Mcp: &brokerv1.McpCall{Server: srv, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args), Reply: reply}}}, nil)
 }
 
 func (w *world) mcpConnection(connector string, config map[string]string) string {

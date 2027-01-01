@@ -13,6 +13,7 @@ const ServiceCallJournalMaxBytes = 8 << 20
 // output. The gateway seals it together with the operation journal before publishing an approval id.
 type ServiceQuestion struct {
 	Broker  BrokerID
+	Run     int64
 	Slot    string
 	Pending mcpwire.Pending
 }
@@ -113,7 +114,10 @@ type ServiceClaim struct {
 }
 
 type ServiceStoredResult struct {
-	Payload []byte
-	Origin  Origin
-	Status  string
+	Payload      []byte
+	Origin       Origin
+	Status       string
+	Code, Detail string
 }
+
+const ServiceQuestionEndedCode = "service_question_ended"

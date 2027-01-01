@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,5 +233,25 @@ func TestASealedServiceResultUsesTheSameCurrentChecksAndOnlyItsRequester(t *test
 	got, found = r.Look(t.Context(), wsp, agent, a)
 	if !found || got.Err != nil || len(got.Response.Output) == 0 {
 		t.Fatal("withholding consumed the retained result", got.Err)
+	}
+}
+
+func TestALiveQuestionEndingIsAnUnknownOutcomeForItsRequester(t *testing.T) {
+	wsp := core.WorkspaceID("wsp_a")
+	agent := core.Principal{Workspace: wsp, ID: "agt_a", Kind: ids.KindAgent, Chain: core.Chain{IDs: []core.PrincipalID{"usr_a", "agt_a"}}}
+	approval := core.Approval{Workspace: wsp, ID: "apr_a", Requester: agent.Chain, ServiceCall: true, Op: "demo.page.create@1"}
+	results := NewResults(nil, 0, 0)
+	results.service = func(context.Context, core.Principal, core.Approval) (core.ServiceStoredResult, bool, error) {
+		return core.ServiceStoredResult{Status: "unknown", Code: core.ServiceQuestionEndedCode, Detail: "The service no longer waits. No response was sent.", Payload: []byte(`{"ended":true}`)}, true, nil
+	}
+	got, found := results.Look(t.Context(), wsp, agent, approval)
+	if !found || kelso.CodeOf(got.Err) != problem.UnknownOutcome || !strings.Contains(got.Err.Error(), "No response was sent") || len(got.Response.Output) != 0 {
+		t.Fatal("requester lost the ending or received it as a result", got.Err)
+	}
+	another := agent
+	another.ID = "agt_b"
+	another.Chain.IDs = []core.PrincipalID{"usr_a", "agt_b"}
+	if _, found := results.Look(t.Context(), wsp, another, approval); found {
+		t.Fatal("another agent saw the kept ending")
 	}
 }

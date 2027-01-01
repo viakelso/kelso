@@ -118,6 +118,11 @@ func TestToolRunErrors(t *testing.T) {
 		"retained answer exceeded its bound": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionResultUnavailable},
 			problem.UnknownOutcome, problem.UnknownOutcome, "mcp_continuation_max_bytes"},
 		"retained answer exceeds current delivery allowance": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionResultUnavailable, RefusalDetail: "mcp_response_max_bytes"}, problem.UnknownOutcome, problem.UnknownOutcome, "the service already answered"},
+		"waiting service sessions reached their bound":       {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionLimit, RefusalDetail: "mcp_live_sessions"}, problem.UnknownOutcome, problem.UnknownOutcome, "mcp_live_sessions"},
+		"question reached its bound":                         {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionLimit, RefusalDetail: "mcp_question_max_bytes"}, problem.UnknownOutcome, problem.UnknownOutcome, "mcp_question_max_bytes"},
+		"live question ended before a response":              {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, RefusalDetail: "service_question_no_response"}, problem.UnknownOutcome, problem.UnknownOutcome, "No response to this question was sent"},
+		"original service session ended":                     {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed}, problem.UnknownOutcome, problem.UnknownOutcome, "original MCP session is no longer available"},
+		"live response exceeded its bound":                   {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalResponseTooLarge}, problem.UnknownOutcome, problem.UnknownOutcome, "mcp_response_max_bytes"},
 		"answer lost": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalUpstreamError},
 			problem.UnknownOutcome, problem.UnknownOutcome, ""},
 	} {
@@ -166,5 +171,18 @@ func TestToolPlan(t *testing.T) {
 	want, _ := grant.JSONHash([]byte(`{"name":"a"}`))
 	if !grant.EqualHash(p.RH, want) || len(p.Requests) != 1 || jcs.Valid(p.Requests[0].Body) != nil || string(p.Requests[0].Body) != `{"name":"a"}` {
 		t.Errorf("plan %+v", p)
+	}
+}
+
+func TestUnknownServiceQuestionLimitsDoNotBecomeErrorText(t *testing.T) {
+	for _, op := range []string{"demo.page.find", "demo.page.create"} {
+		e := toolEnv(t, func(int, *brokerv1.McpCall) *brokerv1.ExecResult {
+			return &brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionLimit, RefusalDetail: "synthetic-service-text"}
+		})
+		_, err := e.run(t, op, `{"title":"a"}`, core.OutcomeAllow)
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.UnknownOutcome || ke.Detail != "broker" {
+			t.Fatalf("unrecognized limit became error text: %v", err)
+		}
 	}
 }

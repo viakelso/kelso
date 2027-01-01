@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -66,6 +67,7 @@ type Call struct {
 	ExpectedMCPLineage [32]byte
 	TrackMCPLineage    bool
 	NoRetry            bool
+	ProtocolStream     bool // retain a legacy MCP tool SSE body for a person's nested answer
 	Protocol           bool
 	Inject             *manifest.HeaderAuth
 	Variants           []string
@@ -97,6 +99,7 @@ type Response struct {
 	Status        int
 	Header        http.Header
 	Body          []byte
+	BodyStream    io.ReadCloser // only ProtocolStream; the MCP client owns and bounds it
 	MCPLineage    [32]byte
 	MCPGeneration uint64
 	Truncated     bool // the body was larger than Call.MaxResponseBytes

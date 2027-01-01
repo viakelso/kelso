@@ -203,12 +203,18 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	if pending, parseErr := mcpwire.ReadPending(out); parseErr == nil {
 		flow := core.ServiceCallFrom(c)
 		c.mu.Lock()
-		slot := c.mcpSlot
+		slot, run := c.mcpSlot, c.mcpRun
 		c.mu.Unlock()
 		if flow == nil || slot == "" || !slices.Contains(manifest.Slots(*c.m), slot) {
 			return nil, false, kelso.New(problem.BrokerRefused, "service_question_unsupported: this call cannot be held")
 		}
-		flow.Hold(core.ServiceQuestion{Broker: c.broker, Slot: slot, Pending: *pending})
+		if pending.Live && run <= 0 {
+			return nil, false, kelso.New(problem.UnknownOutcome, "the live service question has no broker run; no response was sent")
+		}
+		if !pending.Live {
+			run = 0
+		}
+		flow.Hold(core.ServiceQuestion{Broker: c.broker, Run: run, Slot: slot, Pending: *pending})
 		return nil, false, core.ErrJournalWaiting
 	}
 	return out, notSent, nil
@@ -312,7 +318,7 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 	r := res.Result
 	if r != nil {
 		c.mu.Lock()
-		c.mcpSlot = r.GetCredentialSlot()
+		c.mcpSlot, c.mcpRun = r.GetCredentialSlot(), res.Run
 		c.mu.Unlock()
 	}
 	if r == nil {
@@ -329,6 +335,21 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 		return nil, false, requestFailed(r)
 	default:
 		detail := "broker"
+		if r.GetRefusal() == grant.RefusalServiceQuestionClosed {
+			detail = "the original MCP session is no longer available; the action's outcome is unknown, so do not repeat it"
+			if r.GetRefusalDetail() == "service_question_no_response" {
+				detail = "The service no longer waits for this answer. No response to this question was sent. The call's outcome is unknown; do not repeat it."
+			}
+		}
+		if r.GetRefusal() == grant.RefusalServiceQuestionLimit {
+			switch r.GetRefusalDetail() {
+			case "mcp_live_sessions", "mcp_continuations_per_connection", "mcp_continuation_max_bytes", "mcp_question_max_bytes", "mcp_question_max_questions", "mcp_question_max_choices", "mcp_question_max_rounds":
+				detail = r.GetRefusalDetail() + ": the broker could not keep the service question; the original call's outcome is unknown, so do not repeat it"
+			}
+		}
+		if r.GetRefusal() == grant.RefusalResponseTooLarge {
+			detail = "mcp_response_max_bytes: the service response exceeded its bound; the call's outcome is unknown, so do not repeat it"
+		}
 		if r.GetRefusal() == grant.RefusalServiceQuestionResultUnavailable {
 			detail = "mcp_continuation_max_bytes: the broker could not retain the response; the interrupted call's outcome is unknown, so do not repeat it"
 			if r.GetRefusalDetail() == "mcp_response_max_bytes" {
