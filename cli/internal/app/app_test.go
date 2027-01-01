@@ -467,18 +467,13 @@ func TestTablesOnATerminalHaveNoEscapes(t *testing.T) {
 func approval(id, summary string) *gen.Approval {
 	label := "github-org"
 	yes := true
-	return &gen.Approval{
+	a := &gen.Approval{
 		Id: id, Call: "call_1", Connection: "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", ConnectionLabel: &label, Op: "github.pull.merge@1",
 		Tier: gen.ApprovalTierOp, Effects: []string{"write"}, Summary: summary, Status: gen.ApprovalStatusPending,
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), CanDecide: &yes, CanDecideWithPasskey: &yes,
-		Requester: struct {
-			ActingUser *gen.ActingUser `json:"acting_user,omitempty"`
-			App        *string         `json:"app,omitempty"`
-			Chain      []string        `json:"chain"`
-			Leaf       string          `json:"leaf"`
-			Root       string          `json:"root"`
-		}{Chain: []string{"usr_a", "agt_b"}, Leaf: "agt_b", Root: "usr_a"},
 	}
+	a.Requester.Chain, a.Requester.Leaf, a.Requester.Root = []string{"usr_a", "agt_b"}, "agt_b", "usr_a"
+	return a
 }
 
 // shellWords splits an example like a shell would (quotes, no expansion), up to a redirection.

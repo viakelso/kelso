@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,6 +41,42 @@ func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Ap
 		ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID)
 		return err == nil && ok
 	}), canDecide)
+}
+
+// nameRequesters adds the names of who asked to the approvals p reads. An agent or an app gets none: they don't learn
+// what their people and the other devices are called. Names that can't be read are left out, the ids stand.
+func (s *Server) nameRequesters(ctx context.Context, p core.Principal, as ...*gen.Approval) {
+	if s.cfg.PrincipalNames == nil || len(as) == 0 || p.Kind != ids.KindUser && p.Kind != ids.KindDevice || p.App != "" {
+		return
+	}
+	var list []string
+	for _, a := range as {
+		list = append(list, a.Requester.Leaf, a.Requester.Root)
+		if a.Requester.App != nil {
+			list = append(list, *a.Requester.App)
+		}
+	}
+	slices.Sort(list)
+	names, err := s.cfg.PrincipalNames(ctx, p.Workspace, slices.Compact(list))
+	if err != nil {
+		s.cfg.Log.Warn("approvals: the names of who asked can't be read", "err", err)
+		return
+	}
+	for _, a := range as {
+		r := &a.Requester
+		r.LeafName, r.RootName = nonEmpty(displayLine(names[r.Leaf])), nonEmpty(displayLine(names[r.Root]))
+		if r.App != nil {
+			r.AppName = nonEmpty(displayLine(names[*r.App]))
+		}
+	}
+}
+
+func approvalPointers(as []gen.Approval) []*gen.Approval {
+	out := make([]*gen.Approval, len(as))
+	for i := range as {
+		out[i] = &as[i]
+	}
+	return out
 }
 
 // boundFor is a with the part of its bind that p may see; decides, asked only when it matters, whether p may decide it.
@@ -197,6 +234,7 @@ func (s *Server) ListApprovals(ctx context.Context, req gen.ListApprovalsRequest
 		}
 		out.Items = append(out.Items, a)
 	}
+	s.nameRequesters(ctx, p, approvalPointers(out.Items)...)
 	return gen.ListApprovals200JSONResponse(out), nil
 }
 
@@ -210,7 +248,9 @@ func (s *Server) GetApproval(ctx context.Context, req gen.GetApprovalRequestObje
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetApproval200JSONResponse(s.genApprovalView(ctx, p, v)), nil
+	out := s.genApprovalView(ctx, p, v)
+	s.nameRequesters(ctx, p, &out)
+	return gen.GetApproval200JSONResponse(out), nil
 }
 
 // CancelApproval withdraws the caller's own pending approval.
@@ -223,7 +263,9 @@ func (s *Server) CancelApproval(ctx context.Context, req gen.CancelApprovalReque
 	if err != nil {
 		return nil, err
 	}
-	return gen.CancelApproval200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
+	out := s.genApprovalFor(ctx, p, a, nil)
+	s.nameRequesters(ctx, p, &out)
+	return gen.CancelApproval200JSONResponse(out), nil
 }
 
 // clientApprovals returns the approval service's client part (35 Client approvals).
@@ -472,7 +514,9 @@ func (s *Server) DecideApproval(ctx context.Context, req gen.DecideApprovalReque
 	if a.Status == core.ApprovalApproved {
 		s.ExecuteApproved(ctx, p.Workspace, []core.ApprovalID{id})
 	}
-	return gen.DecideApproval200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
+	out := s.genApprovalFor(ctx, p, a, nil)
+	s.nameRequesters(ctx, p, &out)
+	return gen.DecideApproval200JSONResponse(out), nil
 }
 
 // DecideApprovalBatch decides several approvals with one passkey touch (untainted sessions only).
@@ -502,6 +546,7 @@ func (s *Server) DecideApprovalBatch(ctx context.Context, req gen.DecideApproval
 		}
 		out.Items = append(out.Items, s.genApprovalView(ctx, p, v))
 	}
+	s.nameRequesters(ctx, p, approvalPointers(out.Items)...)
 	return gen.DecideApprovalBatch200JSONResponse(out), nil
 }
 
@@ -540,6 +585,7 @@ func (s *Server) WaitApproval(ctx context.Context, req gen.WaitApprovalRequestOb
 // sees its status only. An internal op's result (a released value) goes only to the session the release raised, once.
 func (s *Server) waited(ctx context.Context, w pipeline.Waited) (gen.ApprovalWait, error) {
 	out := gen.ApprovalWait{Approval: genApproval(boundFor(w.Principal, s.withPolicyNames(ctx, w.Approval), func() bool { return w.Decides }), nil)}
+	s.nameRequesters(ctx, w.Principal, &out.Approval)
 	switch in := w.Response.Internal; {
 	case !w.HasResult:
 	case w.Err != nil:

@@ -16,7 +16,7 @@ import (
 
 var approvalColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "STATUS", Path: "status"}, {Header: "CONNECTION", Path: "connection_label"}, {Header: "OP", Path: "op"},
-	{Header: "SUMMARY", Path: "summary"}, {Header: "EXPIRES", Path: "expires_at"},
+	{Header: "SUMMARY", Path: "summary"}, {Header: "ASKED BY", Path: "requester.leaf_name", Else: "requester.leaf"}, {Header: "FOR", Path: "requester.root_name", Else: "requester.root"}, {Header: "EXPIRES", Path: "expires_at"},
 }
 
 var approvalStatuses = []string{"pending", "approved", "denied", "expired", "cancelled", "executing", "executed", "failed", "unknown"}
@@ -233,7 +233,8 @@ func runApprovalsShow(ctx context.Context, inv *invocation) error {
 	}
 	cols := []output.Column{
 		{Header: "id", Path: "id"}, {Header: "status", Path: "status"}, {Header: "summary", Path: "summary"}, {Header: "connection", Path: "connection_label"}, {Header: "op", Path: "op"},
-		{Header: "critical", Path: "critical"}, {Header: "effects", Path: "effects"}, {Header: "requester", Path: "requester.root"}, {Header: "via", Path: "requester.leaf"},
+		{Header: "critical", Path: "critical"}, {Header: "effects", Path: "effects"}, {Header: "asked by", Path: "requester.leaf_name"}, {Header: "for", Path: "requester.root_name"}, {Header: "through", Path: "requester.app_name"},
+		{Header: "requester", Path: "requester.root"}, {Header: "via", Path: "requester.leaf"},
 		{Header: "preview", Path: "preview.text"}, {Header: "before", Path: "preview.before"}, {Header: "after", Path: "preview.after"},
 		{Header: "taint", Path: "context.taint"}, {Header: "expires", Path: "expires_at"}, {Header: "can decide", Path: "can_decide"},
 		{Header: "decide with passkey", Path: "can_decide_with_passkey"},

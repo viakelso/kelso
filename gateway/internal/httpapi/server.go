@@ -120,6 +120,9 @@ type Config struct {
 	// LocaliseStepUpDetails translates a step-up's details (the English lines the gateway adds to its summary) for
 	// a page in locale; without it they are sent in English.
 	LocaliseStepUpDetails func(locale string, lines []string) []string
+	// PrincipalNames are the registered names of people, devices, agents and apps by id, for the approvals a person
+	// reads; optional. Missing names leave the ids visible.
+	PrincipalNames func(ctx context.Context, wsp core.WorkspaceID, ids []string) (map[string]string, error)
 	// Names writes connections by their names where a person reads them; without it the ids stay.
 	Names           ConnectionNames
 	Apps            core.AppRegistry         // registered apps and the user's consents
