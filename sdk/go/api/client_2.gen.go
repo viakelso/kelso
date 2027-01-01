@@ -20013,25 +20013,3 @@ func (c *ClientWithResponses) ListChangeSetsWithResponse(ctx context.Context, pa
 	}
 	return ParseListChangeSetsResponse(rsp)
 }
-
-// ProposeChangeSetWithBodyWithResponse Propose a set of admin changes for the owner to confirm with one touch (admin:propose).
-//
-// Each item names an admin request by method and concrete path. Every item must be on the allowlist (policy
-// versions, permission settings, connections and their settings, workspace settings, broker groups and join
-// tokens, watches), else change_set_not_allowed names the item: no item mints or widens a token, login,
-// device, app consent, passkey or member, decides an approval, or touches change sets or setup mode. base,
-// when sent, must be the active policy version's ETag (change_set_stale otherwise); left out, it is that ETag
-// now. Policy documents are checked and permission settings previewed now; the gateway stores the set with
-// its own diff and summary, and title and notes are kept as the proposer's words. A set expires after 24 hours.
-// Proposing grants nothing: nothing is applied before the owner confirms.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets (the `ProposeChangeSet` operationId).
-func (c *ClientWithResponses) ProposeChangeSetWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProposeChangeSetResponse, error) {
-	rsp, err := c.ProposeChangeSetWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProposeChangeSetResponse(rsp)
-}
