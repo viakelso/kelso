@@ -96,6 +96,23 @@ runs, delete the file, and use the same imported directory in `KELSO_CONFIG_DIR`
 own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
 [codex's MCP guide](https://developers.openai.com/codex/mcp/) describe their client settings.
 
+## Building a product on kelso
+
+A [registered app](docs/adr/0031-registered-app-clients.md) can ask an existing kelso user for access to their
+workspace's connections today. An administrator registers the app and its public key; the user signs in and approves
+its access. The app uses PKCE, key authentication and DPoP, and calls stay within what the user and the broker allow.
+
+A product that creates a workspace for each customer and connects accounts without giving those customers kelso
+accounts needs [managed workspaces](docs/design/37-managed-workspaces.md). The gateway keeps managing apps and keys,
+creates workspaces and users, and sets their policy within the app's limits. Account connect sessions on a real gateway
+still answer `501 not_implemented`, and the broker-pool runtime is incomplete. Deletion does not finish on the real gateway.
+The complete flow for customers' accounts is available only against the [fake gateway and product suite](conformance/managed/README.md).
+
+The TypeScript SDK is source in this repository, not a published package. The sample needs your own store and HTTPS
+return handler; its [guide](conformance/managed/README.md#using-the-typescript-sample) names the test-only memory store
+and how to run TypeScript. `make sdk-ts-dev` runs the existing sample's conformance tests against the fake. It does not
+install kelso or connect real accounts.
+
 ## How it works
 
 Agents never hold your service credentials. They hold short-lived, narrow kelso tokens. Each call goes through

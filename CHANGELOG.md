@@ -606,6 +606,9 @@ This will be the first public release. **There is no upgrade path from an instal
   another connection. A connection's name written by hand in `config.toml`, as a default or in a focus, is refused with the id
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
+- The README distinguishes registered apps that work with existing kelso accounts from managed customer-account
+  connections, which still need the fake. The sample guide names the source SDK, TypeScript runner, store and HTTPS
+  return handler it needs; design 37 labels its implemented parts accurately.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
   suspending, deleting and restoring its workspaces, setting their policy, adding and removing their users, and asking what

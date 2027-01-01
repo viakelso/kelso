@@ -9,6 +9,9 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 
+The customer-account connection flow below works against this fake, not a real gateway: its connect-session routes
+still answer `501 not_implemented`. This is development and test tooling, not an installation of kelso.
+
 ## Test a product
 
 In any language. Start the fake with the address your product takes people back at:
@@ -92,6 +95,25 @@ counts only their requests. Other customers may connect, call and delete at the 
   since the backup, unreadable answers go to any request, and time moves on. Others see errors then.
 - **Two sign-ins at the same moment** can take each other's prepared answer of the fake service. Let nobody else go
   through its page while the suite runs.
+
+## Using the TypeScript sample
+
+The sample and the fragments below are TypeScript modules, not a complete `main.ts` that `node main.ts` starts.
+The SDK is not published: use the source checkout, preserving the sample's relative imports, or link the local
+`web/packages/sdk-ts` package into your own project.
+
+From the repository root, `make sdk-ts-dev` runs the provided sample with its test server against the fake. It uses
+the checkout's test tools; no real service account is needed. This is a conformance test, not a running installation.
+
+For a program of your own, set `"type": "module"` in its `package.json`. If you run TypeScript directly with `tsx`,
+install it in that project (`pnpm add -D tsx`) and use `pnpm exec tsx main.ts`; otherwise compile the program before
+running its JavaScript. The SDK package exports TypeScript source too.
+
+You supply the `Store` implementation. [MemoryStore](../../web/packages/sdk-ts/test/examples/memory-store.ts) is the
+small implementation the tests use; it loses its data on restart and is not a durable product store. The sample's
+methods describe the transactions your store must preserve. You also supply an HTTPS server for `return_url`, the
+handler that passes the returned address to `product.connected`, and the person's authenticated browser session.
+The factory below creates a client; it does not start that server.
 
 ## From info.json to a product
 
