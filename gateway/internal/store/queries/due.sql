@@ -4,6 +4,10 @@
 -- its rule adds, such as how long a tombstone stays. Every column with a time is either here or listed in due_test.go
 -- with the reason why it isn't.
 SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
+  SELECT 'service_question_calls.drop_at' AS name, min(x.drop_at) AS at FROM service_question_calls x
+    WHERE 'service_question_calls.drop_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+      AND NOT (x.status = 'executing' AND kelso_lease_live(x.executor))
+  UNION ALL
   SELECT 'approvals.expires_at' AS name, min(x.expires_at) AS at FROM approvals x
     WHERE 'approvals.expires_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
       AND x.status IN ('pending', 'approved')

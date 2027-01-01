@@ -63,6 +63,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/mcpwire"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -122,15 +123,18 @@ type SessionTaint func(ctx context.Context, wsp core.WorkspaceID, session core.S
 
 // Config wires a Service.
 type Config struct {
-	Store    *store.Store
-	Keys     DataKeys
-	Passkeys core.PasskeyKeys
-	Policy   core.PolicyEngine
-	Tokens   core.TokenService
-	Brokers  BrokerPicker
-	Audit    core.AuditLog
-	Clock    core.Clock   // default: the system clock
-	Taint    SessionTaint // optional
+	MayChangeConnection func(context.Context, core.Principal, core.ConnectionID) error
+	QuestionVisible     func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error
+	ServiceRetention    time.Duration // private questions and results after termination; zero is 24 hours
+	Store               *store.Store
+	Keys                DataKeys
+	Passkeys            core.PasskeyKeys
+	Policy              core.PolicyEngine
+	Tokens              core.TokenService
+	Brokers             BrokerPicker
+	Audit               core.AuditLog
+	Clock               core.Clock   // default: the system clock
+	Taint               SessionTaint // optional
 	// Optional hooks. Taints answers the batch check with a session's current taint (nil: the taint recorded at Hold).
 	// Events receives the lifecycle as system events: approval.requested, decided, expired, executed, failed and
 	// cancelled; nil emits nothing.
@@ -210,6 +214,8 @@ var _ core.ApprovalService = (*Service)(nil)
 // New checks cfg and returns a Service.
 func New(cfg Config) (*Service, error) {
 	switch {
+	case cfg.ServiceRetention < 0 || cfg.ServiceRetention > 365*24*time.Hour || cfg.ServiceRetention > 0 && cfg.ServiceRetention < time.Second:
+		return nil, errors.New("approvals: service question retention must be between one second and 365 days")
 	case cfg.Store == nil:
 		return nil, errors.New("approvals: Store is required")
 	case cfg.Keys == nil:

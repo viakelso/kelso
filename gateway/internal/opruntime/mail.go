@@ -95,6 +95,19 @@ func (c *runCtx) Mail(req *kit.MailRequest) (answer *kit.MailResult, err error) 
 
 // sendMail signs one mail grant for a prepared verb and sends it to the broker as exec id.
 func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool, error) {
+	identity := struct {
+		Slot, Verb string
+		RH         []byte
+	}{p.Slot, p.Verb, p.RH}
+	return journalSend(c, "mail", identity, func(request core.JournalRequest) (*kit.MailResult, bool, error) {
+		if request.Phase != core.JournalFresh {
+			return nil, false, core.ErrJournalChanged
+		}
+		return c.sendMailAction(p, id)
+	}, nil)
+}
+
+func (c *runCtx) sendMailAction(p *kit.PreparedMail, id string) (*kit.MailResult, bool, error) {
 	wsp := c.call.Descriptor.Workspace
 	if err := c.useGrant(); err != nil {
 		return nil, false, err

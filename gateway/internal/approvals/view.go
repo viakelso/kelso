@@ -97,12 +97,16 @@ func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return s.shown(ctx, s.known(rec).view(decs, true))
+	a, err := s.shown(ctx, s.known(rec).view(decs, true))
+	if err == nil {
+		err = s.serviceState(ctx, rec, &a)
+	}
+	return a, err
 }
 
 // known is rec as its readers may be told: an end this gateway is still recording isn't one yet, so the call executes.
 func (s *Service) known(rec record) record {
-	if Terminal(rec.status()) && s.cfg.Recording(rec.workspace(), rec.id()) {
+	if Terminal(rec.status()) && !(rec.ctx.ServiceQuestion && rec.status() == core.ApprovalDenied) && s.cfg.Recording(rec.workspace(), rec.id()) {
 		rec.row.Status = string(core.ApprovalExecuting)
 	}
 	return rec
@@ -188,6 +192,12 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 	if err != nil {
 		return seen{}, err
 	}
+	if err := s.serviceState(ctx, rec, &v); err != nil {
+		return seen{}, err
+	}
+	if decider && rec.ctx.ServiceQuestion && v.Withheld == nil {
+		s.serviceView(ctx, p, rec, &v)
+	}
 	if decider {
 		if v.Withheld == nil {
 			s.livePreview(ctx, p, &v)
@@ -231,7 +241,7 @@ func withhold(a core.Approval, err error) (core.Approval, error) {
 	if w == nil {
 		return a, err
 	}
-	a.Withheld, a.Preview, a.File = w, kit.Preview{}, nil
+	a.Withheld, a.Preview, a.File, a.ServiceQuestion = w, kit.Preview{}, nil, nil
 	if a.Result != nil {
 		r := *a.Result
 		r.Summary, a.Result = "", &r
@@ -537,11 +547,11 @@ func (s *Service) Wait(ctx context.Context, p core.Principal, id core.ApprovalID
 		return nil
 	}
 	deadline := time.Now().Add(min(timeout, MaxWait))
-	for timeout > 0 && !Terminal(sn.view.Approval.Status) {
+	for timeout > 0 && (!Terminal(sn.view.Approval.Status) || serviceResponseWaiting(sn.view.Approval)) {
 		changed, cancel := s.subscribe(id)
 		sn, err = s.lookWithin(ctx, p, id)
 		left := time.Until(deadline)
-		if err != nil || Terminal(sn.view.Approval.Status) || left <= 0 {
+		if err != nil || Terminal(sn.view.Approval.Status) && !serviceResponseWaiting(sn.view.Approval) || left <= 0 {
 			cancel()
 			if err != nil {
 				return core.Approval{}, core.ApprovalAccess{}, err
@@ -593,4 +603,8 @@ func unsettled(ctx, bounded context.Context, err error) error {
 		return kelso.New(problem.Transient, "")
 	}
 	return err
+}
+
+func serviceResponseWaiting(a core.Approval) bool {
+	return a.Kind == "service" && a.Status == core.ApprovalDenied && (a.ServiceStatus == "pending" || a.ServiceStatus == "executing")
 }

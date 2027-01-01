@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/broker/internal/mcpclient"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/mcpwire"
 )
 
 // Remote vendor MCP servers (tier 2r; 31 Custom MCP servers). An mcp action whose server is one the connection's
@@ -173,8 +174,34 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if ck.tool != nil {
 		scopes = ck.tool.op.Scopes
 	}
+	if reply, err := mcpwire.ReadReply(c.GetReply()); err == nil {
+		release := e.c.State.Store().ProtectMCPContinuation(ck.g.Con, reply.Continuation)
+		defer release()
+	}
+	q, kept, prepareErr := e.prepareQuestion(ctx, c, ck, srv)
+	defer q.clear()
+	if q != nil {
+		slot, variants = q.record.Binding.Slot, nil
+		frame.CredentialSlot = slot
+	}
+	if kept != nil {
+		frame.Status, frame.Refusal, frame.RefusalDetail = kept.Status, kept.Refusal, kept.Detail
+		if kept.Result != nil {
+			frame.Mcp = &brokerv1.McpResult{Result: kept.Result}
+		}
+		if !manifest.PinChecked(ck.m.Manifest, slot) {
+			acct = ""
+		}
+		e.sign(ctx, frame, ck, t0, 0, kept.Result, 0, acct)
+		return Result{Frame: frame}
+	}
+	var usedLineage [32]byte
+	var usedGeneration uint64
 	first := true
 	transport := func(ctx context.Context, r mcpclient.Request) (*mcpclient.Response, error) {
+		if q != nil && r.Call && !e.c.Now().Before(time.UnixMilli(q.record.Deadline)) {
+			return nil, questionRefusal(grant.RefusalServiceQuestionExpired)
+		}
 		if remaining <= 0 {
 			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge}
 		}
@@ -183,15 +210,19 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if r.Method != "" {
 			method = r.Method
 		}
+		var expected [32]byte
+		if q != nil {
+			expected = q.record.Binding.Lineage
+		}
 		do := func() (*Response, error) {
 			return e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
-				MaxResponseBytes: limit, Protocol: true, Inject: srv.Header, Variants: variants,
+				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
 		var empty *OutboundError
-		if first && err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
+		if q == nil && first && err != nil && slot != ck.slot && errors.As(err, &empty) && empty.Code == grant.RefusalCredentialMissing && !empty.Sent {
 			slot, variants = ck.slot, srv.Variants // the sign-in slot is empty: the connection's own credential
 			resp, err = do()
 		}
@@ -209,6 +240,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			writeSent = err == nil || !errors.As(err, &oe) || oe.Sent || oe.Repeated
 		}
 		if resp != nil {
+			if r.Call {
+				usedLineage, usedGeneration = resp.MCPLineage, resp.MCPGeneration
+			}
 			injected = append(injected, resp.Injected...)
 			resp.Injected = nil
 			if method == http.MethodPost { // the session's end doesn't change the action's status
@@ -236,7 +270,15 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		remaining -= int64(len(body))
 		return &mcpclient.Response{Status: resp.Status, Header: resp.Header, Body: body}, nil
 	}
-	out, err := e.runRemoteMCP(ctx, transport, c, ck, srv.URL)
+	clean := func(body []byte) bool {
+		_, scanned, n := e.c.Scanner.Scan(injected, nil, body)
+		return n == 0 && bytes.Equal(scanned, body)
+	}
+	var out []byte
+	err := prepareErr
+	if err == nil {
+		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration })
+	}
 	if !manifest.PinChecked(ck.m.Manifest, slot) {
 		// The session ran on the server's own slot (its sign-in, or a token only it takes): no identity probe checked
 		// whose that credential is, so the receipt names no account rather than the connection's pinned one, and
@@ -257,24 +299,38 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			detail = oe.refusalDetail()
 		case errors.As(err, &me):
 			sent = me.Sent
+			if me.Confirmation {
+				code = grant.RefusalServiceQuestionUnsupported
+				detail = grant.RefusalDetail(code, me.Reason)
+				for _, limit := range []string{"mcp_question_max_bytes", "mcp_question_max_questions", "mcp_question_max_choices"} {
+					if me.Reason == limit+" exceeded" {
+						code, detail = grant.RefusalServiceQuestionLimit, limit
+						break
+					}
+				}
+			}
 		}
 		switch {
-		case writeSent:
+		case writeSent || e.serviceQuestions.Load() && called > 0:
 			// The call may have changed something: whatever failed after it was sent leaves the outcome unknown.
-			frame.Status, frame.Refusal = brokerv1.ExecResult_UNKNOWN_OUTCOME, code
-		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge,
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_UNKNOWN_OUTCOME, code, detail
+		case q != nil && called == 0:
+			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
+		case code == grant.RefusalDefinitionChanged, code == grant.RefusalResponseTooLarge, code == grant.RefusalServiceQuestionUnsupported, code == grant.RefusalServiceQuestionLimit,
 			!sent && code != grant.RefusalUpstreamError:
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
 		default:
 			frame.Status, frame.Refusal, frame.RetryAfterMs = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError, retryAfterMs(limited)
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
+		e.keepQuestionResult(ctx, q, frame)
 		return Result{Frame: frame}
 	}
 	// Step 12 for tool answers: the leak scan over every secret of the connection.
 	_, out, scrub := e.c.Scanner.Scan(injected, nil, out)
 	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
 	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
+	e.keepQuestionResult(ctx, q, frame)
 	return Result{Frame: frame}
 }
 
@@ -307,12 +363,12 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
 // once its definition still hashes to the pinned one, or still fits the op it carries out.
-func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, endpoint string) ([]byte, error) {
+func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot func() string, clean func([]byte) bool, q *remoteQuestion, identity func() ([32]byte, uint64)) ([]byte, error) {
 	var sess *mcpclient.Session
 	var tools []json.RawMessage
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
-		sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), endpoint, attempt > 0)
+		sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), srv.URL, attempt > 0)
 		if err == nil {
 			tools, err = sess.ListTools(ctx)
 		}
@@ -325,7 +381,7 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		if attempt > 0 || !mcpclient.VersionRejected(err) {
 			return nil, err
 		}
-		_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), endpoint)
+		_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), srv.URL)
 	}
 	// Recovery ends before a tool can be sent. A call error, including a version error, never enters this loop.
 	defer func() { _ = sess.Close(ctx) }()
@@ -346,6 +402,12 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		}
 	} else if !pinned(tools, c.GetTool(), c.GetToolDefinitionHash()) {
 		return nil, errDefinitionChanged
+	}
+	if sess.CanConfirm() {
+		return e.callWithQuestion(ctx, sess, tools, c, ck, srv, slot(), clean, q, identity)
+	}
+	if q != nil {
+		return nil, questionRefusal(grant.RefusalServiceQuestionClosed)
 	}
 	return sess.CallTool(ctx, c.GetTool(), c.GetArguments(), ck.write)
 }
@@ -375,7 +437,11 @@ func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con
 	if !fresh {
 		known, _ = st.MCPProtocol(con, server, endpoint)
 	}
-	sess, info, err := mcpclient.Open(ctx, t, mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()})
+	opts := mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()}
+	if e.serviceQuestions.Load() {
+		opts.Confirmations = &questionBounds
+	}
+	sess, info, err := mcpclient.Open(ctx, t, opts)
 	if err != nil {
 		return nil, err
 	}

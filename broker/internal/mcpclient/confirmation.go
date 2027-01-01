@@ -45,6 +45,7 @@ type ConfirmationRound struct {
 	Digest    []byte
 	RequestID int
 	state     func() json.RawMessage
+	material  func() json.RawMessage
 }
 
 // StateForRequest returns an owned copy of the opaque JSON string, or nil when the server sent none. It is echoed or
@@ -62,9 +63,15 @@ func (r *ConfirmationRound) ClearState() {
 		clear(r.state())
 		r.state = nil
 	}
+	if r != nil && r.material != nil {
+		clear(r.material())
+		r.material = nil
+	}
 }
 
-func confirmationError(reason string) error { return &Error{Sent: true, Reason: reason} }
+func confirmationError(reason string) error {
+	return &Error{Sent: true, Confirmation: true, Reason: reason}
+}
 
 // ReadConfirmation accepts only finite confirmation choices, not general form entry or URL navigation. It keeps all
 // human-readable schema fields and the server's choice order, and hashes the complete input requests, not a projection.
@@ -92,7 +99,8 @@ func ReadConfirmation(raw json.RawMessage, limits ConfirmationLimits) (*Confirma
 	if len(result.Requests) > limits.Questions {
 		return nil, confirmationError("mcp_question_max_questions exceeded")
 	}
-	r := &ConfirmationRound{}
+	material := slices.Clone(raw)
+	r := &ConfirmationRound{material: func() json.RawMessage { return material }}
 	complete := false
 	defer func() {
 		if !complete {
@@ -283,4 +291,13 @@ func (r *ConfirmationRound) InputResponses(answers map[string]ConfirmationAnswer
 		}
 	}
 	return json.Marshal(result)
+}
+
+// MaterialForStorage is an owned private copy for the broker's sealed record, never for a tunnel or a log. The
+// request id is stored beside it and restored only after the record's binding and current authorization are checked.
+func (r *ConfirmationRound) MaterialForStorage() json.RawMessage {
+	if r == nil || r.material == nil {
+		return nil
+	}
+	return slices.Clone(r.material())
 }

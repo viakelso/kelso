@@ -89,7 +89,12 @@ func (o *spyOutbound) Do(ctx context.Context, c verify.Call) (*verify.Response, 
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Err: err}
 	}
 	if o.answer != nil {
-		return o.answer(c, cred.SecretUnsent())
+		response, err := o.answer(c, cred.SecretUnsent())
+		if response != nil && c.TrackMCPLineage {
+			response.MCPLineage, _ = store.MCPLineageOf(cred)
+			response.MCPGeneration = cred.Generation
+		}
+		return response, err
 	}
 	body, _ := json.Marshal(map[string]any{"id": 1001, "echo": "Bearer " + string(cred.SecretUnsent())})
 	return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"application/json"},

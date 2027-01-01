@@ -270,6 +270,9 @@ func validateAction(a Action) error {
 	if a.Use != "" && a.Use != UseAgent && a.Use != UseWithoutAgent {
 		return invalid("bad use")
 	}
+	if a.Reply != nil && (a.K != ActionMCP || len(a.Reply) != 32) {
+		return invalid("bad MCP reply hash")
+	}
 	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen.
 	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen)
 	allowed := func(idx ...int) bool {

@@ -103,18 +103,20 @@ type Options struct {
 
 // Store is the broker's state file. It is safe for concurrent use; bbolt serialises writers.
 type Store struct {
-	db        *bolt.DB
-	kw        keywrap.KeyWrapper
-	workspace string
-	group     string
-	now       func() time.Time
-	closed    atomic.Bool
-	managed   bool
-	keyChange sync.Mutex // one ReplaceKey at a time
-	macKey    sync.Mutex // one macRef at a time
-	keySpace  string     // managed: the name of this store's own keys (destroy.go)
-	enrolment *Enrolment // managed: what the pool enrolled it as
-	held      atomic.Bool
+	questionMu      sync.Mutex
+	activeQuestions map[string]int
+	db              *bolt.DB
+	kw              keywrap.KeyWrapper
+	workspace       string
+	group           string
+	now             func() time.Time
+	closed          atomic.Bool
+	managed         bool
+	keyChange       sync.Mutex // one ReplaceKey at a time
+	macKey          sync.Mutex // one macRef at a time
+	keySpace        string     // managed: the name of this store's own keys (destroy.go)
+	enrolment       *Enrolment // managed: what the pool enrolled it as
+	held            atomic.Bool
 
 	hearMu sync.Mutex
 	hear   []func(con string)
@@ -188,7 +190,7 @@ func (s *Store) init(ctx context.Context, create bool) error {
 		if s.enrolment != nil && isNew && !create {
 			return ErrNoStore
 		}
-		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs, bucketConsents, bucketMCPProtocols} {
+		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs, bucketConsents, bucketMCPProtocols, bucketMCPContinuations} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

@@ -529,7 +529,8 @@ mcp-action = {
   ( tdh: bstr .size 32 //        ; tool definition hash (pinned), or
     op: tstr, ? dh: bstr .size 32 ), ; the op the tool carries out, with its descriptor hash
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
-  egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call
+  egress: "read" / "write",      ; what the sandbox's outbound requests may do for this call
+  ? reply: bstr .size 32         ; JCS hash of an exact mcpwire.Reply, only after service_questions protocol 1
 }
 
 credential-action = {
@@ -563,6 +564,15 @@ decision = {
 
 limits = { ? tmo: uint, ? maxb: uint, ? redir: uint }   ; timeout ms, max response bytes, redirects (default 0)
 ```
+
+A service-question response or retained-result lookup carries `McpCall.reply`, whose exact JCS hash is `act.reply`.
+The ordinary arguments and their hash stay unchanged. `Hello.service_questions = 1` and
+`Welcome.service_questions = 1` negotiate the complete stateless person-answering path; absent or unknown values
+leave it disabled. Welcome also carries the bounded post-termination retention in seconds. No opaque server state
+is carried to the gateway. The broker binds its local continuation to this requester, consumer, endpoint, definition
+and actual sign-in, and commits dispatch before sending one response. A lookup can retrieve a retained known result
+or an unknown outcome, never cause another tool dispatch. See [08](08-approvals.md#the-services-own-question).
+
 
 ### Request hash
 

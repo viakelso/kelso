@@ -100,10 +100,13 @@ type StateSink interface {
 
 // Config configures a Hub.
 type Config struct {
-	Tx       Tx
-	Locators Locators  // finds the workspace of a join token and of a broker CA
-	Data     DataKeys  // seals the broker CA keys
-	Grant    GrantKeys // the grant keys the keyset publishes
+	// ServiceQuestions is enabled only with the complete stateless person-answering path. Zero advertises none.
+	ServiceQuestions         uint32
+	ServiceQuestionRetention time.Duration
+	Tx                       Tx
+	Locators                 Locators  // finds the workspace of a join token and of a broker CA
+	Data                     DataKeys  // seals the broker CA keys
+	Grant                    GrantKeys // the grant keys the keyset publishes
 	// Pools are the broker pools and whose stores they hold. nil: this gateway takes no pool.
 	Pools *brokerpools.Records
 	// GID is the gateway identity hash (ADR-0025) the trust bundle carries.

@@ -212,6 +212,8 @@ message Hello {
   uint32 consumer_protocol = 15;
   // The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
   uint32 receipt_version = 16;
+  // 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
+  uint32 service_questions = 17;
 }
 
 message ManifestRef {
@@ -263,6 +265,10 @@ message Welcome {
   // The newest receipt version this gateway reads. From 4 on the broker writes receipts without open hashes and sends the
   // opening beside each (ReceiptOpening). 0: a gateway before this field, which reads up to 3.
   uint32 receipt_version = 12;
+  // 1 only when the complete person-answering path is available; otherwise the broker advertises no answering capability.
+  uint32 service_questions = 13;
+  // Retention after a service question ends, in seconds; 0 means 24 hours, at most 365 days.
+  uint64 service_question_retention_seconds = 14;
 }
 
 // ApproversRequest asks for the gateway's current approver set (26 Pinned approvers). The broker sends it when its
@@ -416,6 +422,8 @@ message McpCall {
   bytes arguments = 3; // JSON; SHA-256 of its JCS form equals the grant's ah
   bytes tool_definition_hash = 4; // equals the grant's tdh
   string egress = 5; // "read" | "write"
+  // Exact mcpwire.Reply JSON, bound by grant act.reply; empty on an ordinary call.
+  bytes reply = 6;
 }
 
 message StreamControl {

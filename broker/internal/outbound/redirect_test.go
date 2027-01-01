@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
 
@@ -126,4 +127,18 @@ func TestRedirects(t *testing.T) {
 	if _, ok := rd.auth["/repos/a/b/delete-everything"]; ok {
 		t.Fatal("a POST's 307 was followed")
 	}
+	t.Run("a declared MCP endpoint keeps its own route after a redirect", func(t *testing.T) {
+		gh.Manifest.MCP = manifest.MCPServers{{ID: "docs", URL: "https://example.com/repos/a/b/issues/2"}}
+		rd.mu.Lock()
+		delete(rd.auth, "/repos/a/b/issues/2")
+		rd.mu.Unlock()
+		if _, err := do("/repos/a/b/issues/1", 1); code(err) != grant.RefusalUpstreamError || !sent(err) {
+			t.Fatal("redirect into the declared MCP route was not refused", err)
+		}
+		rd.mu.Lock()
+		defer rd.mu.Unlock()
+		if _, ok := rd.auth["/repos/a/b/issues/2"]; ok {
+			t.Fatal("redirect reached the MCP endpoint")
+		}
+	})
 }

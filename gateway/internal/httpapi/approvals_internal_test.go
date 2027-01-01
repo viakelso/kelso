@@ -104,3 +104,40 @@ func (w *waited) Wait(context.Context, core.Principal, core.ApprovalID, time.Dur
 	}
 	return a, access, nil
 }
+
+func TestServiceQuestionTextIsOnlyReturnedToACurrentDecider(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		may      mayDecide
+		withheld bool
+		want     bool
+	}{
+		{"requester", mayDecide{}, false, false},
+		{"eligible person", mayDecide{ok: true}, false, true},
+		{"access unavailable", mayDecide{ok: true, err: errors.New("offline")}, false, false},
+		{"content withheld", mayDecide{ok: true}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := core.Approval{Kind: "service", ServiceCall: true, ServiceStatus: "unknown", ServiceCode: "unknown_outcome", ServiceQuestion: &core.ServiceQuestionView{
+				Questions: []core.ServiceQuestionForm{{Message: "The service's private question", Choices: []core.ServiceQuestionChoice{{Index: 0, Label: "Same answer", Lifetime: "once", Available: true}, {Index: 1, Label: "Same answer", Lifetime: "unknown", Reason: "settings required"}}}},
+			}}
+			if c.withheld {
+				a.Withheld = &core.Withheld{}
+			}
+			server := &Server{cfg: Config{Approvals: c.may}}
+			out := server.genApprovalFor(t.Context(), core.Principal{Kind: ids.KindUser}, a, nil)
+			if (out.ServiceQuestion != nil) != c.want {
+				t.Fatal("service words exposed without current eligibility")
+			}
+			if out.ServiceStatus == nil || *out.ServiceStatus != "unknown" {
+				t.Fatal("an unknown outcome disappeared")
+			}
+			if c.want {
+				choices := out.ServiceQuestion.Questions[0].Choices
+				if len(choices) != 2 || choices[1].Index != 1 || choices[1].Available || choices[1].Label != choices[0].Label {
+					t.Fatal("choice positions or authority changed")
+				}
+			}
+		})
+	}
+}

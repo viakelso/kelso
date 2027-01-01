@@ -943,11 +943,20 @@ type readAction struct {
 	answer  func(res core.ExecResult, out *readOutcome) error // of a result that is OK
 	refused func(res core.ExecResult) error
 	// sent, when set, is told how many times a tool's request may have reached the service, the last time after at.
-	sent func(at time.Time, times int64)
+	sent    func(at time.Time, times int64)
+	auditID string
+	before  func(readOutcome) error
 }
 
 // exec signs a read grant for a, executes it at the broker and audits it.
 func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error {
+	if journal := core.CallJournalFrom(ctx); journal != nil {
+		return rd.journalExec(ctx, ro, a, journal)
+	}
+	return rd.execRead(ctx, ro, a)
+}
+
+func (rd *reader) execRead(ctx context.Context, ro manifest.Op, a readAction) error {
 	cfg := rd.rt.cfg
 	wsp := rd.p.Workspace
 	fail := func(err error) error { rd.failedWith(&ro, brokerLayer(err), err); return err }
@@ -961,6 +970,16 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 	signer, err := cfg.Signer.GrantSigner(ctx, wsp, rd.p)
 	if err != nil {
 		return fail(kelso.Wrap(problem.Internal, err, ""))
+	}
+	if reply := a.ex.GetMcp().GetReply(); len(reply) > 0 {
+		if err := rd.rt.useServiceGrant(ctx, rd.p.Workspace, reply); err != nil {
+			return fail(err)
+		}
+		sum, err := grant.JSONHash(reply)
+		if err != nil {
+			return fail(core.ErrJournalChanged)
+		}
+		a.act.Reply = sum
 	}
 	chain, err := grantChain(rd.p.Chain)
 	if err != nil {
@@ -989,6 +1008,11 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 	}
 	a.ex.ExecId, a.ex.Grant = string(rd.call)+".r"+hex.EncodeToString(gid[:6]), signed
 	a.ex.DeadlineUnixMs = now.Add(cfg.Timeout).UnixMilli()
+	if a.before != nil {
+		if err := a.before(readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer, status: "unknown"}); err != nil {
+			return fail(err)
+		}
+	}
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	req := core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body,
 		Slots: serverSlots(rd.m, a.ex.GetMcp().GetServer(), rd.conn.Config), ConnectionSlots: manifest.Slots(*rd.m)}
@@ -1038,7 +1062,7 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 	if a.sent != nil {
 		a.sent(now, sent)
 	}
-	if aerr := rd.audit(ctx, ro, out, err); aerr != nil {
+	if aerr := rd.auditWithID(ctx, ro, out, err, a.auditID); aerr != nil {
 		// The read can't be accounted for: its answer is not used.
 		return fail(&kelso.Error{Code: problem.Internal, Call: string(rd.call), Err: aerr})
 	}
@@ -1103,6 +1127,20 @@ func (rd *reader) refuseWith(ctx context.Context, ro *manifest.Op, reason string
 // (with its grant, receipt and outcome, as reconciliation reads them), a refusal entry otherwise. The entry is written
 // also when the caller has gone, or the receipt would have none, which reconcile reads as an execution the gateway hid.
 func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, err error) error {
+	return rd.auditWithID(ctx, ro, out, err, "")
+}
+
+func (rd *reader) auditWithID(ctx context.Context, ro manifest.Op, out readOutcome, err error, id string) error {
+	e := rd.readEntry(ctx, ro, out, err)
+	e.ID = id
+	record := audit.Step
+	if out.gid == nil {
+		record = audit.Refused
+	}
+	return record(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return rd.rt.cfg.Audit(ctx, e) })
+}
+
+func (rd *reader) readEntry(ctx context.Context, ro manifest.Op, out readOutcome, err error) core.AuditEntry {
 	kind, event := core.AuditCall, EventRead
 	if out.gid == nil {
 		kind, event = core.AuditRefusal, EventReadRefused
@@ -1128,11 +1166,7 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 		}
 		f["refusal"] = r
 	}
-	record := audit.Step
-	if out.gid == nil {
-		record = audit.Refused
-	}
-	return record(ctx, e.Workspace, e.Kind, func(ctx context.Context) error { return rd.rt.cfg.Audit(ctx, e) })
+	return e
 }
 
 // entry is the common part of a declared read's audit entry (12 Entry shape): the call, the chain, the connection,

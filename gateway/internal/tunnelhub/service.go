@@ -440,9 +440,11 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 	}); err != nil {
 		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
 	}
+	questions, retention := serviceQuestionWelcome(h.cfg, hello.GetServiceQuestions())
 	ksHash := sha256.Sum256(ks)
 	if err := h.send(ctx, stream, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{
 		Selected: ProtocolMajor, ServerTimeUnixMs: now.UnixMilli(), KeysetHash: ksHash[:],
+		ServiceQuestions: questions, ServiceQuestionRetentionSeconds: uint64(retention),
 		FileProtocol:      grant.FileProtocol,    // this gateway decodes records with file fields
 		Approvers:         h.approvers(ctx, wsp), // 26: offered; the broker's operator pins it or not
 		OauthCallback:     h.cfg.OAuthCallback,
@@ -1247,4 +1249,18 @@ func (h *Hub) locateJoinTokens(ctx context.Context, wsp core.WorkspaceID) error 
 		}
 	}
 	return nil
+}
+
+func serviceQuestionWelcome(cfg Config, offered uint32) (uint32, uint32) {
+	if cfg.ServiceQuestions != 1 || offered != 1 {
+		return 0, 0
+	}
+	retention := cfg.ServiceQuestionRetention
+	if retention == 0 {
+		retention = 24 * time.Hour
+	}
+	if retention < time.Second || retention > 365*24*time.Hour {
+		return 0, 0
+	}
+	return 1, uint32(retention / time.Second) //nolint:gosec // bounded to at most 365 days
 }

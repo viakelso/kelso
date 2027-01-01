@@ -91,6 +91,8 @@ type Config struct {
 	FileProtocol func(v uint32)
 	// ReceiptVersion, when set, is told the Welcome.receipt_version of every session (receipts.Log.SetGatewayReads).
 	ReceiptVersion func(v uint32)
+	// ServiceQuestions is enabled only by a gateway with the complete person-answering path.
+	ServiceQuestions func(version uint32, retention time.Duration)
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
 	OAuthCallback func(u string)
@@ -639,7 +641,7 @@ func (s *session) hello(permit []byte) error {
 	h := &brokerv1.Hello{BrokerId: c.BrokerID, Version: c.Version, ProtocolVersions: []uint32{ProtocolMajor},
 		StateDigest: digest[:], Manifests: c.State.ManifestRefs(), StoreMode: "local", MaxInflight: c.MaxInflight,
 		BootTimeUnix: c.Boot.Unix(), Run: c.State.Run(), ConsumerProtocol: grant.SourceUseProtocol,
-		PoolPermit: permit, ReceiptVersion: grant.ReceiptV4}
+		PoolPermit: permit, ReceiptVersion: grant.ReceiptV4, ServiceQuestions: 1}
 	if c.Watch != nil {
 		h.WatchProtocol = watch.Protocol
 	}
@@ -678,6 +680,14 @@ func (s *session) welcome(ctx context.Context) error {
 			return fmt.Errorf("tunnel: the gateway selected protocol %d; this broker speaks %d", w.GetSelected(), ProtocolMajor)
 		}
 		s.mcpBody.Store(w.GetMcpResultBody())
+		if s.cl.c.ServiceQuestions != nil {
+			seconds := w.GetServiceQuestionRetentionSeconds()
+			if seconds == 0 {
+				seconds = 24 * 60 * 60
+			}
+			seconds = min(seconds, 365*24*60*60)
+			s.cl.c.ServiceQuestions(w.GetServiceQuestions(), time.Duration(seconds)*time.Second)
+		}
 		maxr := ResponseSize(w.GetMaxResponseBody(), s.cl.c.MaxResponseCeiling)
 		if gw := tunnelwire.Announced(w.GetMaxResponseBody()); maxr < gw {
 			s.cl.c.Log.Info("tunnel: the response size is this broker's ceiling, below the gateway's",

@@ -421,7 +421,7 @@ export class Api {
       query: { status: q.status, cursor: q.cursor, limit: q.limit, connection: q.connection, op: q.op, requester: q.requester, since: q.since, until: q.until },
     });
   getApproval = (approval: string) => this.data<Schemas["Approval"]>("getApproval", { params: { approval } });
-  buildApprovalStatement = (approvals: string[]) => this.data<Schemas["ApprovalStatement"]>("buildApprovalStatement", { body: { approvals } });
+  buildApprovalStatement = (approvals: string[], serviceAnswers?: Schemas["ServiceQuestionAnswers"]) => this.data<Schemas["ApprovalStatement"]>("buildApprovalStatement", { body: { approvals, ...(serviceAnswers ? { service_answers: serviceAnswers } : {}) } });
   decideApproval = (approval: string, b: Schemas["ApprovalDecisionInput"]) => this.data<Schemas["Approval"]>("decideApproval", { params: { approval }, body: j(b) });
   decideApprovalBatch = (b: Schemas["ApprovalDecisionInput"] & { approvals: string[] }) => this.data<Schemas["ApprovalPage"]>("decideApprovalBatch", { body: j(b) });
   waitApproval = (approval: string, timeout: number, signal?: AbortSignal) =>

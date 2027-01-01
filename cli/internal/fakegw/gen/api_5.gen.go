@@ -29,6 +29,16 @@ const (
 	ApprovalActionRelease    ApprovalAction = "release"
 )
 
+// Valid indicates whether the value is a known member of the ApprovalKind enum.
+func (e ApprovalKind) Valid() bool {
+	switch e {
+	case ApprovalKindService:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the ApprovalFileClass enum.
 func (e ApprovalFileClass) Valid() bool {
 	switch e {
@@ -658,6 +668,20 @@ func (e SensitiveText) Valid() bool {
 	case Hold:
 		return true
 	case Mark:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid indicates whether the value is a known member of the ServiceQuestionChoiceLifetime enum.
+func (e ServiceQuestionChoiceLifetime) Valid() bool {
+	switch e {
+	case ServiceQuestionChoiceLifetimeLasting:
+		return true
+	case ServiceQuestionChoiceLifetimeOnce:
+		return true
+	case ServiceQuestionChoiceLifetimeUnknown:
 		return true
 	default:
 		return false

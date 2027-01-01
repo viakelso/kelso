@@ -67,10 +67,11 @@ type Transport func(ctx context.Context, r Request) (*Response, error)
 // Error is a failure of the protocol: an answer that isn't a valid MCP message, an unexpected status, a version the
 // broker doesn't speak. Sent says the request reached the server.
 type Error struct {
-	Sent   bool
-	Status int
-	Reason string
-	Code   int // JSON-RPC code, when a refusal supplies one; never the server's text
+	Confirmation bool // a refused service question; Reason is a fixed client diagnostic, never service text
+	Sent         bool
+	Status       int
+	Reason       string
+	Code         int // JSON-RPC code, when a refusal supplies one; never the server's text
 }
 
 func (e *Error) Error() string {
@@ -409,7 +410,7 @@ func answer(resp *Response, id int) (*message, error) {
 			return nil, &Error{Sent: true, Reason: "answer is not a JSON-RPC message"}
 		}
 		if m.JSONRPC == "2.0" && m.Method == "elicitation/create" && m.ID != nil {
-			return nil, &Error{Sent: true, Reason: "live-session elicitation is not supported"}
+			return nil, &Error{Sent: true, Confirmation: true, Reason: "live-session elicitation is not supported"}
 		}
 		if !isAnswer(&m, id) {
 			return nil, &Error{Sent: true, Reason: "answer to another request"}
@@ -422,7 +423,7 @@ func answer(resp *Response, id int) (*message, error) {
 				continue
 			}
 			if m.JSONRPC == "2.0" && m.Method == "elicitation/create" && m.ID != nil {
-				return nil, &Error{Sent: true, Reason: "live-session elicitation is not supported"}
+				return nil, &Error{Sent: true, Confirmation: true, Reason: "live-session elicitation is not supported"}
 			}
 			if isAnswer(&m, id) {
 				return &m, nil

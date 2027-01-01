@@ -650,6 +650,13 @@ identity key rotates only with `kelso-gateway identity rotate`.
 
 ### Background work
 
+Service-question recovery joins the existing interrupted-execution search. A live lease protects an executing journal;
+a dead executor may only retrieve an uncertain held response's retained result, never send that response again.
+Unanswered expired questions are ended without dispatch. The approval sweep removes sealed question, answer and result
+rows in foreign-key order when `service_question_calls.drop_at` is due. The default 24-hour post-termination retention
+is set by `--service-question-retention` (`KELSO_SERVICE_QUESTION_RETENTION`); see
+[08](08-approvals.md#the-services-own-question). Workspace removal includes all three tables.
+
 One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
 (numbers, checkpoints, lost entries, [retention](12-audit-log.md#retention-pruning-and-erasure)), watches and their sources, notifications, kept items, connection states, the care
 of keys, the index of memberships, the end of access to a browser whose lease ran out, and the removal of whatever has

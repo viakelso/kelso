@@ -1395,7 +1395,7 @@ func TestPolicyCoverage(t *testing.T) {
 		if !it.Explicit || it.Title == "" {
 			t.Errorf("item %+v: only explicit ops, with their titles", it)
 		}
-		if it.Op == "github.search.issues" && (it.Status != gen.Covered || len(it.Rules) != 1) {
+		if it.Op == "github.search.issues" && (it.Status != gen.PolicyCoverageItemsStatusCovered || len(it.Rules) != 1) {
 			t.Errorf("covered op: %+v", it)
 		}
 	}

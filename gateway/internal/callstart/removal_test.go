@@ -118,7 +118,7 @@ func TestTheSealMeetsARecovery(t *testing.T) {
 
 	locks, sealed := storetest.Open(t, w.db.AppDSN), make(chan error, 1)
 	b.store.before = func(tx context.Context, q *store.Queries) {
-		if left, err := q.CallStartList(tx, string(w.wsp), "", 1); err != nil || len(left) != 0 {
+		if left, err := q.CallStartList(tx, string(w.wsp), "", time.Now(), 1); err != nil || len(left) != 0 {
 			return // not the transaction that ends the call
 		}
 		b.store.before = nil

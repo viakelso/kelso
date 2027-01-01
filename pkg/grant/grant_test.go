@@ -613,3 +613,29 @@ func TestBrokerID(t *testing.T) {
 		t.Fatalf("BrokerID = %q", id)
 	}
 }
+
+// A continuation's exact response hash survives signing and is accepted only on an MCP action.
+func TestMCPReplyHashBelongsOnlyToMCP(t *testing.T) {
+	g := sampleGrant()
+	reply := bytes.Repeat([]byte{7}, 32)
+	g.Act = Action{K: ActionMCP, Srv: "synthetic", Tool: "read", TDH: make([]byte, 32), AH: make([]byte, 32), Egress: "read", Reply: reply}
+	signed, err := Sign(ctx, signerFor("a"), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Verify(signed, keysetFor(1, signerFor("a")))
+	if err != nil || !bytes.Equal(decoded.Act.Reply, reply) {
+		t.Fatal("reply hash changed")
+	}
+	for _, n := range []int{0, 31, 33} {
+		g.Act.Reply = make([]byte, n)
+		if _, err := Encode(g); err == nil {
+			t.Fatalf("accepted %d-byte reply hash", n)
+		}
+	}
+	g = sampleGrant()
+	g.Act.Reply = reply
+	if _, err := Encode(g); err == nil {
+		t.Fatal("accepted MCP reply on HTTP action")
+	}
+}

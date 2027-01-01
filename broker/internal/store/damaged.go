@@ -72,6 +72,18 @@ func (t *Tx) sum() []byte {
 		add(v)
 		return nil
 	})
+	if bucket := t.tx.Bucket(bucketMCPContinuations); bucket != nil {
+		marked := false
+		_ = bucket.ForEach(func(k, v []byte) error {
+			if !marked {
+				add(bucketMCPContinuations)
+				marked = true
+			}
+			add(k)
+			add(v)
+			return nil
+		})
+	}
 	return h.Sum(nil)
 }
 

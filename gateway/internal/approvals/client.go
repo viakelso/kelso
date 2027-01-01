@@ -256,6 +256,9 @@ func (s *Service) ClientStatement(ctx context.Context, p core.Principal, id core
 	if err := s.openForTouch(ctx, rec, now); err != nil {
 		return core.ClientStatement{}, err
 	}
+	if rec, err = s.prepareServiceRecord(ctx, p, rec); err != nil {
+		return core.ClientStatement{}, err
+	}
 	brk, err := s.statementBroker(ctx, p.Workspace, []record{rec})
 	if err != nil {
 		return core.ClientStatement{}, err
@@ -287,7 +290,7 @@ func (s *Service) ClientStatement(ctx context.Context, p core.Principal, id core
 		}); err != nil {
 			return internal("insert statement", err)
 		}
-		return nil
+		return s.insertServiceAnswer(ctx, q, rec, item)
 	})
 	if err != nil {
 		return core.ClientStatement{}, err
@@ -440,7 +443,7 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 		item evidence.Statement
 	)
 	if cd.StatementHash != nil {
-		if row, item, err = clientStatement(ctx, q, rec, cd.App, dec.User, cd.StatementHash, now); err != nil {
+		if row, item, err = s.clientStatement(ctx, q, dec.Principal, rec, cd.App, dec.User, cd.StatementHash, now, verdict != VerdictDeny); err != nil {
 			return err
 		}
 	}
@@ -457,6 +460,16 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 		} else if n != 1 {
 			return kelso.New(problem.ApprovalClosed, "statement already used")
 		}
+	}
+	chosenNonce := item.Nonce
+	if verdict == VerdictDeny {
+		declined, err := s.declineService(ctx, q, rec)
+		if err != nil {
+			return err
+		}
+		chosenNonce = declined.Nonce
+	} else if err := s.chooseServiceAnswer(ctx, q, rec, item.Nonce); err != nil {
+		return err
 	}
 	in := core.DecisionInput{Verdict: verdict}
 	if err := s.insertDecisionVia(ctx, q, rec, dec, in, row.Statement, []byte(cd.JWS), nil, cd.App,
@@ -483,13 +496,17 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 			return internal("retouch", errorOr(err, "no row"))
 		}
 	}
-	return s.appendDecision(ctx, q, clientDecidedEntry(rec, dec.User, verdict, row.Statement, cd, now), false)
+	entry := clientDecidedEntry(rec, dec.User, verdict, row.Statement, cd, now)
+	if err := s.serviceDecisionAudit(ctx, q, rec, chosenNonce, &entry); err != nil {
+		return err
+	}
+	return s.appendDecision(ctx, q, entry, false)
 }
 
 // clientStatement finds the statement of rec whose SHA-256 is hash: built by app for user (ClientStatement; never one
 // kelso's page built, nor another app's or person's), unused, unexpired, and still describing the approval exactly.
-func clientStatement(ctx context.Context, q *store.Queries, rec record, app core.AppID, user core.UserID, hash []byte,
-	now time.Time) (store.ApprovalStatement, evidence.Statement, error) {
+func (s *Service) clientStatement(ctx context.Context, q *store.Queries, p core.Principal, rec record, app core.AppID, user core.UserID, hash []byte,
+	now time.Time, checkPermission bool) (store.ApprovalStatement, evidence.Statement, error) {
 	rows, err := q.ApprovalStatementsOf(ctx, rec.row.WorkspaceID, rec.row.ID)
 	if err != nil {
 		return store.ApprovalStatement{}, evidence.Statement{}, internal("statements", err)
@@ -509,6 +526,9 @@ func clientStatement(ctx context.Context, q *store.Queries, rec record, app core
 			return row, evidence.Statement{}, kelso.New(problem.ApprovalExpired, "statement expired; build a new one")
 		}
 		item, err := evidence.DecodeStatement(row.Statement)
+		if err == nil {
+			rec, err = s.serviceDecisionRecord(ctx, q, p, rec, item, checkPermission)
+		}
 		if err != nil || item.Aid != rec.row.ID || item.Brk != row.BrokerID || !matches(item, rec) {
 			return row, evidence.Statement{}, kelso.New(problem.Conflict, "statement")
 		}

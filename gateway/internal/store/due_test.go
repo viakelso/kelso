@@ -24,6 +24,9 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at acti
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
 // where it is refused when its time is over: no sweep may be what ends it.
 var notDue = map[string]string{
+	"service_questions.deadline":                "the approval has the same expiry; answer preparation and dispatch both refuse late responses",
+	"service_questions.drop_at":                 "private rows are swept with service_question_calls.drop_at in foreign-key order",
+	"service_question_answers.drop_at":          "private rows are swept with service_question_calls.drop_at in foreign-key order",
 	"account_sessions.absolute_expires_at":      "identity side, of no workspace; authn refuses it",
 	"account_sessions.idle_expires_at":          "identity side, of no workspace; authn refuses it",
 	"agent_actor_jtis.expires_at":               "a used token's id; the token's own exp refuses it later; pruned with the next one",

@@ -4793,11 +4793,11 @@ func (c *ClientWithResponses) DecideApprovalByClientWithBodyWithResponse(ctx con
 // The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
 // approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
-func (c *ClientWithResponses) BuildClientApprovalStatementWithResponse(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*BuildClientApprovalStatementResponse, error) {
-	rsp, err := c.BuildClientApprovalStatement(ctx, approval, reqEditors...)
+func (c *ClientWithResponses) BuildClientApprovalStatementWithResponse(ctx context.Context, approval ApprovalPath, body BuildClientApprovalStatementJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildClientApprovalStatementResponse, error) {
+	rsp, err := c.BuildClientApprovalStatement(ctx, approval, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

@@ -114,7 +114,9 @@ type Executor struct {
 	ahead atomic.Int64
 	// maxResponse is the largest response body a call returns: the gateway's Welcome.max_response_body
 	// (SetMaxResponse), tunnelwire.DefaultMaxResponse until a Welcome sets it.
-	maxResponse atomic.Uint64
+	maxResponse       atomic.Uint64
+	serviceQuestions  atomic.Bool
+	questionRetention atomic.Int64
 	// maxRequest and maxHeaders are the largest request body and headers of an execution: the gateway's Welcome
 	// (SetRequestLimits), tunnelwire's defaults until one sets them.
 	maxRequest, maxHeaders atomic.Uint64
@@ -602,6 +604,15 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		if g.Act.K != grant.ActionMCP || c == nil || c.GetServer() != g.Act.Srv || c.GetTool() != g.Act.Tool ||
 			c.GetEgress() != g.Act.Egress || !bytes.Equal(c.GetToolDefinitionHash(), g.Act.TDH) {
 			return mismatch
+		}
+		if (len(c.GetReply()) == 0) != (g.Act.Reply == nil) {
+			return mismatch
+		}
+		if len(c.GetReply()) > 0 {
+			h, err := grant.JSONHash(c.GetReply())
+			if err != nil || !grant.EqualHash(h, g.Act.Reply) {
+				return mismatch
+			}
 		}
 		ah, err := grant.JSONHash(c.GetArguments())
 		if err != nil || !grant.EqualHash(ah, g.Act.AH) {

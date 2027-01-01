@@ -37,10 +37,15 @@ func (s *Server) genApprovalView(ctx context.Context, p core.Principal, v core.A
 // (core.DeciderBinds) only of an approval it may decide, whose statement it signs and compares. When that can't be
 // checked the hash is left out: a may be the answer to a decision that stands.
 func (s *Server) genApprovalFor(ctx context.Context, p core.Principal, a core.Approval, canDecide *bool) gen.Approval {
-	return genApproval(boundFor(p, s.withPolicyNames(ctx, a), func() bool {
+	decides := func() bool {
 		ok, err := s.cfg.Approvals.MayDecide(ctx, p, a.ID)
 		return err == nil && ok
-	}), canDecide)
+	}
+	out := genApproval(boundFor(p, s.withPolicyNames(ctx, a), decides), canDecide)
+	if a.ServiceQuestion != nil && a.Withheld == nil && decides() {
+		out.ServiceQuestion = genServiceQuestion(*a.ServiceQuestion)
+	}
+	return out
 }
 
 // nameRequesters adds the names of who asked to the approvals p reads. An agent or an app gets none: they don't learn
@@ -190,6 +195,20 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 		out.ResultSummary = nonEmpty(a.Result.Summary)
 		out.ResultCode = nonEmpty(a.Result.Code)
 	}
+	if a.Kind != "" {
+		kind := gen.ApprovalKind(a.Kind)
+		out.Kind = &kind
+	}
+	if a.ServiceCall {
+		yes := true
+		out.ServiceCall = &yes
+	}
+	out.NextApproval = nonEmpty(string(a.NextApproval))
+	out.ServiceCode, out.ServiceDetail = nonEmpty(a.ServiceCode), nonEmpty(a.ServiceDetail)
+	if a.ServiceStatus != "" {
+		status := gen.ApprovalServiceStatus(a.ServiceStatus)
+		out.ServiceStatus = &status
+	}
 	out.File = genApprovalFile(a.File) // files_card.go
 	return out
 }
@@ -287,7 +306,16 @@ func (s *Server) BuildClientApprovalStatement(ctx context.Context, req gen.Build
 	if err != nil {
 		return nil, err
 	}
-	st, err := ca.ClientStatement(ctx, p, core.ApprovalID(req.Approval))
+	var st core.ClientStatement
+	if req.Body != nil {
+		service, ok := ca.(serviceClientStatements)
+		if !ok {
+			return nil, unavailable("service questions")
+		}
+		st, err = service.ServiceClientStatement(ctx, p, core.ApprovalID(req.Approval), serviceAnswers(req.Body.ServiceAnswers))
+	} else {
+		st, err = ca.ClientStatement(ctx, p, core.ApprovalID(req.Approval))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +344,7 @@ func (s *Server) DecideApprovalByClient(ctx context.Context, req gen.DecideAppro
 	if err != nil {
 		return nil, err
 	}
-	if a.Status == core.ApprovalApproved {
+	if a.Status == core.ApprovalApproved || a.Kind == "service" && a.Status == core.ApprovalDenied {
 		s.ExecuteApproved(ctx, p.Workspace, []core.ApprovalID{id})
 	}
 	return gen.DecideApprovalByClient200JSONResponse(s.genApprovalFor(ctx, p, a, nil)), nil
@@ -343,7 +371,19 @@ func (s *Server) BuildApprovalStatement(ctx context.Context, req gen.BuildApprov
 	if ctx, err = requestedMethod(ctx, b.Method); err != nil {
 		return nil, err
 	}
-	st, err := s.cfg.Approvals.Statement(ctx, p, idList)
+	var st core.StatementToSign
+	if b.ServiceAnswers != nil {
+		if len(idList) != 1 {
+			return nil, kelso.New(problem.InvalidInput, "a service question is prepared on its own")
+		}
+		service, ok := s.cfg.Approvals.(serviceStatements)
+		if !ok {
+			return nil, unavailable("service questions")
+		}
+		st, err = service.ServiceStatement(ctx, p, idList[0], serviceAnswers(*b.ServiceAnswers))
+	} else {
+		st, err = s.cfg.Approvals.Statement(ctx, p, idList)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +506,7 @@ func (s *Server) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, ids 
 		gctx, cancel := audit.Outlive(ctx)
 		a, err := s.cfg.Approvals.Get(gctx, wsp, id)
 		cancel()
-		if err != nil || a.Status != core.ApprovalApproved {
+		if err != nil || a.Status != core.ApprovalApproved && !(a.Kind == "service" && a.Status == core.ApprovalDenied) {
 			continue
 		}
 		s.cfg.Executor(func() {
@@ -511,7 +551,7 @@ func (s *Server) DecideApproval(ctx context.Context, req gen.DecideApprovalReque
 	if err != nil {
 		return nil, err
 	}
-	if a.Status == core.ApprovalApproved {
+	if a.Status == core.ApprovalApproved || a.Kind == "service" && a.Status == core.ApprovalDenied {
 		s.ExecuteApproved(ctx, p.Workspace, []core.ApprovalID{id})
 	}
 	out := s.genApprovalFor(ctx, p, a, nil)

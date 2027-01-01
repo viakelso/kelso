@@ -384,17 +384,24 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
   unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
   ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
-- **A question instead of a result.** A service's own server can answer a call with a question for the person. Its text could
-  steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
-  answer stay at the broker, and kelso sends no answer
-  ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
 - **A remembered protocol is not authority.** A cached MCP version is bound to the connection, server id and exact
   endpoint. It skips discovery only: each action still checks the fence, credential, tool definition and grant. A removed
   connection cannot acquire an orphan cache entry from an in-flight negotiation.
+- **A service's confirmation** is untrusted content shown only to an eligible person, as plain text with visible
+  controls and original choice positions. The ordinary confirmation binds the exact display and selection. Unknown
+  or lasting choices additionally need connection-settings permission, checked again at decision. Service text never
+  creates an agent tool, rule or standing permission. Opaque continuation state remains sealed at the broker; question,
+  journal and result are sealed with the workspace key and removed with it. A response is bound to the exact call,
+  endpoint, definition and sign-in lineage, with current rights and consent checked before one atomic dispatch.
+  Late and duplicate answers do not repeat it. Recovery retrieves known retained results; uncertain execution remains
+  unknown. Retained content uses its actual sign-in origin and the requesting agent's current delivery checks. A
+  compromised service can still ask a misleading question or retain a permission differently from its documentation;
+  kelso's own policy continues to apply. See [08](08-approvals.md#the-services-own-question).
 - **A question the client cannot preserve.** Confirmation parsing bounds size, question and choice counts, rejects
   ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
   state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
-  executor does not advertise the answering capability until the complete person-facing flow is available
+  broker advertises stateless confirmation support only after negotiating the complete person-facing protocol with
+  the gateway. Live-session questions and unsupported forms are refused clearly
   ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its

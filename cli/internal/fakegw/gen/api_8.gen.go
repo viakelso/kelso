@@ -16,6 +16,33 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for ApprovalServiceStatus.
+const (
+	ApprovalServiceStatusCompleted ApprovalServiceStatus = "completed"
+	ApprovalServiceStatusExecuting ApprovalServiceStatus = "executing"
+	ApprovalServiceStatusPending   ApprovalServiceStatus = "pending"
+	ApprovalServiceStatusRefused   ApprovalServiceStatus = "refused"
+	ApprovalServiceStatusUnknown   ApprovalServiceStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalServiceStatus enum.
+func (e ApprovalServiceStatus) Valid() bool {
+	switch e {
+	case ApprovalServiceStatusCompleted:
+		return true
+	case ApprovalServiceStatusExecuting:
+		return true
+	case ApprovalServiceStatusPending:
+		return true
+	case ApprovalServiceStatusRefused:
+		return true
+	case ApprovalServiceStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BrokerGroupRequiredAssurance.
 const (
 	BrokerGroupRequiredAssuranceNone             BrokerGroupRequiredAssurance = "none"
@@ -704,6 +731,9 @@ type AppPage struct {
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
 }
+
+// ApprovalServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
+type ApprovalServiceStatus string
 
 // ApprovalEvidence defines model for ApprovalEvidence.
 type ApprovalEvidence struct {

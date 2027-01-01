@@ -729,6 +729,7 @@ type ApprovalView struct {
 // Reasons an approval is approved on its own (ApprovalView.SingleReason; problem not_groupable names them).
 const (
 	SingleNotOwn   = "not_own"   // the request is rooted at another member
+	SingleService  = "service"   // an exact response to a service, never a batch
 	SingleInternal = "internal"  // a content release or detokenisation, decided after its own preview
 	SingleTaint    = "taint"     // held by the protection against steering, or its session is tainted now
 	SingleHighRisk = "high_risk" // a risky action while the settings keep those to one touch each
@@ -747,6 +748,7 @@ type ApprovalGroup struct {
 
 // HoldRequest is a call held for approval.
 type HoldRequest struct {
+	Service    *ServiceHold // service-originated question; never joins another pending request
 	Call       CallID
 	Descriptor Descriptor
 	Decision   Decision
@@ -804,10 +806,17 @@ func (a Approval) Target() string { return ApprovalTarget(a.Workspace, a.Connect
 
 // Approval is the API view of an approval record.
 type Approval struct {
-	ID        ApprovalID  `json:"id"`
-	Workspace WorkspaceID `json:"workspace"`
-	Call      CallID      `json:"call"`
-	Requester Chain       `json:"requester"`
+	ServiceStatus   string               `json:"service_status,omitempty"`
+	ServiceCode     string               `json:"service_code,omitempty"`
+	ServiceDetail   string               `json:"service_detail,omitempty"`
+	ServiceCall     bool                 `json:"service_call,omitempty"`  // this call has a durable service-question result
+	NextApproval    ApprovalID           `json:"next_approval,omitempty"` // the service question holding an already-approved call
+	ServiceQuestion *ServiceQuestionView `json:"service_question,omitempty"`
+	Kind            string               `json:"kind,omitempty"` // service for a service-originated question; empty for a kelso decision
+	ID              ApprovalID           `json:"id"`
+	Workspace       WorkspaceID          `json:"workspace"`
+	Call            CallID               `json:"call"`
+	Requester       Chain                `json:"requester"`
 	// App is the registered app the requester's chain acted through (ADR-0031), if any.
 	App        AppID        `json:"app,omitempty"`
 	Session    SessionID    `json:"session,omitempty"`
@@ -1315,7 +1324,8 @@ type RunRequest struct {
 
 // RunResult is the projected output and what the audit entry needs.
 type RunResult struct {
-	Output json.RawMessage
+	ServiceQuestion *ServiceQuestion // private interrupted call; not an agent output
+	Output          json.RawMessage
 	// NothingSent says for certain that no request of the run reached the service: each grant signed was refused by
 	// the router before sending, or by the broker with a proved refusal that sends nothing. False when that isn't
 	// certain. The op's declared reads don't count.

@@ -470,6 +470,7 @@ func (a *app) run(ctx context.Context) error {
 		FileProtocol:       a.gatewayFileProtocol, // files.go
 		ReceiptVersion:     a.rl.SetGatewayReads,
 		OAuthCallback:      a.gatewayOAuthCallback,
+		ServiceQuestions:   a.exec.SetServiceQuestions,
 		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:      a.exec.SetRequestLimits,
 		MaxResponseCeiling: a.opts.maxResponse,
@@ -496,6 +497,8 @@ func (a *app) run(ctx context.Context) error {
 			serveControl(ctx, ln, func(req controlRequest) controlResponse { return dispatch(ctx, a, req, true) })
 		}()
 	}
+	questionsDone := make(chan struct{})
+	go func() { defer close(questionsDone); a.sweepQuestions(ctx) }()
 	schDone := make(chan struct{})
 	go func() {
 		defer close(schDone)
@@ -510,6 +513,7 @@ func (a *app) run(ctx context.Context) error {
 		<-schDone
 		<-streamsDone
 		<-controlDone
+		<-questionsDone
 		a.late.Wait()
 		tm := time.NewTimer(mail.IdleStop)
 		defer tm.Stop()
@@ -566,4 +570,20 @@ func writeFileAtomic(path string, b []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// sweepQuestions also runs while no action arrives: quiet connections must not retain ended questions indefinitely.
+func (a *app) sweepQuestions(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		if err := a.st.SweepMCPContinuations(); err != nil {
+			a.log.Warn("MCP continuation retention could not be swept")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

@@ -1,9 +1,12 @@
 package pipeline
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -176,5 +179,58 @@ func TestResultsBeingReadCount(t *testing.T) {
 	}
 	if _, err := take(a, true); err != nil {
 		t.Fatalf("after the others were answered: %v", err)
+	}
+}
+
+func TestASealedServiceResultUsesTheSameCurrentChecksAndOnlyItsRequester(t *testing.T) {
+	const wsp = core.WorkspaceID("wsp_service")
+	agent := core.Principal{Workspace: wsp, ID: "agt_service", Kind: ids.KindAgent, Chain: core.Chain{IDs: []core.PrincipalID{"usr_service", "agt_service"}}}
+	a := core.Approval{ID: "apr_service", Workspace: wsp, Kind: "service", ServiceCall: true, Requester: agent.Chain}
+	r := NewResults(nil, 0, 0)
+	origin := core.CameBy("con_service", agent.Consumer(), "mcp")
+	payload, err := json.Marshal(serviceResult{V: 1, Response: CallResponse{Call: "call_service", Status: StatusOK, Output: json.RawMessage(`{"value":"kept"}`)}, Read: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, checked := 0, 0
+	r.service = func(context.Context, core.Principal, core.Approval) (core.ServiceStoredResult, bool, error) {
+		loaded++
+		return core.ServiceStoredResult{Payload: bytes.Clone(payload), Origin: origin, Status: "completed"}, true, nil
+	}
+	withdrawn := false
+	r.may = func(_ context.Context, _ core.Principal, made bool, e resultEntry) error {
+		checked++
+		if !made || !slices.Equal(e.origin.Slots, []string{"mcp"}) {
+			t.Fatal("durable result lost its requesting principal or actual origin")
+		}
+		if withdrawn {
+			return kelso.New(problem.UseNotPermitted, "sign-in withdrawn")
+		}
+		return nil
+	}
+	for _, person := range []core.Principal{
+		{Workspace: wsp, ID: "usr_service", Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{"usr_service"}}},
+		{Workspace: wsp, ID: "agt_other", Kind: ids.KindAgent, Chain: core.Chain{IDs: []core.PrincipalID{"usr_service", "agt_other"}}},
+	} {
+		if _, found := r.Look(t.Context(), wsp, person, a); found {
+			t.Fatal("another principal could read the service result")
+		}
+	}
+	if loaded != 0 {
+		t.Fatal("opened private result for somebody else")
+	}
+	got, found := r.Look(t.Context(), wsp, agent, a)
+	if !found || got.Err != nil || string(got.Response.Output) != `{"value":"kept"}` || checked != 1 {
+		t.Fatal("durable result skipped the ordinary checks", got.Err)
+	}
+	withdrawn = true
+	got, found = r.Look(t.Context(), wsp, agent, a)
+	if !found || kelso.CodeOf(got.Err) != problem.UseNotPermitted || len(got.Response.Output) != 0 {
+		t.Fatal("withdrawn content escaped through durable results", got.Err)
+	}
+	withdrawn = false
+	got, found = r.Look(t.Context(), wsp, agent, a)
+	if !found || got.Err != nil || len(got.Response.Output) == 0 {
+		t.Fatal("withholding consumed the retained result", got.Err)
 	}
 }

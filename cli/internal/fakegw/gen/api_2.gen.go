@@ -392,6 +392,24 @@ func (e PermissionActionDecidedBy) Valid() bool {
 	}
 }
 
+// Defines values for ServiceQuestionAnswersAction.
+const (
+	Accept  ServiceQuestionAnswersAction = "accept"
+	Decline ServiceQuestionAnswersAction = "decline"
+)
+
+// Valid indicates whether the value is a known member of the ServiceQuestionAnswersAction enum.
+func (e ServiceQuestionAnswersAction) Valid() bool {
+	switch e {
+	case Accept:
+		return true
+	case Decline:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubscriptionContent.
 const (
 	SubscriptionContentFull SubscriptionContent = "full"
@@ -1354,6 +1372,32 @@ type SealTarget struct {
 	// Suite "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
 	Suite     string `json:"suite"`
 	Workspace string `json:"workspace"`
+}
+
+// ServiceQuestionAnswersAction defines model for ServiceQuestionAnswers.Action.
+type ServiceQuestionAnswersAction string
+
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+type ServiceQuestionView struct {
+	// Continuation The broker's local question identifier, never the service's opaque continuation state.
+	Continuation string `json:"continuation"`
+
+	// Deadline The service's expiration, in Unix milliseconds; a marked local timeout only when none is provided.
+	Deadline int64 `json:"deadline"`
+
+	// DisplayDigest Digest of the exact display-escaped service words, original choice positions and deadline, bound in the statement.
+	DisplayDigest string `json:"display_digest"`
+
+	// Escapes Fields where hidden or confusable characters were made visible.
+	Escapes      *[]string `json:"escapes,omitempty"`
+	LocalTimeout bool      `json:"local_timeout"`
+
+	// OriginalApproval Kelso's own approval that was already given, if its policy required one.
+	OriginalApproval *string `json:"original_approval,omitempty"`
+
+	// QuestionDigest The exact original request's digest, bound in the statement.
+	QuestionDigest string                `json:"question_digest"`
+	Questions      []ServiceQuestionForm `json:"questions"`
 }
 
 // SetupModeExtend defines model for SetupModeExtend.

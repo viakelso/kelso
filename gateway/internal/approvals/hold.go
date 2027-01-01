@@ -69,6 +69,12 @@ func invalid(detail string) *kelso.Error { return kelso.New(problem.InvalidInput
 // creates one, in a transaction serialised per chain root, so a burst of identical calls makes one approval and a
 // burst of different calls stops exactly at the per-principal cap (too_many_pending).
 func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, error) {
+	if h.Service != nil {
+		h.N = 1
+		h.Decision.NoBatch = true
+		h.Decision.Approvers.Min = 1
+		h.Decision.Floor = false
+	}
 	d := h.Descriptor
 	wsp := d.Workspace
 	if ids.Check(ids.PrefixWorkspace, string(wsp)) != nil || d.Principal.Workspace != wsp {
@@ -97,7 +103,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	}
 	// A read op isn't planned: its statement names the call by dh alone.
 	readOp := d.Tier == core.TierOp && d.Op != nil && d.Op.Kind == manifest.KindRead
-	if d.Op != nil && d.Op.Wire == manifest.WireSingle && !readOp && h.RH == nil {
+	if d.Op != nil && d.Op.Wire == manifest.WireSingle && !readOp && h.RH == nil && h.Service == nil {
 		return core.Approval{}, invalid("rh is required for wire:single ops")
 	}
 	n := h.N
@@ -161,7 +167,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	}
 	quorum := min(max(1, spec.Min), 100)
 	rc := recordContext{
-		Taint: d.Session.Taint, ConfMax: d.Session.ConfMax, Floor: h.Decision.Floor,
+		ServiceQuestion: h.Service != nil, Taint: d.Session.Taint, ConfMax: d.Session.ConfMax, Floor: h.Decision.Floor,
 		ConnectionLabel: d.Connection.Label, ConnectionOwner: d.Connection.Owner, App: core.AppID(d.Principal.App),
 		Access:  d.Principal.Access,
 		NoBatch: h.Decision.NoBatch, Locks: h.Locks, Categories: slices.Clone(h.Decision.Categories),
@@ -208,6 +214,14 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	if bind == nil {
 		bind = map[string]string{}
 	}
+	if h.Service != nil && h.Service.OriginalApproval != "" {
+		copied := make(map[string]string, len(bind)+1)
+		for key, value := range bind {
+			copied[key] = value
+		}
+		copied["kelso_approval"] = string(h.Service.OriginalApproval)
+		bind = copied
+	}
 	enc := func(v any) ([]byte, error) { return json.Marshal(v) }
 	bindJ, err1 := enc(bind)
 	bhJ, err2 := enc(bh)
@@ -219,6 +233,16 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 	}
 
 	now := s.now()
+	expires := now.Add(expiry(h.Decision.ExpiresIn))
+	if h.Service != nil {
+		if err := h.Service.Question.Pending.Validate(); err != nil || !json.Valid(h.Service.Payload) || len(h.Service.Payload) > MaxServiceCallBytes {
+			return core.Approval{}, invalid("service_question_call_max_bytes or malformed service question")
+		}
+		expires = time.UnixMilli(h.Service.Question.Pending.Deadline)
+		if !expires.After(now) {
+			return core.Approval{}, kelso.New(problem.ApprovalExpired, "service question")
+		}
+	}
 	id := core.ApprovalID(ids.New(ids.PrefixApproval))
 	aad := sealAAD(wsp, id, d.Connection.ID, op, h.DH[:])
 	ct, w, err := s.seal(ctx, wsp, aad, newSealedInput(h.Input, d))
@@ -251,6 +275,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			return internal("find pending", err)
 		}
 		for _, r := range same {
+			if h.Service != nil {
+				break
+			}
 			cand, err := decodeRecord(r)
 			if err != nil {
 				return internal("decode", err)
@@ -297,11 +324,16 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 			N: int32(n), Effects: effects, Critical: critical, Summary: h.Summary, Preview: prevJ, Context: ctxJ, //nolint:gosec // n ≤ 1000
 			InputEnc: ct, InputWdek: w.DEK, InputKref: &kref, Rules: nonNil(h.Decision.Rules),
 			PolicyVersion: h.Decision.PolicyVersion[:], Approvers: specJ, Quorum: int32(quorum), //nolint:gosec // 1..100
-			Now: now, ExpiresAt: now.Add(expiry(h.Decision.ExpiresIn)), ManagedEpoch: d.Principal.ManagedEpoch,
+			Now: now, ExpiresAt: expires, ManagedEpoch: d.Principal.ManagedEpoch,
 			ManagedNarrowings: d.Principal.ManagedNarrowings,
 		})
 		if err != nil {
 			return internal("insert", err)
+		}
+		if h.Service != nil {
+			if err := s.holdService(ctx, q, wsp, id, h, expires); err != nil {
+				return err
+			}
 		}
 		if out, err = decodeRecord(row); err != nil {
 			return err
@@ -335,7 +367,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 // under a stricter rule, or in a different session, gets its own approval, so it is never decided under the
 // weaker rule of the one it would join.
 func joinable(rec record, rc recordContext, spec core.ApproverSpec, quorum int) bool {
-	return rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
+	return !rec.ctx.ServiceQuestion && !rc.ServiceQuestion && rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
 		rec.origin().Consumer == rc.Origin.Consumer &&
 		rec.ctx.Floor == rc.Floor && rec.ctx.NoBatch == rc.NoBatch && int(rec.row.Quorum) == quorum && sameSpec(rec.spec, spec)
 }

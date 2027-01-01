@@ -2,8 +2,10 @@ package opruntime
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/mcpwire"
 )
 
 // runMCP sends an allowed (or approved) call of a vendor MCP tool, or a listing of the tools, as one mcp action to
@@ -175,14 +178,103 @@ func (r *Runtime) checkMCPBinaries(ctx context.Context, d core.Descriptor, out [
 // sendMCP signs a grant for one mcp action and sends it as exec id; a refusal or failure becomes the caller's error. op is
 // the op the tool carries out, "" for a call of the tool as such. notSent is send's.
 func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []byte, notSent bool, err error) {
+	identity := struct {
+		Server, Tool, Op, Egress string
+		TDH, AH                  []byte
+	}{a.Server, a.Tool, op, a.Egress, a.ToolDefinitionHash, ah}
+	out, notSent, err = journalSend(c, "mcp", identity, func(request core.JournalRequest) ([]byte, bool, error) {
+		next := brokerv1.McpCall{Server: a.Server, Tool: a.Tool, Arguments: a.Arguments, ToolDefinitionHash: a.ToolDefinitionHash, Egress: a.Egress}
+		if request.Phase != core.JournalFresh {
+			reply, err := c.questionReply(request)
+			if err != nil {
+				return nil, false, err
+			}
+			next.Reply = reply
+		}
+		value, notSent, err := c.sendMCPAction(&next, ah, op, id)
+		if err != nil && request.Phase != core.JournalFresh {
+			err = &serviceResponseError{err}
+		}
+		return value, notSent, err
+	}, func(raw []byte) bool { _, err := mcpwire.ReadPending(raw); return err == nil })
+	if err != nil {
+		return out, notSent, err
+	}
+	if pending, parseErr := mcpwire.ReadPending(out); parseErr == nil {
+		flow := core.ServiceCallFrom(c)
+		c.mu.Lock()
+		slot := c.mcpSlot
+		c.mu.Unlock()
+		if flow == nil || slot == "" || !slices.Contains(manifest.Slots(*c.m), slot) {
+			return nil, false, kelso.New(problem.BrokerRefused, "service_question_unsupported: this call cannot be held")
+		}
+		flow.Hold(core.ServiceQuestion{Broker: c.broker, Slot: slot, Pending: *pending})
+		return nil, false, core.ErrJournalWaiting
+	}
+	return out, notSent, nil
+}
+
+func (c *runCtx) questionReply(request core.JournalRequest) ([]byte, error) {
+	flow := core.ServiceCallFrom(c)
+	if flow == nil || request.Held == nil {
+		return nil, core.ErrJournalChanged
+	}
+	var held journalResponse[[]byte]
+	if json.Unmarshal(request.Held.Data, &held) != nil {
+		return nil, core.ErrJournalChanged
+	}
+	if err := c.restoreJournalState(request.Held.Meta); err != nil {
+		return nil, err
+	}
+	return serviceReply(c, request.Phase, held.Value)
+}
+
+func serviceReply(ctx context.Context, phase core.JournalPhase, raw []byte) ([]byte, error) {
+	flow := core.ServiceCallFrom(ctx)
+	if flow == nil {
+		return nil, core.ErrJournalChanged
+	}
+	pending, err := mcpwire.ReadPending(raw)
+	if err != nil {
+		return nil, core.ErrJournalChanged
+	}
+	reply, err := mcpwire.ReadReply(flow.Reply)
+	if err != nil || reply.Mode != "answer" || pending.CheckAnswer(reply) != nil {
+		return nil, core.ErrJournalChanged
+	}
+	if phase == core.JournalRecover {
+		sum, err := grant.JSONHash(flow.Reply)
+		if err != nil {
+			return nil, core.ErrJournalChanged
+		}
+		reply = mcpwire.Reply{V: mcpwire.Protocol, Mode: "result", Continuation: reply.Continuation, QuestionDigest: reply.QuestionDigest, AnswerDigest: hex.EncodeToString(sum[:])}
+	}
+	return reply.Encode()
+}
+
+func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (out []byte, notSent bool, err error) {
 	wsp := c.call.Descriptor.Workspace
-	if err := c.useGrant(); err != nil {
+	budget := c.call.Approval
+	if len(a.Reply) > 0 {
+		budget = ""
+	}
+
+	if len(a.Reply) == 0 {
+		if err := c.useGrant(); err != nil {
+			return nil, false, err
+		}
+	} else if err := c.rt.useServiceGrant(c, wsp, a.Reply); err != nil {
 		return nil, false, err
 	}
+
 	signed, gid, err := c.signAction("", nil, func(act *grant.Action) {
 		dh := act.DH
 		*act = grant.Action{K: grant.ActionMCP, Srv: a.GetServer(), Tool: a.GetTool(),
 			TDH: append([]byte(nil), a.GetToolDefinitionHash()...), AH: append([]byte(nil), ah...), Egress: a.GetEgress()}
+		if len(a.Reply) > 0 {
+			sum, _ := grant.JSONHash(a.Reply)
+			act.Reply = append([]byte(nil), sum[:]...)
+		}
 		if op != "" {
 			act.Op, act.DH = op, dh
 		}
@@ -195,9 +287,12 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	ex := &brokerv1.ExecRequest{ExecId: id, Grant: signed,
 		HoldMs:         uint32(hold.Milliseconds()), //nolint:gosec // G115: approvedHold
 		DeadlineUnixMs: now.Add(c.rt.cfg.Timeout + hold).UnixMilli(), Action: &brokerv1.ExecRequest_Mcp{Mcp: a}}
+	if len(a.Reply) > 0 {
+		ex.ExecId = id + ".q" + hex.EncodeToString(gid)
+	}
 	ctx, cancel := context.WithTimeout(c, c.rt.cfg.Timeout+hold)
 	defer cancel()
-	if err := c.start(gid); err != nil {
+	if err := c.startFor(gid, budget); err != nil {
 		return nil, false, err
 	}
 	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex,
@@ -208,13 +303,18 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 			c.count(a, now, 1) // it may have gone out
 			return nil, false, kelso.Wrap(problem.UnknownOutcome, err, "broker timeout")
 		}
-		c.unexecuted(true, nil, gid, nil)
+		c.unexecutedFor(true, nil, gid, nil, budget)
 		return nil, true, err
 	}
 	c.addGrant(gid)
-	c.unexecuted(false, res.Result, gid, ah)
+	c.unexecutedFor(false, res.Result, gid, ah, budget)
 	c.count(a, now, timesSent(res.Result))
 	r := res.Result
+	if r != nil {
+		c.mu.Lock()
+		c.mcpSlot = r.GetCredentialSlot()
+		c.mu.Unlock()
+	}
 	if r == nil {
 		return nil, false, kelso.New(problem.UnknownOutcome, "no result")
 	}

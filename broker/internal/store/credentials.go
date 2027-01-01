@@ -329,7 +329,7 @@ func (t *Tx) DeleteCredential(con, slot string) (bool, error) {
 			return false, err
 		}
 	}
-	if err := t.endEntries(con, slot); err != nil {
+	if err := errors.Join(t.endEntries(con, slot), t.deleteMCPContinuations(con, slot)); err != nil {
 		return false, err
 	}
 	t.goes(con)

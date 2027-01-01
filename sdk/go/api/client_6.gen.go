@@ -1978,6 +1978,24 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/approvals/{approval}/client-decision (the `DecideApprovalByClient` operationId).
 	DecideApprovalByClient(ctx context.Context, approval ApprovalPath, body DecideApprovalByClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// BuildClientApprovalStatementWithBody Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
+	//
+	// The caller is a registered app's own DPoP-bound token for a person, with approvals:decide, whose app has
+	// signed_approval_decisions on (client_approval_disabled otherwise). The approval must be the app's own request
+	// for the person, or, with approvals:read_all, any approval the person may decide (not_found otherwise); the
+	// person must be able to decide it as on kelso's page, and no asking rule may keep it there
+	// (client_approval_refused, kelso_page; an owner's widening of their own personal connection always stays). Only a decision from the same app for
+	// the same person may use the statement.
+	// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
+	// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
+	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+	// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
+	BuildClientApprovalStatementWithBody(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// BuildClientApprovalStatement Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
 	//
 	// The caller is a registered app's own DPoP-bound token for a person, with approvals:decide, whose app has
@@ -1991,8 +2009,10 @@ type ClientInterface interface {
 	// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
 	// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
 	//
+	// Takes a body of the `application/json` content type.
+	//
 	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
-	BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+	BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, body BuildClientApprovalStatementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DecideApprovalWithBody Approve with a passkey assertion over the statement, or deny.
 	//
@@ -4011,6 +4031,34 @@ func (c *Client) DecideApprovalByClient(ctx context.Context, approval ApprovalPa
 	return c.Client.Do(req)
 }
 
+// BuildClientApprovalStatementWithBody Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
+//
+// The caller is a registered app's own DPoP-bound token for a person, with approvals:decide, whose app has
+// signed_approval_decisions on (client_approval_disabled otherwise). The approval must be the app's own request
+// for the person, or, with approvals:read_all, any approval the person may decide (not_found otherwise); the
+// person must be able to decide it as on kelso's page, and no asking rule may keep it there
+// (client_approval_refused, kelso_page; an owner's widening of their own personal connection always stays). Only a decision from the same app for
+// the same person may use the statement.
+// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
+// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
+// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
+func (c *Client) BuildClientApprovalStatementWithBody(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBuildClientApprovalStatementRequestWithBody(c.Server, approval, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetLatestCheckpoint The latest signed checkpoint (C2SP signed note) with cosignatures.
 //
 // Corresponds with GET /v1/audit/checkpoints/latest (the `GetLatestCheckpoint` operationId).
@@ -5032,6 +5080,42 @@ func NewDecideApprovalByClientRequestWithBody(server string, approval ApprovalPa
 	}
 
 	operationPath := "/v1/approvals/" + pathParam0 + "/client-decision"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewBuildClientApprovalStatementRequestWithBody constructs an http.Request for the BuildClientApprovalStatement method, with any body, and a specified content type
+func NewBuildClientApprovalStatementRequestWithBody(server string, approval ApprovalPath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "approval", approval, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/approvals/" + pathParam0 + "/client-statement"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

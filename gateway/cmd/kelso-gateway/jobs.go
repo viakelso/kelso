@@ -112,8 +112,11 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				}
 				return calls, errors.Join(err, aerr)
 			}},
-		finding(local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace},
-			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.approve.Sweep(ctx, wsp); return err }),
+		finding(local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace, "service_question_calls.drop_at": 0},
+			func(ctx context.Context, wsp core.WorkspaceID) error {
+				_, err := g.approve.Sweep(ctx, wsp)
+				return errors.Join(err, g.approve.SweepServiceQuestions(ctx, wsp))
+			}),
 			// A stop, a suspension or another ceiling is written on the identity side and wakes nobody. Found here it counts as
 			// something that happened in the workspace, so the watches have their round too.
 			func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
@@ -315,6 +318,12 @@ func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.D
 // recoverRound ends the calls of the workspace that a gateway left running when it ended, with what belongs to them, and the
 // approvals it left executing whose call had sent nothing.
 func (g *gateway) recoverRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	if may, err := core.MayUse(g.mayUse).Allows(ctx, wsp); !may {
+		return 0, err
+	}
+	if err := g.calls.MaintainServiceQuestions(ctx, wsp); err != nil {
+		return 0, err
+	}
 	return 0, recoverBoth(ctx, func(ctx context.Context) error {
 		n, err := g.starts.Recover(ctx, wsp)
 		if n > 0 {

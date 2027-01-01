@@ -484,6 +484,13 @@ func (a *Admin) changeableConnection(ctx context.Context, ref string) (core.Prin
 	return p, c, err
 }
 
+// MayChangeConnection applies the existing settings check, including the effective client's scopes and personal
+// ownership. A service's lasting choice changes that connection's account for everybody who uses it.
+func (a *Admin) MayChangeConnection(ctx context.Context, p core.Principal, con core.ConnectionID) error {
+	_, _, err := a.changeableConnection(core.WithPrincipal(ctx, p), string(con))
+	return err
+}
+
 // offboardableConnection is visibleConnection for disabling or removing: as changeableConnection, except that an
 // admin or owner of the workspace may also disable or remove another member's personal connection (offboarding, a
 // safety lever). removed: also one that is removed, by its id, while its broker hasn't confirmed that. That is all an admin does to it (14 Shared and personal connections): no credential, rename,

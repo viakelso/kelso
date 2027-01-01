@@ -17,12 +17,14 @@ import (
 // recordContext is the approvals.context column: what the approver sees about the request's situation and what
 // eligibility needs about the connection. No values of the request.
 type recordContext struct {
-	Taint           core.Taint  `json:"taint"`
-	ConfMax         string      `json:"conf_max,omitempty"`
-	Floor           bool        `json:"floor,omitempty"`
-	ConnectionLabel string      `json:"connection_label,omitempty"`
-	ConnectionOwner core.UserID `json:"connection_owner,omitempty"`
-	Wire            string      `json:"wire,omitempty"`
+	ServiceChild    core.ApprovalID `json:"service_child,omitempty"`
+	ServiceQuestion bool            `json:"service_question,omitempty"`
+	Taint           core.Taint      `json:"taint"`
+	ConfMax         string          `json:"conf_max,omitempty"`
+	Floor           bool            `json:"floor,omitempty"`
+	ConnectionLabel string          `json:"connection_label,omitempty"`
+	ConnectionOwner core.UserID     `json:"connection_owner,omitempty"`
+	Wire            string          `json:"wire,omitempty"`
 	// WebSession is the web session of a requester without a token family (a user in the web UI): the re-decision
 	// at claim checks it is still live, as CheckLineage does for a family.
 	WebSession string `json:"web_session,omitempty"`
@@ -235,6 +237,16 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 		Bind: map[string]string{}, Rules: append([]string{}, r.row.Rules...), Approvers: r.spec,
 		Quorum: int(r.row.Quorum), Status: r.status(), Decisions: []core.ApprovalDecision{},
 		CreatedAt: r.row.CreatedAt, ExpiresAt: r.row.ExpiresAt,
+	}
+	if r.ctx.ServiceQuestion {
+		a.Kind = "service"
+		a.ServiceCall = true
+	}
+	if r.ctx.ServiceChild != "" {
+		a.ServiceCall = true
+		if r.status() == core.ApprovalExecuting {
+			a.NextApproval = r.ctx.ServiceChild
+		}
 	}
 	if len(r.row.Dh) == len(a.DH) {
 		a.DH = [32]byte(r.row.Dh)

@@ -6,6 +6,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A person's response to a stateless MCP service confirmation can be given in approvals. The page shows the service's
+  exact ordered choices as plain text; lasting choices also require connection-settings permission. Interrupted calls
+  and requester-only results are sealed and retained for 24 hours by default, configurable with
+  `--service-question-retention`. Late or duplicate answers send nothing again; uncertain outcomes remain unknown.
+  Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
+  confirmation lifetimes and choice coverage.
+
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.

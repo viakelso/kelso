@@ -250,6 +250,9 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 			return orderNew, err
 		}
 	}
+	if err := t.deleteMCPContinuationsThrough(con, slot, upTo); err != nil {
+		return orderNew, err
+	}
 	stored := t.stored(con, slot)
 	rec, known, err := t.Record(con)
 	if err != nil {
@@ -279,7 +282,7 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 		return orderNew, nil
 	}
 	t.goes(con)
-	return orderNew, t.tx.Bucket(bucketCreds).Delete(credKey(con, slot))
+	return orderNew, errors.Join(t.tx.Bucket(bucketCreds).Delete(credKey(con, slot)), t.deleteMCPContinuations(con, slot))
 }
 
 // keyPlan is what the file says about a key before the backend makes it. Without it, a key that a newer copy of the file
@@ -477,6 +480,9 @@ func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef, retired uint64) er
 		if err := b.Put(credKey(r.Con, r.Slot), v); err != nil {
 			return err
 		}
+	}
+	if err := t.rewrapMCPContinuations(ctx, next); err != nil {
+		return err
 	}
 	if err := errors.Join(t.putNumber(keyReplaced, retired), t.tx.Bucket(bucketMeta).Delete(keyNextKey),
 		t.tx.Bucket(bucketMeta).Delete(keyNew)); err != nil {
