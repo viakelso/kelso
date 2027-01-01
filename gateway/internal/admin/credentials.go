@@ -774,7 +774,7 @@ func (a *Admin) recordHealth(ctx context.Context, c store.Connection, health, co
 		a.cfg.Log.Error("record the connection's health", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return
 	}
-	a.refreshStates(ctx, connStates(c.ID))
+	a.refreshStates(ctx, a.cfg.Workspace, connStates(c.ID))
 }
 
 // explainPinned adds to an account_pinned_elsewhere refusal which connection holds the account and how to free it.

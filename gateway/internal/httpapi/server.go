@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/changeset"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/downloads"
@@ -102,6 +103,8 @@ type Config struct {
 	Managing          ManagingTokens
 	ManagingApps      ManagingApps
 	ManagedWorkspaces ManagedWorkspaces
+	// BackupDays is how long the operator keeps backups of the stores or of their keys; nil: they say nothing.
+	BackupDays *int
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error
@@ -169,6 +172,8 @@ type Config struct {
 	Team          *team.Service   // users, roles, invites, connection members, leaving (team.go); optional
 	Invites       InviteWays      // joining by invite with a passkey (team.go); optional (internal without it)
 	AuditMembers  core.Membership // the member-scoped audit views (audit.Scoped) over Audit
+	// Consents are those by which the log's content is withheld (audit.Withholding over Audit).
+	Consents consents.Loader
 	// PersonalPolicies is the owner's entry of a personal connection (connection_policy.go); optional.
 	PersonalPolicies PersonalPolicies
 	TwoPerson        *twoperson.Service    // the team settings (settings_team.go); optional (unavailable)
@@ -208,6 +213,8 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("httpapi: the policy, approval, audit, catalog and pipeline ports are required")
 	case cfg.AuditMembers == nil:
 		return nil, errors.New("httpapi: AuditMembers is required: without it the audit log would be shown unredacted")
+	case cfg.Consents == nil:
+		return nil, errors.New("httpapi: Consents is required: without it the audit log would show content that nobody may have any more")
 	}
 	if _, err := scopeOf(); err != nil {
 		return nil, err
@@ -216,7 +223,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.PublicOrigin = strings.TrimSuffix(cfg.PublicOrigin, "/")
-	cfg.Audit = audit.Scoped(cfg.Audit, cfg.AuditMembers, cfg.Approvals.MayDecide)
+	cfg.Audit = audit.Scoped(audit.Withholding(cfg.Audit, cfg.Consents), cfg.AuditMembers, cfg.Approvals.MayDecide)
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
 	}

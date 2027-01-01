@@ -37,6 +37,15 @@ type Record struct {
 	// Redacted: Entry isn't the committed body but what this reader may see of it (possibly nothing), and Salt is
 	// withheld. Only a reader's view has such records (VerifierOptions.View); the log and its exports never do.
 	Redacted bool `json:"redacted,omitempty"`
+	// Withheld: it is redacted because of for whom its content came, whoever reads (docs/design/40). Like Redacted, this is
+	// what the gateway says.
+	Withheld *Withheld `json:"withheld,omitempty"`
+}
+
+// Withheld says why an entry's content is left out, and who can change that.
+type Withheld struct {
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail"`
 }
 
 // Problem codes. They are stable: tools match on them.

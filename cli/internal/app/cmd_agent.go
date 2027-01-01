@@ -53,6 +53,7 @@ func init() {
 			"kelso agent token my-agent --bundle work --bundle private --connections linear --out ./agent",
 			"kelso agent token triage --connections all --read-only --out ./agent",
 			"kelso agent token triage --connections slack:read,github:read+write,linear --out ./agent",
+			"kelso agent token my-agent --bundle work --follow --out ./agent",
 			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 48h --out ./agent",
 			"kelso agent token job --connections github --lent --ttl 1h --out ./job",
 		},
@@ -62,6 +63,7 @@ func init() {
 				"slack:read limits it to reading there, slack:read+write to these of read, write, outward and high_risk"},
 			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "bundle", Kind: argv.Each, Help: "one access bundle, by its name or id (`kelso bundle list`), whose connections the agent may use, as they are now; repeat it for several, also beside --connections"},
+			{Name: "follow", Kind: argv.Bool, Help: "let the login follow the bundles of --bundle: what you add to one later reaches the agent, and what you take out is gone at once, unless it also has it from elsewhere"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
 				"or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set); with --lent at most 168h, default 8h"},
@@ -87,11 +89,14 @@ func init() {
 		examples: []string{
 			"kelso agent limits triage",
 			"kelso agent limits triage --connections slack:read,github",
+			"kelso agent limits triage --add linear:read --remove github",
 			"kelso agent limits triage --read-only",
 			"kelso agent limits triage --connections all --read-write",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}, Flags: []argv.Flag{
 			{Name: "connections", Kind: argv.String, Help: "the whole new list, as for `kelso agent token`: slack:read limits the agent to reading there, and `all` is every connection you can use, later ones too"},
+			{Name: "add", Kind: argv.String, Help: "connections to add to what it has, comma-separated, each with a limit if you want one (slack:read); the rest stays"},
+			{Name: "remove", Kind: argv.String, Help: "connections to take away, comma-separated; the rest stays"},
 			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "read-write", Kind: argv.Bool, Help: "take --read-only back: the agent may change things where its connections allow it"},
 		}},
@@ -167,36 +172,36 @@ func sayLimit(name string, limit []api.ActionCategory) string {
 	return name + " (only " + strings.Join(words, ", ") + ")"
 }
 
-// splitLimits takes the limits off the connections of --connections (slack:read+write). What the gateway would refuse is refused
+// splitLimits takes the limits off the connections of a flag such as --connections (slack:read+write). What the gateway would refuse is refused
 // here, before an agent is registered.
-func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
+func splitLimits(flag string, items []string) ([]string, api.ConnectionRights, error) {
 	var conns []string
 	may, named := api.ConnectionRights{}, map[string]bool{}
 	for _, item := range items {
 		ref, words, limited := strings.Cut(item, ":")
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
-			return nil, nil, clierr.Usage("--connections: " + output.Clean(item) + " names no connection")
+			return nil, nil, clierr.Usage(flag + ": " + output.Clean(item) + " names no connection")
 		}
 		if _, before := may[ref]; named[ref] && (limited || before) {
-			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+			return nil, nil, clierr.Usage(flag + " names " + output.Clean(ref) + " twice, with a limit")
 		}
 		conns, named[ref] = append(conns, ref), true
 		if !limited {
 			continue
 		}
 		if ref == "all" {
-			return nil, nil, clierr.Usage("--connections all takes no limit: name the connections, or give --read-only, which holds on every one")
+			return nil, nil, clierr.Usage(flag + " all takes no limit: name the connections, or give --read-only, which holds on every one")
 		}
 		for _, w := range strings.Split(words, "+") {
 			c := api.ActionCategory(strings.TrimSpace(w))
 			if !c.Valid() {
-				return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
+				return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
 			}
 			may[ref] = append(may[ref], c)
 		}
 		if !slices.Contains(may[ref], api.ActionCategoryRead) {
-			return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": add read, since most changes read their target first")
+			return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": add read, since most changes read their target first")
 		}
 	}
 	return conns, may, nil
@@ -205,7 +210,7 @@ func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
 // agentConnections are the connections of --connections, nil for all, and the limits of some of them. With bundles there may be
 // none beside them.
 func agentConnections(inv *invocation, bundles []string) ([]string, api.ConnectionRights, error) {
-	conns, may, err := splitLimits(splitList(inv.str("connections")))
+	conns, may, err := splitLimits("--connections", splitList(inv.str("connections")))
 	switch {
 	case err != nil:
 		return nil, nil, err
@@ -271,13 +276,16 @@ func withAllConnections(args []string) string {
 }
 
 // agentConstraints is the kelso_constraints JSON of a lent login's flags, and its lifetime.
-func agentConstraints(inv *invocation, conns []string, may api.ConnectionRights) (json.RawMessage, time.Duration, error) {
+func agentConstraints(inv *invocation, conns []string, may api.ConnectionRights, follow []api.FollowBundle) (json.RawMessage, time.Duration, error) {
 	c := map[string]any{}
 	if conns != nil {
 		c["connections"] = conns
 	}
 	if len(may) > 0 {
 		c["may"] = may
+	}
+	if follow != nil {
+		c["follow"] = follow
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		c["ops"] = v
@@ -310,6 +318,8 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 	lent := inv.flag("lent")
 	switch {
+	case inv.flag("follow") && len(fromBundle) == 0:
+		return clierr.Usage("--follow needs --bundle: it names the access bundle to follow")
 	case lent && inv.flag("until_ended"):
 		return clierr.Usage("--until-ended is for a login of the agent's own; what is lent ends with your sign-in")
 	case inv.str("ttl") != "" && inv.flag("until_ended"):
@@ -319,7 +329,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	var ttl time.Duration
 	if lent {
 		// Checked before anything is asked of the gateway; the bundles' connections are added below.
-		if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
+		if cons, ttl, err = agentConstraints(inv, conns, may, nil); err != nil {
 			return err
 		}
 	} else if f := inv.str("ttl"); f != "" {
@@ -363,17 +373,22 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 
 	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()}
+	var follow []api.FollowBundle
 	if len(fromBundle) > 0 {
-		bundles, err := inv.fromBundles(ctx, s, fromBundle, &conns, may)
+		from, err := inv.fromBundles(ctx, s, fromBundle, conns, may)
 		if err != nil {
 			return err
 		}
+		if conns = from.connections; inv.flag("follow") {
+			follow = from.follow
+		} else {
+			body.Bundles = &from.bundles
+		}
 		if lent {
-			if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
+			if cons, ttl, err = agentConstraints(inv, conns, may, follow); err != nil {
 				return err
 			}
 		}
-		body.Bundles = &bundles
 	}
 	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, body)
 	if err := check(ar, err, http.StatusCreated); err != nil {
@@ -384,7 +399,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	if lent {
 		res, err = inv.lendAgent(ctx, n, scopes, cons, ttl)
 	} else {
-		res, err = inv.agentOwnLogin(ctx, n, scopes, conns, may)
+		res, err = inv.agentOwnLogin(ctx, n, scopes, conns, may, follow)
 	}
 	if err == nil {
 		// The agent's login is saved and works: from here nothing takes it back.
@@ -471,7 +486,7 @@ func (n newAgent) saveTokens(ctx context.Context, toks *kelso.Tokens) error {
 
 // agentOwnLogin gives the agent a login of its own, which the person confirms, and returns what to print. An error means that the
 // agent has none.
-func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, conns []string, may api.ConnectionRights) (map[string]any, error) {
+func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, conns []string, may api.ConnectionRights, follow []api.FollowBundle) (map[string]any, error) {
 	// Before the person is asked, so that a directory that can't be written doesn't cost them a confirmation.
 	if err := n.save(); err != nil {
 		return nil, err
@@ -483,6 +498,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	}
 	if len(may) > 0 {
 		body.May = &may
+	}
+	if follow != nil {
+		body.Follow = &follow
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		body.Ops = &v
@@ -513,7 +531,10 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
 		dir, n.Id)
 	res := map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "resources": resources,
-		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session)}
+		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session), "reach": l.Reach}
+	if l.Follows != nil {
+		res["follows"] = *l.Follows
+	}
 	if l.Connections != nil {
 		res["connections"] = *l.Connections
 	}
@@ -660,7 +681,7 @@ func agentsNamed(s *session) named[api.Agent] {
 }
 
 // limitsByID are conns and may with each connection by its id: a change of an agent's limits takes no names.
-func limitsByID(ctx context.Context, inv *invocation, s *session, conns []string, may api.ConnectionRights) ([]string, api.ConnectionRights, error) {
+func limitsByID(ctx context.Context, inv *invocation, s *session, flag string, conns []string, may api.ConnectionRights) ([]string, api.ConnectionRights, error) {
 	if conns == nil {
 		return nil, may, nil
 	}
@@ -672,7 +693,7 @@ func limitsByID(ctx context.Context, inv *invocation, s *session, conns []string
 		}
 		limit, limited := may[ref]
 		if _, before := limits[id]; slices.Contains(out, id) && (limited || before) {
-			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+			return nil, nil, clierr.Usage(flag + " names " + output.Clean(ref) + " twice, with a limit")
 		}
 		if limited {
 			limits[id] = limit
@@ -688,11 +709,19 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 	if inv.flag("read_only") && inv.flag("read_write") {
 		return clierr.Usage("give one of --read-only and --read-write")
 	}
+	edit, err := limitsEditOf(inv)
+	if err != nil {
+		return err
+	}
+	if inv.flag("read_only") {
+		if err := onlyReads(edit.may); err != nil {
+			return err
+		}
+	}
 	var conns []string
 	var may api.ConnectionRights
 	listed := inv.res.Set["connections"]
 	if listed {
-		var err error
 		if conns, may, err = agentConnections(inv, nil); err != nil {
 			return err
 		}
@@ -706,7 +735,7 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	if conns, may, err = limitsByID(ctx, inv, s, conns, may); err != nil {
+	if conns, may, err = limitsByID(ctx, inv, s, "--connections", conns, may); err != nil {
 		return err
 	}
 	ref := inv.str("agent")
@@ -719,7 +748,8 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	now := *cur.JSON200
-	if !listed && !inv.flag("read_only") && !inv.flag("read_write") {
+	rights := inv.flag("read_only") || inv.flag("read_write")
+	if !listed && edit.empty() && !rights {
 		if now.Differ {
 			inv.note("Its logins have different limits; this is what they may do together.")
 		}
@@ -728,7 +758,16 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 		}
 		return inv.print(now, nil)
 	}
-	rights := inv.flag("read_only") || inv.flag("read_write")
+	if !edit.empty() {
+		if conns, may, err = edit.apply(ctx, inv, s, now); err != nil {
+			return err
+		}
+		if !rights && !changes(now, conns, may) {
+			inv.note("The agent has that already; nothing changes.")
+			return inv.print(now, nil)
+		}
+		listed = true
+	}
 	switch {
 	case now.Following && now.Differ && inv.flag("read_write") && !now.ReadOnly: // each login keeps its own right
 		inv.note("--read-write changes nothing: one of the agent's logins may change things already, and a login that only reads stays that way. " +

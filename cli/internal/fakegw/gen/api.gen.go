@@ -625,6 +625,11 @@ const (
 	OauthRevokeFormdataBodyTokenTypeHintRefreshToken OauthRevokeFormdataBodyTokenTypeHint = "refresh_token"
 )
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
 // AccessEnd When an access ends if nothing more happens.
 type AccessEnd struct {
 	// Chosen The user chose an end for this login of an agent, and can take it off (removeChosenEnd). Absent when false.
@@ -1065,7 +1070,7 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
@@ -1556,6 +1561,9 @@ type ListConnectionsParams struct {
 	// IncludeRemoved List removed connections too, with state removed. Off by default.
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
 
 // ListTokenFamiliesParams defines parameters for ListTokenFamilies.
 type ListTokenFamiliesParams struct {
@@ -2368,6 +2376,74 @@ func (siw *ServerInterfaceWrapper) GetManagedWorkspace(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListManagedConnections operation middleware
+func (siw *ServerInterfaceWrapper) ListManagedConnections(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListManagedConnectionsParams
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagedConnections(w, r, ws, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4412,6 +4488,54 @@ type UpdateManagedWorkspaceRequestObject struct {
 	Body *UpdateManagedWorkspaceJSONRequestBody
 }
 
+type ListManagedConnectionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagedConnectionsdefaultApplicationProblemPlusJSONResponse) VisitListManagedConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedConnection202JSONResponse ManagedConnection
+
+func (response DeleteManagedConnection202JSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedConnectiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteManagedConnectiondefaultApplicationProblemPlusJSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 func (response RestoreManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitRestoreManagedWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -5768,6 +5892,33 @@ func (sh *strictHandler) GetManagedWorkspace(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetManagedWorkspaceResponseObject); ok {
 		if err := validResponse.VisitGetManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagedConnections operation middleware
+func (sh *strictHandler) ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams) {
+	var request ListManagedConnectionsRequestObject
+
+	request.Ws = ws
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagedConnections(ctx, request.(ListManagedConnectionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagedConnections")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagedConnectionsResponseObject); ok {
+		if err := validResponse.VisitListManagedConnectionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

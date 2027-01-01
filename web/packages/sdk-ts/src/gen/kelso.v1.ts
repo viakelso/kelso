@@ -627,7 +627,11 @@ export interface paths {
         post?: never;
         /**
          * Delete an access bundle.
-         * @description The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+         * @description The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+         *     alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+         *
+         *     Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+         *     nothing and wasn't named so: read the bundle again, show it, and ask again.
          */
         delete: operations["deleteAccessBundle"];
         options?: never;
@@ -4351,11 +4355,13 @@ export interface paths {
         post?: never;
         /**
          * Remove a user and destroy the credentials of their connections.
-         * @description Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-         *     is, the connections go through the states of ManagedConnection.state.
+         * @description Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+         *     The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+         *     services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+         *     or after this.
          *
-         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-         *     changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+         *     destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
          *     there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
          *     in which you have already destroyed something within the hour takes no further place. A repeat takes none.
          */
@@ -4526,10 +4532,20 @@ export interface paths {
         post?: never;
         /**
          * Disconnect an account and destroy its credential.
-         * @description Every use is refused at once. The user's open connect sessions that name this connection, or are signed in to its
-         *     account already, end cancelled with access_ended; a session that isn't signed in yet and names no connection stays
-         *     open. A repeat carries the order out again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the
-         *     token at the service (provider_revocation). Counts for the hourly limit of destructions.
+         * @description Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+         *     kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+         *     - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+         *     - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+         *       weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+         *     - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+         *
+         *     An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+         *     after the waiting, is in scheduled_left, here, in a repeat and in the list.
+         *
+         *     The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+         *     with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+         *     destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+         *     (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
          */
         delete: operations["deleteManagedConnection"];
         options?: never;
@@ -5275,6 +5291,8 @@ export interface components {
             name: string;
             /** @description Without the bundle, its logins that follow it reach nothing. */
             only_this: boolean;
+            /** @description The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list. */
+            loses: string[];
         };
         FollowBundle: {
             /** @description One of the caller's own access bundles (bdl_…). */
@@ -6230,7 +6248,7 @@ export interface components {
             /** @enum {string} */
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             approvers?: components["schemas"]["JSONObject"];
             descriptor_hash?: components["schemas"]["Hash"];
@@ -6459,7 +6477,7 @@ export interface components {
                 escapes?: string[];
             };
             rules?: string[];
-            /** @description The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did. */
             decided_as?: string[];
             quorum?: number;
             status: components["schemas"]["ApprovalStatus"];
@@ -6493,6 +6511,15 @@ export interface components {
             /** @description Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in "ceiling_denied: …"). */
             result_summary?: string;
             file?: components["schemas"]["ApprovalFile"];
+            /** @description Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential. */
+            withheld?: components["schemas"]["Withheld"];
+        };
+        /** @description Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again. */
+        Withheld: {
+            /** @description Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason. */
+            reason?: string;
+            /** @description What is the matter, and who can change it. Never content. */
+            detail: string;
         };
         /** @description Where the inbox shows an approval (30 Approving in bulk): the account (connection), the service (the connector, or the MCP server of a tier-2 tool) and the action (the op without its version, or the tool). key is opaque and equal for approvals of one group; a hint for the UI, never an authorization. */
         ApprovalGroup: {
@@ -7180,7 +7207,7 @@ export interface components {
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
             reasons?: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             matched: {
                 id: string;
@@ -7546,6 +7573,8 @@ export interface components {
             state?: "present" | "pruned" | "erased";
             /** @description True when `entry` and `content` are only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased. */
             redacted?: boolean;
+            /** @description Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata. */
+            withheld?: components["schemas"]["Withheld"];
             inclusion?: components["schemas"]["Proof"];
         };
         AuditEntryPage: components["schemas"]["PageInfo"] & {
@@ -8613,11 +8642,18 @@ export interface components {
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
             /**
-             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+             *     but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+             *     disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+             *     workspace has another one: nobody can confirm it then, so have the person end the access at the service.
              *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
              *     repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
              *     no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-             *     of keys the operator made; for backups see backup_days.
+             *     of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+             *     while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+             *     may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+             *     minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+             *     gone away by then.
              * @enum {string}
              */
             state: "active" | "disabled" | "destruction_pending" | "destroyed";
@@ -8633,15 +8669,27 @@ export interface components {
             account_label: string;
             limited: boolean;
             created_at: components["schemas"]["Time"];
-            /** @description In destroyed. */
+            /** @description In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it. */
             destroyed_at?: components["schemas"]["Time"];
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
             /**
              * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
              * @enum {string}
              */
             provider_revocation?: "not_attempted";
+        };
+        /** @description Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are. */
+        ScheduledLeft: {
+            count: number;
+            /** @description The first 100, the one that goes out soonest first and those without a time last. */
+            items: components["schemas"]["ScheduledLeftItem"][];
+        };
+        ScheduledLeftItem: {
+            connection: string;
+            /** @description Absent when kelso doesn't know it. */
+            acts_at?: components["schemas"]["Time"];
         };
         ManagingAppKey: {
             kid: string;
@@ -9602,7 +9650,12 @@ export interface operations {
     };
     deleteAccessBundle: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The ids in `followers` of the bundle as the person was shown it. Without it, nobody. */
+                followers?: string[];
+                /** @description Those of them that were shown with `only_this`. */
+                only_this?: string[];
+            };
             header?: never;
             path: {
                 /** @description The id of an access bundle of the caller. */
@@ -15616,7 +15669,10 @@ export interface operations {
     };
     deleteManagedConnection: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description none: destroy the credential now. Drafts that are left post by themselves (scheduled_left). */
+                wait?: "none";
+            };
             header?: never;
             path: {
                 /** @description The workspace's kelso id. Another app's is workspace_unknown. */
@@ -15627,7 +15683,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Destroyed. */
+            /** @description Destroyed, and the broker has confirmed this order. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15636,7 +15692,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManagedConnection"];
                 };
             };
-            /** @description Ordered; the broker hasn't confirmed yet. */
+            /** @description Ordered; the broker hasn't confirmed this order yet. After a repeat the state can be destroyed all the same, from the first time. */
             202: {
                 headers: {
                     [name: string]: unknown;

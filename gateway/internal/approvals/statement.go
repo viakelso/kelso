@@ -152,11 +152,12 @@ func fitsAlone(st []byte, floor bool) error {
 	return nil
 }
 
-// openForTouch reports whether rec may be signed now: pending, or approved with its last statement expired.
+// openForTouch reports whether rec may be signed now: pending, or approved with its last statement expired, and for a caller who
+// may use the connection's credential. Otherwise its call would be refused, and it can only be denied.
 func (s *Service) openForTouch(ctx context.Context, rec record, now time.Time) error {
 	switch rec.status() {
 	case core.ApprovalPending:
-		return nil
+		return s.tx(ctx, rec.workspace(), func(q *store.Queries) error { return approvable(ctx, q, rec) })
 	case core.ApprovalApproved:
 		live, err := s.liveStatement(ctx, rec.workspace(), rec.id())
 		if err != nil {
@@ -165,7 +166,7 @@ func (s *Service) openForTouch(ctx context.Context, rec record, now time.Time) e
 		if live != nil && live.Exp.After(now) {
 			return kelso.New(problem.ApprovalClosed, "already approved")
 		}
-		return nil
+		return s.tx(ctx, rec.workspace(), func(q *store.Queries) error { return approvable(ctx, q, rec) })
 	case core.ApprovalExpired:
 		return kelso.New(problem.ApprovalExpired, "approval")
 	}

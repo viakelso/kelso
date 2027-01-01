@@ -416,7 +416,7 @@ func (w *world) hold(body string) core.Approval {
 		Args:       map[string]any{"owner": "acme", "repo": "api", "number": 412, "body": body},
 		Targets:    map[string][]string{"repo": {"acme/api"}},
 		Session:    core.SessionRef{ID: w.agent.Session, Taint: core.TaintNone}}
-	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
+	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
 		RH: rh[:], Bind: b.Bind, BH: b.BH, N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"writes"}, Taint: core.TaintNone},
 		Summary:  "Comment on acme/api#412", Preview: kit.Preview{After: body}, Input: input})

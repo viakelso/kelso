@@ -673,6 +673,23 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 	return c.Client.Do(req)
 }
 
+// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+//
+// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+func (c *Client) ListManagedConnections(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedConnectionsRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
 //
 // Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
@@ -3988,6 +4005,22 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 	return ""
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedConnectionsResponse) GetJSON200() *struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedConnectionResponse) GetJSON200() *ManagedConnection {
+	return r.JSON200
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r RestoreManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -4714,13 +4747,17 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 
 // DeleteAccessBundleWithResponse Delete an access bundle.
 //
-// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+//
+// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+// nothing and wasn't named so: read the bundle again, show it, and ask again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
-	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

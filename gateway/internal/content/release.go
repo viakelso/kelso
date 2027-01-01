@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -132,7 +133,11 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 		if row, err = s.lookup(ctx, q, wsp, string(id), a); err != nil {
 			return err
 		}
-		return s.byRule(ctx, q, wsp, row.WithheldItem, p) // before anyone is asked to approve it
+		// Before anyone is asked to approve it. The consent comes first: without it nothing that the rule asks for helps.
+		if err := consents.Kept(ctx, q, wsp, originOf(row.WithheldItem, p.Consumer())); err != nil {
+			return err
+		}
+		return s.byRule(ctx, q, wsp, row.WithheldItem, p)
 	})
 	if err != nil {
 		return core.Approval{}, err
@@ -187,7 +192,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 	}
 	appr, err := s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d,
 		Decision: dec, DH: [32]byte(dh), Bind: map[string]string{"withheld_id": w.ID}, N: 1,
-		Summary: summary(w, con.Ref.Label), Preview: storedPreview(), Input: input})
+		Summary: summary(w, con.Ref.Label), Preview: storedPreview(), Input: input, Origin: originOf(w, p.Consumer())})
 	if err != nil {
 		return core.Approval{}, err
 	}
@@ -220,6 +225,15 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 		return core.Approval{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return appr, nil
+}
+
+// originOf is what a withheld value came by. One from before that was kept came for whoever may ask for it.
+func originOf(w store.WithheldItem, asks string) core.Origin {
+	var o core.Origin
+	if json.Unmarshal(w.Origin, &o) != nil || o.Connection == "" {
+		return core.CameBy(core.ConnectionID(w.ConnectionID), asks)
+	}
+	return o
 }
 
 // humanOnly makes a release decidable by a person only, whatever the asking rules allow: no reviewer agent (the
@@ -273,6 +287,9 @@ func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval
 	w := rows[0].WithheldItem
 	if string(a.Connection) != w.ConnectionID {
 		return nil, kelso.New(problem.Conflict, "the release does not match its approval")
+	}
+	if err := consents.Kept(ctx, q, wsp, a.Origin); err != nil {
+		return nil, err
 	}
 	now := s.cfg.Clock.Now()
 	if w.ShreddedAt != nil || !now.Before(w.ExpiresAt) {
@@ -330,6 +347,9 @@ func (s *Service) Release(ctx context.Context, q *store.Queries, wsp core.Worksp
 	}
 	if w.ShreddedAt != nil || !s.cfg.Clock.Now().Before(w.ExpiresAt) {
 		return nil, expired()
+	}
+	if err := consents.Kept(ctx, q, wsp, originOf(w, "")); err != nil {
+		return nil, err
 	}
 	if err := s.byRule(ctx, q, wsp, w, core.Principal{}); err != nil { // nothing says for what use the owner is
 		return nil, err

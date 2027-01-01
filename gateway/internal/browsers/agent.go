@@ -289,7 +289,7 @@ func pings(conn *websocket.Conn, st *Stream, every time.Duration) {
 // pass passes messages between an agent and its stream until either ends, and then tells the agent why.
 func (s *Service) pass(conn *websocket.Conn, st *Stream, id string) {
 	go pings(conn, st, s.ping)
-	conn.SetReadLimit(maxCommand)
+	conn.SetReadLimit(s.largest)
 	done := make(chan struct{}, 2)
 	go func() { st.Close(fromAgent(conn, st)); done <- struct{}{} }()
 	go func() { st.Close(toAgent(conn, st)); done <- struct{}{} }()

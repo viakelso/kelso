@@ -688,7 +688,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
@@ -754,6 +754,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalCategories defines model for Approval.Categories.
@@ -4095,6 +4098,28 @@ type UpdateManagedWorkspaceResponseObject interface {
 	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
 }
 
+type ListManagedConnections200JSONResponse struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+type DeleteManagedConnection200JSONResponse ManagedConnection
+
+func (response DeleteManagedConnection200JSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetManagedOutcomeRequestObject struct {
 	Ws     ManagedWorkspacePath `json:"ws"`
 	Params GetManagedOutcomeParams
@@ -5082,6 +5107,12 @@ type StrictServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(ctx context.Context, request ListManagedConnectionsRequestObject) (ListManagedConnectionsResponseObject, error)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(ctx context.Context, request DeleteManagedConnectionRequestObject) (DeleteManagedConnectionResponseObject, error)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(ctx context.Context, request GetManagedOutcomeRequestObject) (GetManagedOutcomeResponseObject, error)

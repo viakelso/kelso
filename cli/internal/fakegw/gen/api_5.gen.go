@@ -733,6 +733,16 @@ func (e OauthRevokeFormdataBodyTokenTypeHint) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessBundleItem defines model for AccessBundleItem.
 type AccessBundleItem struct {
 	// Connection The id or label of a connection the person can use. The id is kept.
@@ -823,6 +833,9 @@ type AuditEntry struct {
 	Seq   int              `json:"seq"`
 	State *AuditEntryState `json:"state,omitempty"`
 	Time  Time             `json:"time"`
+
+	// Withheld Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // Broker defines model for Broker.

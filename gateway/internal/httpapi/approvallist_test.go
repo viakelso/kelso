@@ -23,7 +23,7 @@ func TestListApprovalsFilters(t *testing.T) {
 	app := ids.New(ids.PrefixApp)
 	hold := func(op string, version int, conn core.ConnectionID, oneTouch bool, covered ...string) core.Approval {
 		t.Helper()
-		a, err := w.approvals.Hold(context.Background(), core.HoldRequest{
+		a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(),
 			Descriptor: core.Descriptor{Workspace: w.wsp,
 				Principal:  core.Principal{Workspace: w.wsp, ID: agent, Kind: ids.KindAgent, App: app, Chain: core.Chain{IDs: []core.PrincipalID{owner, agent}}},
 				Op:         &core.OpRef{ID: op, Version: version, Kind: "write"},

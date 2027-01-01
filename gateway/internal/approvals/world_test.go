@@ -264,7 +264,7 @@ func (w *world) holdRequest(c call) core.HoldRequest {
 	if rules == nil {
 		rules = []string{"writes"}
 	}
-	return core.HoldRequest{
+	return core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()),
 		Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh), RH: rh[:], Bind: b.Bind, BH: b.BH, N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: rules, Approvers: c.spec, Floor: c.floor,
 			ExpiresIn: c.expires, Taint: c.taint},

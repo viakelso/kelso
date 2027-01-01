@@ -602,6 +602,9 @@ whose it is and what the person can do.
 Not covered is the log: an entry holds no body, but it names targets, labels and hosts, and whoever may read the log sees them,
 however they came.
 
+Where the consent for the connection's account was withdrawn as well ([40](40-oauth-app-use.md)), that comes first and is
+the reason that is given: nothing that the rule asks for would help.
+
 What an app does with data it has received, kelso can't follow.
 
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a

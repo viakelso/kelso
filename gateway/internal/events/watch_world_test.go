@@ -404,7 +404,7 @@ func newWorldWith(t *testing.T, opts store.Options, wrapper func(*store.Store) k
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.pl, err = pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	w.pl, err = pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), Audit: w.audit, Tx: st.WithWorkspace, Clock: w.clock})
 	if err != nil {
 		t.Fatal(err)

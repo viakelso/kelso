@@ -4,7 +4,7 @@
 // value masked by their own profile, never more than they could read themselves, and approving gives the value to
 // the agent once. This page lists the release requests waiting and links the data rules, which are read-only here.
 
-import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, PlainText } from "@kelso/ui";
+import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, cn, PlainText, WithheldNote } from "@kelso/ui";
 import { type Schemas } from "@kelso/sdk-ts";
 
 import { Link, p } from "../lib/router";
@@ -38,6 +38,7 @@ export function isRelease(a: Pick<Approval, "op"> & { action?: Approval["action"
 /** ReleaseCard is a release request's content: the value as the approver's own profile masks it, and what approving does. */
 export function ReleaseCard({ a }: { a: Approval }) {
   const pv = a.preview;
+  if (a.withheld) return <WithheldNote withheld={a.withheld} />;
   return (
     <section data-testid="release" aria-labelledby={`rel-${a.id}`} className="flex flex-col gap-2 rounded-lg border p-3">
       <h3 id={`rel-${a.id}`} className="text-sm font-semibold">

@@ -329,7 +329,8 @@ stays a person's to decide even when only a rule on the read it covers asks.
     is for a call without the part, coverage says `conditional` and gives the rule the condition `args`. Data rules
     don't follow these covers, and only writes have them.
 - **What decided** is named: `decided_as` on the decision, the explanation and the audit entry lists the covered ops
-  whose rules are part of the answer, a refusal's `detail` says "decided as", and an approval names them to the person
+  whose rules are part of the answer, and of a raw request that counts as several operations, or as one because of a `/` too many,
+  those of them whose rules are; a refusal's `detail` says "decided as", and an approval names them to the person
   who decides.
 - **Keeping one way open.** An `allow` on an op doesn't lift a `deny` by name on what it covers. To keep only the plain
   way of sending, refuse the others by name: with `google.message.attach.send` and `google.draft.send` denied,

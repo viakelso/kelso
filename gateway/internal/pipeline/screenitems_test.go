@@ -22,7 +22,7 @@ import (
 func screenWorld(t *testing.T, hooks func(*pipeline.Config)) (*world, *pipeline.Pipeline, core.OpDef) {
 	t.Helper()
 	w := newWorld(t)
-	cfg := pipeline.Config{Catalog: w.cat, Runtime: w.rt, Policy: w.policy, Approvals: w.approvals,
+	cfg := pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: w.rt, Policy: w.policy, Approvals: w.approvals,
 		Filter: filter.New(), FieldMaps: w.cat, Audit: w.audit,
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }}
 	if hooks != nil {

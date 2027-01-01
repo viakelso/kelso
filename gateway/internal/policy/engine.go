@@ -212,7 +212,8 @@ func (s *StaticSource) PolicyByHash(_ context.Context, _ core.WorkspaceID, h [32
 // covers (decideSide.namedOnly). When the strictest is ask, every op that asks is joined in as asking rules are
 // (intersectApprovers): the approver sets intersect, the largest quorum, the shortest expiry, a person with a passkey
 // or one touch when any asks for it; sets that intersect to nobody deny.
-// Decision.DecidedAs names the covered ops whose rules are part of the answer.
+// Decision.DecidedAs names the covered ops whose rules are part of the answer, and those of a raw request that counts as several or
+// as one besides what its path is: the request itself doesn't show which they are.
 //
 // A direct call in a managed workspace, with the token its product got for the user, is decided as if nothing had been
 // read: what the session read is recorded and shown, but changes no answer (37 Which work session a token has).
@@ -263,8 +264,15 @@ func evaluateAll(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Exp
 	dec.Reasons = slices.Clone(dec.Reasons)
 	x.Categories, dec.Categories = xs[0].Categories, xs[0].Decision.Categories
 	name := func(a decidedOp) {
-		if a.coveredBy != "" && !slices.Contains(dec.DecidedAs, a.op.ID) {
-			dec.DecidedAs = append(dec.DecidedAs, a.op.ID)
+		if slices.Contains(dec.DecidedAs, a.op.ID) {
+			return
+		}
+		// The login's own limit is about what kind of action a request is, whichever op it counts as.
+		if a.coveredBy == "" && (!a.oneOf || dec.Outcome == core.OutcomeAllow || slices.Contains(dec.Rules, core.RuleMay)) {
+			return
+		}
+		dec.DecidedAs = append(dec.DecidedAs, a.op.ID)
+		if a.coveredBy != "" {
 			dec.Reasons = append(dec.Reasons, "decided as "+a.op.ID+", which "+a.coveredBy+" covers")
 		}
 	}
@@ -303,6 +311,7 @@ func evaluateAll(p *Policy, d core.Descriptor, dc core.DecisionContext) core.Exp
 type decidedOp struct {
 	op        core.OpRef
 	coveredBy string // the op of the call that covers it; empty for the call's own op or a candidate
+	oneOf     bool   // one of several ops a raw request counts as, or its Near
 }
 
 // decideAs lists the ops a call of op is decided as: the op itself, or each candidate of a raw request's route, and its Near, then
@@ -312,12 +321,12 @@ func (p *Policy) decideAs(d *core.Descriptor, dc core.DecisionContext) (as []dec
 	if op == nil {
 		return nil, true
 	}
-	for _, op := range []*core.OpRef{op, op.Near} {
+	for i, op := range []*core.OpRef{op, op.Near} {
 		if op == nil {
 			continue
 		}
 		if len(op.Candidates) < 2 {
-			as = append(as, decidedOp{op: *op})
+			as = append(as, decidedOp{op: *op, oneOf: i > 0})
 			continue
 		}
 		for _, ref := range op.Candidates {
@@ -327,7 +336,7 @@ func (p *Policy) decideAs(d *core.Descriptor, dc core.DecisionContext) (as []dec
 			}
 			o := *op
 			o.ID, o.Version, o.Candidates = id, v, nil
-			as = append(as, decidedOp{op: o})
+			as = append(as, decidedOp{op: o, oneOf: true})
 		}
 	}
 	for _, own := range slices.Clone(as) {

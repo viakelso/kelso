@@ -447,6 +447,15 @@ func TestServeAuditRetention(t *testing.T) {
 	}
 }
 
+// What the operator says of their backups is told to products, so a value that isn't meant stops the start.
+func TestServeBackupDays(t *testing.T) {
+	for _, v := range []string{"-1", "30d", "none", "99999999"} {
+		if err := cmdServe(context.Background(), []string{"--backup-days", v}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "KELSO_BACKUP_DAYS") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+}
+
 // TestServeIdempotencyRetention: an Idempotency-Key is kept for any duration of at least 10 minutes, from the flag or
 // the environment; anything else is refused before anything starts.
 func TestServeIdempotencyRetention(t *testing.T) {

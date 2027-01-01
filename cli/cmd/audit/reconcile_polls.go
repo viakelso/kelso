@@ -108,9 +108,10 @@ func reconcilePolls(res *ReconcileResult, all []brokerlog.Receipt, batches []tlo
 	res.Findings = append(res.Findings, f...)
 	const summaryMs = uint64(tlog.PollSummaryEvery / time.Millisecond)
 	for _, p := range left {
+		reason, redacted := hidden.watched[p.Con]
 		switch {
-		case hidden.watched[p.Con]:
-			res.WithheldReceipts = append(res.WithheldReceipts, WithheldReceipt{Grant: hex.EncodeToString(p.Poll), Source: p.Source, Connection: p.Con})
+		case redacted:
+			res.WithheldReceipts = append(res.WithheldReceipts, WithheldReceipt{Grant: hex.EncodeToString(p.Poll), Source: p.Source, Connection: p.Con, Reason: reason})
 		case p.SentBatch && p.At+graceMs > w.head:
 			// A batch is logged when the gateway commits it; this one may not be yet.
 			res.Pending++

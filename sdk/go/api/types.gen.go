@@ -4763,6 +4763,21 @@ func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -5167,7 +5182,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
@@ -5233,6 +5248,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalAction defines model for Approval.Action.
@@ -5458,6 +5476,9 @@ type AuditEntry struct {
 	Seq   int              `json:"seq"`
 	State *AuditEntryState `json:"state,omitempty"`
 	Time  Time             `json:"time"`
+
+	// Withheld Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // AuditEntryState defines model for AuditEntry.State.
@@ -5790,6 +5811,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
@@ -5857,7 +5881,7 @@ type CallAccountKind string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
@@ -7551,7 +7575,7 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
@@ -8179,7 +8203,7 @@ type ManagedConnection struct {
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
 
-	// DestroyedAt In destroyed.
+	// DestroyedAt In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
@@ -8190,11 +8214,21 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
-	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+	// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+	// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-	// of keys the operator made; for backups see backup_days.
+	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+	// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+	// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+	// gone away by then.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8204,11 +8238,18 @@ type ManagedConnection struct {
 // ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 type ManagedConnectionProviderRevocation string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -9518,6 +9559,21 @@ type RequestPatternMatchGraphqlType string
 // RequestPatternMatchHttpMethods defines model for RequestPattern.Match.Http.Methods.
 type RequestPatternMatchHttpMethods string
 
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
+// ScheduledLeftItem defines model for ScheduledLeftItem.
+type ScheduledLeftItem struct {
+	// ActsAt Absent when kelso doesn't know it.
+	ActsAt     *Time  `json:"acts_at,omitempty"`
+	Connection string `json:"connection"`
+}
+
 // Screening The screening block (10 The screening block; screen.Screening).
 type Screening struct {
 	EscapedMarkers int              `json:"escaped_markers"`
@@ -10398,6 +10454,15 @@ type WellKnown struct {
 
 	// TlsBinding COSE_Sign1 tls-binding signed by the identity key, listing the SPKI hashes the gateway's TLS may present.
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
+}
+
+// Withheld Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+type Withheld struct {
+	// Detail What is the matter, and who can change it. Never content.
+	Detail string `json:"detail"`
+
+	// Reason Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+	Reason *string `json:"reason,omitempty"`
 }
 
 // WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
@@ -11485,6 +11550,22 @@ type UpdateManagedWorkspaceJSONBody struct {
 	Policy ManagedPolicy `json:"policy"`
 }
 
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
+}
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
+
 // GetManagedOutcomeParams defines parameters for GetManagedOutcome.
 type GetManagedOutcomeParams struct {
 	// User The user's kelso id.
@@ -11495,6 +11576,15 @@ type GetManagedOutcomeParams struct {
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
+type DeleteAccessBundleParams struct {
+	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+	Followers *[]string `form:"followers,omitempty" json:"followers,omitempty"`
+
+	// OnlyThis Those of them that were shown with `only_this`.
+	OnlyThis *[]string `form:"only_this,omitempty" json:"only_this,omitempty"`
 }
 
 // UpdateAccessBundleParams defines parameters for UpdateAccessBundle.

@@ -520,11 +520,15 @@ func (c *Client) AcceptInvite(ctx context.Context, body AcceptInviteJSONRequestB
 
 // DeleteAccessBundle Delete an access bundle.
 //
-// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+//
+// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+// nothing and wasn't named so: read the bundle again, show it, and ask again.
 //
 // Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteAccessBundleRequest(c.Server, bundle)
+func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccessBundleRequest(c.Server, bundle, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1870,7 +1874,7 @@ func NewListAccessBundlesRequest(server string) (*http.Request, error) {
 }
 
 // NewDeleteAccessBundleRequest constructs an http.Request for the DeleteAccessBundle method
-func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+func NewDeleteAccessBundleRequest(server string, bundle BundlePath, params *DeleteAccessBundleParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1893,6 +1897,45 @@ func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Reque
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Followers != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "followers", *params.Followers, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.OnlyThis != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "only_this", *params.OnlyThis, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
@@ -5172,6 +5215,37 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
+	// ListManagedConnectionsWithResponse The workspace's connections, the ones being destroyed and destroyed included.
+	//
+	// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+	ListManagedConnectionsWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*ListManagedConnectionsResponse, error)
+
+	// DeleteManagedConnectionWithResponse Disconnect an account and destroy its credential.
+	//
+	// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+	// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+	// - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+	// - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+	//   weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+	// - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+	//
+	// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+	// after the waiting, is in scheduled_left, here, in a repeat and in the list.
+	//
+	// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+	// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+	// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+	// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+	DeleteManagedConnectionWithResponse(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*DeleteManagedConnectionResponse, error)
+
 	// GetManagedOutcomeWithResponse What became of a request the app sent for a user, by its Idempotency-Key.
 	//
 	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
@@ -5221,11 +5295,13 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
 	//
-	// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-	// is, the connections go through the states of ManagedConnection.state.
+	// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+	// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+	// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+	// or after this.
 	//
-	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-	// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+	// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
 	// there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
 	// in which you have already destroyed something within the hour takes no further place. A repeat takes none.
 	//
@@ -5305,12 +5381,16 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteAccessBundleWithResponse Delete an access bundle.
 	//
-	// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+	// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+	// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+	//
+	// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+	// nothing and wasn't named so: read the bundle again, show it, and ask again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
+	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
 
 	// GetAccessBundleWithResponse One of the caller's access bundles.
 	//
@@ -9064,6 +9144,45 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagedConnectionsResponse parses an HTTP response from a ListManagedConnectionsWithResponse call
+func ParseListManagedConnectionsResponse(rsp *http.Response) (*ListManagedConnectionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedConnectionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Complete bool                `json:"complete"`
+			Items    []ManagedConnection `json:"items"`
+
+			// Next Opaque cursor; absent when complete.
+			Next *string `json:"next,omitempty"`
+		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

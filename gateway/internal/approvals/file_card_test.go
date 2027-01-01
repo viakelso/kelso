@@ -36,7 +36,7 @@ func (w *world) fileHold(name, fileID string, deliver string) core.HoldRequest {
 		File: &core.FileDescriptor{Deliver: deliver, Class: "binary", Size: &size, Type: "application/pdf",
 			Name: name, Bind: map[string]string{"file_ref": fileID, "name": "report.pdf"}},
 	}
-	h := core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh), N: 1,
+	h := core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh), N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"policy.files.binary"}, Taint: core.TaintBase},
 		Summary:  "Download a file", Input: input}
 	pv, ok := approvals.FileHold(&h)

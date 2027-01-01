@@ -33,6 +33,9 @@ var (
 	renewCheck = time.Minute
 	renewQuiet = time.Hour
 	renewTime  = time.Minute
+	// caAfter is how long the gateway refuses the certificate before the worker says to enrol again: a gateway whose
+	// database is away ends the handshake the same way, and that heals by itself.
+	caAfter = 5 * time.Minute
 )
 
 // What the worker says, once, when the gateway refuses it until a person acts.
@@ -40,7 +43,7 @@ const (
 	saidWithdrawn = "a person withdrew this worker at the gateway, so it gets no work; its profiles stay on this machine. Taking it back isn't built yet: only removing it here is"
 	saidGone      = "the gateway says this worker doesn't come back, so it gets no work ever again; its profiles can only be deleted on this machine"
 	saidCA        = "the gateway refuses this worker's certificate, as when the workspace's CA was replaced: enrol it again with a new join token; its key, its memory and its profiles stay"
-	saidClock     = "the certificate the gateway just renewed is due again at once by this machine's clock, so the clock seems hours wrong: it is renewed again in an hour"
+	saidClock     = "the certificate the gateway just renewed is due again at once by this machine's clock, so the clock seems wrong, fast by hours or slow by minutes: it is renewed again in an hour"
 )
 
 // link is what the worker needs to reach its gateway: the enrolment, its key and certificate, and an HTTP client whose
@@ -57,6 +60,7 @@ type link struct {
 	mu       sync.Mutex
 	enrolled enrolled        // rewritten when the gateway's identity moves on
 	said     map[string]bool // what was said once
+	refused  time.Time       // since when the gateway refuses the certificate; zero: it doesn't
 
 	renewing  sync.Mutex // one renewal at a time; guards quiet and lastError
 	quiet     time.Time
@@ -184,9 +188,9 @@ func (k *link) renewIfDue(ctx context.Context) {
 		return
 	case err != nil:
 		// Each new error once: the same one every minute says nothing new.
-		if err.Error() != k.lastError {
+		if kind := errorKind(err); kind != k.lastError {
 			k.log.Warn("the certificate isn't renewed yet", "error", err)
-			k.lastError = err.Error()
+			k.lastError = kind
 		}
 		return
 	}
@@ -224,17 +228,39 @@ func (k *link) say(sentence string) {
 	}
 }
 
-// heard says what a refusal of the gateway means for the worker, once, when only a person can undo it.
-func (k *link) heard(err error) {
+// heard says what a refusal of the gateway means for the worker, once, when only a person can undo it. A renewal takes
+// an expired certificate too, so its "unauthenticated" means the CA.
+func (k *link) heard(err error, renewal bool) {
 	switch {
 	case err == nil:
 	case connect.CodeOf(err) == connect.CodePermissionDenied && refusal(err) == hostWithdrawn:
 		k.say(saidWithdrawn)
 	case connect.CodeOf(err) == connect.CodePermissionDenied && refusal(err) == hostGone:
 		k.say(saidGone)
-	case errors.Is(err, gatewaydial.ErrCertificateRefused):
+	case errors.Is(err, gatewaydial.ErrCertificateRefused) || renewal && connect.CodeOf(err) == connect.CodeUnauthenticated:
+		k.certificateRefused()
+	}
+}
+
+// certificateRefused says to enrol again once the gateway has refused the certificate for caAfter.
+func (k *link) certificateRefused() {
+	k.mu.Lock()
+	if k.refused.IsZero() {
+		k.refused = time.Now()
+	}
+	long := time.Since(k.refused) >= caAfter
+	k.mu.Unlock()
+	if long {
 		k.say(saidCA)
 	}
+}
+
+// connected forgets a refusal of the certificate: the gateway let a Connect in.
+func (k *link) connected() {
+	k.mu.Lock()
+	k.refused = time.Time{}
+	delete(k.said, saidCA)
+	k.mu.Unlock()
 }
 
 // The gateway's texts of the two refusals (tunnelhub.HostWithdrawnMessage and HostGoneMessage).
@@ -249,14 +275,14 @@ type refusals struct{ k *link }
 func (r refusals) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		res, err := next(ctx, req)
-		r.k.heard(err)
+		r.k.heard(err, true) // the Link's only unary call is RenewCertificate
 		return res, err
 	}
 }
 
 func (r refusals) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
 	return func(ctx context.Context, s connect.Spec) connect.StreamingClientConn {
-		return heardConn{next(ctx, s), r.k}
+		return heardConn{next(ctx, s), r.k, s.Procedure == browserhostv1connect.LinkConnectProcedure}
 	}
 }
 
@@ -266,17 +292,21 @@ func (refusals) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.
 
 type heardConn struct {
 	connect.StreamingClientConn
-	k *link
+	k       *link
+	connect bool // the Connect, whose answer says that the gateway let the worker in
 }
 
 func (c heardConn) Send(m any) error {
 	err := c.StreamingClientConn.Send(m)
-	c.k.heard(err)
+	c.k.heard(err, false)
 	return err
 }
 
 func (c heardConn) Receive(m any) error {
 	err := c.StreamingClientConn.Receive(m)
-	c.k.heard(err)
+	if err == nil && c.connect {
+		c.k.connected()
+	}
+	c.k.heard(err, false)
 	return err
 }

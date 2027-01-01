@@ -1138,6 +1138,13 @@ func (g *Gateway) stepUpHandoff(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(st)
 }
 
+// StepUps is how many confirmations were asked for.
+func (g *Gateway) StepUps() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.stepups)
+}
+
 // checkStepUp validates a Kelso-Step-Up header against the challenge issued for the hash of this request.
 func (g *Gateway) checkStepUp(header *string, r kelso.StepUpRequest) bool {
 	if header == nil {

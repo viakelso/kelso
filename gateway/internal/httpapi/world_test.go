@@ -251,7 +251,7 @@ func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config
 		t.Fatal(err)
 	}
 	results := pipeline.NewResults(w.clock, 0, 0)
-	pcfg := pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
+	pcfg := pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Results: results,
 		RawConnections: cat, RawClassifier: rt,
 		Outbound: pipeline.SecretCheck{Issuer: "https://gw.example"},
@@ -271,7 +271,8 @@ func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config
 		Approvals: w.approvals, Audit: w.audit, AuditMembers: &fakes.Membership{}, Catalog: cat, Describer: rt, Pipeline: p, Results: results,
 		RP: webauthn.RelyingParty{ID: "gw.test", Origin: "https://gw.test"}, Executor: func(fn func()) { fn() },
 		Clock: w.clock, Log: slog.New(slog.NewTextHandler(tlog{t}, nil)),
-		Accounts: routing.NewAccounts(cat, nil)}
+		Accounts: routing.NewAccounts(cat, nil),
+		Consents: fakes.NoConsents}
 	for _, o := range opts {
 		o(&cfg)
 	}

@@ -377,13 +377,14 @@ func Reconcile(ctx context.Context, src Source, log Log, st *config.AuditState, 
 	waiting := uint64(math.MaxUint64) // ms: the oldest receipt still waiting for its entry, for NextSince
 	const staleMs = uint64(staleAfter / time.Millisecond)
 	for _, r := range receipts {
+		reason, redacted := hidden.holds(r)
 		switch {
 		case logged[string(r.Grant)]:
 		case r.Outcome == "refused" && ref[string(r.Grant)] == grant.RefusalOAuthStateUnknown:
 			res.RefusedUnlogged++
 			continue
-		case hidden.holds(r):
-			res.WithheldReceipts = append(res.WithheldReceipts, WithheldReceipt{Grant: hex.EncodeToString(r.Grant), Call: r.Call, Op: r.Op, Connection: r.Con})
+		case redacted:
+			res.WithheldReceipts = append(res.WithheldReceipts, WithheldReceipt{Grant: hex.EncodeToString(r.Grant), Call: r.Call, Op: r.Op, Connection: r.Con, Reason: reason})
 			continue
 		case at[string(r.Grant)]+graceMs > head:
 			res.Pending++

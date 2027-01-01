@@ -28,14 +28,18 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
 | | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen, runs (the number of its newest run) | — |
 | | `broker_runs` | broker_id, run_id (what the run named itself), run (its number), seen_at; the newest 100 per broker, and older ones while they are connected | — |
+| | `broker_consents` | broker_id, run, number: the last report that `credential_consents` comes from, so that an earlier one that arrives late changes nothing | — |
 | | `broker_join_tokens` | group_id, secret_hash, expires_at, used_at | — |
 | | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
 | | `store_standings` | broker_id, ordinary, highest (the newest number of a sign-in that is known), permit and the epoch it was made for: only for a store in a [broker pool](37-managed-workspaces.md#pool-and-gateway) | — |
 | | `credential_orders` | connection_id, slot, up_to: every sign-in of the slot up to this number is destroyed; an order stays, also when it was carried out. confirmed_at with the pool's epoch at which the store confirmed it | — |
 | | `sign_in_places` | connection_id, slot, after: a slot in which a sign-in began, so that there is always room for its order, and how many orders there were when its last sign-in was numbered | — |
 | | `sign_ins_under_way` | connection_id, slot, ordered, begun_at: a sign-in whose broker hasn't answered yet, and how many orders for its slot there were when it began. The row goes when the sign-in is settled, when a newer order covers it, or four minutes after it began | — |
+| | `scheduled_left` | connection_id, acts_at: a scheduled item that kelso couldn't delete at its service before the credential of a [managed workspace's](37-managed-workspaces.md#destroying-a-credential) connection went. It goes with the workspace, and says nothing of the item | — |
+| | `destroyed_connections` | connection_id, destroyed_at: when the store of a [broker pool](37-managed-workspaces.md#destroying-a-credential) first confirmed that everything of an ended connection is destroyed. It stays when a later connection of the pool, a repeat or the next store makes the confirmation in `credential_orders` count no more, and goes with the workspace | — |
 | Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, browser_host_id or browser_provider_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status, for a browser provider how many browsers there kelso can't tell to be its own ([38](38-browser-sessions.md#finding-forgotten-browsers)) | — |
 | | `connection_members` | connection_id, principal or role, access | — |
+| | `credential_consents` | connection_id, slot, consents (jsonb): for whom people agreed to the credential and who withdrew, as its broker [last reported](40-oauth-app-use.md#where-it-is-decided) | — |
 | | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
 | | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`), by which user (`credential_set_by`, empty when nobody knows) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
 | | `mcp_usage` | the calls to a service's MCP server with a [daily limit](09-connectors.md#a-daily-limit): connection_id, server, day, consumer, used; an estimate, kept for 35 days | — |
@@ -51,7 +55,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Approvals | `approvals` | call_id, requester chain, connection_id, op, dh, rh, bind, summary, preview (jsonb, masked), status, expires_at | `input_sealed` |
 | | `approval_decisions` | approval_id, by, level, verdict, evidence (bytes), at | — |
 | Content | `pseudonyms` | domain, session_id, type, n, value_mac, first_seen, expires_at | `value_enc` |
-| | `withheld_items` | connection_id, what it was withheld from (session_id and call_id, or subscription_id and event_id), path, reason, expires_at, shredded_at | `value_enc` (workspace data key, a DEK per value; AAD binds workspace, id, connection, owner and path) |
+| | `withheld_items` | connection_id, origin (for whom and by which credential it came), what it was withheld from (session_id and call_id, or subscription_id and event_id), path, reason, expires_at, shredded_at | `value_enc` (workspace data key, a DEK per value; AAD binds workspace, id, connection, owner and path) |
 | | `content_releases` | approval_id, withheld_id, receiving session | — |
 | Events | `watches` | owner chain, connection, kind, canonical args, status | — |
 | | `sources` | connection, kind, args hash, chain root, cadence, latency cap, `exp`, status (the gateway's mirror of the broker's source records) | — |

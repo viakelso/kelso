@@ -8,6 +8,7 @@ import (
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
@@ -79,6 +80,24 @@ func Manage(t testing.TB, db *testkit.DB, wsp, app string) {
 	execAdmin(t, db, `INSERT INTO workspace_manager (workspace_id, app_id) VALUES ($1, $2)`, wsp, app)
 	execAdmin(t, db, `INSERT INTO `+identityTable(db, "managed_workspaces")+` (workspace_id, app_id, external_id, state, created_at, changed_at,
 		policy_read, policy_write, policy_outward, policy_high_risk) VALUES ($1, $2, 'customer-' || $1, 'active', now(), now(), 'allow', 'allow', 'ask', 'ask')`, wsp, app)
+}
+
+// ConnectFor makes a connection the personal one of a managing app's user, whom it adds if they aren't there, with this account.
+func ConnectFor(t testing.TB, db *testkit.DB, wsp, con, external, account string) {
+	t.Helper()
+	execAdmin(t, db, `INSERT INTO users (workspace_id, id, handle, display_name, external_id)
+		SELECT $1, $3, $3, $3, $2 WHERE NOT EXISTS (SELECT 1 FROM users WHERE workspace_id = $1 AND external_id = $2)`, wsp, external, ids.New(ids.PrefixUser))
+	adminTx(t, db, func(ctx context.Context, tx pgx.Tx) error { // past the trigger: the gateway never changes whose connection it is
+		_, err := tx.Exec(ctx, `UPDATE connections SET scope = 'personal', account_id = $4, account_label = $4,
+			owner_user_id = (SELECT id FROM users WHERE workspace_id = $1 AND external_id = $3) WHERE workspace_id = $1 AND id = $2`, wsp, con, external, account)
+		return err
+	})
+}
+
+// ForgetAccount takes the account from the connection with this label, as before its first sign-in.
+func ForgetAccount(t testing.TB, db *testkit.DB, wsp, label string) {
+	t.Helper()
+	execAdmin(t, db, `UPDATE connections SET account_id = NULL, account_label = NULL WHERE workspace_id = $1 AND label = $2`, wsp, label)
 }
 
 // RenameUser gives a workspace's user another name of the app's, in a transaction that stays open until commit is called.

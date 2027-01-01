@@ -353,6 +353,13 @@ type BrokerCa struct {
 	CreatedAt   time.Time
 }
 
+type BrokerConsent struct {
+	WorkspaceID string
+	BrokerID    string
+	Run         int64
+	Number      int64
+}
+
 type BrokerGroup struct {
 	WorkspaceID       string
 	ID                string
@@ -745,6 +752,13 @@ type ContentSessionEvent struct {
 	ExpiresAt   time.Time
 }
 
+type CredentialConsent struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	Consents     json.RawMessage
+}
+
 type CredentialLocator struct {
 	Kind        string
 	PublicID    string
@@ -776,6 +790,12 @@ type CredentialsSealed struct {
 	AadVersion     int32
 	CredentialHead []byte
 	CreatedAt      time.Time
+}
+
+type DestroyedConnection struct {
+	WorkspaceID  string
+	ConnectionID string
+	DestroyedAt  time.Time
 }
 
 type Device struct {
@@ -1333,6 +1353,13 @@ type RoleBinding struct {
 	CreatedAt   time.Time
 }
 
+type ScheduledLeft struct {
+	WorkspaceID  string
+	ID           int64
+	ConnectionID string
+	ActsAt       *time.Time
+}
+
 type Service struct {
 	WorkspaceID string
 	ID          string
@@ -1655,6 +1682,7 @@ type WithheldItem struct {
 	EventID        *string
 	ShreddedAt     *time.Time
 	Way            *string
+	Origin         json.RawMessage
 }
 
 type WorkSession struct {

@@ -54,7 +54,7 @@ func newEventWorld(t *testing.T) *eventWorld {
 	})
 	vals := w.filtered("an event body")
 	w.tx(func(q *store.Queries) error {
-		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Subscription: e.sub, Event: e.event, Connection: w.con.Ref.ID}, vals)
+		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Subscription: e.sub, Event: e.event, Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), vals)
 	})
 	e.id = core.WithheldID(vals[0].ID)
 	return e
@@ -141,7 +141,7 @@ func TestPutRefusesMalformedOwners(t *testing.T) {
 	} {
 		var err error
 		_ = w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-			err = w.svc.Put(w.ctx, q, w.wsp, o, vals)
+			err = w.svc.Put(w.ctx, q, w.wsp, o, core.CameBy(w.con.Ref.ID, ""), vals)
 			return err
 		})
 		if err == nil {
@@ -151,7 +151,7 @@ func TestPutRefusesMalformedOwners(t *testing.T) {
 	bad := []screen.WithheldValue{{ID: "w_short", Value: []byte("x")}}
 	var err error
 	_ = w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
-		err = w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: call, Connection: w.con.Ref.ID}, bad)
+		err = w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: call, Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), bad)
 		return err
 	})
 	if err == nil {

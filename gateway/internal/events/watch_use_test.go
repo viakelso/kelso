@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -571,6 +572,11 @@ func TestAWatchUnderAProvidersRule(t *testing.T) {
 	if v, err := may(p); v != Hold || codeOf(err) != problem.ProviderRule || !strings.Contains(detailOf(err), "https://demo.example/terms") {
 		t.Errorf("what was read before, for an agent: %v %v", v, err)
 	}
+	storetest.SetConsents(t, w.db, string(w.wsp), string(w.con), "default", storetest.Consents(true, "app_planner"))
+	if v, err := may(p); v != Withhold || codeOf(err) != problem.UseNotPermitted {
+		t.Errorf("withdrawn under the rule: %v %v", v, err)
+	}
+	storetest.DropConsents(t, w.db, string(w.con))
 	asStated := p
 	asStated.WithoutAgent = true
 	if v, err := may(asStated); v != Allow || err != nil {
