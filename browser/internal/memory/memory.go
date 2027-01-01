@@ -173,6 +173,29 @@ func (m *Memory) Fail(profile string, number uint64, f v1.Failure) error {
 	return m.change(func(c *change) { c.put(profiles, []byte(profile), b) }, func() { m.profiles[profile] = p })
 }
 
+// Forget deletes the wanted state of every profile, the sessions that were started and the events that wait: at the end of
+// the workspace, when no browser runs any more (38 The end of a workspace). The numbers of events go on from where they
+// were. What bbolt frees stays in the file until it is written over.
+func (m *Memory) Forget() error {
+	m.disk.Lock()
+	defer m.disk.Unlock()
+	return m.change(func(c *change) {
+		for id := range m.profiles {
+			c.put(profiles, []byte(id), nil)
+		}
+		for session := range m.started {
+			c.put(sessions, []byte(session), nil)
+		}
+		for _, e := range m.waiting {
+			c.put(events, number(e.GetSequence()), nil)
+		}
+	}, func() {
+		clear(m.profiles)
+		clear(m.started)
+		m.waiting = nil
+	})
+}
+
 // Add numbers an event and keeps it until the gateway confirms it. Whoever caused it hears of success only after that. It
 // returns ErrUnconfirmed as Set does: an old copy would give numbers again, and could catch up with the gateway's unnoticed.
 func (m *Memory) Add(e *v1.Event) (*v1.Event, error) {
