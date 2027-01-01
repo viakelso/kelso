@@ -185,10 +185,12 @@ profile can damage it. A worker that is lost for good frees its profiles only by
 [doesn't come back](#setting-up).
 
 Access ends through many doors: a revoked token family, a member who leaves, a removed profile, a changed policy, a
-role taken away. Two mechanisms cover them:
+role taken away. Three mechanisms cover them:
 
-- **At once:** revoking a token family, pausing or removing the profile or the worker, and a person pressing End mark the
-  session `ending` in their own transaction. The gateway closes the session's streams and tells the worker.
+- **At once:** a person pressing End marks the session `ending` in their own transaction. The gateway closes the session's
+  streams and tells the worker. Pausing or withdrawing the worker cuts its connection, with every stream.
+- **Within 5 seconds, while an agent is connected:** everything. The gateway that has the stream asks for the same access as at
+  a renewal each time it looks at the worker's connection, and needs no word of the worker for it.
 - **At the next renewal,** at most a third of a lease later (40 seconds by default): everything. Each renewal checks the
   whole chain of access, the profile, the limits and the policy again, under a lock on the profile, so that a revocation
   that came first is always seen. If the gateway can't tell, for example because its database is away, it gives no
@@ -319,7 +321,7 @@ The worker brings the profile there and answers with the number it has reached.
 | gateway → worker | `Open` | a new stream: the link of this connection, its id, profile and number, CDP or VIEW, and the viewer for VIEW |
 | worker → gateway | `Refused` | the stream id, and why the worker didn't open it |
 | gateway → worker | `EndView` | viewer → its streams close, it never comes back |
-| worker → gateway | `Events` | file sent or received, agent connected or disconnected |
+| worker → gateway | `Events` | file sent or received |
 
 The worker hands out no secret and no link, because nobody connects to it. `View` of the earlier draft is still in the
 contract and goes with the person's way in.
@@ -397,6 +399,8 @@ the worker connect anywhere.
 - A stream belongs to one session, one number and, for a picture, one viewer. When the number rises, the worker closes
   every stream of the earlier number at once and drops what it hadn't passed on. `EndView` closes that viewer's streams.
   The gateway closes them on its side as soon as it decides, without waiting for the worker.
+  If another gateway process on the same database decides, the one with the stream finds out when it next looks, every
+  5 seconds, also without the worker. If it can't look, the connection ends within 30 seconds, and its streams with it.
 - Input is passed to the browser only from the viewer that has control at the present number. The worker drops the rest.
 - When the connection ends, every stream of it ends. **Nothing is sent again after a break:** no input, no command. The agent
   and the viewer connect anew and get the state of that moment, with fresh checks.
@@ -580,8 +584,23 @@ its number.
 CDP tools can't prove possession of a key (DPoP), so this is a **bearer token: whoever has it is the agent, for CDP, until
 control changes**. It opens nothing else at the gateway. Fetching a new one replaces the old one. It goes in the
 `Authorization` header; Playwright, Puppeteer and Playwright MCP all send one. Tools that take only an address may carry
-it in the query, and the gateway keeps it out of its logs. A request with a foreign `Origin` is refused. The worker never
+it in the query. The gateway keeps it out of its logs, but **a proxy in front of the gateway writes the address into its own
+log, with the token**, and whatever hands out the address says so. A request with a foreign `Origin` is refused. The worker never
 sees the token: it gets a stream that the gateway has already checked.
+
+- **The address** is `wss://<gateway>/v1/browser-sessions/<session>/cdp`. The token opens it only while the session's agent has
+  control and its access holds. The gateway checks that before it asks the worker for a stream, and again once it has the
+  stream, because a change in between would have found no stream to end.
+- **A connection that is open stays open when a new token is fetched.** It ends when control changes, the session ends, the
+  worker's connection does or the gateway stops. The agent's tool is told which: a person took over, the session was closed,
+  its time was up, nobody used it, or access was taken away.
+- **Access that was taken away** ends an open connection when the gateway next looks, every 5 seconds, also if the worker asks
+  nothing.
+- **A quiet connection stays open.** The gateway sends a ping every 20 seconds. A missing answer ends nothing.
+- **The gateway itself notes when an agent connects and disconnects.** The agent's time starts with the first connection.
+- **Limits:** 120 requests at once from one address, then 10 a second, and 4 at once that are being let in to one session.
+- **With several gateway processes on one database** the agent has to reach the one that the worker is connected to.
+  Another one answers that the worker isn't connected.
 
 ### The CDP relay
 
@@ -840,7 +859,7 @@ for up to 30 seconds). An agent that names no length gets 30 minutes.
 |---|---|---|
 | A page tells the agent what to do | allowed hosts, approval to open, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
 | A page or agent waits for a person to type | the warning at take-over, New sign-in with an empty profile | whoever types a secret into a page in use may lose it |
-| A stolen session token | one profile, until control changes; replaced by a new one | until then the thief is the agent |
+| A stolen session token | one profile, until control changes; a new one replaces it, but ends no connection that is open; the audit log has every connection | until then the thief is the agent |
 | A stolen view link | one use, a minute, one viewer who can be ended alone | the thief sees the picture until then |
 | A slow or stuck viewer or agent | stream limits, a connection window larger than all streams, one waiting picture per viewer | fewer pictures for that viewer |
 | The agent copies cookies | allowed hosts limit where they can go | they may work elsewhere until the service ends them |

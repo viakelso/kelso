@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -45,6 +48,7 @@ type conn struct {
 	out   chan *v1.GatewayFrame
 	ctx   context.Context // of its streams too
 	end   func()          // ends the connection, also while a frame is being sent
+	asks  atomic.Bool     // somebody asks whether its agents still have access
 	again chan struct{}   // look at once whether the host is still let in on it
 	link  []byte          // names it in an Attach
 
@@ -315,13 +319,22 @@ var (
 )
 
 // stillIn looks, within lookLimit, whether host is let in: active, and, for its connection c (if it has its number), c
-// still its newest. errUnconfirmed when the store couldn't say.
+// still its newest. errUnconfirmed when the store couldn't say. It ends the streams of c whose profile has a higher number
+// by now: another gateway process that raised it has told nobody here.
 func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) error {
 	ctx, cancel := context.WithTimeout(ctx, s.lookLimit)
 	defer cancel()
+	var streaming map[string]uint64
+	if c != nil {
+		streaming = l.streaming(c)
+	}
 	var rows []store.BrowserHost
+	var numbers []store.BrowserProfileNumbersRow
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
-		rows, err = q.BrowserHostGet(ctx, string(s.cfg.Workspace), host)
+		if rows, err = q.BrowserHostGet(ctx, string(s.cfg.Workspace), host); err != nil || len(streaming) == 0 {
+			return err
+		}
+		numbers, err = q.BrowserProfileNumbers(ctx, string(s.cfg.Workspace), slices.Collect(maps.Keys(streaming)))
 		return err
 	}); err != nil {
 		return errUnconfirmed
@@ -334,7 +347,41 @@ func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) er
 			return errNotLetIn
 		}
 	}
+	for _, p := range numbers {
+		if n := uint64(p.Number); n > streaming[p.ConnectionID] { //nolint:gosec // never negative: a CHECK
+			l.endBelow(p.ConnectionID, n)
+			go s.push(ctx, host, p.ConnectionID) // not waited for: the look has to confirm the connection in time
+		}
+	}
 	return nil
+}
+
+// stillAllowed ends the sessions with a stream on c whose access was taken away: a login that was revoked, a member who was
+// removed, a connection that was disabled. Who does that tells nobody here, and the host asks only when its lease is due. It
+// waits for the profiles' locks, so the look at the connection doesn't wait for it, and one of them at a time is enough. If
+// nobody can tell, nothing changes until the next look.
+func (s *Service) stillAllowed(ctx context.Context, l *line, c *conn) {
+	if !c.asks.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.asks.Store(false)
+	for con := range l.streaming(c) {
+		one, cancel := context.WithTimeout(ctx, s.lookLimit)
+		err := s.change(one, con, func(p *profile) error {
+			if p.cur == nil {
+				return nil
+			}
+			lost, err := p.lost(p.cur)
+			if err != nil || lost == "" {
+				return err
+			}
+			return p.end(p.cur, lost)
+		})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			s.cfg.Log.WarnContext(ctx, "browser session: nobody can tell whether it still has access", "connection", con, "err", err.Error())
+		}
+	}
 }
 
 // watch ends c once it can't confirm that its host is still let in on it: at once when the store says it isn't, and
@@ -361,7 +408,13 @@ func (s *Service) watch(ctx context.Context, l *line, host string, c *conn) {
 		}
 		looking, again = true, false
 		began := time.Now()
-		go func() { looked <- look{began, s.stillIn(ctx, l, host, c)} }()
+		go func() {
+			err := s.stillIn(ctx, l, host, c)
+			looked <- look{began, err}
+			if err == nil {
+				s.stillAllowed(ctx, l, c)
+			}
+		}()
 	}
 	for {
 		select {

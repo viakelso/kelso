@@ -7,6 +7,10 @@ SELECT * FROM browser_profiles WHERE workspace_id = @workspace_id AND connection
 -- name: BrowserProfileGet :many
 SELECT * FROM browser_profiles WHERE workspace_id = @workspace_id AND connection_id = @connection_id;
 
+-- name: BrowserProfileNumbers :many
+SELECT connection_id, number FROM browser_profiles
+WHERE workspace_id = @workspace_id AND connection_id = ANY(@connection_ids::text[]);
+
 -- name: BrowserProfileInsert :exec
 INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes)
 VALUES (@workspace_id, @connection_id, @hosts, @max_file_bytes);

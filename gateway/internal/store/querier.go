@@ -279,6 +279,7 @@ type Querier interface {
 	// Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
 	// wanted state holds the lock of BrowserProfileLock, so everything about one profile happens one after the other.
 	BrowserProfileLock(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
+	BrowserProfileNumbers(ctx context.Context, workspaceID string, connectionIds []string) ([]BrowserProfileNumbersRow, error)
 	// 1 while a profile's owner hasn't left the workspace, 0 afterwards.
 	BrowserProfileOwnerThere(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// Lets the provider's profile be connected again, unless a browser may still be able to write it.

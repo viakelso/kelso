@@ -301,36 +301,6 @@ func TestEveryCodeHasALine(t *testing.T) {
 	}
 }
 
-func TestLimiter(t *testing.T) {
-	l := newLimiter[netip.Addr](RateLimit{Burst: 2, Every: time.Second})
-	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
-	now := time.Unix(0, 0)
-	for i, want := range []bool{true, true, false} {
-		if got, _ := l.allow(a, now); got != want {
-			t.Fatalf("take %d: %v", i, got)
-		}
-	}
-	if _, wait := l.allow(a, now); wait != time.Second {
-		t.Fatalf("wait %v", wait)
-	}
-	if ok, _ := l.allow(b, now); !ok {
-		t.Fatal("addresses share a bucket")
-	}
-	if ok, _ := l.allow(a, now.Add(time.Second)); !ok {
-		t.Fatal("no refill")
-	}
-	if ok, _ := l.allow(a, now.Add(time.Second)); ok {
-		t.Fatal("refilled too much")
-	}
-	small := newLimiter[netip.Addr](RateLimit{Burst: 1, Every: time.Hour})
-	for i := range maxLimiterKeys + 10 {
-		small.allow(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), now.Add(time.Duration(i)))
-	}
-	if len(small.keys) > maxLimiterKeys {
-		t.Fatalf("%d keys", len(small.keys))
-	}
-}
-
 // TestAddrKey: IPv6 addresses in one /64 share a bucket; IPv4 and IPv4-mapped addresses are one each.
 func TestAddrKey(t *testing.T) {
 	k := func(s string) netip.Addr { return core.AddrGroup(netip.MustParseAddr(s)) }
@@ -339,25 +309,6 @@ func TestAddrKey(t *testing.T) {
 	}
 	if k("::ffff:192.0.2.1") != k("192.0.2.1") || k("192.0.2.1") == k("192.0.2.2") {
 		t.Fatal("IPv4")
-	}
-}
-
-func TestGauge(t *testing.T) {
-	g := newGauge[string](2)
-	r1, ok1 := g.acquire("a")
-	_, ok2 := g.acquire("a")
-	_, ok3 := g.acquire("a")
-	_, okB := g.acquire("b")
-	if !ok1 || !ok2 || ok3 || !okB {
-		t.Fatal("cap")
-	}
-	r1()
-	r1() // idempotent
-	if _, ok := g.acquire("a"); !ok {
-		t.Fatal("release")
-	}
-	if _, ok := g.acquire("a"); ok {
-		t.Fatal("double release freed two slots")
 	}
 }
 

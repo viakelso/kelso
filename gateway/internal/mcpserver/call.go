@@ -345,7 +345,7 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 		}
 	}
 	if waits {
-		release, ok := sess.s.waits.acquire(sess.p.ID)
+		release, ok := sess.s.waits.Acquire(sess.p.ID)
 		if !ok {
 			return sess.errorResult(ctx, kelso.New(problem.RateLimited, "too many approval waits at once"))
 		}
