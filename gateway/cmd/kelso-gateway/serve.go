@@ -547,10 +547,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
-		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
-		// of a whole deletion from the request to the removed rows (#138):
-		//   - the notice about drafts that nobody could delete;
-		//   - the operator's commands for the pin of the audit log.
+		// All parts of a deletion are there. The pull request that takes this out brings a test of a whole deletion, from the
+		// request to the removed rows (#138).
 		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
