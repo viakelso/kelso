@@ -385,7 +385,7 @@ type Querier interface {
 	BrowserViewerEnd(ctx context.Context, now time.Time, workspaceID string, iD string) error
 	BrowserViewerGet(ctx context.Context, workspaceID string, iD string) ([]BrowserViewerGetRow, error)
 	BrowserViewerInsert(ctx context.Context, arg BrowserViewerInsertParams) error
-	BrowserViewerUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	BrowserViewerUse(ctx context.Context, now time.Time, clientAddress string, workspaceID string, iD string) (int64, error)
 	BrowserViewersEnd(ctx context.Context, now time.Time, workspaceID string, sessionID string) ([]string, error)
 	// KeptHoldsStop for browsers alone.
 	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)

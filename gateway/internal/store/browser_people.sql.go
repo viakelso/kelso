@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -60,8 +61,8 @@ func (q *Queries) BrowserPersonLatest(ctx context.Context, workspaceID string, c
 }
 
 const browserPersonRecordInsert = `-- name: BrowserPersonRecordInsert :exec
-INSERT INTO browser_person_sessions (workspace_id, session_id, user_id, web_session, login_family, scopes, ends_at)
-VALUES ($1, $2, $3, $4, $5, $6::text[], $7)
+INSERT INTO browser_person_sessions (workspace_id, session_id, user_id, web_session, login_family, scopes, clean, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6::text[], $7::boolean, $8)
 `
 
 type BrowserPersonRecordInsertParams struct {
@@ -71,6 +72,7 @@ type BrowserPersonRecordInsertParams struct {
 	WebSession  *string
 	LoginFamily *string
 	Scopes      []string
+	Clean       bool
 	EndsAt      time.Time
 }
 
@@ -82,13 +84,14 @@ func (q *Queries) BrowserPersonRecordInsert(ctx context.Context, arg BrowserPers
 		arg.WebSession,
 		arg.LoginFamily,
 		arg.Scopes,
+		arg.Clean,
 		arg.EndsAt,
 	)
 	return err
 }
 
 const browserPersonSessionGet = `-- name: BrowserPersonSessionGet :many
-SELECT workspace_id, session_id, user_id, web_session, login_family, scopes, ends_at, saved_at FROM browser_person_sessions WHERE workspace_id = $1 AND session_id = $2
+SELECT workspace_id, session_id, user_id, web_session, login_family, scopes, clean, ends_at, saved_at FROM browser_person_sessions WHERE workspace_id = $1 AND session_id = $2
 `
 
 func (q *Queries) BrowserPersonSessionGet(ctx context.Context, workspaceID string, sessionID string) ([]BrowserPersonSession, error) {
@@ -107,6 +110,7 @@ func (q *Queries) BrowserPersonSessionGet(ctx context.Context, workspaceID strin
 			&i.WebSession,
 			&i.LoginFamily,
 			&i.Scopes,
+			&i.Clean,
 			&i.EndsAt,
 			&i.SavedAt,
 		); err != nil {
@@ -169,24 +173,30 @@ func (q *Queries) BrowserViewerEnd(ctx context.Context, now time.Time, workspace
 }
 
 const browserViewerGet = `-- name: BrowserViewerGet :many
-SELECT v.workspace_id, v.id, v.session_id, v.user_id, v.control, v.secret_hash, v.expires_at, v.used_at, v.ended_at, s.connection_id, s.state AS session_state, s.person_id FROM browser_viewers v
+SELECT v.workspace_id, v.id, v.session_id, v.user_id, v.control, v.web_session, v.login_family, v.scopes, v.constraints, v.login_ends_at, v.client_address, v.secret_hash, v.expires_at, v.used_at, v.ended_at, s.connection_id, s.state AS session_state, s.person_id FROM browser_viewers v
 JOIN browser_sessions s ON s.workspace_id = v.workspace_id AND s.id = v.session_id
 WHERE v.workspace_id = $1 AND v.id = $2
 `
 
 type BrowserViewerGetRow struct {
-	WorkspaceID  string
-	ID           string
-	SessionID    string
-	UserID       string
-	Control      bool
-	SecretHash   []byte
-	ExpiresAt    time.Time
-	UsedAt       *time.Time
-	EndedAt      *time.Time
-	ConnectionID string
-	SessionState string
-	PersonID     *string
+	WorkspaceID   string
+	ID            string
+	SessionID     string
+	UserID        string
+	Control       bool
+	WebSession    *string
+	LoginFamily   *string
+	Scopes        []string
+	Constraints   json.RawMessage
+	LoginEndsAt   *time.Time
+	ClientAddress string
+	SecretHash    []byte
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
+	EndedAt       *time.Time
+	ConnectionID  string
+	SessionState  string
+	PersonID      *string
 }
 
 func (q *Queries) BrowserViewerGet(ctx context.Context, workspaceID string, iD string) ([]BrowserViewerGetRow, error) {
@@ -204,6 +214,12 @@ func (q *Queries) BrowserViewerGet(ctx context.Context, workspaceID string, iD s
 			&i.SessionID,
 			&i.UserID,
 			&i.Control,
+			&i.WebSession,
+			&i.LoginFamily,
+			&i.Scopes,
+			&i.Constraints,
+			&i.LoginEndsAt,
+			&i.ClientAddress,
 			&i.SecretHash,
 			&i.ExpiresAt,
 			&i.UsedAt,
@@ -223,8 +239,8 @@ func (q *Queries) BrowserViewerGet(ctx context.Context, workspaceID string, iD s
 }
 
 const browserViewerInsert = `-- name: BrowserViewerInsert :exec
-INSERT INTO browser_viewers (workspace_id, id, session_id, user_id, control, secret_hash, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO browser_viewers (workspace_id, id, session_id, user_id, control, secret_hash, expires_at, web_session, login_family, scopes, constraints, login_ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[], $11, $12)
 `
 
 type BrowserViewerInsertParams struct {
@@ -235,6 +251,11 @@ type BrowserViewerInsertParams struct {
 	Control     bool
 	SecretHash  []byte
 	ExpiresAt   time.Time
+	WebSession  *string
+	LoginFamily *string
+	Scopes      []string
+	Constraints json.RawMessage
+	LoginEndsAt *time.Time
 }
 
 func (q *Queries) BrowserViewerInsert(ctx context.Context, arg BrowserViewerInsertParams) error {
@@ -246,17 +267,27 @@ func (q *Queries) BrowserViewerInsert(ctx context.Context, arg BrowserViewerInse
 		arg.Control,
 		arg.SecretHash,
 		arg.ExpiresAt,
+		arg.WebSession,
+		arg.LoginFamily,
+		arg.Scopes,
+		arg.Constraints,
+		arg.LoginEndsAt,
 	)
 	return err
 }
 
 const browserViewerUse = `-- name: BrowserViewerUse :execrows
-UPDATE browser_viewers SET used_at = $1::timestamptz
-WHERE workspace_id = $2 AND id = $3 AND used_at IS NULL AND ended_at IS NULL AND expires_at > $1
+UPDATE browser_viewers SET used_at = $1::timestamptz, client_address = $2::text
+WHERE workspace_id = $3 AND id = $4 AND used_at IS NULL AND ended_at IS NULL AND expires_at > $1
 `
 
-func (q *Queries) BrowserViewerUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
-	result, err := q.db.Exec(ctx, browserViewerUse, now, workspaceID, iD)
+func (q *Queries) BrowserViewerUse(ctx context.Context, now time.Time, clientAddress string, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, browserViewerUse,
+		now,
+		clientAddress,
+		workspaceID,
+		iD,
+	)
 	if err != nil {
 		return 0, err
 	}

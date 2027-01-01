@@ -28,7 +28,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
 - Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
-  to confirm saved sign-ins before agents use them.
+  to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
+  paste and coalesces pointer movement.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

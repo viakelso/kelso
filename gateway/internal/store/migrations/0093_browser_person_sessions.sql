@@ -16,6 +16,7 @@ CREATE TABLE browser_person_sessions (
   web_session text,
   login_family text,
   scopes text[] NOT NULL,
+  clean boolean NOT NULL,
   ends_at timestamptz NOT NULL,
   saved_at timestamptz,
   PRIMARY KEY (workspace_id, session_id),
@@ -33,13 +34,21 @@ CREATE TABLE browser_viewers (
   session_id text NOT NULL,
   user_id text NOT NULL,
   control boolean NOT NULL,
+  web_session text,
+  login_family text,
+  scopes text[] NOT NULL,
+  constraints jsonb NOT NULL,
+  login_ends_at timestamptz,
+  client_address text NOT NULL DEFAULT '',
   secret_hash bytea NOT NULL CHECK (octet_length(secret_hash) = 32),
   expires_at timestamptz NOT NULL,
   used_at timestamptz,
   ended_at timestamptz,
   PRIMARY KEY (workspace_id, id),
   FOREIGN KEY (workspace_id, session_id) REFERENCES browser_sessions (workspace_id, id),
-  FOREIGN KEY (workspace_id, user_id) REFERENCES users (workspace_id, id)
+  FOREIGN KEY (workspace_id, user_id) REFERENCES users (workspace_id, id),
+  FOREIGN KEY (workspace_id, login_family) REFERENCES token_families (workspace_id, id),
+  CHECK ((web_session IS NULL) <> (login_family IS NULL))
 );
 SELECT kelso_workspace_table('browser_viewers');
 CREATE INDEX browser_viewers_session ON browser_viewers (workspace_id, session_id) WHERE ended_at IS NULL;

@@ -51,3 +51,102 @@ test("the opaque viewer decodes pictures, clears admission and sends phone or de
   expect(messages.filter((m) => m.secret)).toHaveLength(1);
   expect(apiRequests).toEqual([]);
 });
+
+type InputMessage = { input?: { key?: { keysym: number; down: boolean }; pointer?: { x: number; y: number; button?: number; down?: boolean } }; ack?: string; secret?: string };
+
+async function openControls(page: import("@playwright/test").Page) {
+  const messages: InputMessage[] = [];
+  const id = "brv_controlscontrolscontrolsco";
+  const jpeg = Buffer.from(readFileSync(new URL("./viewer-picture.txt", import.meta.url), "utf8"), "base64");
+  let counter = 0;
+  let draw = () => {};
+  await page.routeWebSocket(`**/v1/browser-viewers/${id}/socket`, (socket) => {
+    draw = () => {
+      const picture = Buffer.alloc(16 + jpeg.length);
+      picture.writeUInt32BE(2, 0); picture.writeUInt32BE(2, 4); picture.writeBigUInt64BE(BigInt(++counter), 8);
+      jpeg.copy(picture, 16); socket.send(picture);
+    };
+    socket.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as InputMessage;
+      messages.push(message);
+      if (message.secret) { socket.send(JSON.stringify({ control: true, ends_at: "2030-01-01T00:15:00Z" })); draw(); }
+    });
+  });
+  await page.goto(`/browser-view/${id}#KELSOCANARY_controls`);
+  await expect(page.getByRole("status")).toHaveText("Live. You control this browser.");
+  await expect.poll(() => messages.some((m) => m.ack === "1")).toBe(true);
+  return { messages, draw: () => draw() };
+}
+
+test("Ctrl and Cmd paste type plain text on the picture and Keyboard, with an explicit length refusal", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  const screen = page.locator("#screen");
+  for (const modifier of ["Control", "Meta"]) {
+    await screen.focus();
+    const before = messages.length;
+    await page.keyboard.down(modifier);
+    const nativePasteAllowed = await screen.evaluate((canvas, key) => {
+      const down = new KeyboardEvent("keydown", { key: "v", ctrlKey: key === "Control", metaKey: key === "Meta", bubbles: true, cancelable: true });
+      canvas.dispatchEvent(down);
+      const data = new DataTransfer();
+      data.setData("text/plain", "pasted text"); data.setData("text/html", "<b>never type this markup</b>");
+      canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      return !down.defaultPrevented;
+    }, modifier);
+    expect(nativePasteAllowed).toBe(true);
+    await page.keyboard.up(modifier);
+    await expect.poll(() => messages.slice(before).filter((m) => m.input?.key?.down && m.input.key.keysym < 256).map((m) => String.fromCodePoint(m.input!.key!.keysym)).join("")).toBe("pasted text");
+    const keys = messages.slice(before).filter((m) => m.input?.key).map((m) => m.input!.key!);
+    expect(keys.findIndex((k) => !k.down && (k.keysym === 65507 || k.keysym === 65515))).toBeLessThan(keys.findIndex((k) => k.down && k.keysym === 112));
+  }
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(page.getByText(/Keyboard to type or paste/)).toBeVisible();
+  for (const modifier of ["Control", "Meta"]) {
+    const before = messages.length;
+    await page.keyboard.down(modifier);
+    await page.getByLabel("Type into the browser").evaluate((element) => {
+      const text = element as HTMLTextAreaElement;
+      text.value = "k".repeat(200);
+      text.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+    });
+    await page.keyboard.up(modifier);
+    await expect.poll(() => messages.slice(before).filter((m) => m.input?.key?.down && m.input.key.keysym === 107).length).toBe(200);
+    await expect(page.getByLabel("Type into the browser")).toHaveValue("");
+  }
+  const limitBefore = messages.length;
+  await screen.evaluate((canvas) => {
+    const data = new DataTransfer(); data.setData("text/plain", "x".repeat(2001));
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole("alert")).toHaveText("Nothing was typed. Paste at most 2,000 characters at a time.");
+  expect(messages).toHaveLength(limitBefore);
+});
+
+test("pointer moves coalesce into drawn frames and the last position precedes a press", async ({ page, violations }) => {
+  void violations;
+  const { messages, draw } = await openControls(page);
+  const screen = page.locator("#screen");
+  const moves = () => messages.filter((m) => m.input?.pointer && !m.input.pointer.button);
+  const started = Date.now();
+  for (let frame = 0; frame < 10; frame++) {
+    await screen.evaluate((canvas, phase) => {
+      const box = canvas.getBoundingClientRect();
+      for (let i = 0; i < 12; i++) canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: box.left + box.width * (i === 11 ? phase % 2 ? .25 : .75 : .5), clientY: box.top + box.height * .25, bubbles: true, cancelable: true }));
+    }, frame);
+    // Deliberate pacing: 120 offered moves/s and ten drawn frames/s.
+    await page.waitForTimeout(100);
+    draw();
+    await expect.poll(() => messages.some((m) => m.ack === String(frame + 2))).toBe(true);
+    expect(moves().length).toBeLessThanOrEqual(frame + 1);
+    expect(moves().at(-1)?.input?.pointer?.x).toBe(frame % 2 ? 0 : 1);
+  }
+  console.info(`viewer pointer moves: 120 offered, ${moves().length} sent in ${Date.now() - started} ms`);
+  const box = await screen.boundingBox();
+  expect(box).not.toBeNull();
+  await screen.click({ position: { x: box!.width * .25, y: box!.height * .25 } });
+  await expect.poll(() => messages.some((m) => m.input?.pointer?.button === 1 && m.input.pointer.down)).toBe(true);
+  const press = messages.findIndex((m) => m.input?.pointer?.button === 1 && m.input.pointer.down);
+  expect(messages[press - 1]?.input?.pointer).toMatchObject({ x: 0, y: 0, button: 0 });
+  expect(moves().length).toBeLessThanOrEqual(11);
+});

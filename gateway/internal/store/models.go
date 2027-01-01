@@ -490,6 +490,7 @@ type BrowserPersonSession struct {
 	WebSession  *string
 	LoginFamily *string
 	Scopes      []string
+	Clean       bool
 	EndsAt      time.Time
 	SavedAt     *time.Time
 }
@@ -567,15 +568,21 @@ type BrowserSession struct {
 }
 
 type BrowserViewer struct {
-	WorkspaceID string
-	ID          string
-	SessionID   string
-	UserID      string
-	Control     bool
-	SecretHash  []byte
-	ExpiresAt   time.Time
-	UsedAt      *time.Time
-	EndedAt     *time.Time
+	WorkspaceID   string
+	ID            string
+	SessionID     string
+	UserID        string
+	Control       bool
+	WebSession    *string
+	LoginFamily   *string
+	Scopes        []string
+	Constraints   json.RawMessage
+	LoginEndsAt   *time.Time
+	ClientAddress string
+	SecretHash    []byte
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
+	EndedAt       *time.Time
 }
 
 type CallStart struct {

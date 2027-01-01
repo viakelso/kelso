@@ -108,13 +108,35 @@ test("sign in immediately after creating a profile, review destruction once and 
   await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
   await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
   await confirmStepUp(page, "Sign in to browser profile");
-  await expect(page.getByRole("button", { name: "Open live browser", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeVisible();
   await expect(page.getByText(/Closing the live view does not end it/)).toBeVisible();
   await axe(page, "phone sign-in controls");
   const touches = (await mockLog()).stepUps.length;
   await page.reload();
-  await expect(page.getByRole("button", { name: "Open live browser", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Finish and save sign-ins", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Finish it", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "The worker confirmed your sign-ins are saved" })).toBeVisible();
   expect((await mockLog()).stepUps).toHaveLength(touches);
+});
+
+test("a changed start racing another page offers continuing or finishing the running sign-in", async ({ signedIn: page }) => {
+  await go(page, "/browser-profiles");
+  await page.getByLabel("Name", { exact: true }).fill("personal");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  let raced = false;
+  await page.route("**/v1/browser-profiles/*/sign-in", async (route) => {
+    const profile = new URL(route.request().url()).pathname.split("/").at(-2)!;
+    if (route.request().method() === "POST") {
+      raced = true;
+      await route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "https://viakelso.com/errors/conflict", title: "conflict", status: 409, code: "conflict", detail: "finish the running sign-in first before changing its clean start or length" }) });
+    } else if (raced) {
+      await route.fulfill({ status: 200, json: { profile, session: "brs_otherpage", state: "person", ends_at: "2030-01-01T00:15:00Z", saved: false, busy: false } });
+    } else await route.continue();
+  });
+  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await confirmStepUp(page, "Sign in to browser profile");
+  await expect(page.getByText(/finish the running sign-in first/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Finish it", exact: true })).toBeEnabled();
 });

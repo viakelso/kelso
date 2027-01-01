@@ -255,18 +255,21 @@ function SignInProfile({ v }: { v: Profile }) {
   const running = Boolean(state?.session && state.state !== "ended" && state.state !== "ending");
   usePoll(() => { if (state?.session && state.state !== "ended") session.reload({ background: true }); }, 2_000);
   const start = useAction(async () => {
-    await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, clean }, stepUp({
-      title: "Sign in to browser profile",
-      lines: [
-        { label: "Profile", value: v.label },
-        { label: "Worker", value: v.worker_name || v.worker },
-        ...(v.operator ? [{ label: "Recorded worker operator", value: v.operator }] : []),
-        { label: "Existing sign-ins", value: clean ? "Destroy existing cookies and site storage and start empty." : "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter." },
-        { label: "Session length", value: `${minutes} minutes` },
-        { label: "Access", value: "Sign-ins stay on this worker. Agents allowed to open this profile can act as you." },
+    try {
+      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, clean }, stepUp({
+        title: "Sign in to browser profile",
+        lines: [
+          { label: "Profile", value: v.label },
+          { label: "Worker", value: v.worker_name || v.worker },
+          ...(v.operator ? [{ label: "Recorded worker operator", value: v.operator }] : []),
+          { label: "Existing sign-ins", value: clean ? "Destroy existing cookies and site storage and start empty." : "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter." },
+          { label: "Session length", value: `${minutes} minutes` },
+          { label: "Access", value: "Sign-ins stay on this worker. Agents allowed to open this profile can act as you." },
       ],
-    }));
-    session.reload();
+      }));
+    } finally {
+      session.reload();
+    }
   });
   const finish = useAction(async () => { await api.endBrowserProfileSignIn(v.id); session.reload(); });
   const view = useAction(async () => {
@@ -291,9 +294,9 @@ function SignInProfile({ v }: { v: Profile }) {
         <p role="status">{state.state === "ending" ? "Closing the browser and waiting for the worker to save your sign-ins." : `This sign-in session ends ${when(state.ends_at)}. Closing the live view does not end it.`}</p>
         {running ? <>
           {state.state !== "person" ? <p>The worker is starting your browser. The live view is available when it is ready.</p> : null}
-          <Button disabled={view.busy || state.state !== "person"} onClick={() => void view.run()}>Open live browser</Button>
-          <p>After a reload, sleep or a lost connection, open it again here. This ends the previous viewer and keeps your sign-in session.</p>
-          <Button variant="outline" disabled={finish.busy} onClick={() => void finish.run()}>Finish and save sign-ins</Button>
+          <Button disabled={view.busy || state.state !== "person"} onClick={() => void view.run()}>Go on with it</Button>
+          <p>Go on with it opens the live browser again after a reload or lost connection. Finish it closes the browser and saves your sign-ins.</p>
+          <Button variant="outline" disabled={finish.busy} onClick={() => void finish.run()}>Finish it</Button>
         </> : null}
       </> : <>
         {state?.state === "ended" ? <p role="status">{state.saved ? "The worker confirmed your sign-ins are saved. Agents with access can use them." : "The session ended without confirmation that your sign-ins were saved. Open it again to check before relying on them."}</p> : null}

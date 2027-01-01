@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
 // PersonSession contains management state, never the browser's contents or a viewer's admission secret.
@@ -69,6 +72,13 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 			if deref(p.cur.PersonID) != string(by.ID) || p.cur.State == stateEnding {
 				return kelso.New(problem.Conflict, "the profile already has a browser; end it first")
 			}
+			settings, err := p.q.BrowserPersonSessionGet(p.ctx, p.row.WorkspaceID, p.cur.ID)
+			if err != nil {
+				return err
+			}
+			if len(settings) != 1 || settings[0].Clean != clean || time.Duration(p.cur.LengthS)*time.Second != length {
+				return kelso.New(problem.Conflict, "finish the running sign-in first before changing its clean start or length")
+			}
 			var e error
 			out, e = p.personView(by)
 			return e
@@ -78,7 +88,7 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 		if err := p.q.BrowserPersonSessionInsert(p.ctx, store.BrowserPersonSessionInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, ConnectionID: p.con.ID, PersonID: string(by.ID), LengthS: seconds, Now: p.now}); err != nil {
 			return err
 		}
-		if err := p.q.BrowserPersonRecordInsert(p.ctx, store.BrowserPersonRecordInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, PersonID: string(by.ID), WebSession: optional(by.WebSession), LoginFamily: optional(string(by.Family)), Scopes: by.Scopes, EndsAt: p.now.Add(length)}); err != nil {
+		if err := p.q.BrowserPersonRecordInsert(p.ctx, store.BrowserPersonRecordInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, PersonID: string(by.ID), WebSession: optional(by.WebSession), LoginFamily: optional(string(by.Family)), Scopes: by.Scopes, Clean: clean, EndsAt: p.now.Add(length)}); err != nil {
 			return err
 		}
 		var err error
@@ -186,7 +196,20 @@ func (s *Service) OpenSignInViewer(ctx context.Context, by core.Principal, ref s
 		if end := p.cur.CreatedAt.Add(time.Duration(p.cur.LengthS) * time.Second); end.Before(until) {
 			until = end
 		}
-		if err := p.q.BrowserViewerInsert(p.ctx, store.BrowserViewerInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, SessionID: p.cur.ID, UserID: string(by.ID), Control: true, SecretHash: hash[:], ExpiresAt: until}); err != nil {
+		constraints, err := json.Marshal(by.Constraints)
+		if err != nil {
+			return err
+		}
+		loginEnd := by.TokenExpiresAt
+		var loginEndsAt *time.Time
+		if !loginEnd.IsZero() {
+			loginEndsAt = &loginEnd
+			if loginEnd.Before(until) {
+				until = loginEnd
+			}
+		}
+		if err := p.q.BrowserViewerInsert(p.ctx, store.BrowserViewerInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, SessionID: p.cur.ID, UserID: string(by.ID), Control: true, SecretHash: hash[:], ExpiresAt: until,
+			WebSession: optional(by.WebSession), LoginFamily: optional(string(by.Family)), Scopes: by.Scopes, Constraints: constraints, LoginEndsAt: loginEndsAt}); err != nil {
 			return err
 		}
 		store.AfterCommit(p.ctx, func(context.Context) {
@@ -218,23 +241,27 @@ func (p *profile) personAllowed(b *store.BrowserSession) (who core.Principal, lo
 	if !p.now.Before(r.EndsAt) {
 		return who, "time_up", nil
 	}
-	who = core.Principal{Workspace: p.s.cfg.Workspace, ID: core.PrincipalID(r.UserID), Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(r.UserID)}}, Scopes: r.Scopes}
-	if r.WebSession != nil {
+	return p.personLogin(r.UserID, r.WebSession, r.LoginFamily, r.Scopes)
+}
+
+func (p *profile) personLogin(user string, web, family *string, scopes []string) (who core.Principal, lost string, err error) {
+	who = core.Principal{Workspace: p.s.cfg.Workspace, ID: core.PrincipalID(user), Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(user)}}, Scopes: scopes}
+	if web != nil {
 		if p.s.cfg.Sessions == nil {
 			return who, "access_ended", nil
 		}
-		ws, e := p.s.cfg.Sessions.WebSession(p.ctx, p.s.cfg.Workspace, *r.WebSession)
+		ws, e := p.s.cfg.Sessions.WebSession(p.ctx, p.s.cfg.Workspace, *web)
 		if e != nil && kelso.CodeOf(e) != problem.NotFound {
 			return who, "", e
 		}
-		if e != nil || !ws.Live(p.now) || ws.User != core.UserID(r.UserID) {
+		if e != nil || !ws.Live(p.now) || ws.User != core.UserID(user) {
 			return who, "access_ended", nil
 		}
 	} else {
-		if p.s.cfg.PersonTokens == nil || r.LoginFamily == nil {
+		if p.s.cfg.PersonTokens == nil || family == nil {
 			return who, "access_ended", nil
 		}
-		now, e := p.s.cfg.PersonTokens.Standing(p.ctx, p.s.cfg.Workspace, core.FamilyID(*r.LoginFamily))
+		now, e := p.s.cfg.PersonTokens.Standing(p.ctx, p.s.cfg.Workspace, core.FamilyID(*family))
 		if e != nil {
 			if c := kelso.CodeOf(e); c == problem.Internal || c == problem.Transient {
 				return who, "", e
@@ -244,9 +271,10 @@ func (p *profile) personAllowed(b *store.BrowserSession) (who core.Principal, lo
 		if now.ID != who.ID || !person(now) || len(now.Constraints.Connections) > 0 && !slices.Contains(now.Constraints.Connections, p.con.ID) {
 			return who, "access_ended", nil
 		}
-		who.Scopes = slices.DeleteFunc(slices.Clone(r.Scopes), func(sc string) bool { return !now.HasScope(sc) })
+		who.Constraints = now.Constraints
+		who.Scopes = slices.DeleteFunc(slices.Clone(scopes), func(sc string) bool { return !now.HasScope(sc) })
 	}
-	members, err := p.q.TeamGetUser(p.ctx, p.row.WorkspaceID, r.UserID)
+	members, err := p.q.TeamGetUser(p.ctx, p.row.WorkspaceID, user)
 	if err != nil {
 		return who, "", err
 	}
@@ -257,10 +285,41 @@ func (p *profile) personAllowed(b *store.BrowserSession) (who core.Principal, lo
 	if !manages(who, p.con) {
 		return who, "access_ended", nil
 	}
-	if r.LoginFamily != nil && !profileLoginScope(who, p.con) {
+	if family != nil && !profileLoginScope(who, p.con) {
 		return who, "access_ended", nil
 	}
 	return who, "", nil
+}
+
+func (p *profile) viewerAllowed(v store.BrowserViewerGetRow, address netip.Addr) (bool, error) {
+	if !address.IsValid() && v.ClientAddress != "" {
+		address, _ = netip.ParseAddr(v.ClientAddress)
+	}
+	if v.LoginEndsAt != nil && !p.now.Before(*v.LoginEndsAt) {
+		return false, nil
+	}
+	var limits core.Constraints
+	if err := json.Unmarshal(v.Constraints, &limits); err != nil {
+		return false, err
+	}
+	if len(limits.Connections) > 0 && !slices.Contains(limits.Connections, p.con.ID) {
+		return false, nil
+	}
+	if !tokens.IPAllowed(limits, address) {
+		return false, nil
+	}
+	who, lost, err := p.personLogin(v.UserID, v.WebSession, v.LoginFamily, v.Scopes)
+	return lost == "" && err == nil && tokens.IPAllowed(who.Constraints, address), err
+}
+
+func (p *profile) endViewer(id string) error {
+	if err := p.q.BrowserViewerEnd(p.ctx, p.now, p.row.WorkspaceID, id); err != nil {
+		return err
+	}
+	store.AfterCommit(p.ctx, func(context.Context) {
+		p.s.line(deref(p.con.BrowserHostID)).send(&v1.GatewayFrame{Frame: &v1.GatewayFrame_EndView{EndView: &v1.EndView{ViewerId: id}}})
+	})
+	return nil
 }
 
 func (s *Service) renewViewer(ctx context.Context, f from, r *v1.Renew) (ok bool, err error) {
@@ -290,6 +349,13 @@ func (s *Service) renewViewer(ctx context.Context, f from, r *v1.Renew) (ok bool
 		if lost != "" {
 			return p.end(p.cur, lost)
 		}
+		allowed, err := p.viewerAllowed(views[0], netip.Addr{})
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return p.endViewer(views[0].ID)
+		}
 		ok = true
 		return nil
 	})
@@ -307,7 +373,7 @@ type viewerAccess struct {
 var errNoViewer = kelso.New(problem.Unauthenticated, "the link opens no viewer; open it again from the profile page")
 
 // byViewer consumes admission once, or checks an already admitted connection under the profile's lock.
-func (s *Service) byViewer(ctx context.Context, id, secret string, consume bool, then func(*profile) error) (a viewerAccess, err error) {
+func (s *Service) byViewer(ctx context.Context, id, secret string, consume bool, then func(*profile) error, remote ...netip.Addr) (a viewerAccess, err error) {
 	hash := sha256.Sum256([]byte(secret))
 	fits := func(v store.BrowserViewerGetRow) bool {
 		return !consume || v.UsedAt == nil && subtle.ConstantTimeCompare(v.SecretHash, hash[:]) == 1
@@ -353,8 +419,24 @@ func (s *Service) byViewer(ctx context.Context, id, secret string, consume bool,
 			refused = true
 			return p.end(p.cur, lost)
 		}
+		var address netip.Addr
+		if consume && len(remote) > 0 {
+			address = remote[0]
+		}
+		allowed, err := p.viewerAllowed(v, address)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			refused = true
+			return p.endViewer(id)
+		}
 		if consume {
-			n, err := p.q.BrowserViewerUse(p.ctx, p.now, p.row.WorkspaceID, id)
+			clientAddress := ""
+			if address.IsValid() {
+				clientAddress = address.String()
+			}
+			n, err := p.q.BrowserViewerUse(p.ctx, p.now, clientAddress, p.row.WorkspaceID, id)
 			if err != nil {
 				return err
 			}
@@ -368,6 +450,9 @@ func (s *Service) byViewer(ctx context.Context, id, secret string, consume bool,
 		}
 		a = viewerAccess{access: access{host: deref(p.con.BrowserHostID), con: p.con.ID, number: p.row.Number}, viewer: id, session: p.cur.ID, control: v.Control && run.GetViewerId() == id}
 		a.endsAt = p.cur.CreatedAt.Add(time.Duration(p.cur.LengthS) * time.Second)
+		if v.LoginEndsAt != nil && v.LoginEndsAt.Before(a.endsAt) {
+			a.endsAt = *v.LoginEndsAt
+		}
 		if then != nil {
 			return then(p)
 		}
@@ -404,6 +489,9 @@ func profileLoginScope(by core.Principal, con store.Connection) bool {
 	return by.HasScope(core.ScopeAdminConnections) || con.OwnerUserID != nil && *con.OwnerUserID == string(by.ID) && by.HasScope(core.ScopeAdminPersonalConnections)
 }
 func (p *profile) signInLogin(by core.Principal) error {
+	if !by.TokenExpiresAt.IsZero() && !p.now.Before(by.TokenExpiresAt) {
+		return kelso.New(problem.Unauthenticated, "sign in first")
+	}
 	if len(by.Constraints.Connections) > 0 && !slices.Contains(by.Constraints.Connections, p.con.ID) {
 		return notFound("browser profile")
 	}

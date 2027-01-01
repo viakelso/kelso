@@ -642,7 +642,9 @@ Signing in has a session of its own. Only the profile's owner, or an owner or ad
 It waits until the previous browser is confirmed gone; no agent receives its address or may join it. The profile page
 offers sign-in immediately after creation and identifies the recorded operator when somebody else runs a shared worker.
 It warns that the worker's operator can read the saved sign-ins. A clean profile is the default when replacing sign-ins;
-keeping the existing profile requires the warning about scripts an agent may have left behind.
+keeping the existing profile requires the warning about scripts an agent may have left behind. The clean/keep choice
+and requested length are immutable for that session: an equal repeat joins it, and a different start is refused with
+instructions to finish the running sign-in first. The page offers Go on with it and Finish it after a racing refusal.
 
 The signed-in profile page opens the live viewer by a click. A reload, sleep or lost line ends that viewer's connection,
 not the person's browser session. Another click issues a fresh one-time secret and ends the previous viewer. The profile
@@ -658,11 +660,18 @@ referrer and no storage. There is no `allow-same-origin`, form submission, popup
 API. Its WebSocket permits `Origin: null` on this route alone, as a consequence of that sandbox, and treats it as no
 proof. Its first message must present the one-time secret; a connection that stays silent is ended after a few seconds.
 The secret admits one viewer of one profile for a short time and is never placed in a query or a log. The gateway checks
-control before forwarding input; hiding controls in the page is insufficient.
+control before opening its stream; hiding controls in the page is insufficient. Every viewer records its own issuing
+web session or token family, granted scopes and constraints, and the token expiry. Admission, worker renewal and stream
+rechecks validate both that login and the original session's login. Ending the viewer's login ends only that viewer;
+another authorized login can reopen the person's browser. Token IP limits apply to the admitted socket's verified client
+address, including later narrowing. No caller-supplied forwarding header is trusted outside configured proxies.
 
 JPEG pictures go through `createImageBitmap` from a Blob, are drawn to a canvas and then released with `close()`. This
 keeps decoding in the browser's image path and displays no site's HTML. Keyboard, pointer, wheel and touch input travel
-on the bounded viewer stream. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
+on the bounded viewer stream. Paste on the picture or in Keyboard sends plain text only, releasing shortcut modifiers
+before typing it. Up to 2,000 Unicode characters are accepted at once; longer input is refused entirely with a visible
+message, protecting the worker's input queue. A person can paste it in smaller parts; this protocol bound is not a profile
+permission. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
 that a person signed in to the profile, without naming sites or recording input.
 
 Ending asks the browser to write its profile before it is stopped. The page says the sign-ins are saved only after the
@@ -679,7 +688,12 @@ Viewer packets are bounded protocol messages: a four-KiB input frame contains a 
 acknowledgement; the existing worker stream bounds JPEG bytes. The viewer accepts at most the worker's supported
 4096-by-2160 picture area, with neither dimension above 4096, protecting gateway memory and browser image decoding.
 One unacknowledged picture per viewer bounds memory under a slow display; it drops intermediate pictures instead of
-collecting them. These protocol invariants are not profile permissions. Worker owners keep their existing stream,
+collecting them. The page coalesces pointer movement to the newest position, at most once per drawn frame and no more
+than twenty times a second. A button press first flushes the last position, even between frames. The gateway also
+coalesces excess movement.
+Full login/profile checks run once a second rather than for every input; an ended or replaced session closes its streams,
+and the worker checks control and wanted-state number on every input. The one-second recheck bounds revocation delay
+without making typing or pointer movement contend with profile endings for database locks. These protocol invariants are not profile permissions. Worker owners keep their existing stream,
 picture-rate, browser-memory and slot settings; profile managers keep their existing connection and site settings.
 
 Ordinary checks run the complete sign-in, lost-viewer recovery, save and agent-reuse flow against the real worker core

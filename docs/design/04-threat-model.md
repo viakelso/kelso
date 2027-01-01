@@ -512,7 +512,12 @@ WebSocket message consumes a short-lived, profile-bound one-time secret; `Origin
 has no API access, cookies, forms, popups or top navigation, and the gateway checks whether its input may pass.
 Using the gateway origin removes the extra origin boundary if a browser bug breaks the viewer's opaque sandbox. The response-header sandbox and restrictive CSP otherwise isolate its bounded image viewer from gateway storage and APIs.
 Separate viewer origins can be added later. Pictures and keys are not stored or logged; the audit records only the
-person's sign-in to the profile. A viewer lost in a reload or a bad connection can be replaced without ending that session.
+person's sign-in to the profile. Each viewer also retains its own issuing login and its limits: signing that login out
+ends the viewer, while the originating login's browser can stay available. Full authority is rechecked at most one second
+apart; the worker checks its control and wanted-state number for each input, and ending or replacing a session closes
+the stream. Pointer movement is coalesced rather than taking database locks per event. Paste is plain text, bounded and
+never sent as a remote clipboard shortcut. A viewer lost in a reload or a bad connection can be replaced without ending
+that session.
 
 [38](38-browser-sessions.md#threats) has the full table. The CLI wrapper gives one live local process ownership of an identical browser request with an operating-system
 lock. Automatic cleanup preserves person control under the gateway's profile lock, and neither an unread output pipe

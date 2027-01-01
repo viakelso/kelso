@@ -214,3 +214,24 @@ func (p *pipeListener) Accept() (net.Conn, error) {
 }
 func (p *pipeListener) Close() error   { p.once.Do(func() { close(p.closed) }); return nil }
 func (p *pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "test-browser", Net: "unix"} }
+
+// InputCounts reports only event counts from the isolated fake, for transport load tests.
+func (f *Fake) InputCounts(profile string) (moves, keys int) {
+	f.b.mu.Lock()
+	runs := append([]*fakeBrowser(nil), f.b.runs...)
+	f.b.mu.Unlock()
+	for _, run := range runs {
+		if run.profile != profile {
+			continue
+		}
+		for _, e := range run.n.Typed() {
+			switch e.Event {
+			case "control/move":
+				moves++
+			case "control/keydown":
+				keys++
+			}
+		}
+	}
+	return moves, keys
+}

@@ -714,7 +714,7 @@ var seedValues = map[string]map[string]any{
 	"agent_offers":            {"every_shared": true},
 	"browser_sessions":        {"family_id": nil, "work_session_id": nil},
 	"browser_person_sessions": {"web_session": nil},
-	"browser_viewers":         {"secret_hash": bytes.Repeat([]byte{1}, 32)},
+	"browser_viewers":         {"web_session": nil, "secret_hash": bytes.Repeat([]byte{1}, 32)},
 }
 
 // seedFixups fill the tables whose triggers need more than the generic seeder gives.

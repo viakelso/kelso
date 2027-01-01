@@ -72,7 +72,7 @@ func (s *Service) viewer(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "the viewer sent no admission secret")
 		return
 	}
-	a, err := s.byViewer(r.Context(), id, first.Secret, true, nil)
+	a, err := s.byViewer(r.Context(), id, first.Secret, true, nil, core.ClientAddr(r, s.cfg.Proxies))
 	if err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "the link no longer opens this viewer")
 		return
@@ -85,7 +85,7 @@ func (s *Service) viewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer st.Close(v1.Closed_REASON_ENDED)
-	if _, err = s.byViewer(r.Context(), id, "", false, func(p *profile) error { return p.stillAt(st) }); err != nil {
+	if a, err = s.byViewer(r.Context(), id, "", false, func(p *profile) error { return p.stillAt(st) }); err != nil {
 		_ = conn.Close(websocket.StatusPolicyViolation, "the viewer ended")
 		return
 	}
@@ -113,7 +113,7 @@ func (s *Service) viewer(w http.ResponseWriter, r *http.Request) {
 	if conn.Write(st.ctx, websocket.MessageText, info) != nil {
 		return
 	}
-	s.passViewer(conn, st, id)
+	s.passViewer(conn, st, id, a.control)
 }
 
 // viewerGone ends this viewer alone, including its lease and streams at the worker. The sign-in stays alive.
@@ -133,14 +133,32 @@ func (s *Service) viewerGone(id, con, host string) {
 	}
 }
 
-func (s *Service) passViewer(conn *websocket.Conn, st *Stream, id string) {
+func (s *Service) passViewer(conn *websocket.Conn, st *Stream, id string, control bool) {
 	go pings(conn, st, s.ping)
 	var awaiting atomic.Uint64
-	done := make(chan struct{}, 2)
-	go func() { st.Close(s.fromViewer(conn, st, id, &awaiting)); done <- struct{}{} }()
+	done := make(chan struct{}, 3)
+	go func() { st.Close(fromViewer(conn, st, control, &awaiting)); done <- struct{}{} }()
 	go func() { st.Close(toViewer(conn, st, &awaiting)); done <- struct{}{} }()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-st.ctx.Done():
+				return
+			case <-ticker.C:
+				access, err := s.byViewer(st.ctx, id, "", false, func(p *profile) error { return p.stillAt(st) })
+				if err != nil || access.control != control {
+					st.Close(v1.Closed_REASON_CONTROL)
+					return
+				}
+			}
+		}
+	}()
 	<-st.ctx.Done()
 	_ = conn.Close(websocket.StatusGoingAway, "the viewer ended; reopen it from the profile page while the session is running")
+	<-done
 	<-done
 	<-done
 }
@@ -170,7 +188,22 @@ func toViewer(conn *websocket.Conn, st *Stream, awaiting *atomic.Uint64) v1.Clos
 	}
 }
 
-func (s *Service) fromViewer(conn *websocket.Conn, st *Stream, id string, awaiting *atomic.Uint64) v1.Closed_Reason {
+// Full authority is checked every second and before opening this stream. Ending or replacing a session closes it;
+// the worker checks the viewer and wanted-state number for each input too.
+func fromViewer(conn *websocket.Conn, st *Stream, control bool, awaiting *atomic.Uint64) v1.Closed_Reason {
+	var pending *v1.Input
+	var moved time.Time
+	flushMove := func(force bool) bool {
+		if pending == nil || !force && time.Since(moved) < 50*time.Millisecond {
+			return true
+		}
+		if st.Send(&v1.CarryDown{Frame: &v1.CarryDown_Input{Input: pending}}) != nil {
+			return false
+		}
+		pending = nil
+		moved = time.Now()
+		return true
+	}
 	for {
 		typ, msg, err := conn.Read(context.Background())
 		if err != nil {
@@ -188,26 +221,29 @@ func (s *Service) fromViewer(conn *websocket.Conn, st *Stream, id string, awaiti
 			if err != nil || n == 0 || !awaiting.CompareAndSwap(n, 0) {
 				return v1.Closed_REASON_FAULT
 			}
+			if !flushMove(false) {
+				return v1.Closed_REASON_ENDED
+			}
 			continue
 		}
 		input := &v1.Input{}
 		if protojson.Unmarshal(m.Input, input) != nil || input.Event == nil {
 			return v1.Closed_REASON_FAULT
 		}
-		permitted := false
-		if _, err := s.byViewer(st.ctx, id, "", false, func(p *profile) error {
-			if err := p.stillAt(st); err != nil {
-				return err
-			}
-			rows, err := p.q.BrowserViewerGet(p.ctx, p.row.WorkspaceID, id)
-			if err != nil {
-				return err
-			}
-			run, err := p.running()
-			permitted = len(rows) == 1 && rows[0].Control && run.GetViewerId() == id
-			return err
-		}); err != nil || !permitted {
+		if !control || st.ctx.Err() != nil {
 			return v1.Closed_REASON_CONTROL
+		}
+		if point := input.GetPointer(); point != nil {
+			if point.Button == 0 {
+				pending = input
+				if !flushMove(false) {
+					return v1.Closed_REASON_ENDED
+				}
+				continue
+			}
+			if !flushMove(true) {
+				return v1.Closed_REASON_ENDED
+			}
 		}
 		if st.Send(&v1.CarryDown{Frame: &v1.CarryDown_Input{Input: input}}) != nil {
 			return v1.Closed_REASON_ENDED
