@@ -21,18 +21,20 @@ func TestAccountsNobodyCanReach(t *testing.T) {
 	fix := team.New(t, home.db)
 	all := home.backgroundJobs(home.audit)
 	job := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == accountsJob })]
-	round := func(s *side) {
+	round := func() {
 		t.Helper()
-		if _, err := job.Run(t.Context(), s.cfg.Workspace); err != nil {
+		if _, err := job.Run(t.Context(), home.cfg.Workspace); err != nil {
 			t.Fatal(err)
 		}
 	}
 	acc := fix.Account("a")
-	round(other)
+	if !job.Home {
+		t.Error("each workspace has a round of it")
+	}
 	if out := cli(t, "admin", "unreachable-accounts"); !strings.Contains(out, "None.") {
 		t.Errorf("before the first round of the home workspace:\n%s", out)
 	}
-	round(home)
+	round()
 	fix.Exec(`UPDATE ` + fix.Ident("unreachable_accounts") + ` SET waited = '20 days'`)
 	out := cli(t, "admin", "unreachable-accounts")
 	day := time.Now().UTC().Add(10 * 24 * time.Hour)
@@ -43,7 +45,7 @@ func TestAccountsNobodyCanReach(t *testing.T) {
 		t.Errorf("as JSON:\n%s", out)
 	}
 	fix.Exec(`UPDATE ` + fix.Ident("unreachable_accounts") + ` SET waited = '30 days'`)
-	round(home)
+	round()
 	if fix.Count(`SELECT count(*) FROM `+fix.Ident("accounts")+` WHERE id = $1`, acc) != 0 {
 		t.Error("the account is still there")
 	}

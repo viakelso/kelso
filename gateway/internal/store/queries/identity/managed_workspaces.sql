@@ -96,9 +96,38 @@ WHERE workspace_id = @workspace_id AND next_settle = @seen;
 SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND unsettled_since IS NOT NULL AND state IN ('creating', 'active');
 
 -- name: SettleManagedWorkspace :execrows
--- None when the app chose again meanwhile.
-UPDATE managed_workspaces SET unsettled_since = NULL, next_settle = NULL, settle_tries = 0
+-- None when the app chose again meanwhile. One that isn't active stays unfinished: it still needs its store, now or after a restore.
+UPDATE managed_workspaces SET unsettled_since = CASE WHEN state <> 'active' THEN unsettled_since END,
+  next_settle = CASE WHEN state <> 'active' THEN next_settle END, settle_tries = CASE WHEN state <> 'active' THEN settle_tries ELSE 0 END
 WHERE workspace_id = @workspace_id AND policy_seq = @policy_seq;
+
+-- name: ActivateManagedWorkspace :many
+-- None when it isn't being created any more, or has no store in a pool that stands. It stays unfinished until its policy is
+-- looked at once more.
+UPDATE managed_workspaces w SET state = 'active', changed_at = @now, next_settle = @now, settle_tries = 0,
+  waits_for_job = NULL, job_waits_since = NULL, job_failures = 0
+FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE w.workspace_id = @workspace_id AND w.state = 'creating' AND w.unsettled_since IS NOT NULL
+  AND s.workspace_id = w.workspace_id AND s.app_id = w.app_id AND s.state = 'active' AND p.status = 'active'
+RETURNING s.pool_id;
+
+-- name: CreationWaitsForJob :exec
+-- A workspace that is being created has its store and waits for a background job, since @since unless it waited for that job before.
+-- It is due again at once: each gateway tries it when it looks next, because one where the job has had its round is enough.
+UPDATE managed_workspaces SET job_waits_since = CASE WHEN waits_for_job = @job::text THEN job_waits_since ELSE @since::timestamptz END,
+  waits_for_job = @job::text, job_failures = @failures, next_settle = @now::timestamptz
+WHERE workspace_id = @workspace_id AND state = 'creating';
+
+-- name: StoresOfManaged :many
+-- Which pool has, or is to make, the stores of these workspaces. broker_id is the workspace's broker, empty before its store is enrolled.
+SELECT s.workspace_id, s.pool_id, s.state, coalesce(s.broker_id, '')::text AS broker_id, p.status AS pool_status, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+WHERE s.workspace_id = ANY(@workspaces::text[]);
+
+-- name: FinishCreatingNow :exec
+-- Something that creations wait for is there: a store for this workspace, or a pool for all (no @workspace_id).
+-- One in deletion can be restored, and goes on then.
+UPDATE managed_workspaces SET next_settle = @now::timestamptz, settle_tries = 0
+WHERE state IN ('creating', 'deleting') AND next_settle > @now::timestamptz AND (@workspace_id::text = '' OR workspace_id = @workspace_id::text);
 
 -- name: SuspendManagedByApp :one
 -- A higher number of stops ends for good what began before (37 The ceiling and the stop).

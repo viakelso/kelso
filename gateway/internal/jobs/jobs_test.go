@@ -438,6 +438,63 @@ func TestDirectory(t *testing.T) {
 	})
 }
 
+// A workspace is ready once each job that has rounds for it has done one without a failure. A job that serves all workspaces from the
+// home one runs for no other, and keeps none waiting, whatever becomes of it. The error names the job, since when, and how often it
+// failed, and not what the failure said.
+func TestReadyNamesTheJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{}
+		d.set(home)
+		var broken, held atomic.Bool
+		broken.Store(true)
+		held.Store(true)
+		shared := &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) { return 0, errors.New("boom") }}
+		slow := &rounds{do: func(ctx context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			for wsp != home && held.Load() {
+				time.Sleep(time.Second)
+			}
+			return 0, nil
+		}}
+		own := &rounds{do: func(_ context.Context, wsp ids.WorkspaceID) (time.Duration, error) {
+			if wsp != home && broken.Load() {
+				return 0, errors.New("dial db.internal")
+			}
+			return 0, nil
+		}}
+		r := start(t, d, nil, jobs.Job{Name: "shared", Home: true, Active: true, Run: shared.run}, jobs.Job{Name: "slow", Run: slow.run}, jobs.Job{Name: "own", Run: own.run, MaxPause: time.Second})
+		began := time.Now()
+		waits := func(job string, failures bool) {
+			t.Helper()
+			var n *jobs.NotReady
+			if err := r.Ready("wsp_a"); !errors.As(err, &n) || n.Job != job || n.Failures > 0 != failures || n.Since.Before(began) ||
+				n.Since.After(began.Add(time.Second)) || strings.Contains(err.Error(), "db.internal") {
+				t.Errorf("%v %+v, want it to wait for %s", err, n, job)
+			}
+		}
+		d.set(home, "wsp_a")
+		waits("slow", false) // it isn't known yet, and asking makes the runner look
+		synctest.Wait()
+		time.Sleep(3 * time.Second)
+		r.Wake("shared", "wsp_a")
+		r.Happened("wsp_a")
+		synctest.Wait()
+		waits("own", true)
+		broken.Store(false)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		waits("slow", false)
+		held.Store(false)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if err := r.Ready("wsp_a"); err != nil {
+			t.Error(err)
+		}
+		if shared.of("wsp_a") != 0 || shared.of(home) == 0 || r.Ready(home) == nil {
+			t.Errorf("the home job had %d rounds for another workspace and %d at home", shared.of("wsp_a"), shared.of(home))
+		}
+	})
+}
+
 // Without the directory the gateway's own workspace is served all the same, and the others as soon as it answers.
 func TestDirectoryDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

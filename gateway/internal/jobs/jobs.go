@@ -52,6 +52,8 @@ type Job struct {
 	Delay time.Duration
 	// Active jobs also run after anything happened in the workspace (Happened).
 	Active bool
+	// Home jobs serve all workspaces in the round of the gateway's own: no other workspace has one, or waits for it (Ready).
+	Home bool
 	// Find returns the workspaces among all that have work nobody woke the job for. It is asked every FindEvery. Optional.
 	Find      func(ctx context.Context, all []ids.WorkspaceID) ([]ids.WorkspaceID, error)
 	FindEvery time.Duration
@@ -120,7 +122,7 @@ func New(cfg Config, jobs ...Job) (*Runner, error) {
 		if j.MaxPause <= 0 {
 			j.MaxPause = defaultMaxPause
 		}
-		r.lanes = append(r.lanes, &lane{job: j, log: cfg.Log, items: map[ids.WorkspaceID]*item{}, kick: make(chan struct{}, 1)})
+		r.lanes = append(r.lanes, &lane{job: j, home: cfg.Home, log: cfg.Log, items: map[ids.WorkspaceID]*item{}, kick: make(chan struct{}, 1)})
 	}
 	return r, nil
 }
@@ -160,15 +162,37 @@ func (r *Runner) Happened(wsp ids.WorkspaceID) {
 // Created tells the runner that a workspace was made, so it isn't found only at the next look into the directory.
 func (r *Runner) Created() { signal(r.list) }
 
-// Ready returns nil once every job has done a round for wsp and none is failing there: its background work runs (37
-// Lifecycle). Until then it says which job is missing.
+// NotReady is Ready's error: a job that hasn't done a round for the workspace yet, or that failed there the last Failures times in a
+// row or is stuck.
+type NotReady struct {
+	Job      string
+	Since    time.Time
+	Failures int
+}
+
+func (n *NotReady) Error() string {
+	if n.Failures > 0 {
+		return fmt.Sprintf("jobs: %s has failed there %d times in a row", n.Job, n.Failures)
+	}
+	return fmt.Sprintf("jobs: %s has done no round there yet", n.Job)
+}
+
+// Ready returns nil once every job that has rounds for wsp has done one and none is failing there: its background work runs (37
+// Several workspaces). Until then it is a NotReady for one that is missing, a failing one first.
 func (r *Runner) Ready(wsp ids.WorkspaceID) error {
+	var first *NotReady
 	for _, l := range r.lanes {
-		if !l.ready(wsp) {
-			return fmt.Errorf("jobs: %s doesn't run for %s yet", l.job.Name, wsp)
+		if n := l.missing(wsp); n != nil && (first == nil || first.Failures == 0 && n.Failures > 0) {
+			first = n
 		}
 	}
-	return nil
+	if first == nil {
+		return nil
+	}
+	if !r.knows(wsp) {
+		r.Created()
+	}
+	return first
 }
 
 // Failure is a job that failed the last Times times in a row or is stuck, in Workspace, or in its search for work when that is empty.
@@ -326,6 +350,7 @@ func (r *Runner) find(ctx context.Context, l *lane) {
 // lane is one job with its workspaces, the one whose round comes first on top.
 type lane struct {
 	job  Job
+	home ids.WorkspaceID
 	log  *slog.Logger
 	kick chan struct{} // the next round may be an earlier one
 
@@ -377,8 +402,9 @@ type item struct {
 	at      time.Time // of its next round
 	pos     int       // in order, -1 while its round runs
 	woken   bool      // while its round ran
-	served  bool      // it had a round without an error
-	left    int       // rounds in a row that left something due
+	added   time.Time
+	served  bool // it had a round without an error
+	left    int  // rounds in a row that left something due
 	removed bool
 	state
 }
@@ -498,11 +524,17 @@ func (l *lane) guard(ctx context.Context, wsp ids.WorkspaceID, s *state, overdue
 	return fn(ctx)
 }
 
+// passes reports that the lane has no rounds for wsp, because the home workspace's serve it.
+func (l *lane) passes(wsp ids.WorkspaceID) bool { return l.job.Home && wsp != l.home }
+
 func (l *lane) add(wsp ids.WorkspaceID, at time.Time) {
+	if l.passes(wsp) {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.items[wsp] == nil {
-		it := &item{wsp: wsp, at: at}
+		it := &item{wsp: wsp, at: at, added: time.Now()}
 		l.items[wsp] = it
 		heap.Push(&l.order, it)
 		signal(l.kick)
@@ -523,6 +555,9 @@ func (l *lane) remove(wsp ids.WorkspaceID) {
 
 // wake brings wsp's next round forward, unless it waits after a failure of the whole round. It reports whether the lane knows wsp.
 func (l *lane) wake(wsp ids.WorkspaceID) bool {
+	if l.passes(wsp) {
+		return true
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	it := l.items[wsp]
@@ -542,11 +577,21 @@ func (l *lane) wake(wsp ids.WorkspaceID) bool {
 	return true
 }
 
-func (l *lane) ready(wsp ids.WorkspaceID) bool {
+func (l *lane) missing(wsp ids.WorkspaceID) *NotReady {
+	if l.passes(wsp) {
+		return nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	it := l.items[wsp]
-	return it != nil && it.served && it.fails == 0 && !it.stuck
+	switch it := l.items[wsp]; {
+	case it == nil:
+		return &NotReady{Job: l.job.Name, Since: time.Now()}
+	case it.fails > 0 || it.stuck:
+		return &NotReady{Job: l.job.Name, Since: it.since, Failures: max(it.fails, 1)}
+	case !it.served:
+		return &NotReady{Job: l.job.Name, Since: it.added}
+	}
+	return nil
 }
 
 func (l *lane) failing(out []Failure) []Failure {

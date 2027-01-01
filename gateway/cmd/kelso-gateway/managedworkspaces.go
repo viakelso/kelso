@@ -188,9 +188,13 @@ func printManagedWorkspaces(stdout io.Writer, list []managed.Workspace) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tAPP\tEXTERNAL ID\tSTATE\tCREATED")
+	fmt.Fprintln(tw, "ID\tAPP\tEXTERNAL ID\tSTATE\tBROKER POOL\tCREATED")
 	for _, w := range list {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", w.ID, w.App, safeText(w.ExternalID), managedState(w), w.Created.UTC().Format(time.RFC3339))
+		pool := "-"
+		if w.Store != nil {
+			pool = string(w.Store.Pool)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", w.ID, w.App, safeText(w.ExternalID), managedState(w), pool, w.Created.UTC().Format(time.RFC3339))
 	}
 	return tw.Flush()
 }
@@ -200,6 +204,12 @@ func printManagedWorkspace(stdout io.Writer, w managed.Workspace) error {
 	lines := [][2]string{{"id", string(w.ID)}, {"app", string(w.App)}, {"external_id", safeText(w.ExternalID)}, {"state", managedState(w)},
 		{"created", w.Created.UTC().Format(time.RFC3339)},
 		{"policy", fmt.Sprintf("read %s, write %s, outward %s, high_risk %s", w.Policy.Read, w.Policy.Write, w.Policy.Outward, w.Policy.HighRisk)}}
+	if w.Store != nil {
+		lines = append(lines, [2]string{"broker pool", string(w.Store.Pool)})
+	}
+	if why := w.Waits(); why != "" {
+		lines = append(lines, [2]string{"waits", why})
+	}
 	if w.Delayed {
 		lines = append(lines, [2]string{"delayed", "it isn't ready yet; the gateway goes on trying"})
 	}

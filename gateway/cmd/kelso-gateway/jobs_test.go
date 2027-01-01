@@ -266,7 +266,7 @@ func TestAnOpenOrderIsDue(t *testing.T) {
 // A lease that runs out ends the access to a browser with nobody asking, and so does an hour in the queue. Nothing else happens
 // in the workspace then. What is over already makes nothing due, or the job would run for as long as a worker is away.
 func TestABrowsersLeaseIsDue(t *testing.T) {
-	home, other, _ := newSides(t)
+	home, _, _ := newSides(t)
 	fix, wsp := team.New(t, home.db), string(home.cfg.Workspace)
 	all := home.backgroundJobs(home.audit)
 	job := all[slices.IndexFunc(all, func(j jobs.Job) bool { return j.Name == browsersJob })]
@@ -287,8 +287,8 @@ func TestABrowsersLeaseIsDue(t *testing.T) {
 	fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes, session_id, lease_end)
 		VALUES ($1, 'con_b', '{a.example}', 0, 'brs_a', now() + interval '2 minutes')`, wsp)
 	due("a lease", time.Minute, 2*time.Minute)
-	if next, err := job.Run(t.Context(), other.cfg.Workspace); err != nil || next != 0 {
-		t.Errorf("a workspace without browsers: %s, %v", next, err)
+	if !job.Home {
+		t.Error("workspaces without browsers have rounds of it")
 	}
 	fix.Exec(`UPDATE browser_profiles SET lease_end = now() - interval '1 second' WHERE workspace_id = $1`, wsp)
 	due("the lease ran out", 0, 0)
@@ -839,7 +839,7 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	}
 	fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(wsp))
 	for _, j := range home.backgroundJobs(home.audit) {
-		if j.Name == deletionJob {
+		if j.Home { // no round of this workspace
 			continue
 		}
 		if _, err := j.Run(ctx, wsp); err != nil {

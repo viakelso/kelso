@@ -37,10 +37,16 @@ func (o Operator) List(ctx context.Context, app core.AppID, state string) (out [
 			var page []Workspace
 			if err := o.w.r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
 				rows, err := q.ListManagedWorkspaces(ctx, identitydb.ListManagedWorkspacesParams{AppID: string(a.ID), State: state, After: after, Lim: maxWorkspacePage})
-				for _, r := range rows {
-					page = append(page, workspaceOf(r, now))
+				if err != nil {
+					return nil, err
 				}
-				return nil, err
+				at := make([]*Workspace, len(rows))
+				page = make([]Workspace, len(rows))
+				for i, r := range rows {
+					page[i] = workspaceOf(r, now)
+					at[i] = &page[i]
+				}
+				return nil, storesOf(ctx, q, at...)
 			}); err != nil {
 				return nil, err
 			}
@@ -67,7 +73,11 @@ func (o Operator) on(ctx context.Context, id core.WorkspaceID, event string,
 		if err != nil {
 			return nil, err
 		}
-		if out = workspaceOf(row, now); !changed {
+		out = workspaceOf(row, now)
+		if err := storesOf(ctx, q, &out); err != nil {
+			return nil, err
+		}
+		if !changed {
 			return nil, removed(ctx, q, &out)
 		}
 		return &core.AuditEntry{Event: event, Fields: map[string]any{"app": row.AppID, "workspace": string(id)}}, nil
@@ -77,9 +87,20 @@ func (o Operator) on(ctx context.Context, id core.WorkspaceID, event string,
 
 // Get answers one workspace, in every state.
 func (o Operator) Get(ctx context.Context, id core.WorkspaceID) (Workspace, error) {
-	return o.on(ctx, id, "", func(_ *identitydb.Queries, row identitydb.ManagedWorkspace, _ time.Time) (identitydb.ManagedWorkspace, bool, error) {
+	out, err := o.on(ctx, id, "", func(_ *identitydb.Queries, row identitydb.ManagedWorkspace, _ time.Time) (identitydb.ManagedWorkspace, bool, error) {
 		return row, false, nil
 	})
+	if err != nil || out.State != "creating" || out.Store == nil || out.Store.broker == "" {
+		return out, err
+	}
+	// Whether the broker was revoked is known in the workspace alone.
+	err = o.w.st.WithWorkspace(ctx, id, func(q *store.Queries) error {
+		rows, err := q.BrokerGet(ctx, string(id), string(out.Store.broker))
+		out.Store.Unknown = len(rows) == 0
+		out.Store.Revoked = len(rows) == 1 && rows[0].Status != "active"
+		return err
+	})
+	return out, err
 }
 
 // Suspend ends the use of an active workspace. The app can't resume it.

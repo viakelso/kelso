@@ -117,6 +117,9 @@ type ManagedWorkspace struct {
 	UnsettledSince      *time.Time
 	NextSettle          *time.Time
 	SettleTries         int32
+	WaitsForJob         *string
+	JobWaitsSince       *time.Time
+	JobFailures         int32
 }
 
 type ManagingApp struct {

@@ -166,6 +166,9 @@ func (r *Records) Approve(ctx context.Context, id core.BrokerID, code string, no
 		if _, err := q.PoolApprove(ctx, string(id)); err != nil {
 			return err
 		}
+		if err := q.FinishCreatingNow(ctx, now, ""); err != nil {
+			return err
+		}
 		return audited(ctx, q, core.WorkspaceID(p.WorkspaceID), core.AuditAdmin, EventApproved, now, map[string]any{"pool": string(id), "via": "host"})
 	})
 }
@@ -488,6 +491,9 @@ func (r *Records) Bind(ctx context.Context, o Offer, now time.Time, accept func(
 		}
 		if err := q.PoolStoreBind(ctx, identitydb.PoolStoreBindParams{WorkspaceID: string(o.Workspace), EnrolmentID: o.Enrolment,
 			BrokerID: string(o.Broker), SealingPub: o.SealingPub, Now: now}); err != nil {
+			return err
+		}
+		if err := q.FinishCreatingNow(ctx, now, string(o.Workspace)); err != nil {
 			return err
 		}
 		return audited(ctx, q, o.Workspace, core.AuditSystem, EventStore, now, map[string]any{"broker": string(o.Broker), "pool": string(o.Pool)})
