@@ -319,6 +319,9 @@ func agentView(a store.Agent) core.AgentRecord {
 	return core.AgentRecord{ID: core.AgentID(a.ID), Name: a.Name, Parent: core.PrincipalID(a.ParentID), JKT: a.Jkt, CreatedAt: a.CreatedAt}
 }
 
+// agentNameRule is what a refused agent name is answered with.
+const agentNameRule = "name: 1 to 64 letters, digits, dots, hyphens or underscores, for example my-agent"
+
 // validAgentName accepts 1–64 characters of letters, digits, '.', '_' and '-'.
 func validAgentName(s string) bool {
 	if len(s) == 0 || len(s) > 64 {
@@ -337,7 +340,7 @@ func validAgentName(s string) bool {
 // thumbprint of the key it generated for it; the agent is owned by the caller's root user.
 func (s *Service) CreateAgent(ctx context.Context, p core.Principal, name, jkt string, bundles ...string) (core.AgentRecord, error) {
 	if !validAgentName(name) {
-		return core.AgentRecord{}, kelso.New(problem.InvalidInput, "name")
+		return core.AgentRecord{}, kelso.New(problem.InvalidInput, agentNameRule)
 	}
 	if !validJKT(jkt) {
 		return core.AgentRecord{}, kelso.New(problem.InvalidInput, "jkt")

@@ -156,6 +156,10 @@ Three words are kept apart in every text, each with one sentence about what stay
   that holds other people's personal profiles names them first.
 - **Delete:** a profile's data is removed from the machine, only on request, with the profiles' names listed.
 
+The Browser profiles page offers **Pause worker** to whoever may manage the worker, and **Resume** once it is paused. Its
+confirmation says that every profile on the worker stops; the pause on a profile's own page says that it is only for that
+profile and links to the worker's.
+
 **Pause and withdraw go in an order:** nothing new starts, the browsers end, the worker confirms that, and only then it is
 let in no more; a withdrawal also ends its certificate. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
 lease, and names the profiles that stay uncertain until the worker is back.

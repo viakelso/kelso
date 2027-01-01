@@ -13,7 +13,19 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - `kelso browser open` hands a gateway's self-signed certificate to the command it starts, in `NODE_EXTRA_CA_CERTS` and for
   that command only, so that Node clients can connect. With a certificate from a local authority it says which file to
-  name. A variable that is already set stays as it is.
+  name; the profile's page says it too. A variable that is already set stays as it is.
+
+- The Browser profiles page can pause a whole worker and resume it, apart from the pause of one profile. Without a worker it
+  shows the complete setup command with the gateway's address.
+
+- An agent's name can be typed freely in the admin page: it makes a usable name from it and shows it before anything is
+  made. A refused name is answered with the rule and an example.
+
+- The audit log shows the names of people, devices, agents and connections instead of their ids, where you may see them.
+  The ids are in the raw entry, one click away.
+
+- The confirmation of a remote sign-in and the page with its code name `kelso browser setup` beside
+  `kelso login --admin --remote`, since both can have started it.
 
 - Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
   reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected

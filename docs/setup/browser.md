@@ -60,6 +60,13 @@ authority's key, or the key of a self-signed certificate that may sign others, c
 No website password or browser address needs copying into kelso's settings. Pictures and typed input are not stored or
 logged at the gateway or worker; the browser's saved profile remains on the worker.
 
+## Pause a profile or a whole worker
+
+**Pause** on a profile's page stops that profile only. **Pause worker** on **Browser profiles** stops every profile on
+that worker, on a shared one also other people's, until somebody resumes it there. Both keep the profiles and their
+sign-ins. Pausing a worker asks for your passkey; an owner or admin can do it for every worker they see, a member for
+their own.
+
 ## Recover an existing worker
 
 Website names visible paused workers; somebody allowed to manage one can resume it with its ordinary passkey review.

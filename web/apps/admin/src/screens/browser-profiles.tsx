@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { mayRead } from "../lib/home";
 import { Link, p, useRouter } from "../lib/router";
-import { useSession } from "../lib/session";
+import { useInstall, useSession } from "../lib/session";
 import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
 import { BrowserSetup } from "./browser-setup";
 import { useAction, useLoad, usePoll } from "../lib/use-async";
@@ -17,10 +17,9 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
   const stepUp = useStepUp();
   const profiles = useLoad(() => api.listBrowserProfiles(), [api]);
   const hostInfo = useLoad(async () => {
-    if (!website) return undefined;
     try { return await api.listBrowserHosts(); }
     catch (e) { if (e instanceof ApiError && e.status === 403) return undefined; throw e; }
-  }, [api, website]);
+  }, [api]);
   const knownWorkers = (hostInfo.data?.items ?? []).filter((h) => h.scope === "shared" || h.owner === me?.principal);
   const [label, setLabel] = useState("");
   const [worker, setWorker] = useState("");
@@ -57,7 +56,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           </li>
         ))}
       </ul>
-      {website ? <WorkerRecovery workers={knownWorkers} usable={(profiles.data?.workers.length ?? 0) > 0} chosen={chosen?.id} reload={() => { hostInfo.reload(); profiles.reload(); }} /> : null}
+      <WorkerRecovery workers={knownWorkers} usable={(profiles.data?.workers.length ?? 0) > 0} chosen={chosen?.id} reload={() => { hostInfo.reload(); profiles.reload(); }} />
       {website && (!profiles.data || hostInfo.loading) ? null : website && workers.length === 0 ? (knownWorkers.length ? null : <BrowserSetup />) : <Card>
         <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -79,14 +78,51 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
                 {workers.map((h) => <option key={h.id} value={h.id}>{h.name} · {h.scope}</option>)}
               </Select>
             </Field>
-          ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : <Command label="Set up a worker on a machine you control:" command="kelso browser setup" />}
+          ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : hostInfo.loading || knownWorkers.length ? null : <BrowserSetup />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
           <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
           <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
         </CardContent>
       </Card>}
+      {website ? null : <WorkerPause workers={knownWorkers.filter((w) => w.status === "active")} reload={() => { hostInfo.reload(); profiles.reload(); }} />}
     </Page>
   );
+}
+
+/** mayManageWorker: an owner or admin manages every worker, a member their own. The gateway decides. */
+function mayManageWorker(me: ReturnType<typeof useSession>["me"], w: Schemas["BrowserHost"]) {
+  return mayRead(me?.scopes, "brokers") || w.scope === "personal" && w.owner === me?.principal && mayRead(me?.scopes, "health");
+}
+
+/** WorkerPause stops a whole worker, unlike Pause on a profile's page. WorkerRecovery resumes it. */
+function WorkerPause({ workers, reload }: { workers: Schemas["BrowserHost"][]; reload: () => void }) {
+  const { api, me } = useSession();
+  const stepUp = useStepUp();
+  const [unreached, setUnreached] = useState("");
+  const pause = useAction(async (w: Schemas["BrowserHost"]) => {
+    setUnreached("");
+    const r = await api.pauseBrowserHost(w.id, stepUp({
+      title: "Pause browser worker",
+      lines: [
+        { label: "Worker", value: w.name },
+        { label: "Stops", value: `Every profile on this worker${w.scope === "shared" ? ", also other people's" : ""}, until it is resumed. Who uses one of its browsers now loses the connection.` },
+        { label: "Keeps", value: "The profiles and their saved sign-ins stay on its machine." },
+      ],
+    }));
+    if (r.unreached.length) setUnreached(w.name);
+    reload();
+  });
+  const mine = workers.filter((w) => mayManageWorker(me, w));
+  if (!mine.length && !unreached && !pause.error) return null;
+  return <Card data-testid="worker-pause">
+    <CardHeader><CardTitle>Browser workers</CardTitle></CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      <ErrorAlert error={pause.error} />
+      {unreached ? <p role="status"><PlainText text={unreached} /> is paused. A part of the gateway has not confirmed it yet; connections there end within 30 seconds.</p> : null}
+      {mine.length ? <p>Pausing a worker stops every profile on it. To stop one account only, open its page and pause it there.</p> : null}
+      {mine.map((w) => <div key={w.id}><Button variant="outline" disabled={pause.busy} onClick={() => void pause.run(w)}>Pause worker <PlainText text={w.name} /></Button></div>)}
+    </CardContent>
+  </Card>;
 }
 
 function WorkerRecovery({ workers, usable, chosen, reload }: { workers: Schemas["BrowserHost"][]; usable: boolean; chosen: string | undefined; reload: () => void }) {
@@ -100,7 +136,7 @@ function WorkerRecovery({ workers, usable, chosen, reload }: { workers: Schemas[
   return <div className="flex flex-col gap-3">
     <ErrorAlert error={resume.error} />
     {workers.filter((w) => w.status === "paused" || w.status === "pending" || w.id === chosen && w.status === "active" && w.last_connection === 0).map((w) => {
-      const mayResume = mayRead(me?.scopes, "brokers") || w.scope === "personal" && w.owner === me?.principal && mayRead(me?.scopes, "health");
+      const mayResume = mayManageWorker(me, w);
       return <div key={w.id} className="flex flex-col gap-2">
         <p><PlainText text={w.name} />: {w.status === "active" ? "No worker connection has been accepted yet. Check Docker and the network on that machine." : w.status === "paused" ? "Paused." : "Waiting for enrolment. Finish setup on its machine."}</p>
         {w.status === "paused" ? mayResume ? <Button disabled={resume.busy} onClick={() => void resume.run(w)}>Resume <PlainText text={w.name} /></Button> : <p>Ask the worker's operator or a workspace owner or administrator to resume it.</p> : w.status === "pending" ? <BrowserSetup workerName={w.name} /> : null}
@@ -163,6 +199,7 @@ function ReleaseOnly({ id, review, reload }: { id: string; review: Schemas["Brow
 
 function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   const { api, me } = useSession();
+  const install = useInstall();
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
   const [label, setLabel] = useState(v.label);
@@ -214,6 +251,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
+      {v.status !== "removed" && install?.private_ca ? <p>This gateway&apos;s certificate is not from a public authority. If the client refuses it, put <code>NODE_EXTRA_CA_CERTS=FILE</code> in front of the command. <code>FILE</code> is the certificate authority, which the installer keeps as <code>ca/kelso-ca.pem</code> in its folder; copy it to the machine where the command runs.</p> : null}
       {v.deletion_requested_at ? (
         <p role="status">
           {v.deleted_at ? `The worker confirmed data deletion ${when(v.deleted_at)}.` : v.deletion_failed ? "The worker could not delete the data. Access is removed; retry deletion or ask its operator to delete it on the machine." : "Access is removed. Data deletion is unconfirmed until the worker answers."}
@@ -238,7 +276,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
             <Button disabled={action.busy || !label || label === v.label} onClick={() => void action.run({ label })}>Rename</Button>
             <Button disabled={action.busy} onClick={() => void action.run({ paused: v.status !== "disabled" })}>{v.status === "disabled" ? "Resume" : "Pause"}</Button>
             <Link to="/settings/permissions">Connection permissions</Link>
-            <p>Pausing ends current and waiting sessions. Resuming permits new requests under the existing connection permissions.</p>
+            <p>Pausing ends current and waiting sessions of this profile. Resuming permits new requests under the existing connection permissions.{v.worker ? <> The worker and its other profiles go on; <Link to="/browser-profiles" className="underline underline-offset-2">Browser profiles</Link> can pause the whole worker.</> : null}</p>
             {v.worker ? (
               <>
                 <Field label="Allowed sites" htmlFor="profile-sites">

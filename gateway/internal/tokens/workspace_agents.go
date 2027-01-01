@@ -382,7 +382,7 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 		return out, err
 	}
 	if !validAgentName(req.Name) {
-		return out, kelso.New(problem.InvalidInput, "name")
+		return out, kelso.New(problem.InvalidInput, agentNameRule)
 	}
 	if !validJKT(req.JKT) {
 		return out, kelso.New(problem.InvalidInput, "jkt")
