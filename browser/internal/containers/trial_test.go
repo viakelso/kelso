@@ -880,6 +880,15 @@ func (r *running) types(who map[*screen.Viewer]uint32) string {
 	return r.site.keys()
 }
 
+// hungUp waits until Neko has closed a viewer's WebSocket. It accepts one before it checks the sign-in, so opening it says
+// nothing.
+func (r *running) hungUp(v *screen.Viewer) {
+	r.Helper()
+	r.until(5*time.Second, "Neko hangs up on a revoked viewer", func() bool {
+		return v.Input(r.Context(), &v1.Input{Event: &v1.Input_Pointer_{Pointer: &v1.Input_Pointer{X: 1, Y: 1}}}) != nil
+	})
+}
+
 // Only the admitted person controls the page. Revocation immediately stops its pictures and input, not another viewer's.
 func TestViewers(t *testing.T) {
 	r := start(t)
@@ -916,9 +925,8 @@ func TestViewers(t *testing.T) {
 	if _, err := ann.Picture(t.Context()); err == nil {
 		t.Fatal("a revoked viewer receives a picture")
 	}
-	if _, err := ann.Connect(t.Context()); err == nil {
-		t.Fatal("a revoked viewer connects again")
-	}
+	_, _ = ann.Connect(t.Context())
+	r.hungUp(ann)
 	if err := k.Give(t.Context(), ann); err == nil {
 		t.Fatal("a revoked viewer gets control")
 	}
@@ -1069,9 +1077,8 @@ func TestEndedWhileConnecting(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if err := <-done; err == nil {
-		t.Fatal("the late connection was admitted after revocation")
-	}
+	<-done
+	r.hungUp(bob)
 	if _, err := bob.Picture(t.Context()); err == nil {
 		t.Fatal("the late viewer receives a picture")
 	}
