@@ -254,7 +254,8 @@ func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
 
 func slotReport(con, name string, s appuse.Slot) *brokerv1.SlotConsents {
 	out := &brokerv1.SlotConsents{ConnectionId: con, Slot: name, Occupied: s.Occupied, Pasted: s.Pasted, Caller: string(s.Caller),
-		Scopes: s.Scopes, NoScopes: brokerlocal.NoScopes(s.Scopes), Standalone: s.Mode == appuse.Standalone}
+		Scopes: s.Scopes, NoScopes: brokerlocal.NoScopes(s.Scopes), Standalone: s.Mode == appuse.Standalone,
+		App: string(s.App), OwnHistories: s.OwnHistories}
 	for _, e := range s.Entries {
 		out.Consents = append(out.Consents, &brokerv1.SlotConsent{Workspace: e.Workspace, Sole: e.Sole, Apps: e.Apps,
 			Scopes: e.Scopes, NoScopes: brokerlocal.NoScopes(e.Scopes), Withdrawn: e.Withdrawn, Earlier: e.Earlier})

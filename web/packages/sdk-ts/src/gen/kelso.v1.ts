@@ -3256,7 +3256,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes). */
+        /** Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes). */
         post: operations["resumeWatch"];
         delete?: never;
         options?: never;
@@ -5391,7 +5391,7 @@ export interface components {
         WorkspaceAgentChoice: {
             /** @description The shared connections it may use, each by its id. */
             connections?: string[];
-            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared. */
             may?: components["schemas"]["ConnectionRights"];
             /** @description Every shared connection, also those made later. One with a list of members has to name the agent too. */
             every_shared?: boolean;
@@ -5403,7 +5403,7 @@ export interface components {
             jkt: string;
             /** @description The shared connections it may use, each by its id. Either these or every_shared has to be there. */
             connections?: string[];
-            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared. */
+            /** @description What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared. */
             may?: components["schemas"]["ConnectionRights"];
             /** @description As in WorkspaceAgentChoice. */
             every_shared?: boolean;
@@ -5436,6 +5436,10 @@ export interface components {
             last_used_at?: components["schemas"]["Time"];
             /** @description The address of its last token refresh. Display-escaped. */
             last_address?: string;
+            /** @description How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none. */
+            drafts?: number;
+            /** @description With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none. */
+            left_out?: components["schemas"]["GivenConnection"][];
             /** @description True while it waits for a new key: nothing of it works until then. */
             awaits_key?: boolean;
             /** @description True when its work session was closed: it doesn't work again. */
@@ -5983,6 +5987,7 @@ export interface components {
             account_admin?: boolean;
             /** @description Chat actors: the connection is shared and its account is a person (a user token) while the workspace doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch deliveries are refused with person_token_shared until it is made the person's own connection, its token is replaced by a bot's, or the setting allows it. Absent otherwise. */
             person_token_shared?: boolean;
+            abilities?: components["schemas"]["ConnectionAbilities"];
             /** @description On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise. */
             no_access?: boolean;
             app_client_id?: string;
@@ -6016,6 +6021,28 @@ export interface components {
             adopted_at?: components["schemas"]["Time"];
             /** @description The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none. */
             drafts?: components["schemas"]["ConnectionDrafts"];
+        };
+        /** @description On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use. */
+        ConnectionAbilities: {
+            history?: components["schemas"]["ConnectionAbility"];
+        };
+        /** @description history: reading everything from a date on in one go. Ordinary reads don't depend on it. */
+        ConnectionAbility: {
+            /** @description The connector can do it with this account and sign-in. */
+            possible: boolean;
+            /** @description It may be done for whoever asks. An operation that isn't possible and permitted isn't listed. */
+            permitted: boolean;
+            /** @description Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. broker_state_unknown means the broker has not reported app-use state or could not read it; app_not_verified means the credential's app is unknown. Others may be added. */
+            reason?: string;
+            /** @description The same as a sentence that says who can change it. */
+            detail?: string;
+            /** @description The scopes of which the sign-in needs one. */
+            needed?: string[];
+            /**
+             * @description Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+             * @enum {string}
+             */
+            app?: "own" | "shared" | "product" | "other";
         };
         /** @description Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time. */
         ConnectionDrafts: {

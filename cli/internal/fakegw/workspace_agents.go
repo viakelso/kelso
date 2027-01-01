@@ -70,6 +70,9 @@ func (g *Gateway) CreateWorkspaceAgent(_ context.Context, req gen.CreateWorkspac
 			made.Connections = append(made.Connections, gen.GivenConnection{Id: c.Id, Label: c.Label, Usable: !slices.Contains(g.Team.LeavesOut, c.Id)})
 		}
 	}
+	if req.Body.EveryShared != nil {
+		made.EveryShared, made.LeftOut = true, g.leftOut()
+	}
 	g.Team.Agents = append(g.Team.Agents, made)
 	return gen.CreateWorkspaceAgent201JSONResponse{Agent: gen.Agent{Id: "agt_wwwwwwwwwwwwwwwwwwwwwwwwww", Name: req.Body.Name, Jkt: req.Body.Jkt},
 		Scopes: []string{"ops:read"}, RefreshTokens: map[string]string{kelso.ResourceAPI: refresh}}, nil
@@ -93,7 +96,24 @@ func (g *Gateway) SetWorkspaceAgentConnections(_ context.Context, req gen.SetWor
 			out.Connections = append(out.Connections, gen.GivenConnection{Id: "con_" + c, Label: c, Connector: "x", Usable: true})
 		}
 	}
+	if out.EveryShared {
+		out.LeftOut = g.leftOut()
+	}
 	return out, nil
+}
+
+// leftOut are the connections of TeamState.LeavesOut, as an agent with every shared one has them.
+func (g *Gateway) leftOut() *[]gen.GivenConnection {
+	var out []gen.GivenConnection
+	for _, c := range g.Connections {
+		if slices.Contains(g.Team.LeavesOut, c.Id) {
+			out = append(out, gen.GivenConnection{Id: c.Id, Label: c.Label})
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	return &out
 }
 
 // ResetWorkspaceAgentKey answers with a code.

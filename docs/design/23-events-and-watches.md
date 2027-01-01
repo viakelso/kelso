@@ -95,7 +95,10 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
-  ran out pauses nothing. Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
+  ran out pauses nothing. Once per round, bounded pages of watches check the current connection selection and member list for each distinct root and connection,
+  including changes made by another gateway. Each lookup takes at most a fifth of the page’s remaining budget (at most 3 s by default), leaving time to split a failed or slow batch so that its other decisions still take effect;
+  failures are reported by the round, without pausing a watch merely because a lookup failed. Losing visibility pauses the watches and releases their sources.
+  Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
   If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
   and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
   that read the subscription last takes the watch over, under its own rights; one without `events:watch` doesn't count.
@@ -109,6 +112,8 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
     rights decide. A reader with only `events:read` gets what a watch that may run found.
   - They go when no watch of the subscription is left on their source, or without the app's consent for the connection.
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
+  Ending a workspace agent records revocation immediately; the queue sweep deletes its subscriptions and watches, retrying
+  until they are gone. Stopping the agent never waits for that cleanup.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
   ([14](14-team-mode.md#shared-and-personal-connections)).
@@ -202,8 +207,9 @@ source-record = {
   args: bstr,                        ; dCBOR of the canonical arguments
   cadence: { min_s: 30, max_s: 60 }  ; within the manifest's limits for the kind; max_s ≤ cap_s
   cap_s: 60,                         ; latency cap: no poll interval is longer, idle or not
-  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's;
-                                     ; a broker also accepts "agt_…" and "app_…", which nobody sends today
+  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's: a person, or
+                                     ; "agt_…" for an agent of the workspace; a broker also accepts "app_…", which
+                                     ; nobody sends today
   exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
   ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
   ? wag: true                        ; no AI agent or model is behind these watches; absent: they count as an agent's
@@ -249,7 +255,9 @@ source-record = {
     says `broker_outdated` until the broker is updated. A source that such a broker already has goes on.
   - A watch whose source has failed for a day because of the rule is paused with `provider_rule`, not `source_failing`. Such a
     watch goes on by itself once its person, or an admin for an app, states that no agent is behind it; if it finds no room, it waits
-    for that (`no_room`).
+    for that (`no_room`). Nobody can state it of an agent, so the watch of an agent, also of one of the
+    [workspace](05-identity-and-tokens.md#agents-of-the-workspace), stays paused while the rule holds. An owner or admin who lets a watch of the
+    workspace's agent go on does so for the agent: the watch still reads for an agent's use, though they do it in a web session.
   - If a rule goes from a manifest again, sources that were split stay so, until their watches end or are resumed.
 - **The ceiling applies.** A source is accepted only if the connection's ceiling allows the kind's read op for its
   root principal (access, ops glob, root principals), so a gateway can't make the broker poll more than the local
@@ -262,6 +270,13 @@ source-record = {
   outcome (`clipped`) brings the record it stored, whose `exp` the gateway takes. The source digest leaves `exp` out
   (it hashes the record with `exp` set to 0), so renewals move no state digest and log no change. A gateway that
   disappears leaves no poller behind for longer than a day.
+  Before **every renewal or proposal**, the gateway successfully checks the source root's current connection visibility. Sources of
+  one root and connection may share an answer only within that pass and for at most `min(EnforceInterval, SourceLifetime / 2)`
+  (15 s with the defaults). A failed pair is not asked again in that pass, regardless of its age; the next pass retries it. A failed or negative lookup sends no lease extension; removals never wait for this check. Thus after the
+  last successful check polling ends at the broker within at most the source lifetime plus this freshness bound (24 h + 15 s by
+  default), even while the rest of the database still works. A lookup failure leaves healthy watches active. After checks recover,
+  renewal and the ordinary lapsed-source proposal path restore their sources automatically, with the same gap and batch-deduplication
+  rules as any source that ran out. Lookup failures reach the source and watch round runners like their other failures.
 - **No grant per poll.** A grant lives at most 60 s ([06](06-broker-protocol-and-grants.md#grant-format)), which
   doesn't fit a standing poll. The source record is the standing authority, bounded by the ceiling, the manifest's
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,
@@ -1332,7 +1347,8 @@ empty poll is not reported as `poll_unlogged`.
 
 ### Who owns a subscription
 
-- A subscription belongs to its **creating chain**: the root user and the client at the top of the chain (the app,
+- A subscription belongs to its **creating chain**: the root (a person or an [agent of the
+  workspace](05-identity-and-tokens.md#agents-of-the-workspace)) and the client at the top of the chain (the app,
   the PAT, or the agent). Only that chain may read, ack, stream, change or delete it, or attach watches to it. App X's
   queue for user Y is invisible to app Z, to any PAT of Y, and to agents, including those X minted (they create
   their own subscriptions if they need one). A PAT sees only the subscriptions it created.

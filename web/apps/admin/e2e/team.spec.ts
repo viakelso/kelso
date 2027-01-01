@@ -624,6 +624,48 @@ test("an agent of the workspace whose access has ended comes back with a new key
   await expect(card).toContainText("waits for its new key");
 });
 
+test("the watches of an agent of the workspace go on once an owner says so, and its end says what stays", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly" });
+  await go(page, "/team/agents");
+  const card = page.getByTestId("workspace-agent");
+  const id = (await card.getAttribute("data-id"))!;
+  const watch = { id: "wat_nightlynightlynightlynig", connection: github, kind: "github.issue.changed", events: ["issue.updated"], subscription: "sub_nightlynightlynightlynig", status: "active", owner: id, created_at: new Date().toISOString() };
+  expect((await page.request.post(`${origin()}/__mock/signed-in`, { data: { watches: [watch] } })).ok()).toBe(true);
+  await card.getByRole("button", { name: "New key for nightly" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Its watches, until you let each go on");
+  await dialog.getByRole("button", { name: "Take the old key away" }).click();
+  await confirmStepUp(page, "Give an agent a new key");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  await go(page, "/watches");
+  const w = page.locator(`[data-id=${watch.id}]`);
+  await expect(w).toContainText("nightly");
+  await team(page, { keyIn: true });
+  await w.getByRole("button", { name: /go on/ }).click();
+  await expect(w).toHaveAttribute("data-status", "active");
+
+  await go(page, "/team/agents");
+  await card.getByRole("button", { name: "End nightly" }).click();
+  await expect(dialog).toContainText("its watches and subscriptions");
+  await expect(dialog.getByTestId("agent-drafts")).toContainText("2 drafts that it made stay");
+  await dialog.getByRole("button", { name: "End agent" }).click();
+  await go(page, "/watches");
+  await expect(w).toHaveCount(0);
+});
+
+test("an agent with every shared connection says which ones leave it out", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly", onlyBobs: github });
+  await go(page, "/team/agents");
+  const card = page.getByTestId("workspace-agent");
+  await card.getByRole("button", { name: /onnections/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Every shared connection/ }).check();
+  await dialog.getByRole("button", { name: /passkey|Save/ }).click();
+  await confirmStepUp(page, /onnections/);
+  await expect(card).toContainText("but not work-github: their list of who may use them doesn't name it");
+});
+
 test("somebody alone in a workspace sees nothing of its own agents, unless there are some", async ({ signedIn: page }) => {
   await team(page, { alone: true });
   await page.reload();

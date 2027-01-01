@@ -1166,6 +1166,36 @@ func (q *Queries) SubReserve(ctx context.Context, n int64, workspaceID string, i
 	return first, err
 }
 
+const subRootsOfEndedWorkspaceAgents = `-- name: SubRootsOfEndedWorkspaceAgents :many
+SELECT DISTINCT s.root_principal_id FROM subscriptions s JOIN agents a
+  ON a.workspace_id = s.workspace_id AND a.id = s.root_principal_id
+WHERE s.workspace_id = $1 AND a.owner_user_id IS NULL AND a.parent_id = s.workspace_id AND a.status = 'revoked'
+  AND s.root_principal_id > $2
+ORDER BY s.root_principal_id LIMIT $3
+`
+
+// Revocation is the durable cleanup work: a failed deletion leaves the subscriptions here for the next sweep. The agent row
+// stays after its end, so this also covers a process stopping immediately after revocation commits.
+func (q *Queries) SubRootsOfEndedWorkspaceAgents(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, subRootsOfEndedWorkspaceAgents, workspaceID, after, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var root_principal_id string
+		if err := rows.Scan(&root_principal_id); err != nil {
+			return nil, err
+		}
+		items = append(items, root_principal_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const subSetAcked = `-- name: SubSetAcked :exec
 UPDATE subscriptions SET acked_through = GREATEST(acked_through, $1::bigint)
 WHERE workspace_id = $2 AND id = $3

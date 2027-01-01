@@ -4744,7 +4744,7 @@ paths:
       operationId: resumeWatch
       x-kelso-workspace: any
       x-kelso-scopes: [events:watch, events:read]
-      summary: Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+      summary: Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
       x-kelso-stability: beta
       x-kelso-cli: kelso watches resume
       parameters:
@@ -8226,7 +8226,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared:
           type: boolean
@@ -8246,7 +8246,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
         ops:
@@ -8288,6 +8288,13 @@ components:
         scopes: { type: array, items: { type: string }, description: The scopes of its living logins, together. }
         last_used_at: { $ref: "#/components/schemas/Time" }
         last_address: { type: string, description: The address of its last token refresh. Display-escaped. }
+        drafts:
+          type: integer
+          description: How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none.
+        left_out:
+          type: array
+          description: With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none.
+          items: { $ref: "#/components/schemas/GivenConnection" }
         awaits_key: { type: boolean, description: "True while it waits for a new key: nothing of it works until then." }
         stopped: { type: boolean, description: "True when its work session was closed: it doesn't work again." }
         access:
@@ -8967,6 +8974,7 @@ components:
             doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch
             deliveries are refused with person_token_shared until it is made the person's own connection, its token is
             replaced by a bot's, or the setting allows it. Absent otherwise.
+        abilities: { $ref: "#/components/schemas/ConnectionAbilities" }
         no_access:
           type: boolean
           description: >-
@@ -9035,6 +9043,35 @@ components:
             The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso
             keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent
             when there are none.
+    ConnectionAbilities:
+      type: object
+      description: >-
+        On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that
+        isn't active or that the caller can't use.
+      properties:
+        history: { $ref: "#/components/schemas/ConnectionAbility" }
+    ConnectionAbility:
+      type: object
+      description: "history: reading everything from a date on in one go. Ordinary reads don't depend on it."
+      required: [possible, permitted]
+      properties:
+        possible: { type: boolean, description: The connector can do it with this account and sign-in. }
+        permitted: { type: boolean, description: It may be done for whoever asks. An operation that isn't possible and permitted isn't listed. }
+        reason:
+          type: string
+          description: >-
+            Why not, when one of both is false. not_supported, the connector can't or not with this kind of account.
+            missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is
+            the reason of use_not_permitted, with which a call would be refused. broker_state_unknown means the broker has not reported
+            app-use state or could not read it; app_not_verified means the credential's app is unknown. Others may be added.
+        detail: { type: string, description: The same as a sentence that says who can change it. }
+        needed: { type: array, items: { type: string }, description: The scopes of which the sign-in needs one. }
+        app:
+          type: string
+          enum: [own, shared, product, other]
+          description: >-
+            Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between
+            workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
     ConnectionDrafts:
       type: object
       description: >-

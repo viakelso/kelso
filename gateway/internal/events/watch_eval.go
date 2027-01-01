@@ -407,12 +407,16 @@ func internalOnly(err error) error {
 // Enforce pauses what the owner's standing no longer allows, outside policy: watches on a disabled or removed
 // connection (reason connection), watches whose owner's token family is revoked, gone or past its absolute end
 // (reason revoked; an idle expiry doesn't pause: a new login of the same owner reads the same queue), watches
-// whose root user is no longer an active member or whose family lost the events:watch scope (reason membership),
+// whose root lost its standing or its connection visibility, or whose family lost events:watch (reason membership),
 // watches on a source that has been failing for SourceFailingGrace (reason source_failing, or provider_rule where that is why), watches made or last
 // resumed before the workspace's last stop (reason stopped): those get nothing already, and without the pause nobody
 // would see it; and every watch of a workspace that is being deleted (reason stopped): its connections stay active for a
 // restore, and only without a watch the broker is told to end its polls and streams. It returns how many it paused.
 func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	return s.enforce(ctx, wsp, true)
+}
+
+func (s *Watches) enforce(ctx context.Context, wsp core.WorkspaceID, visibility bool) (int, error) {
 	type pauseSet struct {
 		ids    []string
 		reason core.WatchPauseReason
@@ -483,6 +487,11 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		paused, err := s.pauseAll(ctx, wsp, set.ids, set.reason, set.closed, func(row store.Watch) bool {
 			return !set.before || row.ManagedEpoch < now.Stops
 		})
+		n += paused
+		errs = append(errs, err)
+	}
+	if visibility {
+		paused, err := s.enforceVisibility(ctx, wsp)
 		n += paused
 		errs = append(errs, err)
 	}
@@ -589,7 +598,7 @@ func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duratio
 		return 0, errors.Join(eerr, err)
 	}
 	_, wait, err := s.reevaluate(ctx, wsp, hash, version)
-	_, again := s.Enforce(ctx, wsp)
+	_, again := s.enforce(ctx, wsp, false)
 	return wait, errors.Join(eerr, err, again, s.takeUpNow(ctx, wsp))
 }
 

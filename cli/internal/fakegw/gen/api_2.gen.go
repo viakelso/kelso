@@ -649,6 +649,9 @@ type ConnectSessionFinal struct {
 
 // Connection defines model for Connection.
 type Connection struct {
+	// Abilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+	Abilities *ConnectionAbilities `json:"abilities,omitempty"`
+
 	// AccountAdmin Chat actors: the identity probe found the account to be the service's administrator (a Mattermost system admin), whose token reads and can change everything on the server. A warning only: nothing is refused.
 	AccountAdmin *bool `json:"account_admin,omitempty"`
 
@@ -763,6 +766,12 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+}
+
+// ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+type ConnectionAbilities struct {
+	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+	History *ConnectionAbility `json:"history,omitempty"`
 }
 
 // ConnectionCallError The last call that failed after the policy decision, as its audit entry records it.
@@ -2415,7 +2424,7 @@ type ServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
-	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
 }

@@ -306,7 +306,7 @@ What the service's API can do, and what an app may be used for, are two question
 |---|---|---|
 | Question | can this connection read a history? | may its app be used for that? |
 | Where it is declared | the connector's manifest says what a history needs (scopes, kind of account) and how the service limits it. The broker compares the connection's credential with it | the manifest says whether the service leaves this use to every app or ties it to the app. If it is tied, whoever answers for the app declares it |
-| Who changes it | whoever may reconnect the connection, by signing in with other scopes | own app: an owner of the workspace. Shared app: only its operator |
+| Who changes it | whoever may reconnect the connection, by signing in with other scopes | known own app: the operator on a hosted install. Shared app: only its operator |
 | Slack | with the history scopes | tied to the app |
 | GitHub | with read access to the repository | every app |
 
@@ -317,12 +317,31 @@ of the two below. [40](40-oauth-app-use.md) has the rules for all three and for 
 as here. History through a product app is off until the host permits it for that app.
 
 **Own app.** An app that an organisation made at the service for itself, and whose credentials are in this workspace
-only. An owner of the workspace states that it is internal to the organisation and may be used to read history. Until
-then it isn't permitted. It is **one short question**, when the connection is made or at the first use, on the page and
-in the command line, and the answer is a line in the audit log. The statement widens what the connection does, so it is
-[confirmed by an owner](26-owner-confirmed-connections.md) and stands in the broker's record. An own app is **for an
-organisation's internal use**. It is no way to offer an app to other organisations without the service's rules for that,
-and the setup guide and the statement say so.
+only. What a history needs there depends on the service, on who runs kelso and on who asks:
+
+| Who asks, and where | A history through an own app |
+|---|---|
+| the organisation itself: its people, their agents, the workspace's agents, kelso. On an installation that somebody runs for themself | permitted; no owner's statement is implemented or needed for the current rule |
+| the same, on a [hosted](40-oauth-app-use.md#standalone-or-hosted) install | off until whoever runs kelso [opens it for that service](40-oauth-app-use.md#the-hosts-list), naming what that rests on. Then as above |
+| a connected app on an installation that somebody runs for themself | as the organisation itself: whoever runs kelso decides whom they connect |
+| a product of somebody else on a hosted install, also one that manages the workspace | off. Nothing turns it on yet; the answer is a value of its own, so that it can be permitted later |
+
+The manifest says which services tie a history to the app and consumer (`tied_uses`,
+[40](40-oauth-app-use.md#permitted-use)). A service that isn't named there, as GitHub, leaves it to every app. A
+pasted token counts as one of an own app on an installation that somebody runs for themself. On a hosted install its
+app has to be [known or stated](40-oauth-app-use.md#an-app-that-isnt-known) as well.
+
+*Built*, except for the statement, and for the permissions of shared and product apps: these stay off.
+
+### The owner's statement
+
+*Future work; no statement is implemented, and the current manifest has no statement variant.*
+
+Where it is needed, an owner of the workspace states that the app is the organisation's own. It is **one short
+question**, when the connection is made or at the first use, on the page and in the command line, and the answer is a
+line in the audit log. The statement widens what the connection does, so it is
+[confirmed by an owner](26-owner-confirmed-connections.md) and stands in the broker's record. It is no way to offer an
+app to other organisations without the service's rules for that, and the setup guide and the statement say so.
 
 **The statement holds for one app,** the one the broker verified: its id at the service, from the sign-in or the check
 of the token, not from what somebody typed.
@@ -375,7 +394,8 @@ The long read is refused. The ordinary reads stay, for a look at what is recent,
 - **It says why.** A list that ends at the limit has `complete: false` and `incomplete: not_permitted`; a refusal is
   `use_not_permitted`, as below. Both name the limit.
 
-A connection of an own app without the statement has no such limit on its ordinary reads; only the long read is off.
+A connection of an own app for which a history is off has no such limit on its ordinary reads; only the long read is
+off.
 
 This is part of the same step as the switch. Both come before Slack is offered through a shared app at all.
 
@@ -385,6 +405,7 @@ This is part of the same step as the switch. Both come before Slack is offered t
 ```json
 "abilities": {
   "history": { "possible": true, "permitted": false, "reason": "app_not_authorized", "app": "shared",
+               "detail": "whole histories are not enabled for this app; this version has no setting to enable them",
                "recent_days": 30 }
 }
 ```
@@ -393,8 +414,19 @@ This is part of the same step as the switch. Both come before Slack is offered t
 |---|---|---|
 | `not_supported` | the connector has no long read, or not for this kind of account | nobody |
 | `missing_scope` | the credential lacks a scope; `needed` names it | whoever may reconnect |
-| `own_app_not_stated` | no owner has made the statement for this app, or it [ended](#possible-and-permitted) | an owner of the workspace |
+| `broker_state_unknown` | kelso has no broker report yet, or couldn't read its app-use state | check whether the broker is connected and wait for its report; no permission setting to change |
+| `app_not_verified` | the app behind this connection isn't known on a hosted installation | no ownership setting exists yet; the owner's statement is future work |
+| `own_app_not_enabled` | on a hosted install, histories through the organisations' own apps aren't open at this service | whoever runs kelso. On an installation of one's own it works already |
+| `own_app_outside_product` | on a hosted install, a product of somebody else asks through an app that isn't its own | nobody yet |
 | `app_not_authorized` | the operator hasn't turned this use on, for a shared app or a product's | the operator |
+
+The answer is for whoever asks: a product and the organisation's own people can get different ones for one connection.
+Any other [reason of 40](40-oauth-app-use.md#where-it-is-decided) can stand there too, and `person_token_shared`.
+`detail` says it as a sentence. `app` is `own`, `shared`, `product` (that of the product that manages the workspace) or
+`other`, and absent when it isn't known.
+
+*Built* for each active connection that the caller can use, on its page and in `kelso connections show`. Not built:
+`recent_days`, `limits`, and the list of what a managing app can offer.
 
 `recent_days` says how far the ordinary reads go back, where that is limited. Where the service limits this connection
 more than usual, `limits` says how: requests a minute, items an answer. The operation isn't offered to agents on a

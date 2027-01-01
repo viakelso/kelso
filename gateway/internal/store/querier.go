@@ -19,6 +19,8 @@ type Querier interface {
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
 	AgentEndsTold(ctx context.Context, workspaceID string, userID string) ([]AgentEndsToldRow, error)
+	// How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+	AgentKeptItems(ctx context.Context, workspaceID string) ([]AgentKeptItemsRow, error)
 	// The highest marks of all sessions of an agent of the workspace: what it ever read stays with it.
 	AgentMarks(ctx context.Context, workspaceID string, agentID string) (AgentMarksRow, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
@@ -643,6 +645,8 @@ type Querier interface {
 	// broker before the one the gateway knows: the store may have been restored since. run and revision are the outcome's place.
 	ConnectionStopConfirmed(ctx context.Context, arg ConnectionStopConfirmedParams) (int64, error)
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
+	// The live membership decision for bounded root/connection pairs, shared by watch enforcement and source lease extensions.
+	ConnectionVisibility(ctx context.Context, workspaceID string, pairs json.RawMessage) ([]ConnectionVisibilityRow, error)
 	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
@@ -657,7 +661,7 @@ type Querier interface {
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
 	// The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
-	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]string, error)
+	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error)
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
 	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
@@ -1723,6 +1727,9 @@ type Querier interface {
 	SubOwnersTop(ctx context.Context, workspaceID string, root string) ([]SubOwnersTopRow, error)
 	// Reserves @n positions; returns the first. Run under SubGetForUpdate.
 	SubReserve(ctx context.Context, n int64, workspaceID string, iD string) (int64, error)
+	// Revocation is the durable cleanup work: a failed deletion leaves the subscriptions here for the next sweep. The agent row
+	// stays after its end, so this also covers a process stopping immediately after revocation commits.
+	SubRootsOfEndedWorkspaceAgents(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
 	// The caller checked @pos <= delivered_through under the row lock.
 	SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error
 	SubSetReadBy(ctx context.Context, family string, workspaceID string, iD string) error
@@ -1976,6 +1983,9 @@ type Querier interface {
 	// it was evaluated under. One from before a reset, which may have come since the caller looked, only @by_its_person, for whom it
 	// isn't one any more. @anew says that it gets something else from now on, so WatchesTakeUp sets its time again.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error)
+	// Keyset pages bound the membership work without a full-workspace materialization. A failed membership batch leaves the cursor
+	// usable, so the following watches are still checked.
+	WatchVisibilityPage(ctx context.Context, workspaceID string, after string, lim int32) ([]WatchVisibilityPageRow, error)
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
 	WatchesDeleteForSubscription(ctx context.Context, workspaceID string, subscriptionID string) ([]WatchesDeleteForSubscriptionRow, error)
@@ -1993,7 +2003,8 @@ type Querier interface {
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// All active watches of a workspace that is being deleted.
 	WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error)
-	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
+	WatchesOfHiddenConnection(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error)
+	// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
 	WatchesOfOwner(ctx context.Context, workspaceID string, principal json.RawMessage) ([]string, error)

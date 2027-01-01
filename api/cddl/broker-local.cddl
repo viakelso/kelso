@@ -103,6 +103,12 @@ host-list = {
   v: 1,
   ? hosted: true,                             ; it serves other people's workspaces; absent = standalone
   products: [* product],
+  ? own_apps: [+ own-app-use],                ; what a hosted install opens to the organisations' own apps; absent = nothing
+}
+own-app-use = {                               ; a service and a use stand in it once
+  service: tstr .regexp "[a-z0-9][a-z0-9_-]{0,63}", ; the connector's id
+  use: "history",                             ; a use that the manifest ties to the app (tied_uses)
+  rests_on: tstr,                             ; what whoever opened it goes by; printable, at most 500 bytes
 }
 product = {
   id: tstr .regexp "[a-z0-9][a-z0-9-]{0,62}", ; the host's own name for it; consents name it, so it stays

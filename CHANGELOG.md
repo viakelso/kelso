@@ -45,6 +45,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- A connection says in `abilities.history` whether such a read is possible and permitted for whoever asks, and if not, why
+  and who can change it: in the API, on its page and in `kelso connections show`. Where it isn't, it isn't offered. For a
+  service that ties these reads to the OAuth app, as Slack does, your own app or a pasted token needs nothing more on an
+  installation of your own. Whoever runs kelso for others opens them for each service with `own_apps` in the host's list;
+  a broker from before this refuses a list with that field. No Slack operation reads that way yet.
 - `github.link.resolve` takes a pasted link and gives the repository it names, and the issue, pull request, comment or review
   it points to. The link itself is never opened, and one of another host is refused. A rule against `github.repo.get` holds
   for it too.
@@ -58,6 +63,8 @@ This will be the first public release. **There is no upgrade path from an instal
   limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A new connection's tools panel asks you to connect the account before listing its tools, instead of treating its
+  missing credential as a failed change. The list reloads when the account appears and can be retried in place.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
@@ -383,8 +390,8 @@ This will be the first public release. **There is no upgrade path from an instal
 
 - An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or
   admin makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its
-  requests go to whoever the rule names, and news of its access to the owners and admins. It can have no watches or
-  subscriptions yet. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
+  requests go to whoever the rule names, and news of its access to the owners and admins. It can have watches and
+  subscriptions of its own. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
   nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
   --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
   agent.

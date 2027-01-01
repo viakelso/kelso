@@ -292,6 +292,12 @@ func (s *Apps) App(connector, client string) (OAuthApp, error) {
 	return row.app(), err
 }
 
+// OAuthApp says whether the host has an app, and which managing app's own it is, "" for one of the host's.
+func (r *Register) OAuthApp(connector, client string) (owner string, known bool, err error) {
+	row, ok, err := (&Apps{r: r}).row(connector, client)
+	return row.Owner, ok, err
+}
+
 // Open returns the secrets of an app, the present one first, as credentials that go only to the servers they were entered for. The
 // caller clears them.
 func (s *Apps) Open(ctx context.Context, connector, client string) ([]store.Credential, error) {

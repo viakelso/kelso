@@ -59,7 +59,7 @@ func TestAuditViewKeepsTheNoteOfTheUnknown(t *testing.T) {
 		if err != nil || len(pg.Items) != 1 {
 			t.Fatalf("may decide %v: %+v, %v", decides, pg, err)
 		}
-		if b := audit.Body(pg.Items[0]); !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte("size")) {
+		if b := audit.Body(pg.Items[0]); !bytes.Contains(b, []byte(`"unknown":["session"]`)) || bytes.Contains(b, []byte(`"size":`)) {
 			t.Errorf("may decide %v: shown: %s", decides, b)
 		}
 	}

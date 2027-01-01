@@ -285,7 +285,7 @@ type SourceRequest struct {
 	Connection ConnectionID
 	Kind       string
 	Args       []byte // dCBOR of the canonical arguments
-	Root       UserID
+	Root       PrincipalID
 	Consumer   AppID // the app whose watch it is for, "" for the workspace's own
 	// WithoutAgent: the watch's reads are for a use without an AI agent (Principal.Use).
 	WithoutAgent bool
@@ -305,7 +305,7 @@ type Source struct {
 	Connection ConnectionID
 	Kind       string
 	ArgsHash   [32]byte
-	Root       UserID
+	Root       PrincipalID
 	CapS       int
 	MinS, MaxS int
 	Exp        time.Time

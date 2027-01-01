@@ -303,3 +303,12 @@ SELECT root_principal_id, client, count(*)::int AS subscriptions FROM subscripti
     AND (@root::text = '' OR root_principal_id = @root)
 GROUP BY root_principal_id, client
 ORDER BY subscriptions DESC, root_principal_id, client LIMIT 20;
+
+-- name: SubRootsOfEndedWorkspaceAgents :many
+-- Revocation is the durable cleanup work: a failed deletion leaves the subscriptions here for the next sweep. The agent row
+-- stays after its end, so this also covers a process stopping immediately after revocation commits.
+SELECT DISTINCT s.root_principal_id FROM subscriptions s JOIN agents a
+  ON a.workspace_id = s.workspace_id AND a.id = s.root_principal_id
+WHERE s.workspace_id = @workspace_id AND a.owner_user_id IS NULL AND a.parent_id = s.workspace_id AND a.status = 'revoked'
+  AND s.root_principal_id > @after
+ORDER BY s.root_principal_id LIMIT @lim;
