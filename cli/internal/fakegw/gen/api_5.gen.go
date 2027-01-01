@@ -16,6 +16,13 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AgentPairingChoiceReach.
+const (
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
+)
+
 // Defines values for AppPatchStatus.
 const (
 	AppPatchStatusActive   AppPatchStatus = "active"
@@ -28,6 +35,16 @@ const (
 	ApprovalActionDetokenize ApprovalAction = "detokenize"
 	ApprovalActionRelease    ApprovalAction = "release"
 )
+
+// Valid indicates whether the value is a known member of the ApprovalKind enum.
+func (e ApprovalKind) Valid() bool {
+	switch e {
+	case ApprovalKindService:
+		return true
+	default:
+		return false
+	}
+}
 
 // Valid indicates whether the value is a known member of the ApprovalFileClass enum.
 func (e ApprovalFileClass) Valid() bool {
@@ -664,6 +681,20 @@ func (e SensitiveText) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ServiceQuestionChoiceLifetime enum.
+func (e ServiceQuestionChoiceLifetime) Valid() bool {
+	switch e {
+	case ServiceQuestionChoiceLifetimeLasting:
+		return true
+	case ServiceQuestionChoiceLifetimeOnce:
+		return true
+	case ServiceQuestionChoiceLifetimeUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StepUpRequesterVia.
 const (
 	Cli StepUpRequesterVia = "cli"
@@ -793,6 +824,9 @@ type AgentOfferCreate struct {
 	// Name With accept - its name from then on. Absent - the one it has.
 	Name *string `json:"name,omitempty"`
 }
+
+// AgentPairingChoiceReach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+type AgentPairingChoiceReach string
 
 // App defines model for App.
 type App struct {
@@ -1078,6 +1112,7 @@ type DeviceAuthorization struct {
 	// CreatedAt When the device asked; the confirm page shows it ("was this you, just now?").
 	CreatedAt      *Time                     `json:"created_at,omitempty"`
 	ExpiresAt      Time                      `json:"expires_at"`
+	Pairing        *AgentPairing             `json:"pairing,omitempty"`
 	RequestedLevel *Level                    `json:"requested_level,omitempty"`
 	Scopes         []string                  `json:"scopes"`
 	Status         DeviceAuthorizationStatus `json:"status"`

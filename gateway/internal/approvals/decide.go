@@ -125,11 +125,18 @@ func (s *Service) deny(ctx context.Context, dec Decider, in core.DecisionInput) 
 			if err != nil {
 				return err
 			}
+			if rec.ctx.ServiceQuestion && len(in.IDs) != 1 {
+				return kelso.New(problem.NotGroupable, "a service question is decided on its own")
+			}
 			switch {
 			case rec.due(now) || rec.status() == core.ApprovalExpired:
 				return kelso.New(problem.ApprovalExpired, string(id))
 			case rec.status() != core.ApprovalPending:
 				return kelso.New(problem.ApprovalClosed, string(rec.status()))
+			}
+			declined, err := s.declineService(ctx, q, rec)
+			if err != nil {
+				return err
 			}
 			if err := s.end(ctx, q, rec, core.ApprovalDenied, "", "denied", now); err != nil {
 				return err
@@ -137,7 +144,11 @@ func (s *Service) deny(ctx context.Context, dec Decider, in core.DecisionInput) 
 			if err := s.insertDecision(ctx, q, rec, dec, in, nil, nil, nil); err != nil {
 				return err
 			}
-			if err := s.cfg.Audit.Append(ctx, q, decidedEntry(rec, dec.User, VerdictDeny, nil, nil, nil, now)); err != nil {
+			entry := decidedEntry(rec, dec.User, VerdictDeny, nil, nil, nil, now)
+			if err := s.serviceDecisionAudit(ctx, q, rec, declined.Nonce, &entry); err != nil {
+				return err
+			}
+			if err := s.cfg.Audit.Append(ctx, q, entry); err != nil {
 				return err
 			}
 		}
@@ -297,6 +308,12 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	case rec.status() != core.ApprovalPending:
 		return kelso.New(problem.ApprovalClosed, string(rec.status()))
 	}
+	if rec.ctx.ServiceQuestion && inBatch {
+		return kelso.New(problem.NotGroupable, "a service question is decided on its own")
+	}
+	if rec, err = s.serviceDecisionRecord(ctx, q, dec.Principal, rec, item, true); err != nil {
+		return err
+	}
 	if !matches(item, rec) {
 		return kelso.New(problem.Conflict, "the statement does not match the approval")
 	}
@@ -332,6 +349,9 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	if err != nil {
 		return internal("encode evidence", err)
 	}
+	if err := s.chooseServiceAnswer(ctx, q, rec, item.Nonce); err != nil {
+		return err
+	}
 	if err := s.insertDecision(ctx, q, rec, dec, in, ev.ST, encEv, ev.Cred); err != nil {
 		return err
 	}
@@ -351,6 +371,9 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	}
 	e := decidedEntry(rec, dec.User, VerdictApprove, ev.ST, encEv, ev.Cred, now)
 	e.Fields["method"] = string(core.ConfirmPasskey) // the method the person confirmed in (ADR-0027 §1)
+	if err := s.serviceDecisionAudit(ctx, q, rec, item.Nonce, &e); err != nil {
+		return err
+	}
 	return s.appendDecision(ctx, q, e, inBatch)
 }
 

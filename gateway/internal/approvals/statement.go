@@ -57,6 +57,9 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 		if err := s.openForTouch(ctx, rec, now); err != nil {
 			return core.StatementToSign{}, err
 		}
+		if rec, err = s.prepareServiceRecord(ctx, p, rec); err != nil {
+			return core.StatementToSign{}, err
+		}
 		recs[i] = rec
 	}
 	if len(recs) > 1 {
@@ -124,6 +127,9 @@ func (s *Service) Statement(ctx context.Context, p core.Principal, list []core.A
 				BrokerID: string(brk), Iat: iat, Exp: exp, N: int32(it.N), //nolint:gosec // n ≤ 1000
 			}); err != nil {
 				return internal("insert statement", err)
+			}
+			if err := s.insertServiceAnswer(ctx, q, recs[i], it); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -212,6 +218,8 @@ func (s *Service) groupable(ctx context.Context, dec Decider, recs []record) err
 // settings keep those to one touch each. taints caches current session taints across calls.
 func (s *Service) singleReason(ctx context.Context, dec Decider, r record, taints map[string]core.Taint) (string, error) {
 	switch {
+	case r.ctx.ServiceQuestion:
+		return core.SingleService, nil
 	case s.internal(r.row.Op):
 		return core.SingleInternal, nil
 	case r.chain().Root() != core.PrincipalID(dec.User):
@@ -310,6 +318,21 @@ func matches(st evidence.Statement, rec record) bool {
 // InternalBroker when every item is an internal op the gateway runs itself (no broker takes part, so none has to be
 // connected).
 func (s *Service) statementBroker(ctx context.Context, wsp core.WorkspaceID, recs []record) (core.BrokerID, error) {
+	if len(recs) == 1 && recs[0].ctx.ServiceQuestion {
+		var broker core.BrokerID
+		err := s.tx(ctx, wsp, func(q *store.Queries) error {
+			rows, err := q.ServiceQuestionGet(ctx, string(wsp), recs[0].row.ID)
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 {
+				return kelso.New(problem.ApprovalClosed, "service question is unavailable")
+			}
+			broker = core.BrokerID(rows[0].BrokerID)
+			return nil
+		})
+		return broker, err
+	}
 	for _, rec := range recs {
 		if !s.internal(rec.row.Op) {
 			return s.cfg.Brokers.Pick(ctx, wsp, rec.connection())

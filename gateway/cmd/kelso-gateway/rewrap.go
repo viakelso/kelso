@@ -27,7 +27,7 @@ import (
 // table holding a wrapped data key must be listed here, or the re-wrap job would retire a version it still needs:
 // TestRewrapSourcesCoverEveryWrappedColumn checks the schema against this list.
 func rewrapSources() []rewrap.Source {
-	return []rewrap.Source{approvals.InputKeys{}, content.ValueKeys{}, tunnelhub.CAKeys{}, events.SubscriptionKeys{}, files.HandleKeys{}, files.StageKeys{},
+	return []rewrap.Source{approvals.InputKeys{}, approvals.ServiceCallKeys{}, approvals.ServiceQuestionKeys{}, approvals.ServiceAnswerKeys{}, content.ValueKeys{}, tunnelhub.CAKeys{}, events.SubscriptionKeys{}, files.HandleKeys{}, files.StageKeys{},
 		notify.DestKeys{}, notify.StagedKeys{}, upstream.SecretKeys{}, upstream.EventSecretKeys{}, upstream.RefreshKeys{}, upstream.RequestKeys{},
 		upstream.SessionKeys{}, managed.ConnectSessionKeys{}, managed.ConnectTransientKeys{}}
 }

@@ -138,9 +138,11 @@ func (q *Queries) CallStartInsert(ctx context.Context, arg CallStartInsertParams
 }
 
 const callStartList = `-- name: CallStartList :many
-SELECT id, executor FROM call_starts
-WHERE workspace_id = $1 AND id > $2
-ORDER BY id LIMIT $3
+SELECT s.id, s.executor FROM call_starts s
+WHERE s.workspace_id = $1 AND s.id > $2
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing') AND (q.drop_at > $3 OR q.status = 'executing' AND kelso_lease_live(q.executor)))
+ORDER BY s.id LIMIT $4
 `
 
 type CallStartListRow struct {
@@ -149,8 +151,13 @@ type CallStartListRow struct {
 }
 
 // The recorded calls and who runs them, by id after @after.
-func (q *Queries) CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error) {
-	rows, err := q.db.Query(ctx, callStartList, workspaceID, after, lim)
+func (q *Queries) CallStartList(ctx context.Context, workspaceID string, after string, now time.Time, lim int32) ([]CallStartListRow, error) {
+	rows, err := q.db.Query(ctx, callStartList,
+		workspaceID,
+		after,
+		now,
+		lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -222,10 +229,36 @@ func (q *Queries) CallStartOldest(ctx context.Context, workspaceID string) ([]Ca
 	return items, nil
 }
 
+const callStartResume = `-- name: CallStartResume :execrows
+UPDATE call_starts s SET executor = $1::text
+WHERE s.workspace_id = $2 AND s.id = $3 AND s.call_id = $4
+  AND kelso_lease_live($1::text)
+  AND EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+              AND q.call_id = s.call_id AND q.status = 'executing' AND q.executor = $1::text)
+`
+
+// Only the executor that claimed the service response can adopt its original call record. It retains the audit id
+// and every earlier grant; an old executor can no longer append to it.
+func (q *Queries) CallStartResume(ctx context.Context, executor string, workspaceID string, iD string, callID string) (int64, error) {
+	result, err := q.db.Exec(ctx, callStartResume,
+		executor,
+		workspaceID,
+		iD,
+		callID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const callStartTake = `-- name: CallStartTake :many
 DELETE FROM call_starts s
-WHERE s.workspace_id = $1 AND NOT kelso_lease_live(s.executor) AND s.id IN (
-  SELECT t.id FROM call_starts t WHERE t.workspace_id = $1 AND t.id = $2 AND t.executor = $3::text
+WHERE s.workspace_id = $1 AND NOT kelso_lease_live(s.executor)
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing') AND (q.drop_at > $2 OR q.status = 'executing' AND kelso_lease_live(q.executor)))
+  AND s.id IN (
+  SELECT t.id FROM call_starts t WHERE t.workspace_id = $1 AND t.id = $3 AND t.executor = $4::text
   FOR UPDATE SKIP LOCKED)
 RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at, access
 `
@@ -233,8 +266,13 @@ RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, b
 // Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 // renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 // network stays held until the database notices.
-func (q *Queries) CallStartTake(ctx context.Context, workspaceID string, iD string, executor string) ([]CallStart, error) {
-	rows, err := q.db.Query(ctx, callStartTake, workspaceID, iD, executor)
+func (q *Queries) CallStartTake(ctx context.Context, workspaceID string, now time.Time, iD string, executor string) ([]CallStart, error) {
+	rows, err := q.db.Query(ctx, callStartTake,
+		workspaceID,
+		now,
+		iD,
+		executor,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +312,10 @@ func (q *Queries) CallStartTake(ctx context.Context, workspaceID string, iD stri
 }
 
 const callStartTakeOwn = `-- name: CallStartTakeOwn :many
-DELETE FROM call_starts WHERE workspace_id = $1 AND id = $2 RETURNING workspace_id, id, executor, kind, call_id, connection_id, connector, broker_id, approval_id, session_id, client_id, chain, op, tier, outcome, rules, grants, started_at, access
+DELETE FROM call_starts s WHERE s.workspace_id = $1 AND s.id = $2
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing'))
+RETURNING s.workspace_id, s.id, s.executor, s.kind, s.call_id, s.connection_id, s.connector, s.broker_id, s.approval_id, s.session_id, s.client_id, s.chain, s.op, s.tier, s.outcome, s.rules, s.grants, s.started_at, s.access
 `
 
 // Takes a call that this gateway itself has given up. No row: its end is recorded after all.

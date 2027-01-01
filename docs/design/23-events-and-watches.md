@@ -282,6 +282,14 @@ source-record = {
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,
   fence, injection, response checks) and produces a receipt.
 
+A managing app in its own managed workspace has the live authority of [37](37-managed-workspaces.md#the-ceiling-and-the-stop),
+not an ordinary-app consent entry. Its users and their helpers retain their own scopes, connection selection and
+account restrictions. The gateway checks live authority before source proposals and renewals, and checks batches
+and delivery again. A stop removes the source when the broker can be reached; restarting the app does not resume
+a watch ended by that stop. If the broker is disconnected, its standing source may continue reading at the service
+until its lease ends (at most 24 hours), but the gateway hands none of that work out under the ended authority.
+Ordinary apps still require the user's consent for the connection.
+
 ### Poll specs
 
 The broker executes **only declarative poll specs from the manifest** it already loads; it runs no connector code
@@ -1241,6 +1249,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   refuses the exchange (`taint_source_unknown`), never silently starts clean. These taints are kept in `read_taints`
   for 7 days, for this lookup only. From then on the agent is tainted by its own reads, as in R1; its own children
   inherit its session as before.
+- **Managing apps.** Operations and event delivery use the live managing-app automation setting, including for a
+  token issued before it changed. Agents use their writing session in both interactive and automated apps; only an
+  interactive app's own token uses its separate reader session.
 - **Downloads.** What an `interactive` app downloads through a handle, or reads by MCP `resources/read`, raises its
   reader session, as its op results do. A file's text that comes inline has no handle: it is an op result and is treated
   as one. Some download ops declare no item identity, so their inline text has no reference that an app could name. An

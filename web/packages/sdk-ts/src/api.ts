@@ -333,6 +333,8 @@ export class Api {
   /** approveDevice approves a device sign-in; scopes, when given, narrow what it asked for (the step-up covers them). */
   approveDevice = (user_code: string, device_name: string | undefined, stepUp: StepUpSigner, scopes?: string[]) =>
     this.data<Schemas["DeviceAuthorization"]>("decideDeviceAuthorization", { params: { user_code }, stepUp, body: j({ verdict: "approve", ...(device_name ? { device_name } : {}), ...(scopes ? { scopes } : {}) }) });
+  approveAgentPairing = (user_code: string, pairing: Schemas["AgentPairingChoice"], stepUp: StepUpSigner, scopes?: string[]) =>
+    this.data<Schemas["DeviceAuthorization"]>("decideDeviceAuthorization", { params: { user_code }, body: j({ verdict: "approve", pairing, ...(scopes ? { scopes } : {}) }), stepUp });
   denyDevice = (user_code: string) => this.data<Schemas["DeviceAuthorization"]>("decideDeviceAuthorization", { params: { user_code }, body: { verdict: "deny" } });
 
   // Signed-in devices and agents
@@ -434,7 +436,7 @@ export class Api {
       query: { status: q.status, cursor: q.cursor, limit: q.limit, connection: q.connection, op: q.op, requester: q.requester, since: q.since, until: q.until },
     });
   getApproval = (approval: string) => this.data<Schemas["Approval"]>("getApproval", { params: { approval } });
-  buildApprovalStatement = (approvals: string[]) => this.data<Schemas["ApprovalStatement"]>("buildApprovalStatement", { body: { approvals } });
+  buildApprovalStatement = (approvals: string[], serviceAnswers?: Schemas["ServiceQuestionAnswers"]) => this.data<Schemas["ApprovalStatement"]>("buildApprovalStatement", { body: { approvals, ...(serviceAnswers ? { service_answers: serviceAnswers } : {}) } });
   decideApproval = (approval: string, b: Schemas["ApprovalDecisionInput"]) => this.data<Schemas["Approval"]>("decideApproval", { params: { approval }, body: j(b) });
   decideApprovalBatch = (b: Schemas["ApprovalDecisionInput"] & { approvals: string[] }) => this.data<Schemas["ApprovalPage"]>("decideApprovalBatch", { body: j(b) });
   waitApproval = (approval: string, timeout: number, signal?: AbortSignal) =>

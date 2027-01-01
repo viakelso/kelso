@@ -30,6 +30,8 @@ import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
 import { KeptNotice, PersonalMetadata } from "./connection-policy";
 import { AppAccess, AppLinkNotice, appLink, appLinkQuery, useAppLink } from "./app-access";
 import { isManager } from "./users";
+import { useFirstAccountAccess } from "./first-account-access";
+import { FirstAgent } from "./first-agent";
 import { DraftsEnded, DraftsWaiting } from "./drafts";
 import { VendorTools } from "./vendor-tools";
 import { HeldMail, holdsMail } from "./held-mail";
@@ -207,6 +209,7 @@ export function NewConnection() {
   // The add-account link (27): an app sent the user here with the service filled in; the created connection's page
   // goes on with it.
   const link = useAppLink(useMemo(() => appLink(loc.query), [loc.query]));
+  const forAgent = loc.query.get("for_agent") === "1" && !link.link;
   const asked = connectorPattern.exec(loc.query.get("connector") ?? "")?.[0] ?? "";
   // The services and the groups they are in: all a member may read of the brokers, and all this form needs.
   const catalog = useLoad(() => api.listConnectors(), [api]);
@@ -215,7 +218,7 @@ export function NewConnection() {
   const existing = useLoad(() => allConnections(api).catch(() => [] as Connection[]), [api]);
   const [group, setGroup] = useState("");
   const [connector, setConnector] = useState("");
-  const [label, setLabel] = useState("");
+  const [labelChoice, setLabel] = useState<string>();
   // A member creates only personal connections (14 Roles): the gateway refuses them a shared one, so none is offered.
   const mayShare = mayRead(me?.scopes, "sharedConnections");
   // Until something is chosen it is the gateway's default: personal for the workspace's only member, who isn't asked.
@@ -227,7 +230,13 @@ export function NewConnection() {
   const [preset, setPreset] = useState<PresetChoice>("");
   const [config, setConfig] = useState<Record<string, string>>({});
   // A statement the owner is about to confirm (26 Owner-confirmed connections), decoded here from its own bytes.
-  const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"] } | null>(null);
+  const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"]; revision: number } | null>(null);
+  const revision = useRef(0);
+  const invalidate = () => {
+    revision.current++;
+    setConfirming(null);
+  };
+  const firstAccess = useFirstAccountAccess(forAgent, invalidate);
   const [key] = useState(newKey);
   const stepUp = useStepUp();
   const { lang, t } = useText();
@@ -242,6 +251,7 @@ export function NewConnection() {
   // A service asked for that isn't offered here is said, never replaced by another one.
   const missing = asked !== "" && connectors.length > 0 && !connectors.some(([id]) => id === asked);
   const c = connector || (missing ? "" : asked && connectors.length ? asked : (connectors[0]?.[0] ?? ""));
+  const label = labelChoice ?? (forAgent && c ? `${c}-account` : "");
   const item = catalog.data?.items.find((x) => x.broker_group === g && x.connector === c);
   const fields = item?.config ?? [];
   const templates = item?.fence ?? [];
@@ -258,39 +268,48 @@ export function NewConnection() {
   const confirmFirst = (takes && !provider) || confirmOnly;
   const taken = label !== "" && (existing.data ?? []).some((x) => x.label === label && x.status !== "removed");
   const create = useAction(async () => {
+    const preparing = revision.current;
+    await firstAccess.save();
+    if (revision.current !== preparing) return;
     const major = connectors.find(([id]) => id === c)?.[1] ?? 1;
     const body: Schemas["ConnectionCreate"] = { connector: c, major, label, broker_group: g, scope, ...(preset ? { shortcut: preset } : {}), ...(fields.length ? { config: sent } : {}) };
     // A self-hosted service, or a broker whose host asks for it: the owner confirms this exact connection with a
     // passkey, and the broker checks it.
     const prepare = async () => {
-      const prep = await api.prepareConnectionConfirmation(body);
-      const st = await connstatement.checkConnectionStatement(prep.statement, webauthn.challengeOf(prep.public_key), { label, connector: c, config: fields.length ? sent : {}, now: new Date() });
-      setConfirming({ prep, st, body });
+      try {
+        const prep = await api.prepareConnectionConfirmation(body);
+        if (revision.current !== preparing) return;
+        const st = await connstatement.checkConnectionStatement(prep.statement, webauthn.challengeOf(prep.public_key), { label, connector: c, config: fields.length ? sent : {}, now: new Date() });
+        if (revision.current === preparing) setConfirming({ prep, st, body, revision: preparing });
+      } catch (e) {
+        if (revision.current === preparing) throw e;
+      }
     };
     if (confirmFirst) return prepare();
     const lines = [{ label: t.fields.label, value: label }, { label: t.fields.connector, value: c }, { label: t.fields.sharedOrPersonal, value: t.scope[scope] ?? scope }, ...fields.filter((f) => sent[f.name] !== undefined).map((f) => ({ label: f.name === "host" ? tc.host : f.name, value: sent[f.name] ?? "" })), { label: t.preset.label, value: preset || t.preset.asWorkspace }];
     try {
       const made = await api.createConnection(body, key, stepUp({ title: tc.stepUp, lines }));
-      navigate(p`/connections/${made.id}` + appLinkQuery(link.link));
+      navigate(p`/connections/${made.id}` + (forAgent ? "?for_agent=1" : appLinkQuery(link.link)));
     } catch (e) {
       if (e instanceof ApiError && e.problem?.refusal === "confirmation_required") return prepare();
       throw e;
     }
   });
   const confirm = useAction(async () => {
-    if (!confirming) return;
+    if (!confirming || confirming.revision !== revision.current) return;
     const cred = await ceremonies.get(webauthn.requestOptions(confirming.prep.public_key));
+    if (confirming.revision !== revision.current) return;
     const made = await api.createConfirmedConnection({ ...confirming.body, confirmation: { statement: confirming.prep.statement, credential: webauthn.assertionJSON(cred) } }, key);
-    navigate(p`/connections/${made.id}` + appLinkQuery(link.link));
+    navigate(p`/connections/${made.id}` + (forAgent ? "?for_agent=1" : appLinkQuery(link.link)));
   });
   const reset = (f: () => void) => {
-    setConfirming(null);
+    invalidate();
     f();
   };
   return (
     <PageLang value={lang}>
     <div lang={lang} className="contents">
-    <Page title={tc.title} description={tc.description} actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
+    <Page title={forAgent ? "Connect an account for my agent" : tc.title} description={forAgent ? "Choose what your agent may do, connect the account, then pair it on its own machine." : tc.description} actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       <AppLinkNotice link={link} connector={c} lang={lang} />
       <p><Link to="/connections/website" className="underline underline-offset-2">Website</Link> — sign in to a site without an API.</p>
       <Card>
@@ -301,6 +320,7 @@ export function NewConnection() {
           }}
         >
           <CardContent className="flex flex-col gap-3 pt-4 sm:pt-6">
+            {firstAccess.fields}
             <ErrorAlert error={catalog.error} />
             {catalog.loading && !catalog.data ? <Loading what={tc.loading} /> : null}
             {/* One group is the usual case: it is where the connection goes, nothing to choose. */}
@@ -425,19 +445,19 @@ export function NewConnection() {
                 </Select>
               </Field>
             )}
-            <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} workspace={catalog.data?.workspace_permissions} />
+            {forAgent ? null : <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} workspace={catalog.data?.workspace_permissions} />}
             <ErrorAlert error={create.error} />
           </CardContent>
           <CardFooter>
             {confirming ? null : (
-              <Button type="submit" disabled={create.busy || !g || !c || !label || taken || !configOK}>
+              <Button type="submit" disabled={create.busy || !firstAccess.ready || !g || !c || !label || taken || !configOK}>
                 {confirmFirst ? tc.continue : tc.submit}
               </Button>
             )}
           </CardFooter>
         </form>
       </Card>
-      {confirming ? <ConfirmHost st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={() => setConfirming(null)} /> : null}
+      {confirming ? <ConfirmHost st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={invalidate} /> : null}
     </Page>
     </div>
     </PageLang>
@@ -613,6 +633,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
       <ErrorAlert error={conn.error} />
+      {connState(c) === "ready" && c.health === "ok" ? <FirstAgent connection={c} requested={loc.query.get("for_agent") === "1"} /> : loc.query.get("for_agent") === "1" ? <Alert>Connect the account below. Pairing your agent comes next; this connection stays here if you need to return later.</Alert> : null}
       {c.no_access ? <Alert data-testid="no-access">{connText[lang].noAccessHint}</Alert> : null}
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />

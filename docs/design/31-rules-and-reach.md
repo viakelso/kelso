@@ -514,26 +514,21 @@ out which once for each connection's server endpoint and remembers the answer:
 - **A lost or unreadable answer** to a call that may write is `unknown_outcome`, and the call isn't sent again. The new
   version has no way to pick up a broken stream.
 
-**A question from the server.** In 2026-07-28 a server can answer a call with `input_required`: a question for the person, in
-a form or on a page of its own. kelso doesn't answer it. The call ends as `tool_error` with
-`{"input_required": {"questions": [{method, mode, message}]}}`, a member only the broker writes. The message is screened
-and always delimited as untrusted; it is the only text of the server's that is passed on. `method` and `mode` are words of the
-broker's own, `unsupported` for a request that is no question to the person. The address of a page and the server's
-`requestState` stay at the broker, since an agent could use them to answer in the person's place. The broker tells servers
-only what it can do, so it doesn't announce that it takes questions. A server that keeps to the specification then asks
-none: it finishes without asking or refuses the call with an error of its own.
+**A question from the server.** A stateless `input_required` confirmation becomes a separate service approval
+([08](08-approvals.md#the-services-own-question), [ADR-0068](../adr/0068-service-confirmations.md)). Only a person can
+answer; the agent receives an approval id and wait link. The service's ordered words are plain text. Data-entry forms,
+URL interactions and live-session `elicitation/create` remain explicitly unsupported. A question during a file transfer,
+keeper callback or pre-decision lookup is also refused: those phases cannot yet hold a bound operation journal.
 
-**Confirmation support is being built in parts** ([ADR-0068](../adr/0068-service-confirmations.md)). The client has
-strict finite-choice parsing and stateless continuation primitives, but the executor does not enable them or advertise
-elicitation. They do not yet create approvals. Live-session questions are unsupported; forms needing data entry and
-URL navigation are also unsupported. They are never guessed into a confirmation.
+The broker keeps opaque state and original request material sealed locally. The gateway seals the displayed question,
+nonce-bound response and bounded ordered call journal with the workspace key. The server's question does not grant
+kelso policy permission: an allowed call needs only this service decision; an asking policy needs its own approval first.
+Each response has a fresh signed grant, current authorization and actual-sign-in consent checks, and an atomic dispatch
+claim at both sides. A duplicate or expired answer sends nothing again. Uncertain delivery stays unknown, for reads too.
+A restarted executor may retrieve a broker-retained result; it never resends an uncertain response or original call.
 
-The complete stateless flow will show the service's exact words and ordered choices as plain text in a separate
-approval. It uses the connection's ordinary eligibility and confirmation method. A lasting or unknown-lifetime choice
-also needs permission to change the connection's settings. Only a person can answer; refusal uses the protocol's own
-action, while closing the page sends nothing. The broker keeps opaque continuation state; the gateway seals questions
-and terminal results with the workspace key. A fresh grant and current access, policy and consent checks precede one
-claimed dispatch. A late or duplicate answer cannot send it again, and an uncertain outcome stays unknown.
+Declared MCP endpoints use the MCP route, including redirects to those endpoints. Ordinary HTTP API routes remain
+available under their existing rules. A server that asks no question needs no additional call or durable journal write.
 
 ## Staged sign-in flows
 

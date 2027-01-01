@@ -732,6 +732,9 @@ type AgentLimitsView struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -752,7 +755,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -1023,6 +1026,8 @@ type DeadLetter struct {
 
 // DeviceAuthorizationResponse defines model for DeviceAuthorizationResponse.
 type DeviceAuthorizationResponse struct {
+	// AgentPairing True only when this request will create an agent login, never a personal device login.
+	AgentPairing            *bool   `json:"agent_pairing,omitempty"`
 	DeviceCode              string  `json:"device_code"`
 	ExpiresIn               int     `json:"expires_in"`
 	Interval                *int    `json:"interval,omitempty"`
@@ -1186,6 +1191,33 @@ type ScreeningFieldClass string
 
 // ScreeningFieldUnscreened Why file content at this path was not screened.
 type ScreeningFieldUnscreened string
+
+// ServiceQuestionAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+type ServiceQuestionAnswers = []struct {
+	Action ServiceQuestionAnswersAction `json:"action"`
+
+	// Choice Required for accept with choices; absent for decline and a question with no choices.
+	Choice *int `json:"choice,omitempty"`
+}
+
+// ServiceQuestionChoice defines model for ServiceQuestionChoice.
+type ServiceQuestionChoice struct {
+	Available bool `json:"available"`
+
+	// Description Display-escaped plain text.
+	Description *string `json:"description,omitempty"`
+	Index       int     `json:"index"`
+
+	// Label The service's words, display-escaped. Render as plain text with the original choice number.
+	Label    string                        `json:"label"`
+	Lifetime ServiceQuestionChoiceLifetime `json:"lifetime"`
+
+	// Memory What the service says its lasting choice covers, when known. Plain text; this is the service's memory, not kelso's.
+	Memory *string `json:"memory,omitempty"`
+
+	// Reason Why this person cannot take the choice.
+	Reason *string `json:"reason,omitempty"`
+}
 
 // Shortcut A named set of the four permissions (design 30 Shortcuts): read-only, approve-writes, trusted-writes (the one default, "Balanced" on the permission settings page), reviewer-assisted (asks a reviewer may confirm), full-access (every category allowed, like a plain MCP server). In permission settings it also sets marked, unknown, tool_definitions and sensitive where they are left out: follow, allow, any and mark for full-access, the defaults for the others.
 type Shortcut string
@@ -1379,6 +1411,9 @@ type BuildApprovalStatementJSONBody struct {
 
 	// Method Confirm in this method rather than the caller's own, as in POST /v1/confirm.
 	Method *ConfirmMethod `json:"method,omitempty"`
+
+	// ServiceAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+	ServiceAnswers *ServiceQuestionAnswers `json:"service_answers,omitempty"`
 }
 
 // GetConsistencyProofParams defines parameters for GetConsistencyProof.
@@ -1452,6 +1487,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 
 // DecideApprovalByClientJSONRequestBody defines body for DecideApprovalByClient for application/json ContentType.
 type DecideApprovalByClientJSONRequestBody DecideApprovalByClientJSONBody
+
+// BuildClientApprovalStatementJSONRequestBody defines body for BuildClientApprovalStatement for application/json ContentType.
+type BuildClientApprovalStatementJSONRequestBody BuildClientApprovalStatementJSONBody
 
 // EraseAuditEntryJSONRequestBody defines body for EraseAuditEntry for application/json ContentType.
 type EraseAuditEntryJSONRequestBody EraseAuditEntryJSONBody
@@ -3805,6 +3843,16 @@ func (sh *strictHandler) BuildClientApprovalStatement(w http.ResponseWriter, r *
 	var request BuildClientApprovalStatementRequestObject
 
 	request.Approval = approval
+
+	var body BuildClientApprovalStatementJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.BuildClientApprovalStatement(ctx, request.(BuildClientApprovalStatementRequestObject))

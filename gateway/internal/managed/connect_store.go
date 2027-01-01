@@ -277,21 +277,22 @@ func (ConnectSessionKeys) Left(ctx context.Context, q *store.Queries, wsp core.W
 }
 
 // EndConnectSessionsForRestore durably ends open sessions and records their drops without contacting a broker.
-// It reads the directory first: neither database role is opened inside the other's transaction.
-func EndConnectSessionsForRestore(ctx context.Context, st *store.Store, idn *store.Identity) (int64, error) {
-	all, err := idn.Workspaces(ctx)
-	if err != nil {
-		return 0, err
-	}
+// The owner supplies the surviving managed workspaces from both sides, without holding their table locks.
+func EndConnectSessionsForRestore(ctx context.Context, st *store.Store, all []core.WorkspaceID) (int64, error) {
 	var count int64
 	for _, wsp := range all {
 		var ended int64
-		err = st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 			now := time.Now().UTC()
 			n, e := q.ConnectSessionsEnd(ctx, store.ConnectSessionsEndParams{WorkspaceID: string(wsp), Now: &now})
 			ended = n
 			return e
 		})
+		if store.IsDeleting(err) {
+			// The inventory can still include a workspace whose main seal already refuses every write, even an empty update.
+			// Its sessions cannot run and its rows belong to deletion; never lift that seal for cleanup.
+			continue
+		}
 		if err != nil {
 			return count, err
 		}

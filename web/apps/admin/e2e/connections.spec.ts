@@ -474,6 +474,47 @@ async function serviceAnswers(page: import("@playwright/test").Page, done: strin
   await page.context().route("https://github.example/**", (r) => r.fulfill({ status: 303, headers: { Location: new URL(done, page.url()).href } }));
 }
 
+for (const way of ["same tab", "closed first tab", "popup"] as const) {
+  test(`pairing stays available after provider sign-in: ${way}`, async ({ signedIn: page }) => {
+    await page.context().route((u) => u.pathname === "/v1/me/devices", (r) => r.fulfill({ json: { items: [] } }));
+    await go(page, `/connections/${github}?for_agent=1`);
+    await page.getByRole("button", { name: "Replace credential" }).click();
+    await step(page, 3);
+    let release = () => {};
+    if (way === "closed first tab") {
+      const callback = new URL(`/oauth/callback?connection=${github}&result=connected`, page.url()).href;
+      const held = new Promise<void>((done) => { release = done; });
+      await page.context().route("https://github.example/**", async (r) => {
+        await held;
+        await r.fulfill({ status: 303, headers: { Location: callback } });
+      });
+    } else await serviceAnswers(page, `/oauth/callback?connection=${github}&result=connected`);
+    try {
+      await page.getByRole("button", { name: "Sign in again" }).click();
+      await confirmStepUp(page, "Connect an account with OAuth");
+      if (way === "same tab") {
+        await page.getByRole("button", { name: "Use this tab instead" }).click();
+        await page.waitForURL(`**/connections/${github}?oauth=connected`);
+        await expect(page.getByTestId("first-agent-command")).toBeVisible();
+      } else {
+        const opened = page.waitForEvent("popup");
+        await page.getByRole("button", { name: "Continue to github.example" }).click();
+        const popup = await opened;
+        if (way === "closed first tab") {
+          await page.close();
+          release();
+          await popup.waitForURL(`**/connections/${github}?oauth=connected`);
+          await expect(popup.getByTestId("first-agent-command")).toBeVisible();
+        } else {
+          await expect(page.getByTestId("oauth-outcome")).toContainText("Account connected");
+          await expect.poll(() => popup.isClosed()).toBe(true);
+          await expect(page.getByTestId("first-agent-command")).toBeVisible();
+        }
+      }
+    } finally { release(); }
+  });
+}
+
 test("OAuth in a new window: the result window tells this tab and closes; the page shows the result", async ({ signedIn: page }) => {
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();

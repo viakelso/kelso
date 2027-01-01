@@ -17,7 +17,7 @@ func TestRetiringWithoutStagesDoesNotReadTheRecordTwice(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.Update(func(b *bolt.Tx) error {
-		for _, name := range [][]byte{bucketStaging, bucketMeta, bucketRecords, bucketCreds} {
+		for _, name := range [][]byte{bucketStaging, bucketMCPContinuations, bucketMeta, bucketRecords, bucketCreds} {
 			if _, err := b.CreateBucket(name); err != nil {
 				return err
 			}

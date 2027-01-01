@@ -387,10 +387,12 @@ func (s *Service) grantResourceExchange(ctx context.Context, wsp ids.WorkspaceID
 		if core.Level(leaf.Level) != core.LevelStandard {
 			return oauthErr("invalid_grant", "only standard tokens delegate")
 		}
-		// Resource exchange is for a person whose CLI logged in (05 Resource exchange). An agent's family stays
-		// bound to the one resource it was minted for: it may not move an /mcp family to /v1.
-		if k := l.leafKind(); k != ids.KindUser && k != ids.KindDevice {
-			return oauthErr("invalid_grant", "only a person's token is exchanged for another resource")
+		// Only pairing creates an agent's root family bound to kelso-cli. It may make its MCP child from /v1;
+		// other agent logins and delegated families stay bound to the resource their person chose.
+		paired := l.leafKind() == ids.KindAgent && leaf.ParentFamilyID == nil && l.root.Kind() == ids.KindUser &&
+			deref(leaf.ClientID) == "kelso-cli" && deref(leaf.Resource) == s.issuer+"/v1" && aud == s.issuer+"/mcp"
+		if k := l.leafKind(); k != ids.KindUser && k != ids.KindDevice && !paired {
+			return oauthErr("invalid_grant", "this login is bound to its resource")
 		}
 		if err := appClient(ctx, l); err != nil {
 			return err

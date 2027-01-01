@@ -58,6 +58,10 @@ func (s *Service) DeviceAuthorization(ctx context.Context, wsp core.WorkspaceID,
 		// kelso's own clients bind the device's key from the start (RFC 9449 §10, device flow).
 		return core.DeviceAuthorizationGrant{}, oauthErr("invalid_dpop_proof", "a DPoP proof is required")
 	}
+	pairing, err := startPairing(req, c, jkt)
+	if err != nil {
+		return core.DeviceAuthorizationGrant{}, err
+	}
 	var b [32]byte
 	_, _ = rand.Read(b[:])
 	deviceCode := b64.EncodeToString(b[:])
@@ -86,7 +90,7 @@ func (s *Service) DeviceAuthorization(ctx context.Context, wsp core.WorkspaceID,
 		_, err = q.InsertDeviceAuthorization(ctx, store.InsertDeviceAuthorizationParams{
 			WorkspaceID: string(wsp), ID: ids.New(ids.PrefixDeviceAuth), DeviceCodeHash: HashSecret(deviceCode),
 			UserCode: userCode, ClientID: c.ID, Scopes: scopes, DpopJkt: jkt, PollInterval: interval,
-			ExpiresAt: now.Add(s.cfg.DeviceCodeTTL), CreatedAt: now, ClientAddress: req.ClientAddr,
+			ExpiresAt: now.Add(s.cfg.DeviceCodeTTL), CreatedAt: now, ClientAddress: req.ClientAddr, AgentPairing: pairing,
 		})
 		if store.IsUniqueViolation(err) {
 			// A user code collision (about 1 in 2^34 per open code): the client simply asks again.
@@ -102,7 +106,7 @@ func (s *Service) DeviceAuthorization(ctx context.Context, wsp core.WorkspaceID,
 	}
 	// No verification_uri_complete: the user types the code shown on the device (RFC 8628 §5.4).
 	return core.DeviceAuthorizationGrant{
-		DeviceCode: deviceCode, UserCode: displayUserCode(userCode), VerificationURI: s.issuer + s.cfg.VerificationPath,
+		AgentPairing: req.Pairing != nil, DeviceCode: deviceCode, UserCode: displayUserCode(userCode), VerificationURI: s.issuer + s.cfg.VerificationPath + pairingQuery(req.Pairing != nil),
 		ExpiresIn: int(s.cfg.DeviceCodeTTL / time.Second), Interval: int(interval),
 	}, nil
 }
@@ -173,6 +177,16 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 		if !now.Before(da.ExpiresAt) || da.Status == "consumed" || da.Status == "expired" {
 			return oauthErr("expired_token", "")
 		}
+		// A removal locks the person before their devices. Take that lock before recording a poll or minting either login.
+		if da.UserID != nil {
+			active, err := lockActive(ctx, q, wsp, *da.UserID)
+			if err != nil {
+				return oauthInternal(err)
+			}
+			if !active {
+				return oauthErr("access_denied", "the approving person is not an active member")
+			}
+		}
 		// Rate: a poll inside the interval gets slow_down and a longer interval (RFC 8628 §3.5).
 		interval := da.PollInterval
 		if da.LastPolledAt != nil && now.Before(da.LastPolledAt.Add(time.Duration(interval)*time.Second)) {
@@ -212,6 +226,10 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 		}
 		if da.UserID == nil {
 			return oauthInternal(errors.New("tokens: approved device authorization without user"))
+		}
+		if len(da.AgentPairing) > 0 {
+			m, err = s.collectAgentPairing(ctx, q, fresh, wsp, da)
+			return err
 		}
 		user := core.UserID(*da.UserID)
 		// The device gets what it asked for within what the approving user's roles allow (05 rule 1).
@@ -266,10 +284,14 @@ func (s *Service) deviceView(da store.DeviceAuthorization, now time.Time) core.D
 	if (st == "pending" || st == "approved") && !now.Before(da.ExpiresAt) {
 		st = "expired"
 	}
-	return core.DeviceAuthorization{
+	out := core.DeviceAuthorization{
 		UserCode: displayUserCode(da.UserCode), ClientID: da.ClientID, ClientName: s.clients[da.ClientID].Name,
 		Scopes: da.Scopes, Status: st, CreatedAt: da.CreatedAt, ExpiresAt: da.ExpiresAt, ClientAddress: da.ClientAddress,
 	}
+	if a, err := readPairing(da.AgentPairing); err == nil && a != nil {
+		out.Pairing = &a.AgentPairing
+	}
+	return out
 }
 
 // withinRolesView shows the scopes the device will hold: what it asked for, bounded by the confirming user's roles
@@ -280,6 +302,9 @@ func (s *Service) withinRolesView(ctx context.Context, q *store.Queries, p core.
 		return err
 	}
 	v.Scopes = intersectScopes(v.Scopes, bound)
+	if v.Pairing != nil {
+		v.Scopes = intersectScopes(v.Scopes, agentDefaultScopes)
+	}
 	return nil
 }
 
@@ -328,6 +353,26 @@ func (s *Service) GetDeviceAuthorization(ctx context.Context, p core.Principal, 
 func (s *Service) DecideDeviceAuthorization(ctx context.Context, p core.Principal, userCode string, d core.DeviceDecision) (core.DeviceAuthorization, error) {
 	if err := webUser(p); err != nil {
 		return core.DeviceAuthorization{}, err
+	}
+	var paired bool
+	if err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		da, err := q.GetDeviceAuthorizationByUserCode(ctx, string(p.Workspace), NormalizeUserCode(userCode))
+		if store.IsNotFound(err) {
+			return errNotFound("device authorization")
+		}
+		if err != nil {
+			return err
+		}
+		paired = len(da.AgentPairing) > 0
+		return nil
+	}); err != nil {
+		return core.DeviceAuthorization{}, asKelso(err)
+	}
+	if paired {
+		return s.decideAgentPairing(ctx, p, userCode, d)
+	}
+	if d.Pairing != nil {
+		return core.DeviceAuthorization{}, kelso.New(problem.InvalidInput, "not an agent pairing")
 	}
 	code := NormalizeUserCode(userCode)
 	if code == "" {

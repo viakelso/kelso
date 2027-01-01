@@ -922,6 +922,7 @@ type DeviceAuthorization struct {
 	DeviceName     string
 	FamilyID       *string
 	ClientAddress  string
+	AgentPairing   json.RawMessage
 }
 
 type EnrolCode struct {
@@ -1479,6 +1480,55 @@ type Service struct {
 	Jwks        json.RawMessage
 	Status      string
 	CreatedAt   time.Time
+}
+
+type ServiceQuestion struct {
+	WorkspaceID    string
+	ApprovalID     string
+	CallID         string
+	BrokerID       string
+	ConnectionID   string
+	Continuation   string
+	QuestionDigest []byte
+	DecisionNonce  []byte
+	QuestionEnc    []byte
+	QuestionWdek   []byte
+	QuestionKref   string
+	Deadline       time.Time
+	DropAt         time.Time
+}
+
+type ServiceQuestionAnswer struct {
+	WorkspaceID  string
+	ApprovalID   string
+	Nonce        []byte
+	AnswerDigest []byte
+	AnswerEnc    []byte
+	AnswerWdek   []byte
+	AnswerKref   string
+	CreatedAt    time.Time
+	DropAt       time.Time
+}
+
+type ServiceQuestionCall struct {
+	WorkspaceID      string
+	CallID           string
+	ConnectionID     string
+	RequesterLeaf    string
+	RequesterApp     string
+	OriginalApproval *string
+	ActiveApproval   string
+	Executor         *string
+	Status           string
+	Version          int64
+	PayloadEnc       []byte
+	PayloadWdek      []byte
+	PayloadKref      string
+	CreatedAt        time.Time
+	EndedAt          *time.Time
+	ResultCode       *string
+	ResultSummary    *string
+	DropAt           time.Time
 }
 
 type SessionGrant struct {

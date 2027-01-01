@@ -77,3 +77,6 @@ func (s *Session) confirmationCall(ctx context.Context, name string, args json.R
 	}
 	return ConfirmationResult{Result: result}, nil
 }
+
+// CanConfirm reports whether this session can pass a finite stateless question to a person.
+func (s *Session) CanConfirm() bool { return s != nil && s.stateless && s.confirmation != nil }

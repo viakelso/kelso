@@ -196,6 +196,34 @@
   "mcp": [
     {
       "client": "own",
+      "confirmations": {
+        "choices": {
+          "ALLOW_AUDIENCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_ONCE": {
+            "lifetime": "once"
+          },
+          "ALLOW_OWNER_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_RESOURCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_TOOL_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "DENY_ONCE": {
+            "lifetime": "once"
+          }
+        },
+        "expires_after": "168h",
+        "url": "https://developers.google.com/workspace/guides/mcp-elicitation"
+      },
       "daily": {
         "calls": 5000,
         "time_zone": "America/Los_Angeles",
@@ -207,6 +235,34 @@
     },
     {
       "client": "own",
+      "confirmations": {
+        "choices": {
+          "ALLOW_AUDIENCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_ONCE": {
+            "lifetime": "once"
+          },
+          "ALLOW_OWNER_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_RESOURCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_TOOL_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "DENY_ONCE": {
+            "lifetime": "once"
+          }
+        },
+        "expires_after": "168h",
+        "url": "https://developers.google.com/workspace/guides/mcp-elicitation"
+      },
       "daily": {
         "calls": 5000,
         "time_zone": "America/Los_Angeles",
@@ -223,6 +279,34 @@
     },
     {
       "client": "own",
+      "confirmations": {
+        "choices": {
+          "ALLOW_AUDIENCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_ONCE": {
+            "lifetime": "once"
+          },
+          "ALLOW_OWNER_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_RESOURCE_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "ALLOW_TOOL_ALWAYS": {
+            "lifetime": "lasting",
+            "memory": "Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies."
+          },
+          "DENY_ONCE": {
+            "lifetime": "once"
+          }
+        },
+        "expires_after": "168h",
+        "url": "https://developers.google.com/workspace/guides/mcp-elicitation"
+      },
       "daily": {
         "calls": 5000,
         "time_zone": "America/Los_Angeles",

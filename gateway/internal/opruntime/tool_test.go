@@ -115,6 +115,9 @@ func TestToolRunErrors(t *testing.T) {
 		"the tool changed": {refused(grant.RefusalDefinitionChanged, "its answer no longer has id (string)"),
 			problem.DefinitionChanged, problem.DefinitionChanged, "didn't call it: its answer no longer has id (string)"},
 		"no credential": {refused(grant.RefusalCredentialMissing, ""), problem.BrokerRefused, problem.BrokerRefused, "--slot default"},
+		"retained answer exceeded its bound": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionResultUnavailable},
+			problem.UnknownOutcome, problem.UnknownOutcome, "mcp_continuation_max_bytes"},
+		"retained answer exceeds current delivery allowance": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionResultUnavailable, RefusalDetail: "mcp_response_max_bytes"}, problem.UnknownOutcome, problem.UnknownOutcome, "the service already answered"},
 		"answer lost": {&brokerv1.ExecResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalUpstreamError},
 			problem.UnknownOutcome, problem.UnknownOutcome, ""},
 	} {

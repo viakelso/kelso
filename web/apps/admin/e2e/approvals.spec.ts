@@ -361,3 +361,36 @@ test("a workspace-level hold is approvable: its statement names the workspace as
   await expect(page.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
   await expect(page.getByTestId("approval")).not.toContainText("Not signing");
 });
+
+test("service choices keep their original positions and an unbound statement cannot be confirmed", async ({ signedIn: page, mockLog }) => {
+  const id = "apr_servicequestionserviceque";
+  await page.request.post("/__mock/approval", {
+    headers: { "Kelso-Client": "web-admin" },
+    data: { id, op: "github.issue.update@1", summary: "The service asks for a person's response", kind: "service", single_reason: "service", service_call: true, service_status: "pending",
+      service_question: { continuation: "12".repeat(16), question_digest: "34".repeat(32), display_digest: "56".repeat(32), deadline: Date.now() + 3600000, local_timeout: false,
+        questions: [{ message: "Allow? ![image](https://service.example/image)", accept_available: true, choices: [
+          { index: 0, label: "Same answer", lifetime: "once", available: true },
+          { index: 1, label: "Same answer", lifetime: "once", available: true },
+          { index: 2, label: "Always allow", lifetime: "unknown", available: false, reason: "Connection settings permission is required." },
+        ] }] } },
+  });
+  await go(page, `/approve/${id}`);
+  const question = page.getByRole("region", { name: "The service's question" });
+  await expect(question).toContainText("![image](https://service.example/image)");
+  await expect(question.getByRole("link")).toHaveCount(0);
+  await expect(question.getByRole("img")).toHaveCount(0);
+  const choices = question.getByRole("radio");
+  await expect(choices).toHaveCount(3);
+  await expect(choices.nth(0)).not.toBeChecked();
+  await expect(choices.nth(1)).not.toBeChecked();
+  await expect(choices.nth(2)).toBeDisabled();
+  expect((await mockLog()).log.filter((e) => e.path === "/v1/approvals/statements")).toHaveLength(0);
+  await choices.nth(1).check();
+  await expect.poll(async () => (await mockLog()).log.filter((e) => e.path === "/v1/approvals/statements").length).toBeGreaterThan(0);
+  const builds = (await mockLog()).log.filter((e) => e.path === "/v1/approvals/statements");
+  expect(JSON.parse(builds.at(-1)!.requestBody)).toMatchObject({ approvals: [id], service_answers: [{ action: "accept", choice: 1 }] });
+  // The ordinary mock statement has no service bindings; the page must refuse to sign it.
+  await expect(page.getByRole("button", { name: "Approve with passkey", exact: true })).toBeDisabled();
+  await go(page, "/approvals");
+  expect((await mockLog()).log.filter((e) => e.path === `/v1/approvals/${id}/decision`)).toHaveLength(0);
+});

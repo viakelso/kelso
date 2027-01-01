@@ -27,6 +27,15 @@ import (
 // the op runtime), and the approval ends with the outcome in the transaction of the call's entry. The result is kept
 // in Results for the requester's wait, unless the approval had its end already (it was taken for lost, and is unknown).
 func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID) (CallResponse, error) {
+	if p.cfg.ServiceQuestions != nil {
+		a, err := p.cfg.Approvals.Get(ctx, wsp, id)
+		if err != nil {
+			return CallResponse{}, err
+		}
+		if a.Kind == "service" {
+			return p.executeService(ctx, wsp, id)
+		}
+	}
 	ctx, end := core.HoldAnswers(audit.OneLimit(ctx), core.APICopies) // neither the limit nor the answers of the request that decided it
 	defer end()                                                       // the result kept then counts in Results
 	cl, err := p.cfg.Approvals.Claim(ctx, wsp, id)
@@ -103,7 +112,9 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 			return fail(kelso.CodeOf(err), err)
 		}
 		resp, err = r.execute(ctx, rr)
-		finishRun(finish, err)
+		if !serviceHeld(resp) {
+			finishRun(finish, err)
+		}
 		return resp, err
 	}
 	if isRaw(cl.Descriptor.Tier) { // raw.go
@@ -112,7 +123,9 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 			return fail(kelso.CodeOf(err), err)
 		}
 		resp, err = r.execute(ctx, rr)
-		finishRun(finish, err)
+		if !serviceHeld(resp) {
+			finishRun(finish, err)
+		}
 		return resp, err
 	}
 	// Steps 2 and 3 again on the stored input: the op must still be visible to the requester and the input still
@@ -168,7 +181,9 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	r.dh = dh
 	resp, err = r.execute(ctx, core.RunRequest{Call: a.Call, Descriptor: cl.Descriptor, Decision: cl.Decision,
 		Def: def, Op: op, Input: cl.Input, DH: dh, Approval: a.ID, Read: r.read, ReadUntil: readUntil})
-	finishRun(finish, err)
+	if !serviceHeld(resp) {
+		finishRun(finish, err)
+	}
 	return resp, err
 }
 
@@ -288,6 +303,7 @@ func (r *run) dhFor(def core.OpDef, input json.RawMessage) []byte {
 // that has more than its part, whose requester then learns the outcome only. That can be a workspace's only result just when
 // there are more workspaces with results than places.
 type Results struct {
+	service func(context.Context, core.Principal, core.Approval) (core.ServiceStoredResult, bool, error)
 	// taints raises a reader's session when the result reaches another work session than the call's (Look); the
 	// pipeline sets it from Config.Taints.
 	taints core.TaintTracker
@@ -537,7 +553,13 @@ func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Princip
 	if internal && (!a.MadeBy(p) || a.Session != p.Session) || !a.MadeBy(p) && !rootOwn(p, a.Requester.Root()) {
 		return Result{}, false
 	}
-	e, ok := s.read(ctx, resultKey{wsp, a.ID}, false)
+	var e resultEntry
+	var ok bool
+	if a.ServiceCall {
+		e, ok = s.readService(ctx, wsp, p, a)
+	} else {
+		e, ok = s.read(ctx, resultKey{wsp, a.ID}, false)
+	}
 	if !ok {
 		return Result{}, false
 	}

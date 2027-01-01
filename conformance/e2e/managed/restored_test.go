@@ -47,6 +47,8 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 		t.Fatal(err)
 	}
 	done()
+	fix := team.New(t, s.DB)
+	session := team.NewID("cse_")
 	var rollback func()
 	pins, savedPins := filepath.Join(dir, "gateway", "audit-pins"), filepath.Join(t.TempDir(), "pins")
 	savedPool := filepath.Join(t.TempDir(), "pool")
@@ -66,6 +68,11 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 	}
 
 	save := func() error {
+		fix.Exec(`INSERT INTO connect_sessions (workspace_id,id,app_id,user_id,external_user,connector,binding,state,deadline,created_at,epoch,narrowings,link_hash,private_enc,private_wdek,private_kref)
+ SELECT m.workspace_id,$1,m.app_id,u.id,'backup-user','github','{}','created',now()+interval '1 hour',now(),1,0,'\x00','\x00','\x00','fixture' FROM workspace_manager m JOIN users u USING (workspace_id) ORDER BY m.workspace_id,u.id LIMIT 1`, session)
+		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
+			t.Fatal("the backup has no open session")
+		}
 		stop()
 		done := measure("snapshot")
 		rollback = testkit.SnapshotDatabase(t, db, s.DB)
@@ -95,13 +102,18 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 			return err
 		}
 		done()
-		fix := team.New(t, s.DB)
+		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
+			t.Fatal("the restore did not bring the open session back")
+		}
 		before := fix.Scalar(`SELECT kelso_history()`)
 		done = measure("interrupting the command")
 		testkit.InterruptManagedRestore(t, s.DB, s.RestoreManaged)
 		done()
 		if fix.Scalar(`SELECT kelso_history()`) != before || fix.Scalar(`SELECT `+fix.Ident("kelso_history")+`()`) != before {
 			t.Fatal("an interrupted command published a partial history")
+		}
+		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND state='cancelled' AND ended_at IS NOT NULL`, session) != 1 {
+			t.Fatal("an interrupted reset did not commit the session ending first")
 		}
 		done = measure("completed command")
 		if err := s.RestoreManaged(t.Context()); err != nil {

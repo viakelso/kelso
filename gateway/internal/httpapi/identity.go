@@ -629,6 +629,12 @@ func (s *Server) DecideDeviceAuthorization(ctx context.Context, req gen.DecideDe
 	if b.Scopes != nil {
 		d.Scopes = *b.Scopes
 	}
+	if b.Pairing != nil {
+		d.Pairing = &core.AgentPairingChoice{Reach: string(b.Pairing.Reach)}
+		if b.Pairing.UntilEnded != nil {
+			d.Pairing.UntilEnded = b.Pairing.UntilEnded
+		}
+	}
 	if req.Params.KelsoStepUp != nil && *req.Params.KelsoStepUp != "" {
 		a, err := authn.ParseStepUpHeader(*req.Params.KelsoStepUp)
 		if err != nil {
@@ -653,6 +659,10 @@ func genDevice(d core.DeviceAuthorization) gen.DeviceAuthorization {
 	out := gen.DeviceAuthorization{UserCode: d.UserCode, ClientId: d.ClientID, ClientName: nonEmpty(displayLine(d.ClientName)),
 		ClientAddress: nonEmpty(displayLine(d.ClientAddress)), Scopes: scopes, Status: gen.DeviceAuthorizationStatus(d.Status),
 		ExpiresAt: d.ExpiresAt}
+	if d.Pairing != nil {
+		a := d.Pairing
+		out.Pairing = &gen.AgentPairing{Id: a.ID, Name: displayLine(a.Name), Machine: displayLine(a.Machine), Jkt: a.JKT, Connection: nonEmpty(a.Connection)}
+	}
 	if !d.CreatedAt.IsZero() {
 		t := d.CreatedAt
 		out.CreatedAt = &t

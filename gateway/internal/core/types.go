@@ -213,6 +213,8 @@ type Principal struct {
 	ManagedNarrowings int64 `json:"-"`
 	// Ceiling is that of the app that manages the workspace, read with the check of the token; nil when no app does.
 	Ceiling *AppCeiling `json:"-"`
+	// ManagedAutomation is the managing app's live setting, read with Ceiling; never taken from a saved principal.
+	ManagedAutomation AppAutomation `json:"-"`
 	// Derived says that the token wasn't given out for the user's own calls but exchanged from another one. It is read from
 	// the token's family, whatever the caller says.
 	Derived bool `json:"derived,omitempty"`

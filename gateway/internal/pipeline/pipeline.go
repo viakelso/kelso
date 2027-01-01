@@ -21,7 +21,8 @@
 // which re-checks the requester's lineage and re-decides with the approval counted), the stored input runs with
 // grants counted against the consumed statement, the output goes through steps 8 to 12, and the approval is
 // finished as executed, failed or unknown. The result is kept for the requester in a short-lived in-memory store
-// (Results), which the wait endpoint reads; the gateway keeps no other copy of source content.
+// (Results), which the wait endpoint reads. Calls paused for a service question instead use workspace-sealed durable
+// journals and requester-only terminal results (08 The service's own question).
 package pipeline
 
 import (
@@ -142,13 +143,14 @@ type Config struct {
 	Planner Planner // optional: without it, writes are held without a preview or a binding
 	// Stages binds an upload's staged file to its call and deletes it when the call ends. Optional: without it upload
 	// ops never reach the pipeline (the op runtime refuses them in Describe).
-	Stages    core.FileStages
-	Policy    core.PolicyEngine
-	Approvals core.ApprovalService
-	Filter    core.ContentFilter
-	FieldMaps FieldMaps     // optional: no field map means every long string is free text
-	Filters   FilterConfigs // optional: default filter configuration
-	Withheld  WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
+	Stages           core.FileStages
+	Policy           core.PolicyEngine
+	Approvals        core.ApprovalService
+	ServiceQuestions ServiceQuestions // optional until the complete person-answering path is configured
+	Filter           core.ContentFilter
+	FieldMaps        FieldMaps     // optional: no field map means every long string is free text
+	Filters          FilterConfigs // optional: default filter configuration
+	Withheld         WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
 	// Optional hooks: FilterConfig configures the content filter per connection when Filters is nil; Taints observes
 	// every screening; Delimiter wraps the screened result.
 	FilterConfig core.FilterConfig
@@ -235,6 +237,9 @@ func New(cfg Config) (*Pipeline, error) {
 	p := &Pipeline{cfg: cfg}
 	if cfg.Results != nil {
 		cfg.Results.may, cfg.Results.kept = p.mayHave, cfg.Consents.Kept
+		if cfg.ServiceQuestions != nil {
+			cfg.Results.service = cfg.ServiceQuestions.StoredServiceResult
+		}
 	}
 	return p, nil
 }
@@ -290,6 +295,7 @@ type CallResponse struct {
 
 // run is the state of one call through the pipeline.
 type run struct {
+	service  *serviceRun
 	p        *Pipeline
 	call     core.CallID
 	pr       core.Principal
@@ -402,6 +408,10 @@ func (p *Pipeline) Records() bool { return p.cfg.Starts != nil }
 func (r *run) recordStart(rr *core.RunRequest) (done func()) {
 	if r.p.cfg.Starts == nil {
 		return func() {}
+	}
+	if r.start != nil {
+		rr.Started = r.start.Grant
+		return r.start.Close
 	}
 	c := callstart.Call{ID: r.call, Principal: r.pr, Connection: r.def.Connection, Approval: r.approval, Decision: r.decision}
 	c.Op, c.Tier = r.opTier()
@@ -1064,7 +1074,16 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		runCtx, cancel = context.WithDeadline(runCtx, r.answerBy)
 		defer cancel()
 	}
+	runCtx = r.serviceContext(runCtx, rr)
 	res, err := p.cfg.Runtime.Run(runCtx, rr)
+	if res.ServiceQuestion != nil {
+		held, holdErr := r.holdService(ctx, rr, res)
+		if holdErr == nil {
+			return held, nil
+		}
+		err = holdErr
+	}
+	err = serviceRunError(err)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, r.countsAs(r.toolChanged(err)), res)

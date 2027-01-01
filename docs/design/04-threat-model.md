@@ -315,6 +315,14 @@ of the design.
 
 ### An app that runs managed workspaces
 
+Watches of the managing app in its own workspace rely on the live managed authority rather than ordinary-app
+consent rows. Users and derived helpers keep their narrower rights. The gateway checks source proposals and
+renewals and each batch and delivery; a disconnected broker may continue service reads until its standing lease
+ends (at most 24 hours), but that work is not handed out under ended authority. Source removal and stop epochs
+prevent an app restart from silently reviving an ended watch ([23](23-events-and-watches.md#source-records)).
+Event delivery and ordinary reads choose the same taint session: agents raise their writing session, and a
+managing app's own tokens use its live automation setting, including tokens issued before it changed.
+
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
 work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
@@ -322,7 +330,9 @@ app-wide durable replay records and DPoP. Ownership precedes state, user and cei
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state. Before serving outside products again, the
 operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
-apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+apps stop and both histories change together. The command first ends open connect sessions with the runtime logins
+and commits their broker cleanup, without broker contact; interruption and retry cannot revive ended sessions.
+Starting an app requires operator review; its product repeats its own
 removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
 workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
 product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.
@@ -448,17 +458,24 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   the broker's proxy (fence, method gate per tool class, leak scan). Tools are pinned by definition hash, start
   unclassified and denied, and are re-reviewed on change. Tool descriptions are screened as untrusted text
   ([09](09-connectors.md#tier-2-sandboxed-mcp-servers)).
-- **A question instead of a result.** A service's own server can answer a call with a question for the person. Its text could
-  steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
-  answer stay at the broker, and kelso sends no answer
-  ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
 - **A remembered protocol is not authority.** A cached MCP version is bound to the connection, server id and exact
   endpoint. It skips discovery only: each action still checks the fence, credential, tool definition and grant. A removed
   connection cannot acquire an orphan cache entry from an in-flight negotiation.
+- **A service's confirmation** is untrusted content shown only to an eligible person, as plain text with visible
+  controls and original choice positions. The ordinary confirmation binds the exact display and selection. Unknown
+  or lasting choices additionally need connection-settings permission, checked again at decision. Service text never
+  creates an agent tool, rule or standing permission. Opaque continuation state remains sealed at the broker; question,
+  journal and result are sealed with the workspace key and removed with it. A response is bound to the exact call,
+  endpoint, definition and sign-in lineage, with current rights and consent checked before one atomic dispatch.
+  Late and duplicate answers do not repeat it. Recovery retrieves known retained results; uncertain execution remains
+  unknown. Retained content uses its actual sign-in origin and the requesting agent's current delivery checks. A
+  compromised service can still ask a misleading question or retain a permission differently from its documentation;
+  kelso's own policy continues to apply. See [08](08-approvals.md#the-services-own-question).
 - **A question the client cannot preserve.** Confirmation parsing bounds size, question and choice counts, rejects
   ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
   state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
-  executor does not advertise the answering capability until the complete person-facing flow is available
+  broker advertises stateless confirmation support only after negotiating the complete person-facing protocol with
+  the gateway. Live-session questions and unsupported forms are refused clearly
   ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
@@ -534,6 +551,15 @@ A tier-2 MCP server that escapes its sandbox gets the `kelso-sandboxd` user on t
 broker's process, store or keys when OS users are separated. A kernel exploit would get them, though. So hosts that
 hold high-value credentials should run tier-2 servers on a separate broker group
 ([06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker)).
+
+### First-account permission choice
+
+The first-account form selects Full access as its visible initial draft only for an unset workspace. Saving it still
+requires the permission API's own passkey review. Existing settings remain unless the owner chooses a change; an
+unchanged choice causes no write or confirmation. The connection record's signature cannot authorize that policy
+change or a credential payload. Changing the choice discards a prepared connection review, and a failed create
+leaves a saved policy visible. The credential keeps its separate confirmation, including the receiving broker and
+slot. The page never makes an agent key or handles its login: pairing does that on the agent's machine.
 
 ### A signed-in browser
 
@@ -806,6 +832,16 @@ no test message is sent. Provider defaults/help are shipped public data, matched
 address to a lookup service; they authorize no destination. Refused-password hints do not assert which account
 settings a person has. The normal gateway handler still receives ciphertext only, with the served-page limitation
 above unchanged.
+
+### Agent pairing codes
+
+A pairing code does not establish who ran the command. The person must compare requester-chosen name and machine,
+the reserved agent id and the key fingerprint with their own terminal before confirming. The page labels names as
+somebody else's text and offers denial without a passkey. Its default reaches only that person's own accounts;
+shared or other people's accounts require a separate choice. One confirmation binds the exact choice and gateway
+review. The code is short-lived, collected once and bound to the initiating key. Pairing never creates a personal
+CLI login or transfers a person's key to the agent. Other processes under the same OS user can read the agent's
+login directory: use another OS user or a sandbox when that separation is required.
 
 ### Shared app limits in a broker pool
 

@@ -146,6 +146,12 @@ stop gets no events and no longer holds its source until it is resumed. The next
 and a `watch.paused` event, so that the product sees what it has to resume. A **token** given out before the stop works
 again after the start: the stop is the operator's emergency brake, not the retirement of a key.
 
+A managing app's watches use this live authority, rather than a consent in the ordinary app registry. The same
+holds for its users' helpers, within their own narrower rights. Proposals and renewals check the live authority;
+batches and deliveries check it again. A disconnected broker may still poll under its standing source lease until
+it expires (at most 24 hours); none of that work is handed out under the ended authority. There is no fresh gateway
+authorization per poll ([23](23-events-and-watches.md#source-records)).
+
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
@@ -296,6 +302,11 @@ names the user it was made for: kelso's `usr_…` id, the product's `external_id
 nobody reads it as an identity kelso checked. An agent's calls name the user at the root of its chain in the same way.
 
 ### Which work session a token has
+
+The managing app's live automation setting chooses the session raised by a read, for both operations and event
+queue or stream delivery. The next read with an already-issued token uses that setting too; the client mirror is
+not its authority. Only the interactive app's own token uses a separate reader session. Its agents always raise
+the session they write under.
 
 Taint, the confidentiality mark, pseudonyms, withheld items and approvals belong to a [work
 session](05-identity-and-tokens.md#work-sessions). A product gets a new token with a new assertion every few minutes.
@@ -1729,7 +1740,10 @@ credentials that were destroyed since.
   The schema owner gives both sides one new `history`, revokes managed token families and ends open managed approvals
   and approved calls that have not run, and **stops every managing app**. An execution that may have left is unknown,
   never replayed. Home and ordinary-workspace tokens and approvals are unchanged. The reset and both histories commit
-  together; an interrupted command is safely run again. The operator checks each app's keys, ceiling and stops before
+  together. Open connect sessions are ended first, with their cleanup orders committed before this reset and no broker
+  contact. An interrupted command is safely run again; already ended sessions and their cleanup are unchanged. The command
+  needs the workspace and identity runtime logins as well as the schema owner and prints the number of sessions ended.
+  The operator checks each app's keys, ceiling and stops before
   starting it. The product then repeats its own removals under the new history **before serving customers again**.
 - **Earlier signatures stay refused after an app starts.** Management tokens, managed client authentication and user
   assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
@@ -1787,8 +1801,9 @@ stores: a store key destroyed there stays destroyed. An encrypted backup of both
 new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
-use catch-up before admission. Ending open gateway connect sessions belongs immediately before publishing the new history;
-the session engine must wire `managed.EndConnectSessionsForRestore` there before account connection is released.
+use catch-up before admission. Under the restore lock the owner inventories managed workspaces surviving on either side,
+then releases the table locks before `managed.EndConnectSessionsForRestore` uses the workspace runtime login. Session
+endings and cleanup commit before the owner resets authority and publishes the new history.
 
 ## OAuth apps
 
@@ -2140,7 +2155,7 @@ without renewing the staged credential or its five-minute deadline. Once a compl
 person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
 
 User removal and the first disconnect record session endings and drops with the end of access. Restore calls
-`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+`managed.EndConnectSessionsForRestore(ctx, st, workspaces)` to end every open session without broker contact. A late activation
 answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
 credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
 The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still

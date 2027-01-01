@@ -76,7 +76,7 @@ func (t *Tx) sum() []byte {
 		add(keyEnding)
 		add(ending)
 	}
-	for _, name := range [][]byte{bucketStaging, bucketStageOutcomes} {
+	for _, name := range [][]byte{bucketStaging, bucketStageOutcomes, bucketMCPContinuations} {
 		if b := t.tx.Bucket(name); b != nil {
 			marked := false
 			_ = b.ForEach(func(k, v []byte) error {

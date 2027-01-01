@@ -55,7 +55,8 @@ type Env struct {
 	// Getwd returns the working directory; nil: os.Getwd.
 	Getwd func() (string, error)
 	// machine is the machine that `kelso browser` sets a worker up on; nil: this one (tests give another).
-	machine machine
+	machine    machine
+	mcpClients mcpClientCommands
 }
 
 // Run runs one kelso command and returns its exit code.

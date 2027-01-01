@@ -474,3 +474,27 @@ func TestMCPServers(t *testing.T) {
 		}
 	}
 }
+
+// Documented lifetimes may describe the service's memory, but never invent a remembered one-time permission or
+// unbounded service deadline. Unrecognized choices remain unknown rather than being classified by their labels.
+func TestMCPQuestionDeclarationsNeedExplicitLifetimes(t *testing.T) {
+	m := withMCP(t)
+	m.MCP[0].Confirmations = &MCPConfirmations{URL: "https://example.invalid/confirmations", ExpiresAfter: "168h", Choices: map[string]MCPConfirmationChoice{"ONCE": {Lifetime: "once"}, "SAVED": {Lifetime: "lasting", Memory: "The service remembers this tool for this caller."}}}
+	if failures := Lint(m); len(failures) != 0 {
+		t.Fatal(failures)
+	}
+	for name, c := range map[string]MCPConfirmations{
+		"unbounded":        {ExpiresAfter: "100000h"},
+		"invalid duration": {ExpiresAfter: "tomorrow"},
+		"guessed":          {Choices: map[string]MCPConfirmationChoice{"yes": {Lifetime: "probably_once"}}},
+		"once with memory": {Choices: map[string]MCPConfirmationChoice{"yes": {Lifetime: "once", Memory: "forever"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.URL = "https://example.invalid/confirmations"
+			m.MCP[0].Confirmations = &c
+			if len(Lint(m)) == 0 {
+				t.Fatal("invalid question declaration accepted")
+			}
+		})
+	}
+}

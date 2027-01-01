@@ -161,6 +161,9 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	case rec.status() != core.ApprovalPending:
 		return kelso.New(problem.ApprovalClosed, string(rec.status()))
 	}
+	if rec, err = s.serviceDecisionRecord(ctx, q, dec.Principal, rec, item, true); err != nil {
+		return err
+	}
 	if !matches(item, rec) {
 		return kelso.New(problem.Conflict, "the statement does not match the approval")
 	}
@@ -191,6 +194,9 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	if err != nil {
 		return internal("encode evidence", err)
 	}
+	if err := s.chooseServiceAnswer(ctx, q, rec, item.Nonce); err != nil {
+		return err
+	}
 	if err := s.insertDecision(ctx, q, rec, dec, core.DecisionInput{Verdict: VerdictApprove}, ev.ST, enc, nil); err != nil {
 		return err
 	}
@@ -213,6 +219,9 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	e.Fields["challenge"] = string(d.Challenge)
 	e.Fields["challenge_created_at"] = d.ChallengeCreatedAt.UTC().Format(time.RFC3339Nano)
 	e.Fields["method"] = string(core.ConfirmUpstream) // the method the person confirmed in (ADR-0027 §1)
+	if err := s.serviceDecisionAudit(ctx, q, rec, item.Nonce, &e); err != nil {
+		return err
+	}
 	return s.appendDecision(ctx, q, e, ev.I != nil)
 }
 

@@ -758,9 +758,11 @@ func TestInstallerComposeFlow(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "secrets", "join_token")); err == nil {
 			t.Error("the join token was left in secrets/")
 		}
-		// The recovery key is handed over in the web admin (ADR-0045): the installer points there and prints none.
-		if !strings.Contains(out, "Account always offers the recovery key") || strings.Contains(out, "kelso-recovery") || strings.Contains(out, "Join command") {
-			t.Fatalf("the installer didn't point at the recovery key, printed one, or asked for a join command:\n%s", out)
+		// Recovery is available immediately on Account and offered after a working connection, never printed here.
+		if !strings.Contains(out, "Account always offers the recovery key.") ||
+			!strings.Contains(out, "The browser reminds you once a connection works; without it a lost gateway host cannot be restored from backup.") ||
+			strings.Contains(out, "kelso-recovery") || strings.Contains(out, "Join command") {
+			t.Fatalf("the installer didn't explain deferred recovery, printed a key, or asked for a join command:\n%s", out)
 		}
 		want, _ := os.ReadFile(filepath.Join(composeDir, "compose.yaml"))
 		if got, _ := os.ReadFile(filepath.Join(dir, "compose.yaml")); string(got) != string(want) {

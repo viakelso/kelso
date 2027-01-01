@@ -79,6 +79,9 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 		}
 	case f.cons.Connections == nil:
 		reach = core.ReachAll
+		if f.cons.Personal {
+			reach = core.ReachPersonal
+		}
 	}
 	cons, err := json.Marshal(f.cons)
 	if err != nil {

@@ -261,3 +261,20 @@ without sending them. The connection's health shows **`sign_in_expired`**, with 
 
 A renewal refused for the client (`invalid_client`: the client secret was reset or deleted) shows as
 `credential_rejected`, and the fix is to give the broker the client's current secret.
+
+### Questions from Google's MCP servers
+
+Google manifest 1.27.0 declares confirmation choice lifetimes for Drive, Gmail and Calendar. The service's question
+appears in kelso's approvals, with the exact ordered choices as plain text. Kelso's own policy approval comes first
+only when its policy asks. A lasting or unknown-lifetime choice requires permission to change the connection's settings;
+others can still choose an offered one-time response or decline. Kelso does not remember a Google permission.
+
+The manifest's seven-day question lifetime and saved-choice coverage come from
+[Google's public confirmation guide](https://developers.google.com/workspace/guides/mcp-elicitation).
+The page shows that documented coverage; Google's policies may still require another question. An expired answer is
+refused without starting a replacement call. Pending questions and results survive a gateway restart within their
+retention, but an outcome the broker did not record remains unknown and must not be repeated automatically.
+
+This path supports stateless finite-choice confirmations. Live-session questions, data-entry forms, URL interactions,
+file transfers, keeper callbacks and pre-decision lookups are explicitly unsupported. See
+[service approvals](../design/08-approvals.md#the-services-own-question) for retention, limits and result access.

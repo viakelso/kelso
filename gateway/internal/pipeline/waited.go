@@ -54,11 +54,12 @@ func AnswerWait[T any](ctx context.Context, approvals core.ApprovalService, resu
 		p = access.Principal
 		w := Waited{ApprovalAccess: access, Approval: a}
 		pctx := core.WithPrincipal(ctx, p)
-		switch a.Status {
-		case core.ApprovalExecuted, core.ApprovalFailed, core.ApprovalUnknown:
-			if results != nil {
-				w.Result, w.HasResult = results.Look(pctx, p.Workspace, p, a)
-			}
+		ready := a.Status == core.ApprovalExecuted || a.Status == core.ApprovalFailed || a.Status == core.ApprovalUnknown
+		if a.ServiceCall {
+			ready = a.ServiceStatus == "completed" || a.ServiceStatus == "refused" || a.ServiceStatus == "unknown"
+		}
+		if ready && results != nil {
+			w.Result, w.HasResult = results.Look(pctx, p.Workspace, p, a)
 		}
 		out, perr := prepare(pctx, w)
 		var now core.ApprovalAccess

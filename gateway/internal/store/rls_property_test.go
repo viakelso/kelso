@@ -694,11 +694,12 @@ type fkey struct {
 }
 
 var (
-	likeCheck = regexp.MustCompile(`\(?(\w+) ~~ '([^']*)'`)
-	anyCheck  = regexp.MustCompile(`\(?(\w+) = ANY \(+ARRAY\['([^']*)'`)
-	eqCheck   = regexp.MustCompile(`\(?(\w+) = '([^']*)'`)
-	geCheck   = regexp.MustCompile(`\(?(\w+) >= (\d+)\)`)
-	hexCheck  = regexp.MustCompile(`\(?(\w+) ~ '\^\[0-9a-f\]\{(\d+)\}\$'`)
+	likeCheck  = regexp.MustCompile(`\(?(\w+) ~~ '([^']*)'`)
+	anyCheck   = regexp.MustCompile(`\(?(\w+) = ANY \(+ARRAY\['([^']*)'`)
+	eqCheck    = regexp.MustCompile(`\(?(\w+) = '([^']*)'`)
+	bytesCheck = regexp.MustCompile(`octet_length\((\w+)\) = (\d+)`)
+	geCheck    = regexp.MustCompile(`\(?(\w+) >= (\d+)\)`)
+	hexCheck   = regexp.MustCompile(`\(?(\w+) ~ '\^\[0-9a-f\]\{(\d+)\}\$'`)
 )
 
 // unseedable lists tables the generic seeder may fail to fill, each with the reason. A table missing from both the
@@ -919,6 +920,15 @@ func value(c column, checks []string, marker string) (any, bool) {
 		}
 		return marker + "-" + c.name, true
 	case "bytea":
+		for _, ck := range checks {
+			for _, m := range bytesCheck.FindAllStringSubmatch(ck, -1) {
+				if n, err := strconv.Atoi(m[2]); err == nil && m[1] == c.name {
+					b := make([]byte, n)
+					copy(b, marker)
+					return b, true
+				}
+			}
+		}
 		return []byte(marker), true
 	case "int2", "int4", "int8", "numeric":
 		// A lower bound (col >= N, which is also how BETWEEN reads back) wins over the default 1.

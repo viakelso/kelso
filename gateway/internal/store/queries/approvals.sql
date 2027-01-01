@@ -131,6 +131,8 @@ LIMIT 1;
 SELECT a.id, a.executor FROM approvals a
 WHERE a.workspace_id = @workspace_id AND a.status = 'executing' AND a.id > @after
   AND NOT EXISTS (SELECT 1 FROM call_starts s WHERE s.workspace_id = a.workspace_id AND s.approval_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = a.workspace_id
+                  AND (q.original_approval = a.id OR q.active_approval = a.id) AND q.status IN ('pending', 'executing') AND q.drop_at > @now)
 ORDER BY a.id LIMIT @lim FOR UPDATE OF a SKIP LOCKED;
 
 -- name: ApprovalInsertStatement :exec
@@ -150,9 +152,11 @@ WHERE workspace_id = @workspace_id AND approval_id = @approval_id AND nonce = @n
 
 -- name: ApprovalLiveStatement :many
 -- The newest consumed statement of an approval: executing needs it unexpired.
-SELECT * FROM approval_statements
-WHERE workspace_id = @workspace_id AND approval_id = @approval_id AND consumed_at IS NOT NULL
-ORDER BY consumed_at DESC, exp DESC
+SELECT a.* FROM approval_statements a
+WHERE a.workspace_id = @workspace_id AND a.approval_id = @approval_id AND a.consumed_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM service_questions q WHERE q.workspace_id = a.workspace_id
+                  AND q.approval_id = a.approval_id AND q.decision_nonce IS DISTINCT FROM a.nonce)
+ORDER BY a.consumed_at DESC, a.exp DESC
 LIMIT 1;
 
 -- name: ApprovalUseGrant :execrows
