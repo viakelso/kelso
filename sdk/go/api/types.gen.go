@@ -659,6 +659,39 @@ func (e BrowserHostTokenRequestScope) Valid() bool {
 	}
 }
 
+// Defines values for BrowserSessionState.
+const (
+	BrowserSessionStateActive  BrowserSessionState = "active"
+	BrowserSessionStateAsked   BrowserSessionState = "asked"
+	BrowserSessionStateEnded   BrowserSessionState = "ended"
+	BrowserSessionStateEnding  BrowserSessionState = "ending"
+	BrowserSessionStatePerson  BrowserSessionState = "person"
+	BrowserSessionStateReady   BrowserSessionState = "ready"
+	BrowserSessionStateWaiting BrowserSessionState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the BrowserSessionState enum.
+func (e BrowserSessionState) Valid() bool {
+	switch e {
+	case BrowserSessionStateActive:
+		return true
+	case BrowserSessionStateAsked:
+		return true
+	case BrowserSessionStateEnded:
+		return true
+	case BrowserSessionStateEnding:
+		return true
+	case BrowserSessionStatePerson:
+		return true
+	case BrowserSessionStateReady:
+		return true
+	case BrowserSessionStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CLIDownloadArch.
 const (
 	Amd64 CLIDownloadArch = "amd64"
@@ -3206,6 +3239,27 @@ func (e ManagedOutcomeStatus) Valid() bool {
 	}
 }
 
+// Defines values for ManagedWorkspaceCredentials.
+const (
+	ManagedWorkspaceCredentialsDestroyed    ManagedWorkspaceCredentials = "destroyed"
+	ManagedWorkspaceCredentialsNone         ManagedWorkspaceCredentials = "none"
+	ManagedWorkspaceCredentialsNotConfirmed ManagedWorkspaceCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceCredentials enum.
+func (e ManagedWorkspaceCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceCredentialsNone:
+		return true
+	case ManagedWorkspaceCredentialsNotConfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedWorkspaceDeletedBy.
 const (
 	ManagedWorkspaceDeletedByByApp      ManagedWorkspaceDeletedBy = "by_app"
@@ -3236,6 +3290,27 @@ func (e ManagedWorkspaceSuspendedBy) Valid() bool {
 	case ManagedWorkspaceSuspendedByByApp:
 		return true
 	case ManagedWorkspaceSuspendedByByOperator:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedWorkspaceAnswerCredentials.
+const (
+	ManagedWorkspaceAnswerCredentialsDestroyed    ManagedWorkspaceAnswerCredentials = "destroyed"
+	ManagedWorkspaceAnswerCredentialsNone         ManagedWorkspaceAnswerCredentials = "none"
+	ManagedWorkspaceAnswerCredentialsNotConfirmed ManagedWorkspaceAnswerCredentials = "not_confirmed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedWorkspaceAnswerCredentials enum.
+func (e ManagedWorkspaceAnswerCredentials) Valid() bool {
+	switch e {
+	case ManagedWorkspaceAnswerCredentialsDestroyed:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNone:
+		return true
+	case ManagedWorkspaceAnswerCredentialsNotConfirmed:
 		return true
 	default:
 		return false
@@ -5641,7 +5716,7 @@ type AuthorizeParams struct {
 	State        *string `json:"state,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // Broker defines model for Broker.
@@ -5876,6 +5951,38 @@ type BrowserHostTokenRequest struct {
 
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
+
+// BrowserSession defines model for BrowserSession.
+type BrowserSession struct {
+	// Approval The approval it waits for, while it is asked.
+	Approval  *string `json:"approval,omitempty"`
+	EndReason *string `json:"end_reason,omitempty"`
+	EndsBy    *Time   `json:"ends_by,omitempty"`
+
+	// Id "brs_" and a random part.
+	Id string `json:"id"`
+
+	// LengthS How long its agent may use it, in seconds. A person's time doesn't count.
+	LengthS int `json:"length_s"`
+
+	// Profile The label of its browser profile.
+	Profile string `json:"profile"`
+
+	// State asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+	State BrowserSessionState `json:"state"`
+
+	// WaitsFor Why it waits longer than for the sessions before it, and who can change that.
+	WaitsFor *string `json:"waits_for,omitempty"`
+}
+
+// BrowserSessionState asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+type BrowserSessionState string
+
+// BrowserSessionAddress defines model for BrowserSessionAddress.
+type BrowserSessionAddress struct {
+	// Url A WebSocket address for the Chrome DevTools Protocol, with what opens it.
+	Url string `json:"url"`
+}
 
 // BundleFollower defines model for BundleFollower.
 type BundleFollower struct {
@@ -8478,14 +8585,17 @@ type ManagedWorkspace struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8514,6 +8624,9 @@ type ManagedWorkspace struct {
 	SuspendedBy *ManagedWorkspaceSuspendedBy `json:"suspended_by,omitempty"`
 }
 
+// ManagedWorkspaceCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+type ManagedWorkspaceCredentials string
+
 // ManagedWorkspaceDeletedBy In deleting and deleted.
 type ManagedWorkspaceDeletedBy string
 
@@ -8525,14 +8638,17 @@ type ManagedWorkspaceAnswer struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceAnswerCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -8554,6 +8670,9 @@ type ManagedWorkspaceAnswer struct {
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
 
+	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
 	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
@@ -8563,6 +8682,9 @@ type ManagedWorkspaceAnswer struct {
 	// SuspendedBy In suspended. by_operator also when both did.
 	SuspendedBy *ManagedWorkspaceAnswerSuspendedBy `json:"suspended_by,omitempty"`
 }
+
+// ManagedWorkspaceAnswerCredentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+type ManagedWorkspaceAnswerCredentials string
 
 // ManagedWorkspaceAnswerDeletedBy In deleting and deleted.
 type ManagedWorkspaceAnswerDeletedBy string
@@ -11642,6 +11764,21 @@ type StepUpOptionsParams struct {
 	Locale *LocaleQuery `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONBody struct {
+	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
+	Length *string `json:"length,omitempty"`
+
+	// Profile The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them.
+	Profile *string `json:"profile,omitempty"`
+
+	// Purpose What the browser is for, as a person who approves it reads it.
+	Purpose string `json:"purpose"`
+
+	// StartUrl http or https, without a user name or password; a blank page without it.
+	StartUrl *string `json:"start_url,omitempty"`
+}
+
 // ListConnectionsParams defines parameters for ListConnections.
 type ListConnectionsParams struct {
 	Limit  *Limit            `form:"limit,omitempty" json:"limit,omitempty"`
@@ -12177,6 +12314,9 @@ type CompleteStepUpHandOffJSONRequestBody = StepUpAssertion
 
 // BeginUpstreamJSONRequestBody defines body for BeginUpstream for application/json ContentType.
 type BeginUpstreamJSONRequestBody = UpstreamBeginRequest
+
+// OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
+type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody
 
 // CreateConfirmationJSONRequestBody defines body for CreateConfirmation for application/json ContentType.
 type CreateConfirmationJSONRequestBody = ConfirmRequest

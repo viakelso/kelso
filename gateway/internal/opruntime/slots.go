@@ -44,7 +44,8 @@ func (r slotStreams) ExecuteStream(ctx context.Context, req core.ExecRequest) (F
 }
 
 // answerSlots are the credential slots that an answer may have come by, none for a refused request, which brought nothing. An
-// MCP session chooses among req.Slots at the broker: one that doesn't say which it used, or names another, leaves all of them.
+// MCP session may use a different manifest at the broker: keep its reported slot alongside the predictions, provided
+// the connection can have that slot. A missing or unknown name leaves the predictions alone.
 func answerSlots(req core.ExecRequest, r *brokerv1.ExecResult) []string {
 	if r == nil || r.GetStatus() == brokerv1.ExecResult_REFUSED {
 		return nil
@@ -56,9 +57,11 @@ func answerSlots(req core.ExecRequest, r *brokerv1.ExecResult) []string {
 	case *brokerv1.ExecRequest_Mail:
 		slot = a.Mail.GetCredentialSlot()
 	case *brokerv1.ExecRequest_Mcp:
-		if slot = r.GetCredentialSlot(); !slices.Contains(req.Slots, slot) {
+		slot = r.GetCredentialSlot()
+		if slot == "" || !slices.Contains(req.ConnectionSlots, slot) {
 			return req.Slots
 		}
+		return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(req.Slots), slot))))
 	}
 	if slot == "" {
 		slot = brokerlocal.SlotDefault

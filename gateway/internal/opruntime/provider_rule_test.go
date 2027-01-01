@@ -328,10 +328,10 @@ func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
 	}{
 		"the API, then a tool":      {[]func(kit.Ctx, toolIn) error{api, tool}, false, manifest.WayTool, manifest.WayAPI, both},
 		"a tool, then the API":      {[]func(kit.Ctx, toolIn) error{tool, api}, false, manifest.WayAPI, manifest.WayAPI, both},
-		"tools":                     {[]func(kit.Ctx, toolIn) error{tool, tool}, false, manifest.WayTool, manifest.WayTool, both[1:]},
+		"tools":                     {[]func(kit.Ctx, toolIn) error{tool, tool}, false, manifest.WayTool, manifest.WayTool, both},
 		"a read by the API, a tool": {[]func(kit.Ctx, toolIn) error{read, tool}, false, manifest.WayTool, manifest.WayAPI, both},
-		"a read by a tool, a tool":  {[]func(kit.Ctx, toolIn) error{read, tool}, true, manifest.WayTool, manifest.WayTool, both[1:]},
-		"a read by a tool alone":    {[]func(kit.Ctx, toolIn) error{read}, true, "", manifest.WayTool, both[1:]},
+		"a read by a tool, a tool":  {[]func(kit.Ctx, toolIn) error{read, tool}, true, manifest.WayTool, manifest.WayTool, both},
+		"a read by a tool alone":    {[]func(kit.Ctx, toolIn) error{read}, true, "", manifest.WayTool, both},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{

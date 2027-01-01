@@ -84,7 +84,7 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	return res, nil
 }
 
-// serverSlots are the credential slots that a session with the server can use, as the broker knows it.
+// serverSlots are the credential slots that the gateway predicts a session with the server can use.
 func serverSlots(m *manifest.Manifest, server string, config map[string]string) []string {
 	if srv, ok := m.MCPServerNamed(server); ok {
 		return m.SlotsOf(srv, config)
@@ -200,7 +200,8 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	if err := c.start(gid); err != nil {
 		return nil, false, err
 	}
-	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex, Slots: serverSlots(c.m, a.GetServer(), c.conn.Config)})
+	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex,
+		Slots: serverSlots(c.m, a.GetServer(), c.conn.Config), ConnectionSlots: manifest.Slots(*c.m)})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			c.addGrant(gid)

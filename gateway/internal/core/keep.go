@@ -3,7 +3,7 @@ package core
 import "time"
 
 // KeepNotice tells a user that kelso can't renew an item it keeps alive, or (Released) that it stopped keeping one the
-// service says is no longer kelso's (gateway/internal/keeper; pseudo-drafts): ids, times and a problem code, never
+// service says is no longer kelso's, or (Withdrawn) that it may use the connection for it no more (gateway/internal/keeper; pseudo-drafts): ids, times and a problem code, never
 // content.
 type KeepNotice struct {
 	Connection ConnectionID
@@ -13,6 +13,11 @@ type KeepNotice struct {
 	Code       string    // the last failure's problem code
 	Attempts   int       // failures since the last renewal
 	Released   bool      // released, not failing: kelso no longer keeps it (Code and Attempts unset)
+	// Withdrawn: the connection may not be used for the item any more, so kelso ends it instead of renewing it. Ended says that it
+	// did; else ending it failed (Code, Attempts), and kelso keeps trying.
+	Withdrawn, Ended bool
+	Gone             bool      // with Ended: deletion was not confirmed for every recorded part; its past is uncertain
+	ActsAt           time.Time // when the service acts on it by itself; zero: unknown
 	// Left are items of a connection that ended which couldn't be ended at the service: each acts by itself (a Slack
 	// draft posts). The other fields but Connection are then unset.
 	Left []KeptLeft

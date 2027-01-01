@@ -92,6 +92,7 @@ type workspace struct {
 	ByApp, ByOperator   bool   // who suspended it
 	DeletedBy           string // by_app or by_operator
 	GraceUntil          time.Time
+	LogUntil            time.Time // how long the audit log stays, also without a grace period
 	CredentialsGone     time.Time
 	RowsGone            time.Time
 	Users               []*user

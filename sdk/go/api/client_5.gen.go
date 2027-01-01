@@ -587,6 +587,25 @@ func (c *Client) BeginUpstreamWithBody(ctx context.Context, contentType string, 
 	return c.Client.Do(req)
 }
 
+// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
+//
+// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+func (c *Client) OpenBrowserSession(ctx context.Context, body OpenBrowserSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenBrowserSessionRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ConfirmWithPasskeyWithBody Complete a passkey challenge, or the second half of a floor action, with a passkey assertion.
 //
 // Takes any type of body and a specified content type.
@@ -2055,6 +2074,40 @@ func NewBeginUpstreamRequestWithBody(server string, contentType string, body io.
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetBrowserSessionRequest constructs an http.Request for the GetBrowserSession method
+func NewGetBrowserSessionRequest(server string, session string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session", session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-sessions/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -3547,6 +3600,33 @@ func (r GetStepUpResponse) ContentType() string {
 
 // Status returns HTTPResponse.Status
 func (r BeginUpstreamResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r OpenBrowserSessionResponse) GetJSON200() *BrowserSession {
+	return r.JSON200
+}
+
+type GetBrowserSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserSession
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserSessionAddressResponse) GetJSON200() *BrowserSessionAddress {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r CloseBrowserSessionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}

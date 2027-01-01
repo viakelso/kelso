@@ -990,7 +990,8 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 	a.ex.ExecId, a.ex.Grant = string(rd.call)+".r"+hex.EncodeToString(gid[:6]), signed
 	a.ex.DeadlineUnixMs = now.Add(cfg.Timeout).UnixMilli()
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	req := core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body, Slots: serverSlots(rd.m, a.ex.GetMcp().GetServer(), rd.conn.Config)}
+	req := core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body,
+		Slots: serverSlots(rd.m, a.ex.GetMcp().GetServer(), rd.conn.Config), ConnectionSlots: manifest.Slots(*rd.m)}
 	res, err := cfg.Router.Execute(xctx, req)
 	cancel()
 	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer, slots: answerSlots(req, res.Result)}

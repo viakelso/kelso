@@ -213,7 +213,7 @@ func (s *Service) here(p core.Principal) error {
 
 // OpenRequest asks for a session in a profile.
 type OpenRequest struct {
-	Profile  string // id or label
+	Profile  string // id or label; empty: the only one that the caller can see
 	Purpose  string
 	StartURL string // empty: a blank page
 	Length   time.Duration
@@ -272,6 +272,12 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	if err := r.check(); err != nil {
 		return Opened{}, err
 	}
+	if r.Profile == "" {
+		var err error
+		if r.Profile, err = s.onlyProfile(ctx, p); err != nil {
+			return Opened{}, err
+		}
+	}
 	row, err := s.profileFor(ctx, p, r.Profile)
 	if err != nil {
 		return Opened{}, err
@@ -307,6 +313,11 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 	if who.Session != p.Session {
 		return Opened{}, kelso.New(problem.Unauthenticated, "work session")
 	}
+	// The same again is the session that there is. Its access is checked while it runs, as any other's.
+	same := ""
+	if err := s.tx(ctx, func(q *store.Queries) (err error) { same, err = sameAs(ctx, q, b); return err }); err != nil || same != "" {
+		return Opened{Session: same}, err
+	}
 	dec, err := s.decide(ctx, who, d, false)
 	if err != nil {
 		return Opened{}, asKelso(err)
@@ -316,37 +327,117 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 			FamilyID: b.FamilyID, WorkSessionID: b.WorkSessionID, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: s.now()})
 	}
 	switch dec.Outcome {
-	case core.OutcomeAllow:
-		return Opened{Session: b.ID}, s.tx(ctx, func(q *store.Queries) error {
-			if err := insert(q); err != nil {
+	case core.OutcomeAllow, core.OutcomeAsk:
+		var out Opened
+		err = s.tx(ctx, func(q *store.Queries) error {
+			if err := q.ApprovalLock(ctx, string(who.Root()), b.WorkspaceID); err != nil {
 				return err
 			}
-			return s.changeIn(ctx, q, con.ID, func(p *profile) error { return p.open(&b, "", who.ID) })
+			// Approval reads can expire a request under its row lock. Lock those rows before taking the profile.
+			pending, err := q.BrowserSessionSameAsked(ctx, store.BrowserSessionSameAskedParams{WorkspaceID: b.WorkspaceID,
+				ConnectionID: b.ConnectionID, FamilyID: b.FamilyID, WorkSessionID: b.WorkSessionID,
+				Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS})
+			if err != nil {
+				return err
+			}
+			var held []core.Approval
+			for _, id := range pending {
+				if _, err := q.ApprovalGetForUpdate(ctx, b.WorkspaceID, deref(id)); err != nil {
+					return err
+				}
+				view, err := s.cfg.Approvals.View(store.Join(ctx, q), who, core.ApprovalID(deref(id)))
+				if err != nil {
+					return asKelso(err)
+				}
+				switch view.Approval.Status {
+				case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
+					held = append(held, view.Approval)
+				}
+			}
+			return s.changeIn(ctx, q, con.ID, func(p *profile) error {
+				if same, err = sameAs(p.ctx, q, b); err != nil || same != "" {
+					out.Session = same
+					return err
+				}
+				for _, a := range held {
+					first, err := p.session(a.Bind["session"])
+					if err != nil {
+						return err
+					}
+					if first.State == stateAsked {
+						out = Opened{Session: first.ID, Approval: &a}
+						return nil
+					}
+				}
+				if err := insert(q); err != nil {
+					return err
+				}
+				if dec.Outcome == core.OutcomeAllow {
+					out.Session = b.ID
+					return p.open(&b, "", who.ID)
+				}
+				d.Principal = who
+				a, err := s.hold(p.ctx, d, dec, b)
+				if err != nil {
+					return asKelso(err)
+				}
+				if a.Bind["session"] != b.ID {
+					if err := q.BrowserSessionForget(ctx, b.WorkspaceID, b.ID); err != nil {
+						return err
+					}
+				}
+				// Without it, nothing would tell the session that its approval has ended.
+				if err := q.BrowserSessionAsked(ctx, string(a.ID), b.WorkspaceID, a.Bind["session"]); err != nil {
+					return err
+				}
+				out = Opened{Session: a.Bind["session"], Approval: &a}
+				return nil
+			})
 		})
-	case core.OutcomeAsk:
-		if err := s.tx(ctx, insert); err != nil {
-			return Opened{}, err
-		}
-		d.Principal = who
-		a, err := s.hold(ctx, d, dec, b)
-		if err != nil || a.Bind["session"] != b.ID { // refused, or joined to the same request that waits already
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_ = s.tx(ctx, func(q *store.Queries) error { return q.BrowserSessionForget(ctx, b.WorkspaceID, b.ID) })
-		}
-		if err != nil {
-			return Opened{}, asKelso(err)
-		}
-		// Without it, nothing would tell the session that its approval has ended.
-		if err := s.tx(ctx, func(q *store.Queries) error {
-			return q.BrowserSessionAsked(ctx, string(a.ID), b.WorkspaceID, a.Bind["session"])
-		}); err != nil {
-			return Opened{}, err
-		}
-		return Opened{Session: a.Bind["session"], Approval: &a}, nil
+		return out, err
 	default:
 		return Opened{}, core.Denial(dec)
 	}
+}
+
+// sameAs is the session that the request of b has opened already, "" if there is none or it has ended.
+func sameAs(ctx context.Context, q *store.Queries, b store.BrowserSession) (string, error) {
+	ids, err := q.BrowserSessionSame(ctx, store.BrowserSessionSameParams{WorkspaceID: b.WorkspaceID, ConnectionID: b.ConnectionID, FamilyID: b.FamilyID,
+		WorkSessionID: b.WorkSessionID, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS})
+	if err != nil || len(ids) == 0 {
+		return "", err
+	}
+	return ids[0], nil
+}
+
+// onlyProfile is the id of the one profile that p can see. If there are several, the refusal names them.
+func (s *Service) onlyProfile(ctx context.Context, p core.Principal) (string, error) {
+	var all []store.BrowserProfileLabelsRow
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		all, err = q.BrowserProfileLabels(ctx, string(s.cfg.Workspace))
+		return err
+	}); err != nil {
+		return "", err
+	}
+	var id string
+	var labels []string
+	for _, c := range all {
+		if _, err := s.profileFor(ctx, p, c.ID); err != nil {
+			if kelso.CodeOf(err) == problem.NotFound {
+				continue
+			}
+			return "", asKelso(err)
+		} else {
+			id, labels = c.ID, append(labels, c.Label)
+		}
+	}
+	switch len(labels) {
+	case 0:
+		return "", notFound("browser profile")
+	case 1:
+		return id, nil
+	}
+	return "", kelso.New(problem.InvalidInput, "name one of the browser profiles: "+strings.Join(labels, ", "))
 }
 
 // profileFor looks up a profile by id or label. One that p can't see doesn't exist.
@@ -363,7 +454,17 @@ func (s *Service) profileFor(ctx context.Context, p core.Principal, ref string) 
 	}); err != nil {
 		return row, err
 	}
-	if ok, err := s.cfg.Members.Visible(ctx, p, core.ConnectionID(row.Connection.ID)); err != nil {
+	who := p
+	if p.Family != "" {
+		d := s.descriptor(row.Connection, "", "", 0)
+		if who, err = s.cfg.Tokens.CheckLineage(ctx, s.cfg.Workspace, p.Family, d); err != nil {
+			if code := kelso.CodeOf(err); code == problem.Internal || code == problem.Transient {
+				return row, asKelso(err)
+			}
+			return row, notFound("browser profile")
+		}
+	}
+	if ok, err := s.cfg.Members.Visible(ctx, who, core.ConnectionID(row.Connection.ID)); err != nil {
 		return row, asKelso(err)
 	} else if !ok || row.Connection.Status == "removed" {
 		return row, notFound("browser profile")
@@ -463,7 +564,14 @@ func (p *profile) open(b *store.BrowserSession, approval string, by core.Princip
 // Session is what its opener sees of a session.
 type Session struct {
 	ID, State string
+	// Profile is the label of its profile.
+	Profile   string
 	EndReason string
+	// Approval is the one that it waits for, "" once that is decided.
+	Approval string
+	// Length is how long its agent may use it. It ends by EndsBy at the latest, nil until the agent has connected.
+	Length time.Duration
+	EndsBy *time.Time
 	// Uncertain is why it waits longer than for the sessions before it, and who can change that. Empty if nothing is wrong.
 	Uncertain string
 }
@@ -506,7 +614,17 @@ func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Ses
 				return err
 			}
 		}
-		out = Session{ID: b.ID, State: b.State, EndReason: deref(b.EndReason)}
+		out = Session{ID: b.ID, State: b.State, Profile: p.con.Label, EndReason: deref(b.EndReason), Length: time.Duration(b.LengthS) * time.Second}
+		if b.State == stateAsked {
+			out.Approval = deref(b.ApprovalID)
+		}
+		if b.ActiveAt != nil && b.TurnAt != nil && b.State != stateEnded && b.State != stateEnding {
+			end := b.ActiveAt.Add(out.Length + personTime(b, p.now))
+			if last := b.TurnAt.Add(MaxLength); last.Before(end) {
+				end = last
+			}
+			out.EndsBy = &end
+		}
 		if b.State == stateWaiting || b.State == stateEnding {
 			out.Uncertain, err = p.uncertainText()
 			return err
@@ -560,13 +678,35 @@ func (s *Service) Token(ctx context.Context, p core.Principal, id string) (strin
 	return tok, nil
 }
 
+// Connect is the address at which the session's agent connects to its browser, with what opens it. It is a secret, which no log,
+// error or stored answer may have. A new one for a browser on a host of ours replaces the one before.
+func (s *Service) Connect(ctx context.Context, p core.Principal, id string) (string, error) {
+	ours := false
+	if err := s.of(ctx, p, id, func(p *profile, _ *store.BrowserSession) error { ours = !p.atProvider(); return nil }); err != nil {
+		return "", err
+	}
+	if !ours {
+		return s.Address(ctx, p, id)
+	}
+	tok, err := s.Token(ctx, p, id)
+	if err != nil {
+		return "", err
+	}
+	return "ws" + strings.TrimPrefix(s.cfg.Origin, "http") + strings.Replace(AgentPath, "{session}", id, 1) + "?token=" + tok, nil
+}
+
 // agentMay refuses unless the session's agent has control now. If its access is gone, it ends the session and says why.
 func (p *profile) agentMay(b *store.BrowserSession) (lost string, err error) {
 	if err := p.agentHas(b); err != nil {
 		return "", err
 	}
-	if lost, err = p.lost(b); err != nil || lost == "" {
-		return "", err
+	if lost = p.over(0); lost == "" {
+		if lost, err = p.lost(b); err != nil {
+			return "", err
+		}
+	}
+	if lost == "" {
+		return "", nil
 	}
 	return lost, p.end(b, lost)
 }

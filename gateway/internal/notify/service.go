@@ -417,7 +417,7 @@ func (s *Service) Test(ctx context.Context, wsp core.WorkspaceID, u core.UserID)
 	return nil
 }
 
-// Keep tells u at once that kelso can't renew an item it keeps alive, released one, or left some at the service (keeper.Notifier). Nothing is sent
+// Keep tells u at once that kelso can't renew an item it keeps alive, released or ended one, or left some at the service (keeper.Notifier). Nothing is sent
 // without settings, with notifications off or to a failing destination; the keeper paces these notices itself
 // (keeper: at most daily per item), so the approvals' coalescing and minimum interval don't apply. A delivery
 // failure is returned for the keeper's log; it doesn't count against the destination.
@@ -445,6 +445,8 @@ func (s *Service) Keep(ctx context.Context, wsp core.WorkspaceID, u core.UserID,
 	switch {
 	case k.Released:
 		kind = KindKeepReleased
+	case k.Ended:
+		kind = KindKeepEnded
 	case len(k.Left) > 0:
 		kind = KindKeepLeft
 	}

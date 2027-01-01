@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -45,9 +46,9 @@ func (s *Server) CreateManagedWorkspace(ctx context.Context, req gen.CreateManag
 		return nil, err
 	}
 	if created {
-		return gen.CreateManagedWorkspace202JSONResponse(managedAnswer(w, history)), nil
+		return gen.CreateManagedWorkspace202JSONResponse(s.managedAnswer(w, history)), nil
 	}
-	return gen.CreateManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.CreateManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // ListManagedWorkspaces lists the app's workspaces.
@@ -81,7 +82,7 @@ func (s *Server) ListManagedWorkspaces(ctx context.Context, req gen.ListManagedW
 	}
 	out := gen.ListManagedWorkspaces200JSONResponse{Items: make([]gen.ManagedWorkspace, len(list)), Complete: !more, History: history}
 	for i, w := range list {
-		out.Items[i] = managedWorkspace(w)
+		out.Items[i] = s.managedWorkspace(w)
 	}
 	if more {
 		out.Next = nonEmpty(string(list[len(list)-1].ID))
@@ -99,7 +100,7 @@ func (s *Server) GetManagedWorkspace(ctx context.Context, req gen.GetManagedWork
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.GetManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // UpdateManagedWorkspace changes a workspace's permissions.
@@ -116,7 +117,7 @@ func (s *Server) UpdateManagedWorkspace(ctx context.Context, req gen.UpdateManag
 	if err != nil {
 		return nil, err
 	}
-	return gen.UpdateManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.UpdateManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // SuspendManagedWorkspace suspends an active workspace.
@@ -129,7 +130,7 @@ func (s *Server) SuspendManagedWorkspace(ctx context.Context, req gen.SuspendMan
 	if err != nil {
 		return nil, err
 	}
-	return gen.SuspendManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.SuspendManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // ResumeManagedWorkspace lifts the app's own suspension.
@@ -142,7 +143,7 @@ func (s *Server) ResumeManagedWorkspace(ctx context.Context, req gen.ResumeManag
 	if err != nil {
 		return nil, err
 	}
-	return gen.ResumeManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.ResumeManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // RestoreManagedWorkspace takes back the app's own deletion.
@@ -155,7 +156,7 @@ func (s *Server) RestoreManagedWorkspace(ctx context.Context, req gen.RestoreMan
 	if err != nil {
 		return nil, err
 	}
-	return gen.RestoreManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	return gen.RestoreManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 // DeleteManagedWorkspace deletes a workspace, or answers the proof of one that is deleted.
@@ -172,9 +173,9 @@ func (s *Server) DeleteManagedWorkspace(ctx context.Context, req gen.DeleteManag
 		return nil, err
 	}
 	if w.State == "deleted" {
-		return gen.DeleteManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+		return gen.DeleteManagedWorkspace200JSONResponse(s.managedAnswer(w, history)), nil
 	}
-	return gen.DeleteManagedWorkspace202JSONResponse(managedAnswer(w, history)), nil
+	return gen.DeleteManagedWorkspace202JSONResponse(s.managedAnswer(w, history)), nil
 }
 
 func managedChoice(p gen.ManagedPolicy) managed.Choice {
@@ -191,7 +192,7 @@ func managedChoice(p gen.ManagedPolicy) managed.Choice {
 	return c
 }
 
-func managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
+func (s *Server) managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 	out := gen.ManagedWorkspace{Id: string(w.ID), ExternalId: nonEmpty(w.ExternalID), State: gen.ManagedWorkspaceState(w.State),
 		CreatedAt: w.Created, RestorableUntil: w.RestorableUntil, RowsRemovedAt: w.RowsRemoved, Policy: gen.ManagedPolicyView{Read: gen.Permission(w.Policy.Read),
 			Write: gen.Permission(w.Policy.Write), Outward: gen.Permission(w.Policy.Outward), HighRisk: gen.Permission(w.Policy.HighRisk)}}
@@ -206,14 +207,32 @@ func managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 		by := gen.ManagedWorkspaceDeletedBy(w.DeletedBy)
 		out.DeletedBy = &by
 	}
+	if w.Credentials != "" {
+		is := gen.ManagedWorkspaceCredentials(w.Credentials)
+		out.Credentials = &is
+	}
+	if w.CredentialsGone != nil {
+		out.CredentialsDestroyedAt, out.BackupDays = w.CredentialsGone, s.cfg.BackupDays
+	}
+	if w.RowsRemoved != nil && s.cfg.BackupDays != nil {
+		last := *w.RowsRemoved // a backup made until then can have something of it
+		if w.LogStays.After(last) {
+			last = w.LogStays
+		}
+		until := last.Add(time.Duration(*s.cfg.BackupDays) * 24 * time.Hour)
+		out.BackupsUntil = &until
+	}
 	return out
 }
 
-func managedAnswer(w managed.Workspace, history string) gen.ManagedWorkspaceAnswer {
-	m := managedWorkspace(w)
-	return gen.ManagedWorkspaceAnswer{Id: m.Id, ExternalId: m.ExternalId, State: m.State, CreatedAt: m.CreatedAt,
+func (s *Server) managedAnswer(w managed.Workspace, history string) gen.ManagedWorkspaceAnswer {
+	m := s.managedWorkspace(w)
+	out := gen.ManagedWorkspaceAnswer{Id: m.Id, ExternalId: m.ExternalId, State: m.State, CreatedAt: m.CreatedAt,
 		RestorableUntil: m.RestorableUntil, RowsRemovedAt: m.RowsRemovedAt, Policy: m.Policy, CreationDelayed: m.CreationDelayed, History: history,
-		SuspendedBy: (*gen.ManagedWorkspaceAnswerSuspendedBy)(m.SuspendedBy), DeletedBy: (*gen.ManagedWorkspaceAnswerDeletedBy)(m.DeletedBy)}
+		SuspendedBy: (*gen.ManagedWorkspaceAnswerSuspendedBy)(m.SuspendedBy), DeletedBy: (*gen.ManagedWorkspaceAnswerDeletedBy)(m.DeletedBy),
+		Credentials: (*gen.ManagedWorkspaceAnswerCredentials)(m.Credentials), CredentialsDestroyedAt: m.CredentialsDestroyedAt, BackupDays: m.BackupDays, BackupsUntil: m.BackupsUntil}
+	out.ScheduledLeft = scheduledLeft(w.Scheduled)
+	return out
 }
 
 // PutManagedUser adds a user, or answers the one who is there.

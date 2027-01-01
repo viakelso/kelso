@@ -561,6 +561,29 @@ type BrowserHost struct {
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
 
+// BrowserSession defines model for BrowserSession.
+type BrowserSession struct {
+	// Approval The approval it waits for, while it is asked.
+	Approval  *string `json:"approval,omitempty"`
+	EndReason *string `json:"end_reason,omitempty"`
+	EndsBy    *Time   `json:"ends_by,omitempty"`
+
+	// Id "brs_" and a random part.
+	Id string `json:"id"`
+
+	// LengthS How long its agent may use it, in seconds. A person's time doesn't count.
+	LengthS int `json:"length_s"`
+
+	// Profile The label of its browser profile.
+	Profile string `json:"profile"`
+
+	// State asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+	State BrowserSessionState `json:"state"`
+
+	// WaitsFor Why it waits longer than for the sessions before it, and who can change that.
+	WaitsFor *string `json:"waits_for,omitempty"`
+}
+
 // CLIDownloadArch defines model for CLIDownload.Arch.
 type CLIDownloadArch string
 
@@ -996,14 +1019,17 @@ type ManagedWorkspaceAnswer struct {
 	// BackupDays With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 
-	// BackupsUntil In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing.
+	// BackupsUntil In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing.
 	BackupsUntil *Time `json:"backups_until,omitempty"`
 	CreatedAt    Time  `json:"created_at"`
 
 	// CreationDelayed In creating: not ready after 10 minutes; kelso goes on trying. Absent when false.
 	CreationDelayed *bool `json:"creation_delayed,omitempty"`
 
-	// CredentialsDestroyedAt In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none.
+	// Credentials In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+	Credentials *ManagedWorkspaceAnswerCredentials `json:"credentials,omitempty"`
+
+	// CredentialsDestroyedAt With credentials destroyed: when the last of them were gone.
 	CredentialsDestroyedAt *Time `json:"credentials_destroyed_at,omitempty"`
 
 	// DeletedBy In deleting and deleted.
@@ -1024,6 +1050,9 @@ type ManagedWorkspaceAnswer struct {
 
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
+
+	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
@@ -2071,6 +2100,18 @@ type ServerInterface interface {
 	// BeginUpstream Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
 	// (POST /v1/auth/upstream/begin)
 	BeginUpstream(w http.ResponseWriter, r *http.Request)
+	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
+	// (POST /v1/browser-sessions)
+	OpenBrowserSession(w http.ResponseWriter, r *http.Request)
+	// GetBrowserSession A browser session, for the access that opened it, in its work session.
+	// (GET /v1/browser-sessions/{session})
+	GetBrowserSession(w http.ResponseWriter, r *http.Request, session string)
+	// GetBrowserSessionAddress Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+	// (POST /v1/browser-sessions/{session}/address)
+	GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request, session string)
+	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
+	// (POST /v1/browser-sessions/{session}/close)
+	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string)
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	// (GET /v1/catalog)
 	GetCatalog(w http.ResponseWriter, r *http.Request)
@@ -4366,6 +4407,14 @@ type GetStepUpHandOff200JSONResponse StepUpHandOff
 type CompleteStepUpHandOffRequestObject struct {
 	ChallengeId string `json:"challenge_id"`
 	Body        *CompleteStepUpHandOffJSONRequestBody
+}
+
+type OpenBrowserSessionRequestObject struct {
+	Body *OpenBrowserSessionJSONRequestBody
+}
+
+type GetBrowserSessionAddressRequestObject struct {
+	Session string `json:"session"`
 }
 
 type ListConnectorsRequestObject struct {
